@@ -64,6 +64,15 @@ describe('737 handling', () => {
     expect(s.pitch).toBeLessThan(18);
   });
 
+  it.each([['roll', 'aileron', -1], ['push', 'elevator', 1], ['rudder', 'rudder', 1]] as const)('survives the %s key held down', async (_, control, way) => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset(air);
+    const s = fly(10, { ...c, [control]: way }, true);
+    expect(Math.abs(s.roll)).toBeLessThan(40);
+    expect(s.pitch).toBeGreaterThan(-15);
+    expect(fdm.crash()).toBeFalsy();
+  });
+
   it('retracts the gear', async () => {
     const c = await fdm.reset(runway);
     expect(fdm.state().gearPos).toBe(1);

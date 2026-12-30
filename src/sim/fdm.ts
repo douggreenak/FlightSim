@@ -163,8 +163,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   /**
    * Easy handling: when you let go it holds your heading, in the air with aileron
    * and on the ground with rudder, against propeller torque. In the Cessna it
-   * also steadies the nose, so that it does not porpoise. In both it keeps a long
-   * pull from raising the nose too far.
+   * also steadies the nose, so that it does not porpoise. In both, keys held down
+   * cannot roll the aircraft over, dive it or stall it.
    */
   function assist(c: Controls): Controls {
     const airborne = get('position/h-agl-ft') > 8;
@@ -177,6 +177,24 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       const room = (aircraft.jet ? 15 : 10) - get('attitude/theta-deg');
       const pull = Math.max(0, Math.min(aircraft.jet ? 0.5 : 0.6, 0.08 * room - 4 * get('velocities/q-rad_sec')));
       out.elevator = Math.max(c.elevator, -pull);
+    }
+    // And a long push stops at a descending attitude, short of a dive.
+    if (airborne && c.elevator > 0) {
+      const room = get('attitude/theta-deg') + 10;
+      out.elevator = Math.min(c.elevator, Math.max(0, Math.min(0.5, 0.08 * room + 4 * get('velocities/q-rad_sec'))));
+    }
+    // Rudder held in the air would roll the aircraft over: less of it, with the wings held level.
+    if (airborne && c.rudder !== 0 && c.aileron === 0) {
+      holdHeading = null;
+      out.rudder = clamp(c.rudder, aircraft.jet ? 0.25 : 0.5);
+      out.aileron = clamp(-0.04 * get('attitude/phi-deg') - 0.5 * get('velocities/p-rad_sec'), 0.8);
+      return out;
+    }
+    // A held turn key rolls to a firm turn and stays there.
+    if (airborne && c.aileron !== 0) {
+      const way = Math.sign(c.aileron);
+      const allowed = 0.04 * (33 - way * get('attitude/phi-deg')) - 0.8 * way * get('velocities/p-rad_sec');
+      out.aileron = way * Math.min(Math.abs(c.aileron), Math.max(-0.5, allowed));
     }
     if (airborne ? c.aileron !== 0 : c.rudder !== 0) {
       holdHeading = null;
