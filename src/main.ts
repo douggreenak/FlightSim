@@ -27,6 +27,7 @@ import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
 import { fetchWeather } from './weather';
+import { landingReport } from './sim/touchdown';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
@@ -263,6 +264,8 @@ async function main() {
   });
   let loading = false;
   let wreck: string | null = null;
+  // For the landing report: how long since the wheels last touched, and how fast it was coming down.
+  let flying = 0, sinking = 0, landed = { words: '', until: 0 };
   async function restart(from?: Start) {
     if (loading) return;
     loading = true;
@@ -295,6 +298,8 @@ async function main() {
     track = [];
     paused = false;
     wreck = null;
+    flying = 0;
+    landed.until = 0;
     challengePanel.show(challenge);
     if (challenge) {
       gpsBox.gps.clear(); // Challenges are flown on the radios.
@@ -594,6 +599,16 @@ async function main() {
         fdm.step();
         wreck = fdm.crash();
         if (wreck) break;
+        // A bounce is part of the same landing, so only a real flight counts.
+        if (!state.onGround) {
+          flying += STEP;
+          sinking = state.vsFpm;
+        } else {
+          if (flying > 3 && state.groundKts > 30) {
+            landed = { words: landingReport({ ...state, sinkFpm: sinking }, airports), until: now + 9000 };
+          }
+          flying = 0;
+        }
       }
     }
     const state = fdm.state();
@@ -681,7 +696,7 @@ async function main() {
       // Not in a challenge, where it would give the answers away.
       $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
-    $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
+    $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

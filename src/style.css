@@ -10,7 +10,7 @@ footer { bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; ga
 #panel { align-self: flex-end; max-width: min(800px, 60vw); height: auto; }
 footer { max-height: calc(100vh - 120px); }
 #radios { max-height: 345px; overflow-y: auto; }
-#status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; }
+#status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; z-index: 4; width: max-content; max-width: min(520px, 92vw); text-align: center; }
 footer[hidden] { display: none; }
 body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display: none; }
 #status:empty { display: none; }
