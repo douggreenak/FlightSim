@@ -10,6 +10,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Back courses and marker beacons are not modelled.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
+- **Scenery:** real terrain and satellite imagery, buildings from OpenStreetMap and trees where the imagery shows forest (off on Low graphics).
 - **Practice:** five VOR challenges, hidden surprise wind, moving map with compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
 
@@ -38,7 +39,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
+Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, H hide instruments, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
 
 ## Map data
 

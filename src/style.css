@@ -11,6 +11,7 @@ footer { bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; gap
 footer { max-height: calc(100vh - 120px); }
 #radios { max-height: 345px; overflow-y: auto; }
 #status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; }
+footer[hidden] { display: none; }
 #status:empty { display: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }

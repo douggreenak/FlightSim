@@ -93,8 +93,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     if (chase) {
       const h2 = p.headingTrue * rad, [back, up] = model.chase;
       camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up, back * Math.cos(h2)));
-      // Look below the aircraft so it sits above the instrument panel.
-      camera.lookAt(pos.x, pos.y - back * 0.22, pos.z);
+      camera.lookAt(pos);
     } else {
       const [forward, up] = model.eye;
       camera.position.add(new THREE.Vector3(0, up, -forward).applyEuler(attitude));

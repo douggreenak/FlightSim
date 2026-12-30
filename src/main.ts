@@ -261,6 +261,10 @@ async function main() {
   };
   conditions();
   $('help').onclick = () => $<HTMLDialogElement>('helpBox').showModal();
+  addEventListener('keydown', e => {
+    // Hide the instruments to look at the view.
+    if (e.code === 'KeyH' && !(e.target instanceof HTMLInputElement)) document.querySelector('footer')!.toggleAttribute('hidden');
+  });
   $('mapToggle').onclick = toggleMap;
   // Widen the map until the whole flight so far fits, to look back over it.
   $('fit').onclick = () => {
