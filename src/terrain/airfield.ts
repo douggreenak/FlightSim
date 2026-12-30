@@ -12,9 +12,11 @@ export interface Aeroway {
 }
 
 const SHOW_NM = 6, CELL = 0.05;
+/** Control towers at Fairbanks International, Fort Wainwright and Eielson, as placed by OpenStreetMap. */
+const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840]];
 const M_PER_DEG = 111320;
 
-interface Site { at: LatLon; data: Aeroway; group?: THREE.Group }
+interface Site { at: LatLon; data: Aeroway & { towers: [number, number][] }; group?: THREE.Group }
 
 /** Taxiways, aprons, parked aircraft and windsocks, built as the aircraft comes near. */
 export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null,
@@ -40,6 +42,20 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const pole = new THREE.MeshLambertMaterial({ color: '#9a9ea2' });
   const sock = new THREE.CylinderGeometry(0.18, 0.5, 2.6, 10, 1, true).rotateZ(-Math.PI / 2 - 0.35).translate(1.25, 5.55, 0);
   const mast = new THREE.CylinderGeometry(0.06, 0.09, 6, 6).translate(0, 3, 0);
+
+  // A tapering concrete shaft, a balcony, windows leaning outward all round, and a roof with its mast.
+  const towerParts = [
+    { shape: new THREE.CylinderGeometry(2.6, 3.4, 26, 8).translate(0, 13, 0), material: new THREE.MeshLambertMaterial({ color: '#cfc9bc', flatShading: true }) },
+    { shape: new THREE.CylinderGeometry(5, 4, 1.4, 8).translate(0, 26.7, 0), material: new THREE.MeshLambertMaterial({ color: '#8d9095', flatShading: true }) },
+    { shape: new THREE.CylinderGeometry(4.6, 3.4, 3.2, 8, 1, true).translate(0, 29, 0),
+      material: new THREE.MeshStandardMaterial({ color: '#1d3038', roughness: 0.08, metalness: 0.7, envMap, flatShading: true }) },
+    { shape: new THREE.CylinderGeometry(4.2, 5, 0.9, 8).translate(0, 31.05, 0), material: new THREE.MeshLambertMaterial({ color: '#70747a', flatShading: true }) },
+    { shape: new THREE.CylinderGeometry(0.08, 0.12, 4.5, 5).translate(0, 33.7, 0), material: pole },
+  ];
+  const towerShapes = new Set<THREE.BufferGeometry>(towerParts.map(p => p.shape));
+  /** The airport beacon: green and white in turn. */
+  const beacon = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false });
+  const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
 
   /** Parked Cessnas: each piece of the flying model, drawn once for every aircraft. */
   let pieces: Promise<THREE.Mesh[]> | undefined;
@@ -131,9 +147,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (!loose) strip('line', 0.22, 0.05);
     }
 
-    const parked: THREE.Matrix4[] = [];
-    let seed = 41;
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const spots: { lat: number; lon: number; angle: number }[] = [];
     for (const [loose, path] of site.data.aprons) {
       const ring = densify(path);
       ring.pop(); // The last point repeats the first.
@@ -187,19 +201,28 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const angle = long[0] || long[1] ? Math.atan2(long[1], long[0]) : Math.atan2(b.y - a.y, b.x - a.x);
       const u = new THREE.Vector2(Math.cos(angle), Math.sin(angle)), v = new THREE.Vector2(-u.y, u.x);
       const us = flat.map(p => p.dot(u)), vs = flat.map(p => p.dot(v));
-      for (let across = Math.min(...vs) + 14; across < Math.max(...vs) - 8 && parked.length < 40; across += 34) {
-        for (let along = Math.min(...us) + 10; along < Math.max(...us) - 8 && parked.length < 40; along += 15) {
+      for (let across = Math.min(...vs) + 14; across < Math.max(...vs) - 8; across += 34) {
+        for (let along = Math.min(...us) + 10; along < Math.max(...us) - 8; along += 15) {
           const p = u.clone().multiplyScalar(along).addScaledVector(v, across);
           const clear = [[0, 0], [8, 0], [-8, 0], [0, 7], [0, -7]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)));
-          if (!clear || random() > 0.55) continue;
-          const lat = path[0][0] + p.y / M_PER_DEG, lon = path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180));
-          const at = ground([lat, lon], 1.98);
-          if (!at) return undefined;
-          // Noses point across the row; the model faces north.
-          const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle + (random() - 0.5) * 0.08);
-          parked.push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
+          if (!clear) continue;
+          spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle });
         }
       }
+    }
+
+    // As many aircraft as a computer can draw, spread evenly over every apron of this patch of airfield.
+    const parked: THREE.Matrix4[] = [];
+    let seed = 41;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const share = Math.min(0.5, 150 / spots.length);
+    for (const { lat, lon, angle } of spots) {
+      if (random() > share) continue;
+      const at = ground([lat, lon], 1.98);
+      if (!at) return undefined;
+      // Noses point across the row; the model faces north.
+      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle + (random() - 0.5) * 0.08);
+      parked.push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
     }
 
     for (const kind of ['paved', 'loose', 'line'] as const) {
@@ -215,6 +238,18 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         m.position.copy(at);
         out.add(m);
       }
+    }
+    for (const p of site.data.towers) {
+      const at = ground(p, 0);
+      if (!at) return undefined;
+      for (const { shape, material } of towerParts) {
+        const m = new THREE.Mesh(shape, material);
+        m.position.copy(at);
+        out.add(m);
+      }
+      const light = new THREE.Points(beaconShape, beacon);
+      light.position.copy(at);
+      out.add(light);
     }
     if (parked.length) {
       void loadPieces().then(list => {
@@ -236,7 +271,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // Parked aircraft share their shapes, so only the pavement is thrown away.
       site.group?.children.forEach(c => {
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
-        else if (![mast, sock].includes((c as THREE.Mesh).geometry as THREE.CylinderGeometry)) (c as THREE.Mesh).geometry.dispose();
+        else {
+          const shape = (c as THREE.Mesh).geometry;
+          if (![mast, sock, beaconShape].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+        }
       });
       site.group = undefined;
     }
@@ -261,17 +299,22 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const site = (p: [number, number]) => {
         const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [] } }));
         return s.data;
       };
       data.taxiways.forEach(t => site(t[1][0]).taxiways.push(t));
       data.aprons.forEach(a => site(a[1][0]).aprons.push(a));
       data.windsocks.forEach(w => site(w).windsocks.push(w));
+      TOWERS.forEach(t => site(t).towers.push(t));
     },
     /** Call every frame. Builds at most one patch of airfield each time. */
     update(at: LatLon, show: boolean) {
       group.visible = show;
       waiting = 0;
+      // The beacon flashes by night and in poor light.
+      const second = (performance.now() / 1000) % 3;
+      beacon.color.set(second < 1.5 ? '#40ff70' : '#ffffff');
+      beacon.visible = brightness < 0.6 && second % 1.5 < 0.6;
       if (!show) return;
       let built = false;
       for (const site of sites.values()) {
