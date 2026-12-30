@@ -17,7 +17,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Autopilot:** the 737 holds heading, VOR course, altitude and speed and flies the ILS; the Cessna has the same less the speed, as on its KAP 140.
 - **Sound:** engines, wind, stall warning and touchdown; the 737 calls its heights on landing and warns of sink rate, bank angle and gear still up.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, and the northern lights in dark skies.
-- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night.
+- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
 - **Practice:** five VOR challenges, hidden surprise wind, moving map with compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.

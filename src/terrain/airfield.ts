@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
@@ -16,7 +17,42 @@ const SHOW_NM = 6, CELL = 0.05;
 const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840]];
 const M_PER_DEG = 111320;
 
-interface Site { at: LatLon; data: Aeroway & { towers: [number, number][] }; group?: THREE.Group }
+interface Site { at: LatLon; data: Aeroway & { towers: [number, number][]; moorings: Mooring[] }; group?: THREE.Group }
+/** A floatplane's place: just off the shore, nose toward it. */
+export interface Mooring { lat: number; lon: number; angle: number }
+
+/** Places along a pond's shore for floatplanes. The ring is latitudes and longitudes by turns. */
+export function moorings(ring: number[]): Mooring[] {
+  const corners: [number, number][] = [];
+  for (let i = 0; i + 1 < ring.length; i += 2) corners.push([ring[i], ring[i + 1]]);
+  const first = corners[0], k = M_PER_DEG * Math.cos((first[0] * Math.PI) / 180);
+  const flat = corners.map(c => ({ x: (c[1] - first[1]) * k, y: (c[0] - first[0]) * M_PER_DEG }));
+  const inside = (x: number, y: number) => {
+    let odd = false;
+    for (let i = 0, j = flat.length - 1; i < flat.length; j = i++) {
+      const a = flat[i], b = flat[j];
+      if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) odd = !odd;
+    }
+    return odd;
+  };
+  const found: Mooring[] = [];
+  let next = 12; // Metres along the shore to the next place.
+  for (let i = 0; i < flat.length; i++) {
+    const a = flat[i], b = flat[(i + 1) % flat.length], length = Math.hypot(b.x - a.x, b.y - a.y);
+    for (; next < length; next += 24) {
+      const t = next / length, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+      let nx = -(b.y - a.y) / length, ny = (b.x - a.x) / length; // One side of the shore.
+      if (!inside(x + nx * 2, y + ny * 2)) [nx, ny] = [-nx, -ny];
+      const px = x + nx * 8, py = y + ny * 8;
+      // Room for the wings: skip narrow inlets.
+      if (![[0, 0], [-ny * 7, nx * 7], [ny * 7, -nx * 7]].every(([dx, dy]) => inside(px + dx, py + dy))) continue;
+      // Anticlockwise from north, the way the model turns.
+      found.push({ lat: first[0] + py / M_PER_DEG, lon: first[1] + px / k, angle: Math.atan2(nx, -ny) });
+    }
+    next -= length;
+  }
+  return found;
+}
 
 /** Taxiways, aprons, parked aircraft and windsocks, built as the aircraft comes near. */
 export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null,
@@ -52,6 +88,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     { shape: new THREE.CylinderGeometry(4.2, 5, 0.9, 8).translate(0, 31.05, 0), material: new THREE.MeshLambertMaterial({ color: '#70747a', flatShading: true }) },
     { shape: new THREE.CylinderGeometry(0.08, 0.12, 4.5, 5).translate(0, 33.7, 0), material: pole },
   ];
+  const float = new THREE.CapsuleGeometry(0.36, 4.4, 3, 8).rotateX(Math.PI / 2);
+  const floats = mergeGeometries([float.clone().translate(1.15, -1.72, -0.2), float.clone().translate(-1.15, -1.72, -0.2)]);
+  const aluminium = new THREE.MeshLambertMaterial({ color: '#b9bec2' });
   const towerShapes = new Set<THREE.BufferGeometry>(towerParts.map(p => p.shape));
   /** The airport beacon: green and white in turn. */
   const beacon = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false });
@@ -251,15 +290,29 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       light.position.copy(at);
       out.add(light);
     }
-    if (parked.length) {
+    // Floatplanes along the pond, about half the places taken.
+    const moored: THREE.Matrix4[] = [];
+    for (const { lat, lon, angle } of site.data.moorings) {
+      if (random() > 0.55) continue;
+      const at = ground([lat, lon], 1.95);
+      if (!at) return undefined;
+      moored.push(new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle), new THREE.Vector3(1, 1, 1)));
+    }
+    const fill = (places: THREE.Matrix4[], geometry: THREE.BufferGeometry, material: THREE.Material, afloat: boolean) => {
+      const copies = new THREE.InstancedMesh(geometry, material, places.length);
+      places.forEach((m, i) => copies.setMatrixAt(i, m));
+      copies.computeBoundingSphere();
+      const shadow = shadows.of(copies);
+      copies.userData.parked = shadow.userData.parked = true;
+      copies.userData.afloat = shadow.userData.afloat = afloat;
+      out.add(copies, shadow);
+    };
+    if (moored.length) fill(moored, floats, aluminium, true);
+    if (parked.length || moored.length) {
       void loadPieces().then(list => {
         for (const piece of list) {
-          const copies = new THREE.InstancedMesh(piece.geometry, piece.material, parked.length);
-          parked.forEach((m, i) => copies.setMatrixAt(i, m));
-          copies.computeBoundingSphere();
-          const shadow = shadows.of(copies);
-          copies.userData.parked = shadow.userData.parked = true;
-          out.add(copies, shadow);
+          if (parked.length) fill(parked, piece.geometry, piece.material as THREE.Material, false);
+          if (moored.length) fill(moored, piece.geometry, piece.material as THREE.Material, true);
         }
       });
     }
@@ -273,7 +326,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;
@@ -299,7 +352,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const site = (p: [number, number]) => {
         const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
         return s.data;
       };
       data.taxiways.forEach(t => site(t[1][0]).taxiways.push(t));
@@ -307,8 +360,19 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       data.windsocks.forEach(w => site(w).windsocks.push(w));
       TOWERS.forEach(t => site(t).towers.push(t));
     },
+    /** The float pond whose shore floatplanes are tied to. */
+    setPond(ring: number[]) {
+      for (const m of moorings(ring)) {
+        const p: [number, number] = [m.lat, m.lon];
+        const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL / 2)}`;
+        let s = sites.get(key);
+        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        s.data.moorings.push(m);
+      }
+      clear(); // Build again with them.
+    },
     /** Call every frame. Builds at most one patch of airfield each time. */
-    update(at: LatLon, show: boolean) {
+    update(at: LatLon, show: boolean, frozen = false) {
       group.visible = show;
       waiting = 0;
       // The beacon flashes by night and in poor light.
@@ -333,7 +397,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           site.group.visible = near;
           // Parked aircraft are too small to see from far off.
           const close = near && distanceNm(site.at, at) < 2.5;
-          site.group.children.forEach(c => c.userData.parked && (c.visible = close));
+          // Floatplanes come out of the water before it freezes.
+          site.group.children.forEach(c => c.userData.parked && (c.visible = close && !(frozen && c.userData.afloat)));
         }
       }
     },

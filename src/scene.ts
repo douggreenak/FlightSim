@@ -146,7 +146,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     runways.update(camera.position);
     buildings.update(p, scenery);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
-    airfields.update(p, scenery);
+    airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     renderer.render(scene, camera);
   }
 
@@ -279,7 +279,21 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     buildings.load(list);
     terrain.setTown(list);
   };
-  const loadWater = (data: Water) => terrain.setWater(data);
+  const loadWater = (data: Water) => {
+    terrain.setWater(data);
+    // The Fairbanks float pond: the outline round the middle of its water lane.
+    const lane = airports.find(a => a.id === 'FAI')?.runways.find(r => r.ends[0].id.endsWith('W'));
+    if (!lane) return;
+    const lat = (lane.ends[0].lat + lane.ends[1].lat) / 2, lon = (lane.ends[0].lon + lane.ends[1].lon) / 2;
+    const pond = data.find(([ring]) => {
+      let odd = false;
+      for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+        if (ring[i] > lat !== ring[j] > lat && lon < ((ring[j + 1] - ring[i + 1]) * (lat - ring[i])) / (ring[j] - ring[i]) + ring[i + 1]) odd = !odd;
+      }
+      return odd;
+    });
+    if (pond) airfields.setPond(pond[0]);
+  };
   const loadAeroway = (data: Aeroway) => airfields.load(data);
   const loadRoads = (data: RoadData) => {
     const roads = decodeRoads(data);
