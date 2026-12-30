@@ -7,7 +7,8 @@ import type { Atmosphere } from '../atmosphere';
  * where nearly all of them stand.
  */
 export function createShadows(air: Atmosphere) {
-  const cast = () => {
+  /** A shadow material for things whose origin is this many metres above the ground. */
+  const cast = (foot = 0) => {
     const material = new THREE.MeshBasicMaterial({
       color: '#000', transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       // Overlapping shadows darken the ground only once.
@@ -15,9 +16,10 @@ export function createShadows(air: Atmosphere) {
     });
     material.onBeforeCompile = shader => {
       shader.uniforms.sunDir = air.sunDir;
-      shader.vertexShader = 'uniform vec3 sunDir;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      shader.uniforms.foot = { value: foot };
+      shader.vertexShader = 'uniform vec3 sunDir;\nuniform float foot;\n' + shader.vertexShader.replace('#include <project_vertex>', `
         vec4 world = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-        float base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y;
+        float base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y - foot;
         world.xz -= sunDir.xz / max(sunDir.y, 0.3) * max(world.y - base, 0.0);
         world.y = base + 0.8;
         vec4 mvPosition = viewMatrix * world;
@@ -27,6 +29,7 @@ export function createShadows(air: Atmosphere) {
     return material;
   };
   const solid = cast();
+  const raised = new Map<number, THREE.MeshBasicMaterial>();
   // Leaves and needles cut out of pictures throw shadows of the same shapes.
   const cut = new Map<THREE.MeshLambertMaterial, THREE.MeshBasicMaterial>();
   let wanted = true;
@@ -36,7 +39,7 @@ export function createShadows(air: Atmosphere) {
     /** Fades out under cloud and after sunset. */
     update() {
       const opacity = 0.36 * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
-      for (const material of [solid, ...cut.values()]) {
+      for (const material of [solid, ...raised.values(), ...cut.values()]) {
         material.opacity = opacity;
         material.visible = wanted && opacity > 0.02;
       }
@@ -44,10 +47,13 @@ export function createShadows(air: Atmosphere) {
       for (const [leaf, material] of cut) material.map = leaf.map;
     },
     /** The shadows of every copy in an instanced mesh. */
-    of(mesh: THREE.InstancedMesh) {
+    of(mesh: THREE.InstancedMesh, foot = 0) {
       const leaf = mesh.material as THREE.MeshLambertMaterial;
       let material = solid;
-      if (leaf.alphaTest > 0) {
+      if (foot) {
+        material = raised.get(foot) ?? cast(foot);
+        raised.set(foot, material);
+      } else if (leaf.alphaTest > 0) {
         material = cut.get(leaf) ?? cast();
         material.map = leaf.map;
         material.alphaTest = 0.1; // Below the faintness of the shadow itself.

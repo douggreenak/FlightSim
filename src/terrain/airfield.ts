@@ -13,6 +13,8 @@ export interface Aeroway {
 }
 
 const SHOW_NM = 6, CELL = 0.05;
+/** How far a parked aircraft's middle stands above its wheels. */
+const PARKED_HEIGHT = 1.97;
 /** Control towers at Fairbanks International, Fort Wainwright and Eielson, as placed by OpenStreetMap. */
 const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840]];
 const M_PER_DEG = 111320;
@@ -257,7 +259,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const share = Math.min(0.5, 150 / spots.length);
     for (const { lat, lon, angle } of spots) {
       if (random() > share) continue;
-      const at = ground([lat, lon], 1.98);
+      const at = ground([lat, lon], PARKED_HEIGHT);
       if (!at) return undefined;
       // Noses point across the row; the model faces north.
       const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle + (random() - 0.5) * 0.08);
@@ -294,7 +296,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const moored: THREE.Matrix4[] = [];
     for (const { lat, lon, angle } of site.data.moorings) {
       if (random() > 0.55) continue;
-      const at = ground([lat, lon], 1.95);
+      const at = ground([lat, lon], PARKED_HEIGHT);
       if (!at) return undefined;
       moored.push(new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle), new THREE.Vector3(1, 1, 1)));
     }
@@ -302,7 +304,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const copies = new THREE.InstancedMesh(geometry, material, places.length);
       places.forEach((m, i) => copies.setMatrixAt(i, m));
       copies.computeBoundingSphere();
-      const shadow = shadows.of(copies);
+      const shadow = shadows.of(copies, PARKED_HEIGHT);
       copies.userData.parked = shadow.userData.parked = true;
       copies.userData.afloat = shadow.userData.afloat = afloat;
       out.add(copies, shadow);
