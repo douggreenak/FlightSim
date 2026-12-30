@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Turns an Overpass download of rivers and lakes into compact outlines.
 
-Query: [out:json];(way["natural"="water"](63.9,-150.2,65.3,-145.8);relation["natural"="water"](same);
-way["waterway"="riverbank"](same););out tags geom;
+Queries (ways first, then relations, which lose their members if only tags are asked for):
+[out:json];(way["natural"="water"](63.9,-150.2,65.3,-145.8);way["waterway"="riverbank"](same););out tags geom;
+[out:json];relation["natural"="water"](63.9,-150.2,65.3,-145.8);out geom;
+Usage: import_water.py ways.json relations.json
 Data (c) OpenStreetMap contributors, ODbL.
 """
 import json
@@ -59,7 +61,9 @@ def line(geometry):
 
 
 bodies = []
-for e in json.load(open(sys.argv[1]))["elements"]:
+# A relation named in both files is taken from the later one.
+elements = {(e["type"], e["id"]): e for path in sys.argv[1:] for e in json.load(open(path))["elements"]}
+for e in elements.values():
     if e["type"] == "way":
         rings = [line(e.get("geometry", []))]
     else:

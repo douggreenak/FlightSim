@@ -274,7 +274,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * h, radius: (radius * camera.projectionMatrix.elements[5] * h) / 2 / far };
   };
 
-  const loadBuildings = (list: Building[]) => buildings.load(list);
+  const loadBuildings = (list: Building[]) => {
+    buildings.load(list);
+    terrain.setTown(list);
+  };
   const loadWater = (data: Water) => terrain.setWater(data);
   const loadAeroway = (data: Aeroway) => airfields.load(data);
   const loadStreets = (data: StreetLights) => streets.load(data);
