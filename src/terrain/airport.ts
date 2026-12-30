@@ -40,11 +40,49 @@ export function asphalt() {
     image.data.set([v, v + 1, v + 4, 255], i * 4);
   }
   g.putImageData(image, 0, 0);
+  // Cracks sealed with tar wander across and along the pavement.
+  let seed = 5;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.strokeStyle = 'rgba(16,17,20,0.4)';
+  g.lineWidth = 1;
+  for (const down of [false, false, true]) {
+    const start = 20 + random() * (size - 40);
+    let off = 0;
+    g.beginPath();
+    for (let i = 0; i <= size; i += 8) {
+      // Come back to where it began, so the pattern repeats without a step.
+      off = i >= size - 16 ? off * 0.4 : off + (random() - 0.5) * 5;
+      if (down) g.lineTo(start + off, i);
+      else g.lineTo(i, start + (i === size ? 0 : off));
+    }
+    g.stroke();
+  }
+  return tiled(c);
+}
+
+function tiled(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 16;
   return t;
+}
+
+/** Runway paint: chalky, grimy and chipped, repeating every 12 m. */
+function paintwork() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  const image = g.createImageData(size, size);
+  const chips = noiseField(size, 96, 41), grime = noiseField(size, 8, 57);
+  const [r, green, b] = [1, 3, 5].map(i => parseInt(PAINT.slice(i, i + 2), 16));
+  for (let i = 0; i < size * size; i++) {
+    const worn = (chips[i] < 0.3 ? 0.55 : 1) * (1 - Math.max(0, grime[i] - 0.45) * 0.45);
+    image.data.set([r * worn, green * worn, b * worn, 255], i * 4);
+  }
+  g.putImageData(image, 0, 0);
+  return tiled(c);
 }
 
 /** A runway number or side letter, filling the canvas. */
@@ -116,6 +154,7 @@ function patches(point: Place, lift: number) {
 export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[], tarmac: THREE.Texture, air: Atmosphere) {
   const group = new THREE.Group();
   const lamp = glow();
+  const painted = paintwork();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let brightness = 1;
@@ -136,7 +175,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       mesh.geometry.dispose();
       if (child instanceof THREE.Mesh) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted) material.map?.dispose();
         material.dispose();
       }
     }
@@ -181,7 +220,10 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const paved = patches(point, 0.4);
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
           surface(paved.geometry(), tarmac);
-          const worn = patches(point, 0.43), paint = patches(point, 0.46);
+          const worn = patches(point, 0.43), stripes = patches(point, 0.46);
+          const paint = {
+            add: (x0: number, x1: number, m0: number, m1: number) => stripes.add(x0, x1, m0, m1, [x0 / 12, m0 / 12, x1 / 12, m1 / 12]),
+          };
           for (const s of [-1, 1]) paint.add(s * (half - 1.8), s * (half - 0.9), 0, length);
           for (let at = 120; at < length - 150; at += 61) paint.add(-0.45, 0.45, at, at + 36);
           r.ends.forEach((end, e) => {
@@ -208,7 +250,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             else worn.add(-8, 8, 130, 620);
           });
           surface(worn.geometry(), rubber(), { transparent: true, depthWrite: false });
-          surface(paint.geometry(), null, { color: PAINT });
+          surface(stripes.geometry(), painted);
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
           const points: THREE.Vector3[] = [], colours: THREE.Color[] = [];
