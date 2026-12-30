@@ -84,7 +84,24 @@ function spray(bare: boolean) {
 }
 
 /** Spruce and birch, the two common trees round Fairbanks, a few triangles each. */
-export function createTreeKinds(shadows: Shadows) {
+export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
+  // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
+  // so that the wood thins out instead of stopping along the side of a tile.
+  const thinned = (material: THREE.MeshLambertMaterial, leafy = false) => {
+    material.onBeforeCompile = shader => {
+      shader.uniforms.reach = reach;
+      shader.vertexShader = 'uniform float reach;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float ragged = fract(sin(dot(floor(foot.xz), vec2(12.9898, 78.233))) * 43758.5453);
+        transformed *= 1.0 - smoothstep(0.85, 1.0, distance(foot, cameraPosition) / reach + 0.25 * ragged);
+      `);
+      // Lit the same from behind: light comes through leaves.
+      if (leafy) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
+    };
+    material.customProgramCacheKey = () => `tree${leafy}`;
+    return material;
+  };
   // Narrow tiers of drooping boughs make a black spruce; foot at the origin.
   const bough = (radius: number, height: number, y: number, turn: number) => {
     const cone = new THREE.ConeGeometry(radius, height, 10, 1, true);
@@ -125,15 +142,11 @@ export function createTreeKinds(shadows: Shadows) {
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
-  const solid = () => new THREE.MeshLambertMaterial({ vertexColors: true });
+  const solid = () => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }));
   const needles = boughs(), leaves = spray(false), twigs = spray(true);
   const cut = (map: THREE.Texture) => {
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, map, alphaTest: 0.4, side: THREE.DoubleSide });
-    // Lit the same from behind: light comes through leaves.
-    material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
-    };
-    return material;
+    return thinned(material, true);
   };
   // Lifted a little to make up for the shade painted into the pictures and the gaps between them.
   const kinds = [

@@ -30,16 +30,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Goes up when the map data changes, and tiles built before then are due to be redone. */
   let version = 0;
   let detail: Detail = DETAIL.normal;
+  /** Metres within which every tile is one of the closest, and so has its trees. */
+  const treeReach = { value: tileWidthM({ z: MAX_ZOOM - 1, x: 0, y: 4286 }) * DETAIL.normal.reach * 1.2 };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture, coarse: boolean, planted = false) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted ? 1 : 0 } });
+    Object.assign(shader.uniforms, air, { treeReach, waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted ? 1 : 0 } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, autumn, daylight, dull, time, coarse, planted, cloudBase, cloudShade;
+      uniform float snow, autumn, daylight, dull, time, coarse, planted, treeReach, cloudBase, cloudShade;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
@@ -94,8 +96,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, white, snow * 0.9 * (1.0 - 0.7 * steep));
       // Forest still reads dark through snow, out past where the trees are planted one by one.
       float woods = (1.0 - smoothstep(0.03, 0.13, light)) * (1.0 - steep);
-      float specks = mix(0.5, grain(vAt.xz / 11.0), 1.0 - smoothstep(1500.0, 6000.0, far));
-      rich *= 1.0 - snow * woods * (1.0 - planted) * (0.06 + 0.34 * specks);
+      // A dot for each tree, its size and place its own, blurring into an even shade far away.
+      vec2 cell = vAt.xz / 13.0, stem = floor(cell);
+      vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.6 + 0.2;
+      float dotted = (1.0 - smoothstep(0.18, 0.36, length(fract(cell) - spot))) * step(0.25, speck(stem + 41.0));
+      float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
+      // Where the trees themselves stand, the ground needs none.
+      float standing = planted * (1.0 - smoothstep(treeReach * 0.65, treeReach * 0.95, length(vAt - cameraPosition)));
+      rich *= 1.0 - snow * woods * (1.0 - standing) * (0.08 + 0.5 * specks);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
@@ -171,7 +179,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor.rgb += vec3(0.11, 0.065, 0.022) * lamps * mix(0.55, smoothstep(0.35, 0.8, grain(vAt.xz / 28.0)), 1.0 - smoothstep(1500.0, 5000.0, length(vAt - cameraPosition)));
     `);
   };
-  const forest = createTreeKinds(shadows);
+  const forest = createTreeKinds(shadows, treeReach);
   let paved = within([]);
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
@@ -315,6 +323,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     get pending() { return pending; },
     setDetail(value: Detail) {
       detail = value;
+      treeReach.value = tileWidthM({ z: MAX_ZOOM - 1, x: 0, y: 4286 }) * value.reach * 1.2;
     },
     /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
     setRoads(roads: Road[]) {
