@@ -11,50 +11,146 @@ function graded(geometry: THREE.BufferGeometry, height: number) {
   return geometry;
 }
 
+/** A repeatable stream of numbers from 0 to 1, so every visit grows the same trees. */
+function numbers(seed: number) {
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
+/** A picture to cut leaves and needles out of: pale, so that the material's colour tints it. */
+function painting(paint: (g: CanvasRenderingContext2D, random: () => number, size: number) => void) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  paint(c.getContext('2d')!, numbers(20231), size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+const pale = (v: number) => `rgb(${v | 0},${v | 0},${v | 0})`;
+
+/** A skirt of spruce boughs, wrapped round a cone: solid above, ragged needles below. */
+function boughs() {
+  return painting((g, random, size) => {
+    g.fillStyle = pale(165);
+    g.fillRect(0, 0, size, size * 0.55);
+    g.lineCap = 'round';
+    for (let i = 0; i < 1500; i++) {
+      // Sprigs hang downward, longest along a dozen boughs.
+      const x = random() * size, bough = 0.5 + 0.5 * Math.cos((x / size) * Math.PI * 24);
+      const y = random() * size * (0.5 + 0.3 * bough), length = 10 + random() * 24;
+      g.strokeStyle = pale(120 + random() * 135);
+      g.lineWidth = 3 + random() * 3;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + (random() - 0.5) * 16, y + length);
+      g.stroke();
+    }
+  });
+}
+
+/** A spray of birch leaves, or in winter of bare twigs. */
+function spray(bare: boolean) {
+  return painting((g, random, size) => {
+    const half = size / 2;
+    g.lineCap = 'round';
+    for (let i = 0; i < (bare ? 75 : 420); i++) {
+      const out = Math.sqrt(random()) * half * 0.9, turn = random() * Math.PI * 2;
+      const x = half + Math.cos(turn) * out, y = half + Math.sin(turn) * out;
+      if (bare) {
+        g.strokeStyle = pale(110 + random() * 110);
+        // A crooked twig with a fork, growing mostly upward.
+        const lean = (random() - 0.5) * 2.4, length = 18 + random() * 30;
+        const mx = x + Math.sin(lean) * length * 0.5, my = y - Math.cos(lean) * length * 0.5;
+        g.lineWidth = 2 + random() * 2.5;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(mx, my);
+        g.lineTo(mx + Math.sin(lean + 0.5) * length * 0.5, my - Math.cos(lean + 0.5) * length * 0.5);
+        g.moveTo(mx, my);
+        g.lineTo(mx + Math.sin(lean - 0.7) * length * 0.4, my - Math.cos(lean - 0.7) * length * 0.4);
+        g.stroke();
+      } else {
+        g.fillStyle = pale(140 + random() * 115);
+        g.beginPath();
+        g.ellipse(x, y, 7 + random() * 6, 4 + random() * 4, random() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    // A solid speck in the corner for the trunk to take its colour from.
+    g.fillStyle = pale(150);
+    g.fillRect(0, 0, 14, 14);
+  });
+}
+
 /** Spruce and birch, the two common trees round Fairbanks, a few triangles each. */
 export function createTreeKinds(shadows: Shadows) {
-  // Ragged tiers of drooping branches make a spruce; foot at the origin.
+  // Narrow tiers of drooping boughs make a black spruce; foot at the origin.
   const bough = (radius: number, height: number, y: number, turn: number) => {
-    const cone = new THREE.ConeGeometry(radius, height, 12, 1, true);
+    const cone = new THREE.ConeGeometry(radius, height, 10, 1, true);
     const p = cone.getAttribute('position');
     for (let i = 0; i < p.count; i++) {
       if (p.getY(i) > 0) continue; // The tip stays put.
-      const reach = Math.round((Math.atan2(p.getX(i), p.getZ(i)) * 12) / (Math.PI * 2)) % 2 ? 0.55 : 1.12;
-      p.setXYZ(i, p.getX(i) * reach, p.getY(i) + (reach > 1 ? -0.35 : 0.35), p.getZ(i) * reach);
+      const reach = Math.round((Math.atan2(p.getX(i), p.getZ(i)) * 10) / (Math.PI * 2)) % 2 ? 0.7 : 1.15;
+      p.setXYZ(i, p.getX(i) * reach, p.getY(i) + (reach > 1 ? -0.3 : 0.3), p.getZ(i) * reach);
     }
     cone.computeVertexNormals();
     return cone.rotateY(turn).translate(0, y, 0);
   };
-  const trunk = (radius: number, height: number) => new THREE.CylinderGeometry(radius * 0.6, radius, height, 5, 1, true).translate(0, height / 2, 0);
+  // All one colour from the picture: a spot that is solid in it.
+  const speck = (g: THREE.BufferGeometry, u: number, v: number) => {
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u, v);
+    return g;
+  };
+  const trunk = (radius: number, height: number, u: number, v: number) =>
+    speck(new THREE.CylinderGeometry(radius * 0.6, radius, height, 5, 1, true).translate(0, height / 2, 0), u, v);
   const spruce = graded(mergeGeometries([
-    trunk(0.28, 3), bough(2.5, 3.6, 3.6, 0), bough(2.05, 3.3, 5.5, 0.3), bough(1.6, 3, 7.3, 0.55), bough(1.1, 2.9, 9.1, 0.1),
+    trunk(0.26, 5, 0.5, 0.9), bough(2.3, 3.4, 3.4, 0), bough(1.95, 3.2, 4.8, 1.9), bough(1.65, 3, 6.2, 0.55), bough(1.35, 2.8, 7.6, 2.6),
+    bough(1, 2.6, 9, 1.1), bough(0.65, 2.4, 10.3, 0.2),
   ]), 11.5);
-  // A birch crown is a loose cluster of small, uneven clumps.
-  const clump = (radius: number, x: number, y: number, z: number) =>
-    new THREE.IcosahedronGeometry(radius, 0).rotateX(x * 2.1 + y).rotateY(z * 3.7 + y * 1.3).scale(1, 1.2, 1).translate(x, y, z);
-  const birch = graded(mergeGeometries([
-    trunk(0.22, 4).toNonIndexed(), clump(1.6, 0, 5.3, 0), clump(1.2, 1.3, 6.2, 0.5), clump(1.15, -1.2, 6.4, -0.5), clump(1.2, 0.3, 7.2, -1),
-    clump(1.1, -0.4, 7.5, 0.9), clump(0.95, 0.5, 8.6, 0.2), clump(0.8, -1.3, 4.9, 0.8), clump(0.8, 1.1, 4.7, -0.9),
-  ]), 9.5);
+  // A birch crown is a loose ball of leaf sprays, each at its own angle.
+  const random = numbers(77);
+  const sprays = Array.from({ length: 34 }, () => {
+    const up = random() * 2 - 1, turn = random() * Math.PI * 2, out = 0.35 + 0.65 * random();
+    const flat = Math.sqrt(1 - up * up) * out;
+    const x = Math.cos(turn) * flat * 2.3, y = 5.7 + up * out * 2.7, z = Math.sin(turn) * flat * 2.3;
+    const leaf = new THREE.PlaneGeometry(2.3, 2.3).rotateX((random() - 0.5) * 2.4).rotateY(random() * Math.PI * 2).translate(x, y, z);
+    // Lit as part of the round crown, not as a flat card.
+    const normal = leaf.getAttribute('normal'), n = new THREE.Vector3(x, (y - 5.5) * 0.8, z).normalize();
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, n.x, n.y, n.z);
+    return leaf;
+  });
+  const birch = graded(mergeGeometries([trunk(0.22, 6, 0.02, 0.98), ...sprays]), 9.5);
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
-  const spruceFar = graded(new THREE.ConeGeometry(2.4, 10, 4, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
-  const birchFar = graded(new THREE.OctahedronGeometry(2.8, 0).scale(1, 1.6, 1).translate(0, 5.5, 0), 9.5);
-  const leaf = () => new THREE.MeshLambertMaterial({ vertexColors: true });
+  const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
+  const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
+  const solid = () => new THREE.MeshLambertMaterial({ vertexColors: true });
+  const needles = boughs(), leaves = spray(false), twigs = spray(true);
+  const cut = (map: THREE.Texture) => {
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, map, alphaTest: 0.4, side: THREE.DoubleSide });
+    // Lit the same from behind: light comes through leaves.
+    material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
+    };
+    return material;
+  };
+  // Lifted a little to make up for the shade painted into the pictures and the gaps between them.
   const kinds = [
-    { geometry: spruce, far: spruceFar, material: leaf(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66') },
-    { geometry: birch, far: birchFar, material: leaf(), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#8b8078') },
+    { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
+    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
   ];
-  kinds.forEach(k => k.material.color.copy(k.summer));
-  kinds[1].material.alphaHash = true;
-  kinds[1].material.opacity = 0.8;
+  const colour = (amount: number) => kinds.forEach(k => {
+    k.distant.color.copy(k.summer).lerp(k.winter, amount);
+    k.material.color.copy(k.distant.color).multiplyScalar(k.lift);
+  });
+  colour(0);
 
   return {
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
-      kinds.forEach(k => k.material.color.copy(k.summer).lerp(k.winter, amount));
-      // Speckled gaps between the leaves; far more of them once the leaves have fallen.
-      const birches = kinds[1].material;
-      birches.opacity = amount > 0.75 ? 0.35 : 0.8;
+      colour(amount);
+      kinds[1].material.map = amount > 0.75 ? twigs : leaves;
     },
     /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
     plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
@@ -72,7 +168,7 @@ export function createTreeKinds(shadows: Shadows) {
           mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
         });
         mesh.computeBoundingSphere();
-        const far = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].material, list.length);
+        const far = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].distant, list.length);
         far.instanceMatrix = mesh.instanceMatrix;
         far.instanceColor = mesh.instanceColor;
         far.boundingSphere = mesh.boundingSphere;

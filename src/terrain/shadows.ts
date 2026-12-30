@@ -7,33 +7,52 @@ import type { Atmosphere } from '../atmosphere';
  * where nearly all of them stand.
  */
 export function createShadows(air: Atmosphere) {
-  const material = new THREE.MeshBasicMaterial({
-    color: '#000', transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    // Overlapping shadows darken the ground only once.
-    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
-  });
-  material.onBeforeCompile = shader => {
-    shader.uniforms.sunDir = air.sunDir;
-    shader.vertexShader = 'uniform vec3 sunDir;\n' + shader.vertexShader.replace('#include <project_vertex>', `
-      vec4 world = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-      float base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y;
-      world.xz -= sunDir.xz / max(sunDir.y, 0.3) * max(world.y - base, 0.0);
-      world.y = base + 0.8;
-      vec4 mvPosition = viewMatrix * world;
-      gl_Position = projectionMatrix * mvPosition;
-    `);
+  const cast = () => {
+    const material = new THREE.MeshBasicMaterial({
+      color: '#000', transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      // Overlapping shadows darken the ground only once.
+      stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+    });
+    material.onBeforeCompile = shader => {
+      shader.uniforms.sunDir = air.sunDir;
+      shader.vertexShader = 'uniform vec3 sunDir;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+        vec4 world = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+        float base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y;
+        world.xz -= sunDir.xz / max(sunDir.y, 0.3) * max(world.y - base, 0.0);
+        world.y = base + 0.8;
+        vec4 mvPosition = viewMatrix * world;
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+    };
+    return material;
   };
+  const solid = cast();
+  // Leaves and needles cut out of pictures throw shadows of the same shapes.
+  const cut = new Map<THREE.MeshLambertMaterial, THREE.MeshBasicMaterial>();
   let wanted = true;
   return {
     /** Slower computers go without. */
     set enabled(value: boolean) { wanted = value; },
     /** Fades out under cloud and after sunset. */
     update() {
-      material.opacity = 0.36 * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
-      material.visible = wanted && material.opacity > 0.02;
+      const opacity = 0.36 * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
+      for (const material of [solid, ...cut.values()]) {
+        material.opacity = opacity;
+        material.visible = wanted && opacity > 0.02;
+      }
+      // Birches lose their leaves.
+      for (const [leaf, material] of cut) material.map = leaf.map;
     },
     /** The shadows of every copy in an instanced mesh. */
     of(mesh: THREE.InstancedMesh) {
+      const leaf = mesh.material as THREE.MeshLambertMaterial;
+      let material = solid;
+      if (leaf.alphaTest > 0) {
+        material = cut.get(leaf) ?? cast();
+        material.map = leaf.map;
+        material.alphaTest = 0.1; // Below the faintness of the shadow itself.
+        cut.set(leaf, material);
+      }
       const shadow = new THREE.InstancedMesh(mesh.geometry, material, mesh.count);
       shadow.instanceMatrix = mesh.instanceMatrix;
       shadow.boundingSphere = mesh.boundingSphere;
