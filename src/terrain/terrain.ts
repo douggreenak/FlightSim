@@ -5,6 +5,7 @@ import { GRID, treeSpots } from './forest';
 import { noiseTexture } from './noise';
 import type { Shadows } from './shadows';
 import { createTreeKinds } from './trees';
+import type { Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
@@ -82,8 +83,16 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float up = smoothstep(-0.06, 0.12, sunDir.y);
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
-      vec2 mapped = texture2D(waterMask, vMapUv).rg;
+      vec3 mapped = texture2D(waterMask, vMapUv).rgb;
       float wet = smoothstep(0.35, 0.65, mapped.r);
+      // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
+      float road = smoothstep(0.25, 0.6, mapped.b);
+      if (road > 0.0) {
+        vec3 paved = mix(vec3(0.085, 0.087, 0.09), vec3(0.3, 0.31, 0.34), snow);
+        paved *= 0.85 + 0.3 * mix(0.5, grain(vAt.xz / 3.0), 1.0 - smoothstep(150.0, 900.0, far));
+        land = mix(land, paved * warmth, road * (1.0 - smoothstep(9000.0, 16000.0, far) * 0.6));
+        wet *= 1.0 - road;
+      }
       // Ponds missing from the map show as nearly black patches of dead level ground.
       float around = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
       float level0 = smoothstep(0.993, 0.999, normalize(vSlope).y);
@@ -116,6 +125,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       diffuseColor *= vec4(land, ground.a);
       diffuseColor.rgb += rich * beam(vAt);
+      // After dark the street lamps lie on the road in pools.
+      float lamps = road * (1.0 - smoothstep(0.1, 0.35, daylight));
+      diffuseColor.rgb += vec3(0.11, 0.065, 0.022) * lamps * mix(0.55, smoothstep(0.35, 0.8, grain(vAt.xz / 28.0)), 1.0 - smoothstep(1500.0, 5000.0, length(vAt - cameraPosition)));
     `);
   };
   const forest = createTreeKinds(shadows);
@@ -259,6 +271,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       detail = value;
     },
     /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
+    setRoads(roads: Road[]) {
+      water.roads(roads);
+      nodes.forEach(dispose);
+      nodes = new Map();
+    },
     setTown(buildings: ArrayLike<number>[]) {
       water.town(buildings);
       nodes.forEach(dispose);

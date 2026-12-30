@@ -1,15 +1,13 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
-
-/** Street lamps by cell, as written by tools/import_roads.py. */
-export interface StreetLights { cell: number; cells: Record<string, number[]> }
+import { LAMP_CELL, lampsAlong, type Road } from './roads';
 
 const SHOW_NM = 30, PER_FRAME = 4;
 
 /** The towns after dark: a lamp at each point along their roads, seen from miles away. */
 export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
   const group = new THREE.Group();
-  const cells: { centre: LatLon; data: number[]; south: number; west: number; points?: THREE.Points }[] = [];
+  const cells: { centre: LatLon; data: number[]; points?: THREE.Points }[] = [];
   const uniforms = { night: { value: 0 }, pixels: { value: 1 }, reach: { value: 40000 } };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -27,7 +25,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         float far = length(seen.xyz);
         gl_Position = projectionMatrix * seen;
         // A lamp never shrinks to nothing; far off it only dims.
-        gl_PointSize = clamp(2600.0 / far, 1.7, 8.0) * pixels;
+        gl_PointSize = clamp(4800.0 / far, 1.7, 13.0) * pixels;
         float shimmer = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
         vec3 colour = mix(vec3(1.0, 0.82, 0.55), vec3(1.0, 0.56, 0.16), major);
         // Far off, a thousand lamps fall on a few dots of the screen: each must give less.
@@ -59,7 +57,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
   function build(cell: (typeof cells)[number]): boolean {
     const positions: number[] = [], main: number[] = [];
     for (let i = 0; i < cell.data.length; i += 3) {
-      const at = { lat: cell.south + cell.data[i] / 1e5, lon: cell.west + cell.data[i + 1] / 1e5 };
+      const at = { lat: cell.data[i], lon: cell.data[i + 1] };
       const ground = heightAt(at);
       if (ground === null) return false;
       const p = local(at);
@@ -76,13 +74,12 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
 
   return {
     group,
-    load(data: StreetLights) {
+    load(roads: Road[]) {
       clear();
       cells.length = 0;
-      for (const [key, list] of Object.entries(data.cells)) {
+      for (const [key, data] of lampsAlong(roads)) {
         const [i, j] = key.split(',').map(Number);
-        const south = i * data.cell, west = j * data.cell * 2;
-        cells.push({ south, west, data: list, centre: { lat: south + data.cell / 2, lon: west + data.cell } });
+        cells.push({ data, centre: { lat: (i + 0.5) * LAMP_CELL, lon: (j + 0.5) * LAMP_CELL * 2 } });
       }
     },
     /** For a new flight, whose positions are measured from a new origin. */

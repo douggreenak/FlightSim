@@ -13,6 +13,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below.
+- **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, and the northern lights in dark skies.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
@@ -62,7 +63,7 @@ Tiles load from those servers straight to the player's browser, not through your
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
-Buildings and water are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py` and `tools/import_roads.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
+Buildings, water and roads are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py` and `tools/import_roads.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 

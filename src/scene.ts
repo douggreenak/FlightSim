@@ -7,7 +7,8 @@ import { createAirfields, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
-import { createCityLights, type StreetLights } from './terrain/citylights';
+import { createCityLights } from './terrain/citylights';
+import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createShadows } from './terrain/shadows';
@@ -280,7 +281,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   };
   const loadWater = (data: Water) => terrain.setWater(data);
   const loadAeroway = (data: Aeroway) => airfields.load(data);
-  const loadStreets = (data: StreetLights) => streets.load(data);
+  const loadRoads = (data: RoadData) => {
+    const roads = decodeRoads(data);
+    streets.load(roads);
+    terrain.setRoads(roads);
+  };
 
   /** How much scenery is still loading. */
   const busy = () => terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
@@ -291,5 +296,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadStreets, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

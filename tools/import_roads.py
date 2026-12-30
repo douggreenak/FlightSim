@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns an Overpass download of roads into the positions of street lights.
+"""Turns an Overpass download of roads into compact lines, to paint on the ground and light at night.
 
 Query: [out:json];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential)$"]
 (60.9,-150.6,65.1,-145.4);out tags geom;
@@ -9,28 +9,46 @@ import json
 import math
 import sys
 
-# Metres between lamps, and 1 for the orange lamps of main roads.
-ROADS = {"motorway": (60, 1), "trunk": (70, 1), "primary": (70, 1), "secondary": (80, 1), "tertiary": (100, 0), "residential": (110, 0)}
-CELL = 0.05  # Degrees of latitude; cells are twice as wide in longitude.
+RANKS = ["motorway", "trunk", "primary", "secondary", "tertiary", "residential"]
 
-cells, taken = {}, set()
+
+def simplify(points, tolerance=3.0):
+    """Douglas-Peucker, with the tolerance in metres."""
+    if len(points) < 3:
+        return points
+    k = 111320 * math.cos(math.radians(points[0][0]))
+    xy = [(p[1] * k, p[0] * 111320) for p in points]
+    keep = {0, len(points) - 1}
+    todo = [(0, len(points) - 1)]
+    while todo:
+        a, b = todo.pop()
+        ax, ay = xy[a]
+        dx, dy = xy[b][0] - ax, xy[b][1] - ay
+        length = math.hypot(dx, dy)
+        worst, at = 0.0, None
+        for i in range(a + 1, b):
+            px, py = xy[i][0] - ax, xy[i][1] - ay
+            d = abs(px * dy - py * dx) / length if length else math.hypot(px, py)
+            if d > worst:
+                worst, at = d, i
+        if at is not None and worst > tolerance:
+            keep.add(at)
+            todo += [(a, at), (at, b)]
+    return [points[i] for i in sorted(keep)]
+
+
+# Each road: its rank, then latitude and longitude in hundred-thousandths of a degree,
+# the first pair whole and the rest as steps from the pair before.
+roads = []
 for way in json.load(open(sys.argv[1]))["elements"]:
-    spacing, main = ROADS[way["tags"]["highway"]]
-    points = way.get("geometry") or []
-    due = spacing / 2
-    for a, b in zip(points, points[1:]):
-        metres = math.hypot((b["lat"] - a["lat"]) * 111320, (b["lon"] - a["lon"]) * 111320 * math.cos(math.radians(a["lat"])))
-        while due <= metres:
-            t = due / metres
-            lat, lon = a["lat"] + (b["lat"] - a["lat"]) * t, a["lon"] + (b["lon"] - a["lon"]) * t
-            due += spacing
-            near = (round(lat / 0.0003), round(lon / 0.0007))  # One lamp is enough at a junction.
-            if near in taken:
-                continue
-            taken.add(near)
-            i, j = math.floor(lat / CELL), math.floor(lon / (CELL * 2))
-            # Offsets from the cell's corner, in hundred-thousandths of a degree.
-            cells.setdefault(f"{i},{j}", []).extend((round((lat - i * CELL) * 1e5), round((lon - j * CELL * 2) * 1e5), main))
-        due -= metres
-json.dump({"cell": CELL, "cells": cells}, open("public/data/lights.json", "w"), separators=(",", ":"))
-print(len(cells), "cells,", len(taken), "lamps")
+    points = simplify([(p["lat"], p["lon"]) for p in way.get("geometry") or []])
+    if len(points) < 2:
+        continue
+    road, last = [RANKS.index(way["tags"]["highway"])], (0, 0)
+    for lat, lon in points:
+        here = (round(lat * 1e5), round(lon * 1e5))
+        road += [here[0] - last[0], here[1] - last[1]]
+        last = here
+    roads.append(road)
+json.dump(roads, open("public/data/roads.json", "w"), separators=(",", ":"))
+print(len(roads), "roads")
