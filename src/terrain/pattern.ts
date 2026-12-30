@@ -1,0 +1,103 @@
+import * as THREE from 'three';
+import { bearingTrue, distanceNm, type LatLon } from '../nav/geo';
+import type { Airport } from '../scene';
+
+const M_PER_FT = 0.3048;
+/** Turn radius, height of the circuit, and how far out the final turn is made, metres. */
+const RADIUS = 650, HEIGHT = 300, FINAL = 1800, PAST = 900;
+const SPEED = 38; // Metres a second, about 75 knots.
+const SHOW_NM = 10;
+
+/**
+ * A touch-and-go circuit round a runway, by the distance flown: x metres along the landing
+ * direction from the threshold, y metres out to the pattern side, h metres above the runway.
+ */
+export function circuit(runwayM: number) {
+  const straight = FINAL + runwayM + PAST, bend = Math.PI * RADIUS, total = 2 * (straight + bend);
+  const downwind = straight + bend, climbFrom = FINAL + 600;
+  const heights: [number, number][] = [
+    [0, 112], [FINAL + 250, 0], [climbFrom, 0], [straight, 0.085 * (straight - climbFrom)], [downwind, HEIGHT],
+    [downwind + straight - FINAL, HEIGHT], [downwind + straight, 200], [total, 112],
+  ];
+  return {
+    total,
+    at(distance: number) {
+      const s = ((distance % total) + total) % total;
+      let x: number, y: number, turned = 0; // How far into a bend, metres.
+      if (s < straight) [x, y] = [s - FINAL, 0];
+      else if (s < downwind) {
+        turned = s - straight;
+        const a = turned / RADIUS;
+        [x, y] = [runwayM + PAST + RADIUS * Math.sin(a), RADIUS * (1 - Math.cos(a))];
+      } else if (s < downwind + straight) [x, y] = [runwayM + PAST - (s - downwind), 2 * RADIUS];
+      else {
+        turned = s - downwind - straight;
+        const a = turned / RADIUS;
+        [x, y] = [-FINAL - RADIUS * Math.sin(a), RADIUS * (1 + Math.cos(a))];
+      }
+      const i = Math.max(1, heights.findIndex(k => k[0] >= s));
+      const [s0, h0] = heights[i - 1], [s1, h1] = heights[i];
+      return {
+        x, y,
+        h: h0 + ((h1 - h0) * (s - s0)) / (s1 - s0),
+        climb: (h1 - h0) / (s1 - s0),
+        /** 0 wings level to 1 fully banked, easing in and out of each bend. */
+        bank: Math.max(0, Math.min(1, turned / 150, (bend - turned) / 150)),
+      };
+    },
+  };
+}
+
+/** Other people's Cessnas flying touch-and-goes at Fairbanks, into the wind. */
+export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Airport[], wheelsBelow: number) {
+  const group = new THREE.Group();
+  const field = airports.find(a => a.id === 'FAI');
+  const small = field?.runways.find(r => r.id === '02R/20L'), main = field?.runways.find(r => r.id === '02L/20R');
+  const strobeShape = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0.4, 0], 3));
+  const strobe = new THREE.PointsMaterial({ color: '#ffffff', size: 4, sizeAttenuation: false });
+  const planes = [0, 0.47].map(share => {
+    const body = new THREE.Group(), light = new THREE.Points(strobeShape, strobe.clone());
+    body.add(light);
+    body.rotation.order = 'YXZ';
+    group.add(body);
+    return { body, light, share };
+  });
+  let windFrom = 38, loaded = false;
+
+  return {
+    group,
+    setWind(from: number, kts: number) {
+      windFrom = kts > 3 ? from : 38;
+    },
+    /** The parked model's pieces, once they have arrived. */
+    dress(pieces: THREE.Mesh[]) {
+      for (const { body } of planes) for (const piece of pieces) body.add(new THREE.Mesh(piece.geometry, piece.material));
+      loaded = true;
+    },
+    update(at: LatLon, show: boolean) {
+      group.visible = show && loaded && !!small && !!main && distanceNm(at, small.ends[0]) < SHOW_NM;
+      if (!group.visible) return;
+      // Land on whichever end faces the wind, and keep the circuit away from the main runway.
+      let [a, b] = small!.ends;
+      if (Math.cos(((bearingTrue(a, b) - windFrom) * Math.PI) / 180) < 0) [a, b] = [b, a];
+      const heading = (bearingTrue(a, b) * Math.PI) / 180;
+      const start = local(a), length = start.distanceTo(local(b));
+      const along = new THREE.Vector3(Math.sin(heading), 0, -Math.cos(heading));
+      const left = new THREE.Vector3(-Math.cos(heading), 0, -Math.sin(heading));
+      const side = local(main!.ends[0]).sub(start).dot(left) > 0 ? -1 : 1;
+      const path = circuit(length), now = performance.now() / 1000;
+      const ground = (a.elevFt ?? field!.elevFt) * M_PER_FT;
+      const place = (p: { x: number; y: number }, out: THREE.Vector3) => out.copy(start).addScaledVector(along, p.x).addScaledVector(left, p.y * side);
+      const ahead = new THREE.Vector3();
+      planes.forEach(({ body, light, share }, i) => {
+        const s = now * SPEED + share * path.total, p = path.at(s);
+        place(p, body.position);
+        place(path.at(s + 5), ahead).sub(body.position);
+        body.position.y = ground + p.h + wheelsBelow;
+        // A little nose-up in the air, level when rolling.
+        body.rotation.set(Math.atan(p.climb) + (p.h > 1 ? 0.04 : 0), Math.atan2(-ahead.x, -ahead.z), p.bank * side * 0.24);
+        light.visible = (now * 1.2 + i * 0.4) % 1 < 0.08;
+      });
+    },
+  };
+}

@@ -20,7 +20,7 @@ const DETAIL_M = 400;
 
 interface Fleet { places: THREE.Matrix4[]; near: THREE.InstancedBufferAttribute; far: THREE.InstancedMesh; detailed: THREE.InstancedMesh[]; close: number }
 /** How far a parked aircraft's middle stands above its wheels. */
-const PARKED_HEIGHT = 1.97;
+export const PARKED_HEIGHT = 1.97;
 /** Control towers at Fairbanks International, Fort Wainwright and Eielson, as placed by OpenStreetMap. */
 const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840]];
 const M_PER_DEG = 111320;
@@ -444,6 +444,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   return {
     group,
     get waiting() { return waiting; },
+    /** The pieces of the Cessna model, for aircraft drawn elsewhere. */
+    parkedModel: loadPieces,
     clear,
     setBrightness(value: number) {
       brightness = value;

@@ -3,7 +3,7 @@ import { createAircraft, setLampGlare, type AircraftId, type Motion } from './ai
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
-import { createAirfields, type Aeroway } from './terrain/airfield';
+import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports } from './terrain/airport';
 import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
@@ -13,6 +13,7 @@ import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
 import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
+import { createPattern } from './terrain/pattern';
 import { createBridges } from './terrain/bridges';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
@@ -75,6 +76,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(effects.group);
   const bridges = createBridges(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(bridges.group);
+  // Other aeroplanes, once their model has arrived.
+  const pattern = createPattern(local, airports, PARKED_HEIGHT);
+  scene.add(pattern.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
   let scenery = true;
@@ -85,6 +89,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows, air);
   scene.add(airfields.group);
   // A windsock left of each runway, by the touchdown zone, where the map marks none near.
+  void airfields.parkedModel().then(pattern.dress).catch(e => console.warn('No traffic model', e));
   airfields.addWindsocks(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [number, number] => {
     const [a, b] = r.ends, side = (r.widthFt * M_PER_FT) / 2 + 30;
     const length = distanceNm(a, b) * 1852, along = Math.min(300, length / 4) / length;
@@ -215,6 +220,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     // Too small to see from high up.
     setLampGlare(dark);
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
+    pattern.update(p, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
     bridges.update(p, scenery);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
@@ -410,5 +416,6 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
+    pattern.setWind(from, kts);
   }, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }
