@@ -78,11 +78,38 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
 
 type Loaded = Awaited<ReturnType<typeof load>>;
 
+const halos: THREE.SpriteMaterial[] = [];
+let haloPicture: THREE.CanvasTexture | undefined;
+/** A soft round glare, the same size on screen however far off, so that lights show for miles. */
+function halo(colour: string) {
+  if (!haloPicture) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!, soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    soft.addColorStop(0, 'rgba(255,255,255,1)');
+    soft.addColorStop(0.2, 'rgba(255,255,255,0.6)');
+    soft.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = soft;
+    g.fillRect(0, 0, 64, 64);
+    haloPicture = new THREE.CanvasTexture(c);
+  }
+  const material = new THREE.SpriteMaterial({ map: haloPicture, color: colour, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: false, transparent: true });
+  halos.push(material);
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.setScalar(0.022);
+  return sprite;
+}
+/** How dark it is, 0 to 1: glare shows far more at night. */
+export function setLampGlare(dark: number) {
+  for (const material of halos) material.opacity = 0.12 + 0.85 * dark;
+}
+
 /** Red and green wingtips, a white tail light and a flashing beacon. */
 function lamps(group: THREE.Group, tip: [number, number, number], tail: [number, number, number], top: [number, number, number], size: number) {
   const lamp = (colour: string, at: [number, number, number], r = size) => {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: colour }));
     mesh.position.set(...at);
+    mesh.add(halo(colour));
     group.add(mesh);
     return mesh;
   };

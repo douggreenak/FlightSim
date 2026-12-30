@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAircraft, type AircraftId, type Motion } from './aircraft3d';
+import { createAircraft, setLampGlare, type AircraftId, type Motion } from './aircraft3d';
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
@@ -205,6 +205,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
+    setLampGlare(dark);
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
