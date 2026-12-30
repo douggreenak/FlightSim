@@ -24,6 +24,13 @@ EDGES = [_edge(p) for p in (
 )]
 
 
+# The last two windows of each row are only outlined: their place, as (aft, up)
+# in metres, and the two tones the rest are painted.
+BLANK_WINDOWS = ((12.875, 13.175), (13.40, 13.70))
+WINDOW_UP, BLIND, ROUND = (0.685, 1.06), 0.86, 0.07
+UPPER, LOWER = (70, 80, 94), (38, 45, 56)
+
+
 def repaint(image, objects):
     """`image` is height x width x 3; `objects` are the mesh's, as read from the .ac file."""
     h, w = image.shape[:2]
@@ -85,4 +92,12 @@ def repaint(image, objects):
                 change &= ~((aft < 12.4) & (up > 1.05) & (up < 1.9))
                 change &= ~behind | (coloured[region] & (up < 2.23))
                 out[region][change] = colour[change].astype(np.uint8)
+                if o["name"] != "fuselage":
+                    continue
+                for first, last in BLANK_WINDOWS:
+                    # A rectangle with rounded corners.
+                    dx = np.maximum(np.abs(aft - (first + last) / 2) - ((last - first) / 2 - ROUND), 0)
+                    dy = np.maximum(np.abs(up - sum(WINDOW_UP) / 2) - ((WINDOW_UP[1] - WINDOW_UP[0]) / 2 - ROUND), 0)
+                    pane = inside & (np.hypot(dx, dy) <= ROUND)
+                    out[region][pane] = np.where(up[pane][:, None] > BLIND, UPPER, LOWER)
     return out

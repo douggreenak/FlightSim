@@ -16,7 +16,8 @@ Boeing 737 MAX (max.glb, max-cockpit.glb)
   Paint: the Alaska Airlines livery from the same repository.
   Changed here: the body is shortened from MAX 9 to MAX 8 length, the paint is
   retouched round the tail, windows and lettering, and small hardware is left
-  out (tools/shorten.py, tools/tail_paint.py, tools/convert_models.py).
+  out (tools/shorten.py, tools/tail_paint.py, tools/convert_models.py). The
+  picture of what glows at night is made from the paint (tools/night_glow.py).
 
 Licence: GNU General Public License version 2. The full text is in GPL-2.0.txt
 beside this file.

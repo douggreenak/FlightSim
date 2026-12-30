@@ -28,11 +28,12 @@ function texture(name: string) {
 }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
-async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean }) {
+async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glow?: { on: string; map: string } }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
   ]);
+  const glows: THREE.MeshStandardMaterial[] = [];
   const materials = list.map(info => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
@@ -54,6 +55,13 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       // Cut-out parts of textures, without sorting trouble.
       alphaTest: info.map && !see ? 0.4 : info.decal ? 0.02 : 0,
     });
+    // What shines of itself after dark, turned up by the caller as the light goes.
+    if (paint.glow && info.map === paint.glow.on) {
+      m.emissive.set('#ffffff');
+      m.emissiveMap = texture(paint.glow.map);
+      m.emissiveIntensity = 0;
+      glows.push(m);
+    }
     return m;
   });
   const parts = new Map<string, { node: THREE.Object3D; axis: THREE.Vector3; home: THREE.Vector3 }>();
@@ -75,7 +83,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const p = parts.get(part);
     p?.node.quaternion.setFromAxisAngle(p.axis, angle);
   };
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene) };
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -305,7 +313,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   body.position.y = 2.19;
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
-  const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 21.28], [0, 2.2, 0], 0.11);
+  let darkness = 0;
+  /** Cabin windows and logo lamps. */
+  const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
+  const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 21.28], [0, 2.2, 0], 0.075);
   // Where each tip lamp sits on a wing at rest, and how that side of the wing bends.
   const tips = lights.wingtips.map(meshes => meshes.map(mesh => ({ mesh, home: mesh.position.clone() })));
   let bends: Step[][] = [];
@@ -382,11 +393,15 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     },
     dim(dark) {
       for (const m of faces) m.color.setScalar(1 - 0.3 * dark);
+      darkness = dark;
+      shine();
     },
   };
 
   void Promise.all([
-    load('max', envMap, { roughness: 0.25, env: 0.9, solidGlass: true }),
+    load('max', envMap, {
+      roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
+    }),
     load('max-cockpit', envMap, { roughness: 0.7, env: 0.4 }),
   ]).then(([a, b]) => {
     outside = a;
@@ -396,6 +411,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const aileron = a.group.children.find(n => (n.userData.anim as Step[] | undefined)?.some(s => s.v.endsWith(name)));
       return ((aileron?.userData.anim ?? []) as Step[]).filter(s => s.v.includes('wingflexer'));
     });
+    shine();
     body.add(a.group);
     cockpit.add(b.group);
     aircraft.ready = true;

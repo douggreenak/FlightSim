@@ -22,6 +22,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import occlusion  # noqa: E402
+import night_glow  # noqa: E402
 import tail_paint  # noqa: E402
 from shorten import shorten  # noqa: E402
 
@@ -410,7 +411,8 @@ LIVERY = ["-stroke", "none",
           "-draw", "polygon 1511,1788 1566,1788 1566,1830 1563,1830 1532,1853 1511,1853",
           "-draw", "polygon 6606,553 6650,553 6606,584", "-draw", "polygon 6662,601 6662,621 6652,621"]
 for strip in ("8192x130+0+415", "8192x130+0+1645"):
-    LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
+    # (A close match only: the grey stripe that crosses the rows is nearly the pale tone.)
+    LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fuzz", "2%", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
 # The nose gear doors name the aircraft a MAX 9; only the ship number is left.
 LIVERY += ["-fill", "srgb(160,170,180)", "-draw", "rectangle 810,2478 932,2515", "-draw", "rectangle 745,2527 857,2564"]
 LIVERY_FILE = "max/Models/Liveries-9/ASA.png"
@@ -448,6 +450,9 @@ def texture_store(limit, replace):
                         mesh = []
                         read_ac(os.path.join(FG, "max/Models/737-9.ac"), IDENTITY, (0, 0, 0), mesh)
                         image = tail_paint.repaint(image, mesh)
+                        subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", "-resize", "2048x2048", "-strip",
+                                        "-quality", "86", os.path.join(OUT, "tex", "max-glow.webp")],
+                                       input=night_glow.glow(image, mesh).tobytes(), check=True)
                         subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", *pack], input=image.tobytes(), check=True)
                     else:
                         subprocess.run(["convert", *shrink, *pack], check=True)
