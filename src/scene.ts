@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createAtmosphere, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
+import { createCockpits } from './cockpit';
 import { createCumulus } from './clouds';
 import { createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
@@ -23,7 +24,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9cc3e6');
   scene.fog = new THREE.Fog('#9cc3e6', 6000, 75000);
-  const camera = new THREE.PerspectiveCamera(70, 1, 1, 200000);
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 200000);
 
   // World axes in metres: x east, y up, z south, relative to the origin.
   let origin: LatLon = { lat: 64.815, lon: -147.856 };
@@ -59,7 +60,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   let sized = '';
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean,
-    surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }) {
+    surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }, look: { yaw: number; pitch: number }) {
     const { clientWidth: w, clientHeight: h } = canvas;
     const size = `${w}x${h}@${renderer.getPixelRatio()}`;
     if (size !== sized) {
@@ -74,13 +75,20 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     camera.position.copy(pos);
     camera.rotation.set(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
     const attitude = new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
+    for (const [id, cockpit] of Object.entries(cockpits.kinds)) cockpit.group.visible = !chase && id === flying;
     if (chase) {
-      const h2 = p.headingTrue * rad, [back, up] = model.chase;
-      camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up, back * Math.cos(h2)));
+      // Dragging the view swings the camera round the aircraft.
+      const h2 = p.headingTrue * rad + look.yaw, [back, up] = model.chase;
+      camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
       camera.lookAt(pos);
     } else {
       const [forward, up] = model.eye;
       camera.position.add(new THREE.Vector3(0, up, -forward).applyEuler(attitude));
+      camera.quaternion.setFromEuler(attitude).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(look.pitch, look.yaw, 0, 'YXZ')));
+      const cockpit = cockpits.kinds[flying].group;
+      cockpit.position.copy(camera.position);
+      cockpit.quaternion.setFromEuler(attitude);
+      cockpits.animate(flying, surfaces);
     }
     model.group.position.copy(pos);
     model.group.rotation.copy(attitude);
@@ -105,14 +113,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     renderer.render(scene, camera);
   }
 
-  const hemisphere = new THREE.HemisphereLight('#ffffff', '#556655', 2.6);
+  const hemisphere = new THREE.HemisphereLight('#ffffff', '#5c5e5e', 2.6);
   scene.add(hemisphere);
   const sun = new THREE.DirectionalLight('#ffffff', 1.2);
   sun.position.set(-1, 2, 1);
   scene.add(sun);
   const models = createModels();
-  let model = models.c172;
+  let model = models.c172, flying: keyof typeof models = 'c172';
   scene.add(model.group);
+  const cockpits = createCockpits();
+  for (const c of Object.values(cockpits.kinds)) scene.add(c.group);
   const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
   /** The aircraft pressed flat and painted dark. */
   function flattened() {
@@ -131,6 +141,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   function setAircraft(id: keyof typeof models) {
     scene.remove(model.group);
     model = models[id];
+    flying = id;
     scene.add(model.group);
     scene.remove(shadow);
     shadow = flattened();

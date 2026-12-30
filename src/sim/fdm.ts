@@ -181,6 +181,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     pitchRate: (get('velocities/q-rad_sec') * 180) / Math.PI,
     yawRate: (get('velocities/r-rad_sec') * 180) / Math.PI,
     slip: get('accelerations/Ny'),
+    alphaDeg: get('aero/alpha-deg'),
   });
 
   return { step, apply, reset, setWind, setGround, state, assist, crash };

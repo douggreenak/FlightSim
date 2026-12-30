@@ -10,7 +10,9 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Back courses and marker beacons are not modelled.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
-- **Scenery:** real terrain and satellite imagery, buildings from OpenStreetMap and trees where the imagery shows forest (off on Low graphics).
+- **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
+- **Airports:** painted runways, edge and approach lights, and PAPI glide-path lights on the larger ones.
+- **Cockpit and sound:** drag the picture to look around the cockpit or around the aircraft; engine, wind, stall warning and touchdown sounds.
 - **Practice:** five VOR challenges, hidden surprise wind, moving map with compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
 
@@ -39,13 +41,13 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, H hide instruments, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
+Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, H hide instruments, drag to look around, C look ahead, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
 
 ## Map data
 
 | Data | Source | Terms |
 |---|---|---|
-| Buildings | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/buildings.json` | ODbL |
+| Buildings, rivers, lakes | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
@@ -56,7 +58,7 @@ Tiles load from those servers straight to the player's browser, not through your
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
-Buildings are refreshed with `python3 tools/import_buildings.py <overpass.json>` (the query is at the top of that script). Trees are placed where the satellite picture shows forest.
+Buildings and water are refreshed with `tools/import_buildings.py` and `tools/import_water.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 

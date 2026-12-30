@@ -201,4 +201,28 @@ function max8(): Model {
   return { group: outer, setGear: down => (gear.visible = down), chase: [75, 16], eye: [17, 3.4] };
 }
 
-export const createModels = () => ({ c172: cessna(), b738max: max8() });
+/** Red and green wingtips, a white tail light and a flashing beacon. */
+function lamps(model: Model, tip: [number, number, number], tail: [number, number, number], top: [number, number, number]): Model {
+  const lamp = (colour: string, at: [number, number, number], size = 0.09) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 8, 6), new THREE.MeshBasicMaterial({ color: colour }));
+    mesh.position.set(...at);
+    model.group.add(mesh);
+    return mesh;
+  };
+  const size = tip[0] / 60;
+  lamp('#ff2020', [-tip[0], tip[1], tip[2]], size);
+  lamp('#20ff50', tip, size);
+  lamp('#ffffff', tail, size);
+  const beacon = lamp('#ff3018', top, size * 1.4);
+  const moving = model.animate;
+  model.animate = surfaces => {
+    moving?.(surfaces);
+    beacon.visible = performance.now() % 1200 < 120;
+  };
+  return model;
+}
+
+export const createModels = () => ({
+  c172: lamps(cessna(), [5.6, 1.08, 0.2], [0, 0.35, 5.4], [0, 1.9, 5.1]),
+  b738max: lamps(max8(), [18.3, 3.4, 7], [0, 2.9, 20], [0, 4.5, 0]),
+});

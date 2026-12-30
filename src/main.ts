@@ -7,6 +7,8 @@ import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
 import { createGpsBox } from './ui/gpsBox';
+import { createLook } from './ui/look';
+import { createSound } from './sound';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
@@ -141,6 +143,7 @@ async function main() {
     try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
   });
   const readButtons = createButtonReader();
+  const look = createLook($('view')), sound = createSound();
   // Today's pressure, and what the altimeter and heading gyro have been set to.
   let pressure = 29.92, gyroError = 0;
   const setting = $<HTMLInputElement>('setting');
@@ -346,7 +349,7 @@ async function main() {
 
   const panel = $<HTMLCanvasElement>('panel').getContext('2d')!;
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
-  let last = performance.now(), behind = 0, sinceTrack = 0;
+  let last = performance.now(), behind = 0, sinceTrack = 0, frames = 0, since = last, fps = 0;
 
   function frame(now: number) {
     if (loading) {
@@ -355,6 +358,13 @@ async function main() {
     }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    // Frames drawn each second, to judge whether a computer needs lower graphics.
+    frames++;
+    if (now - since >= 1000) {
+      fps = Math.round((frames * 1000) / (now - since));
+      frames = 0;
+      since = now;
+    }
     // Buttons still work while paused, so that pause can be released.
     if (paused || wreck) joystickButtons(0);
     if (!paused && !wreck) {
@@ -401,7 +411,12 @@ async function main() {
       if (track.length > 1800) track.shift();
     }
     const tuned = radios.tuned();
-    scene.render(s, chase, controls);
+    scene.render(s, chase, controls, look);
+    sound({
+      jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm,
+      stalling: s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
+      quiet: paused || !!wreck || !$<HTMLInputElement>('sounds').checked,
+    });
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
     const variation = magnetic.point([s.lat, s.lon]).decl;
     const route = gpsBox.gps.update(s);
@@ -431,7 +446,7 @@ async function main() {
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }
