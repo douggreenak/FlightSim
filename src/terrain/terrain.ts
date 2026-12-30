@@ -78,6 +78,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
       float wet = smoothstep(0.35, 0.65, texture2D(waterMask, vMapUv).r);
+      // Ponds missing from the map show as nearly black patches of dead level ground.
+      float around = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
+      float level0 = smoothstep(0.993, 0.999, normalize(vSlope).y);
+      wet = max(wet, level0 * (1.0 - smoothstep(0.012, 0.028, around)));
       if (wet > 0.0) {
         // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
         vec2 p = vAt.xz / 14.0;

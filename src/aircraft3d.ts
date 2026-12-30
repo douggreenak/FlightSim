@@ -234,7 +234,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, depthWrite: false, opacity: model === b ? 0.07 : 0.35, alphaTest: 0 });
+        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, depthWrite: false, opacity: model === b ? 0.035 : 0.35, alphaTest: 0 });
         o.castShadow = false;
       });
     }
