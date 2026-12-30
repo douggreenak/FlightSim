@@ -11,6 +11,7 @@ import { createLook } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { createSound, say } from './sound';
+import { createTouch } from './ui/touch';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
@@ -157,6 +158,8 @@ async function main() {
   });
   const readButtons = createButtonReader();
   const look = createLook($('view')), sound = createSound(), callouts = createCallouts();
+  // (act is declared further down, and hoisted.)
+  const touch = createTouch($('touch'), what => act(what));
   // Today's pressure, and what the altimeter and heading gyro have been set to.
   let pressure = 29.92, gyroError = 0;
   const setting = $<HTMLInputElement>('setting');
@@ -236,6 +239,7 @@ async function main() {
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
     mcp.reset(aircraft.jet);
+    touch.setAircraft(aircraft.retractableGear);
     scene.setAircraft(aircraft.id);
     sizePanel();
     // Ready the radios for the approach.
@@ -469,6 +473,7 @@ async function main() {
     if (!paused && !wreck) {
       const throttle = controls.throttle;
       updateInput(controls, dt);
+      touch.apply(controls);
       joystickButtons(dt);
       // Taking hold of a control takes it back from the autopilot.
       const modes = autopilot.modes;

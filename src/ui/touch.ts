@@ -1,0 +1,85 @@
+import type { Controls } from '../sim/fdm';
+
+/** Softens a stick near its middle, where small corrections are made. */
+export const soften = (v: number) => 0.4 * v + 0.6 * v * Math.abs(v);
+
+/**
+ * On-screen controls for phones and tablets: a stick, a throttle, a rudder
+ * bar and buttons for the brakes, flaps and view.
+ */
+export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp' | 'view' | 'gear') => void) {
+  box.innerHTML = `
+    <div class="stick" aria-label="Stick"><i></i></div>
+    <input class="throttle" type="range" min="0" max="100" value="0" aria-label="Throttle">
+    <div class="rest">
+      <input class="rudder" type="range" min="-100" max="100" value="0" aria-label="Rudder">
+      <button data-do="brake">Brake</button> <button data-do="flapsUp">Flaps ▲</button> <button data-do="flapsDown">Flaps ▼</button>
+      <button data-do="gear">Gear</button> <button data-do="view">View</button>
+    </div>`;
+  const stick = box.querySelector<HTMLElement>('.stick')!, knob = stick.querySelector('i')!;
+  const throttle = box.querySelector<HTMLInputElement>('.throttle')!, rudder = box.querySelector<HTMLInputElement>('.rudder')!;
+  let held: { id: number; x: number; y: number } | null = null;
+  let braking = false, moved: number | null = null, steering = false;
+
+  const move = (e: PointerEvent) => {
+    if (held?.id !== e.pointerId) return;
+    const area = stick.getBoundingClientRect(), reach = area.width / 2;
+    held.x = Math.max(-1, Math.min(1, (e.clientX - area.left - reach) / reach));
+    held.y = Math.max(-1, Math.min(1, (e.clientY - area.top - reach) / reach));
+    knob.style.transform = `translate(${held.x * reach * 0.7}px, ${held.y * reach * 0.7}px)`;
+  };
+  stick.addEventListener('pointerdown', e => {
+    held = { id: e.pointerId, x: 0, y: 0 };
+    stick.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  stick.addEventListener('pointermove', move);
+  const release = () => {
+    held = null;
+    knob.style.transform = '';
+  };
+  stick.addEventListener('pointerup', release);
+  stick.addEventListener('pointercancel', release);
+  throttle.oninput = () => (moved = +throttle.value / 100);
+  rudder.oninput = () => (steering = true);
+  // The rudder springs back to the middle when let go.
+  rudder.onchange = () => {
+    rudder.value = '0';
+  };
+  for (const button of box.querySelectorAll('button')) {
+    const what = button.dataset.do!;
+    if (what === 'brake') {
+      button.addEventListener('pointerdown', () => (braking = true));
+      for (const end of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(end, () => (braking = false));
+    } else button.onclick = () => act(what as 'view');
+  }
+
+  // Show them on touch screens, and on anything once it is touched.
+  const show = () => (box.hidden = false);
+  if (matchMedia('(pointer: coarse)').matches) show();
+  else addEventListener('touchstart', show, { once: true });
+
+  return {
+    /** Call after the keys have been read, so that a finger overrides them. */
+    apply(c: Controls) {
+      if (box.hidden) return;
+      // Pulling the stick toward you raises the nose; JSBSim's elevator is negative for that.
+      if (held) {
+        c.aileron = soften(held.x);
+        c.elevator = -soften(held.y);
+      }
+      if (steering) {
+        c.rudder = +rudder.value / 100;
+        if (rudder.value === '0') steering = false;
+      }
+      if (moved !== null) c.throttle = moved;
+      else throttle.value = String(Math.round(c.throttle * 100));
+      moved = null;
+      if (braking) c.brake = 1;
+    },
+    /** Retractable gear only. */
+    setAircraft(retractable: boolean) {
+      box.querySelector<HTMLElement>('[data-do=gear]')!.hidden = !retractable;
+    },
+  };
+}
