@@ -26,7 +26,14 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       vSide = normal;
       vLot = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291);
     `);
-    shader.fragmentShader = 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
+    shader.fragmentShader = `
+      float chance(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float speckle(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
+      }
+    ` + 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float along = abs(vSide.x) > 0.5 ? vMetres.z : vMetres.x;
@@ -45,15 +52,20 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         vec2 bay = vec2(fract(along / 14.0 + vLot), vMetres.y / min(vSize.y, 4.5));
         float door = shed * wall * step(0.3, bay.x) * step(bay.x, 0.62) * step(bay.y, 0.9);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, door);
-        diffuseColor.rgb *= 1.0 - 0.6 * pane * fine - 0.08 * (1.0 - fine) * wall;
+        // Glass gives back the sky, more in some panes than others; a pale frame and sill run round it.
+        float frame = pane * (1.0 - step(0.33, f.x) * step(f.x, 0.69) * step(0.36, f.y) * step(f.y, 0.75) * step(0.02, abs(f.x - 0.51)));
+        vec3 glass = mix(vec3(0.035, 0.05, 0.075), vec3(0.2, 0.3, 0.42), chance(floor(cell) + vLot * 40.0) * f.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(glass, diffuseColor.rgb * 1.3, frame), pane * fine);
+        diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - fine) * wall;
         // Shade gathers where walls meet the ground.
         diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 4.0, vMetres.y);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
         vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
         // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
         vec2 q = vMetres.xz;
-        float grit = fract(sin(dot(floor(q * 1.5), vec2(127.1, 311.7))) * 43758.5453);
-        roof *= 1.0 + (grit - 0.5) * 0.25 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 1.5)));
+        // Fine gravel, and broad stains where water has stood.
+        roof *= 1.0 + (speckle(q * 2.5) - 0.5) * 0.2 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
+        roof *= 0.82 + 0.36 * speckle(q / 6.0 + vLot * 40.0);
         float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
         vec2 plot = floor(q / 7.0), in_ = fract(q / 7.0) * 7.0;
         float there = step(0.72, fract(sin(dot(plot + floor(vLot * 64.0 + 0.5) * 0.7, vec2(41.3, 289.1))) * 43758.5453))
