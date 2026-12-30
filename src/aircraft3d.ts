@@ -295,7 +295,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   body.position.y = 2.19;
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
-  const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 22.4], [0, 2.2, 0], 0.11);
+  const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 21.28], [0, 2.2, 0], 0.11);
   // Where each tip lamp sits on a wing at rest, and how that side of the wing bends.
   const tips = lights.wingtips.map(meshes => meshes.map(mesh => ({ mesh, home: mesh.position.clone() })));
   let bends: Step[][] = [];

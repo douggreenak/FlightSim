@@ -23,6 +23,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import occlusion  # noqa: E402
 import tail_paint  # noqa: E402
+from shorten import shorten  # noqa: E402
 
 FG = ".cache/fg"
 OUT = "public/models"
@@ -410,6 +411,8 @@ LIVERY = ["-stroke", "none",
           "-draw", "polygon 6606,553 6650,553 6606,584", "-draw", "polygon 6662,601 6662,621 6652,621"]
 for strip in ("8192x130+0+415", "8192x130+0+1645"):
     LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
+# The nose gear doors name the aircraft a MAX 9; only the ship number is left.
+LIVERY += ["-fill", "srgb(160,170,180)", "-draw", "rectangle 810,2478 932,2515", "-draw", "rectangle 745,2527 857,2564"]
 LIVERY_FILE = "max/Models/Liveries-9/ASA.png"
 RETOUCH = {LIVERY_FILE: LIVERY,
            # The ducts and reversers are drawn in primer yellow; seen from outside they are dark metal.
@@ -454,7 +457,7 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None, reshape=None):
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
@@ -466,6 +469,8 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
     if small:  # Seen only from a distance: leave out anything little.
         objects = [o for o in objects if max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3)) >= small]
+    if reshape:
+        reshape(objects)
     for o in objects:  # Faces moved to another spot of their texture: {part: (from, to)}.
         for old, new in [remap[o["name"]]] if remap and o["name"] in remap else []:
             for _, _, refs in o["surfaces"]:
@@ -539,6 +544,7 @@ convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFAC
                  "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
         drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone|^(hinge|handle|socket)\.", mesh="max/Models/737-9.ac",
         # The wall behind the rudder is dark grey, a black slit once the rudder swings: paint it the fin's blue.
+        reshape=shorten,
         remap={"v-stab": ((0.486, 0.054), (0.043, 0.623))})
 
 MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-manual", "controls/flight/rudder",
