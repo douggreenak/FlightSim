@@ -111,7 +111,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 bounce = reflect(-eye, n);
         vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), 0.12 + 0.65 * glance);
         open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 600.0) * 1.1 * (1.0 - dull);
-        vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0));
+        // Snow lies on the ice in drifts, lit like the snow on the banks.
+        vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0)) * (0.9 + 0.2 * grain(vAt.xz / 260.0)) * warmth;
+        // The wind combs it into long ridges and scours some ice bare.
+        vec2 combed = vec2(dot(vAt.xz, vec2(0.8, 0.6)) / 24.0, dot(vAt.xz, vec2(-0.6, 0.8)) / 6.0);
+        ice *= 1.0 + (grain(combed) - 0.5) * 0.1 * (1.0 - smoothstep(200.0, 1400.0, far));
+        ice = mix(ice, ice * vec3(0.86, 0.91, 0.96), smoothstep(0.62, 0.8, grain(vAt.xz / 34.0 + 7.3)) * (1.0 - smoothstep(2500.0, 8000.0, far)));
         // The tint applied to the ground at dusk is already in the sky colours.
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
       }
