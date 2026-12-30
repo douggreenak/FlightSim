@@ -16,6 +16,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you.
 - **Phones and tablets:** an on-screen stick, throttle, rudder and buttons.
 - **Landmarks:** the Alaska Railroad and the Trans-Alaska Pipeline, raised on its supports where it runs above ground. A blue and gold train works the line, and freight cars stand in the yards.
+- **Effects:** tyre smoke on touchdown, snow thrown up on a winter runway, and contrails behind the 737 up high.
 - **Steam plumes:** from the power plants, drifting with the wind, thickest in winter.
 - **Windsocks:** by each runway, swinging and lifting with the surface wind.
 - **Seasons:** snow from November to March, gold birch and tundra in September.

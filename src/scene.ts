@@ -11,6 +11,7 @@ import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
+import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
@@ -69,6 +70,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(landmarks.group);
   const plumes = createPlumes(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(plumes.group);
+  const effects = createEffects();
+  scene.add(effects.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
   let scenery = true;
@@ -94,6 +97,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     traffic.clear();
     landmarks.clear();
     plumes.clear();
+    effects.clear();
     airfields.clear();
     runways.build(origin);
     cumulus.clear();
@@ -125,7 +129,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     camera.lookAt(pos);
   }
 
-  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, view: View,
+  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
     motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
     // The fly-by camera zooms in as the aircraft draws away.
@@ -210,6 +214,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     landmarks.update(p, scenery && p.aglFt < 6000);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number));
+    effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
+      motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
     renderer.render(scene, camera);
   }
