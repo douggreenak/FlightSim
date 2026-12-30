@@ -29,6 +29,7 @@ import { drawMap } from './ui/map';
 import { fetchWeather } from './weather';
 import { landingReport } from './sim/touchdown';
 import { createRecorder } from './replay';
+import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
@@ -334,6 +335,8 @@ async function main() {
   const fingers = matchMedia('(pointer: coarse)').matches;
   // Only a takeoff counts: starting in the air teaches nothing about leaving the ground.
   let fromRunway = false;
+  // When a map server was first found to be out of reach: the warning shows for half a minute.
+  let cutOff = 0;
   async function restart(from?: Start) {
     if (loading) return;
     loading = true;
@@ -809,7 +812,11 @@ async function main() {
         ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'press ] three times for flaps 5, hold R for full power, and pull back with the Down arrow'} at 140 knots.`
         : `To take off: ${fingers ? 'slide the throttle up, then drag the stick gently toward you' : 'hold R for full power, then pull back gently with the Down arrow'} at 55 knots.${fingers ? '' : ' Help lists every control.'}`;
     }
-    $('status').classList.toggle('hint', hint);
+    const lost = unreachable();
+    if (lost.length) cutOff ||= now;
+    const warn = !!cutOff && now - cutOff < 30_000 && !wreck && now >= landed.until;
+    if (warn) $('status').textContent = `Some scenery cannot be loaded: this network may be blocking ${lost.join(' and ')}. The instruments and radios still work.`;
+    $('status').classList.toggle('hint', hint || warn);
     if (replay) $('status').textContent = '';
     requestAnimationFrame(frame);
   }

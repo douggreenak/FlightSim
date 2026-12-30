@@ -17,16 +17,35 @@ class Missing extends Error {
   }
 }
 
+/** What has arrived from each map server, and what has not. */
+const servers = new Map<string, { got: number; lost: number }>();
+function tally(url: string, got: boolean) {
+  const host = new URL(url).host, t = servers.get(host) ?? { got: 0, lost: 0 };
+  servers.set(host, t);
+  t[got ? 'got' : 'lost']++;
+}
+
+/** Map servers that have given nothing at all after several tries, as on a filtered network. */
+export const unreachable = () => [...servers].filter(([, t]) => !t.got && t.lost >= 3).map(([host]) => host);
+
 /** Fetches a tile once and keeps it in the browser for later visits. */
 async function download(url: string): Promise<Blob> {
   // Cache storage is only available on https and localhost.
   const cache = 'caches' in self ? await caches.open('tiles-v1').catch(() => null) : null;
   const hit = await cache?.match(url);
-  if (hit) return hit.blob();
+  if (hit) {
+    tally(url, true);
+    return hit.blob();
+  }
   if (active >= MAX_ACTIVE) await new Promise<void>(go => waiting.push(go));
   else active++;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url).catch(e => {
+      tally(url, false);
+      throw e;
+    });
+    // A tile that does not exist still shows the server is there.
+    tally(url, res.ok || res.status === 404);
     if (!res.ok) throw new Missing(res.status, url);
     void cache?.put(url, res.clone()).catch(() => { /* storage full */ });
     return await res.blob();
