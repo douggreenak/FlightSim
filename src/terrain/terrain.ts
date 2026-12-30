@@ -70,6 +70,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
       // Haze in the pictures leaves dry ground bluish; water is painted separately below.
       rich.b = min(rich.b, max(rich.r, rich.g));
+      // And leaves teal: boreal forest from the air is a dark olive.
+      rich.b = mix(min(rich.b, mix(rich.r, rich.g, 0.25)), rich.b, snow);
       // Bare gravel and concrete glare in the pictures, and in summer look like frost.
       float most = max(ground.r, max(ground.g, ground.b)), least = min(ground.r, min(ground.g, ground.b));
       float pale = smoothstep(0.16, 0.45, light) * (1.0 - smoothstep(0.15, 0.4, (most - least) / max(most, 0.001)));
@@ -107,13 +109,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // Ponds missing from the map show as nearly black patches of dead level ground.
       float around = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
+      // Wider still, so that the shadow of one tree or a clump of them does not count.
+      float broad = dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114));
       float level0 = smoothstep(0.993, 0.999, normalize(vSlope).y);
       // Only nearby: far off, the coarse pictures turn dark forest into sheets of false lake.
       float close = 1.0 - smoothstep(7000.0, 14000.0, length(vAt - cameraPosition));
       // Not among buildings, where dark patches are their shadows.
-      wet = max(wet, level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.012, 0.028, around)));
+      wet = max(wet, level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.012, 0.026, around)) * (1.0 - smoothstep(0.014, 0.026, broad)));
       // The picture's water often reaches past the mapped shore, and would show as a dark rim.
-      vec2 texel = vec2(1.6 / 256.0, 0.0);
+      vec2 texel = vec2(3.5 / 256.0, 0.0);
       float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
         max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
       wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.016, 0.034, around)));
