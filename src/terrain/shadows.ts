@@ -23,11 +23,14 @@ export function createShadows(air: Atmosphere) {
       gl_Position = projectionMatrix * mvPosition;
     `);
   };
+  let wanted = true;
   return {
+    /** Slower computers go without. */
+    set enabled(value: boolean) { wanted = value; },
     /** Fades out under cloud and after sunset. */
     update() {
       material.opacity = 0.36 * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
-      material.visible = material.opacity > 0.02;
+      material.visible = wanted && material.opacity > 0.02;
     },
     /** The shadows of every copy in an instanced mesh. */
     of(mesh: THREE.InstancedMesh) {

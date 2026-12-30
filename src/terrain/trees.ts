@@ -34,10 +34,13 @@ export function createTreeKinds(shadows: Shadows) {
   const birch = graded(mergeGeometries([
     trunk(0.22, 4).toNonIndexed(), clump(2, 0, 5.4, 0), clump(1.5, 1.2, 6.9, 0.4), clump(1.4, -1.1, 6.6, -0.6), clump(1.2, 0.1, 8.3, 0.1),
   ]), 9.5);
+  // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
+  const spruceFar = graded(new THREE.ConeGeometry(2.4, 10, 4, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
+  const birchFar = graded(new THREE.OctahedronGeometry(2.8, 0).scale(1, 1.6, 1).translate(0, 5.5, 0), 9.5);
   const leaf = () => new THREE.MeshLambertMaterial({ vertexColors: true });
   const kinds = [
-    { geometry: spruce, material: leaf(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66') },
-    { geometry: birch, material: leaf(), summer: new THREE.Color('#6d8a3c'), winter: new THREE.Color('#8b8078') },
+    { geometry: spruce, far: spruceFar, material: leaf(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66') },
+    { geometry: birch, far: birchFar, material: leaf(), summer: new THREE.Color('#6d8a3c'), winter: new THREE.Color('#8b8078') },
   ];
   kinds.forEach(k => k.material.color.copy(k.summer));
 
@@ -45,8 +48,15 @@ export function createTreeKinds(shadows: Shadows) {
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
       kinds.forEach(k => k.material.color.copy(k.summer).lerp(k.winter, amount));
+      // A leafless birch crown is mostly gaps between twigs.
+      const birches = kinds[1].material, bare = amount > 0.75;
+      if (birches.alphaHash !== bare) {
+        birches.alphaHash = bare;
+        birches.opacity = bare ? 0.35 : 1;
+        birches.needsUpdate = true;
+      }
     },
-    /** One instanced mesh per kind for trees at these places. */
+    /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
     plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
       const chosen: THREE.Vector3[][] = [[], []];
       // Birches grow in stands, so pick them by neighbourhood with a little mixing.
@@ -62,7 +72,14 @@ export function createTreeKinds(shadows: Shadows) {
           mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
         });
         mesh.computeBoundingSphere();
-        return [mesh, shadows.of(mesh)];
+        const far = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].material, list.length);
+        far.instanceMatrix = mesh.instanceMatrix;
+        far.instanceColor = mesh.instanceColor;
+        far.boundingSphere = mesh.boundingSphere;
+        const shadow = shadows.of(mesh);
+        mesh.userData.near = shadow.userData.near = true;
+        far.userData.near = false;
+        return [mesh, shadow, far];
       });
     },
   };

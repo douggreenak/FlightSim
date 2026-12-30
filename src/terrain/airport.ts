@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Airport } from '../scene';
 import { noiseField } from './noise';
+import { lampLit, type Atmosphere } from '../atmosphere';
 
 const M_PER_FT = 0.3048;
 
@@ -112,7 +113,7 @@ function patches(point: Place, lift: number) {
 }
 
 /** Runways with markings, edge and approach lighting, and a PAPI at each end of the long ones. */
-export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[], tarmac: THREE.Texture) {
+export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[], tarmac: THREE.Texture, air: Atmosphere) {
   const group = new THREE.Group();
   const lamp = glow();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
@@ -167,7 +168,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const water = r.ends[0].id.endsWith('W'); // Float plane water lane.
           if (water) continue;
           const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}) => {
-            const material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, ...extra });
+            const material = lampLit(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, ...extra }), air);
             surfaces.push({ material, colour: material.color.clone() });
             group.add(new THREE.Mesh(shape, material));
           };

@@ -58,9 +58,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   let scenery = true;
 
   const tarmac = asphalt();
-  const runways = createAirports(local, airports, tarmac);
+  const runways = createAirports(local, airports, tarmac, air);
   scene.add(runways.group);
-  const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows);
+  const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows, air);
   scene.add(airfields.group);
 
   function setOrigin(at: LatLon) {
@@ -121,6 +121,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     sun.target.position.copy(pos);
     sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(pos);
     flood.position.copy(pos).add(new THREE.Vector3(model.eye[0], model.eye[1] + 0.15, model.eye[2] - 0.2).applyQuaternion(turned));
+    // The landing light comes on after dark, low down.
+    air.lamp.value = p.aglFt < 1500 ? dark : 0;
+    air.lampPos.value.copy(pos);
+    air.lampDir.value.set(0, -0.09, -1).normalize().applyQuaternion(turned);
     air.time.value = (performance.now() / 1000) % 1000;
     // The aircraft's shadow falls away from the sun.
     const ground = terrain.heightAt(p);
@@ -290,6 +294,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
     scenery = DETAIL[name].scenery;
+    sceneryShadows.enabled = sun.castShadow = name !== 'low';
     renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
   }
 
@@ -303,5 +308,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement) => model.instruments(panel);
 
-  return { instruments, busy, loadBuildings, loadWater, loadAeroway, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  /** What the last frame cost to draw. */
+  const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
+
+  return { cost, instruments, busy, loadBuildings, loadWater, loadAeroway, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
+import { lampLit, type Atmosphere } from '../atmosphere';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -17,14 +18,14 @@ interface Site { at: LatLon; data: Aeroway; group?: THREE.Group }
 
 /** Taxiways, aprons, parked aircraft and windsocks, built as the aircraft comes near. */
 export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null,
-  tarmac: THREE.Texture, envMap: THREE.Texture, shadows: Shadows) {
+  tarmac: THREE.Texture, envMap: THREE.Texture, shadows: Shadows, air: Atmosphere) {
   const group = new THREE.Group();
   const sites = new Map<string, Site>();
   let brightness = 1, waiting = 0;
   /** Materials that dim with the daylight, with their full colour. */
   const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null) => {
-    const material = new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide });
+    const material = lampLit(new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide }), air);
     lit.push({ material, colour: material.color.clone() });
     return material;
   };
@@ -45,14 +46,14 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const loadPieces = () => (pieces ??= (async () => {
     const base = `${import.meta.env.BASE_URL}models/`;
     const [gltf, list] = await Promise.all([
-      new GLTFLoader().loadAsync(`${base}c172.glb`),
-      fetch(`${base}c172.json`).then(r => r.json()) as Promise<{ map: string | null; color: [number, number, number]; glass: boolean }[]>,
+      new GLTFLoader().loadAsync(`${base}c172-parked.glb`),
+      fetch(`${base}c172-parked.json`).then(r => r.json()) as Promise<{ map: string | null; color: [number, number, number]; glass: boolean }[]>,
     ]);
     const loader = new THREE.TextureLoader();
     const found: THREE.Mesh[] = [];
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse(o => {
-      if (!(o instanceof THREE.Mesh) || o.parent?.name === 'disc' || o.name === 'disc') return;
+      if (!(o instanceof THREE.Mesh)) return;
       const info = list[Number((o.material as THREE.Material).name)];
       const map = info.map ? loader.load(`${base}tex/${info.map}`) : null;
       if (map) {
@@ -221,7 +222,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const copies = new THREE.InstancedMesh(piece.geometry, piece.material, parked.length);
           parked.forEach((m, i) => copies.setMatrixAt(i, m));
           copies.computeBoundingSphere();
-          out.add(copies, shadows.of(copies));
+          const shadow = shadows.of(copies);
+          copies.userData.parked = shadow.userData.parked = true;
+          out.add(copies, shadow);
         }
       });
     }
@@ -283,7 +286,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
             }
           }
         }
-        if (site.group) site.group.visible = near;
+        if (site.group) {
+          site.group.visible = near;
+          // Parked aircraft are too small to see from far off.
+          const close = near && distanceNm(site.at, at) < 2.5;
+          site.group.children.forEach(c => c.userData.parked && (c.visible = close));
+        }
       }
     },
   };

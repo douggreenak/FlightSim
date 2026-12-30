@@ -168,6 +168,29 @@ def normal_of(points):
     return (n[0] / length, n[1] / length, n[2] / length) if length else (0.0, 1.0, 0.0)
 
 
+def thin(groups, cell):
+    """Merges vertices closer than `cell` metres and drops the triangles that vanish."""
+    for group in groups.values():
+        snapped = [tuple(round(x / cell) for x in v[0]) for v in group["vertices"]]
+        lookup, vertices, indices, seen = {}, [], [], set()
+        for i in range(0, len(group["indices"]), 3):
+            corners = group["indices"][i:i + 3]
+            keys = [snapped[c] for c in corners]
+            if len(set(keys)) < 3 or tuple(sorted(keys)) in seen:
+                continue
+            seen.add(tuple(sorted(keys)))
+            for c, key in zip(corners, keys):
+                p, n, uv = group["vertices"][c]
+                full = (key, round(uv[0], 1), round(uv[1], 1))
+                if full not in lookup:
+                    lookup[full] = len(vertices)
+                    vertices.append((p, n, uv))
+                indices.append(lookup[full])
+        group["vertices"], group["indices"] = vertices, indices
+    for key in [k for k, g in groups.items() if not g["indices"]]:
+        del groups[key]
+
+
 def build(objects, parts, hinges, textures, materials):
     """Groups triangles by moving part and material, with smoothed normals."""
     groups = {}
@@ -221,7 +244,9 @@ def build(objects, parts, hinges, textures, materials):
         lo = [min(p[i] for p in points) for i in range(3)]
         hi = [max(p[i] for p in points) for i in range(3)]
         how = hinges.get(part)
-        if how == "front":  # A control surface: hinge along the leading edge.
+        if isinstance(how, tuple):  # A pivot given outright: (point, axis).
+            origin, axis = how
+        elif how == "front":  # A control surface: hinge along the leading edge.
             span = hi[0] - lo[0]
             left = min((p for p in points if p[0] < lo[0] + span * 0.04), key=lambda p: p[2])
             right = min((p for p in points if p[0] > hi[0] - span * 0.04), key=lambda p: p[2])
@@ -314,7 +339,7 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^"):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0):
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip)
@@ -324,8 +349,12 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         def size(o):
             return max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3))
         objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
+    if small:  # Seen only from a distance: leave out anything little.
+        objects = [o for o in objects if max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3)) >= small]
     materials = {}
     groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials)
+    if cell:
+        thin(groups, cell)
     write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins)
     listed = [None] * len(materials)
     for (texture, rgb, opacity, glass), i in materials.items():
@@ -346,13 +375,18 @@ convert("c172", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, replace=P
         hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "elevator": "front",
                 "rudder": "upright", "flaps": "front"})
 
+# A far lighter copy for the aircraft parked about the airfields.
+convert("c172-parked", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, replace=PAINT, cell=0.14, small=0.45,
+        drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_interior|_blur|Propeller\.Fast|seat|panel|Yoke|yoke")
+
 # The instruments drawn live by the simulator are left out of the cockpit.
 convert("c172-cockpit", [("c172p/Models/Interior/Panel/c172p-panel/c172p.xml", NOUGHT), ("c172p/Models/c172-common.ac", NOUGHT)],
         replace=PAINT, skip=r"garmin196|Effects|/(asi|AI|alt|tc|VSI|RPM|hi|vor|mag-compass)/|kr87-adf/ki227|gear/|Human|EGT",
         drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain",
-        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("yoke", r"(?i)^yoke|^pilotyoke|handle.*yoke"), ("aileronL", r"^leftaileron"), ("aileronR", r"^rightaileron"),
+        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("yokeL", r"^LeftYoke(Main)?$"), ("yokeR", r"^RightYoke(Main)?$"), ("aileronL", r"^leftaileron"), ("aileronR", r"^rightaileron"),
                ("flaps", r"^flaps$")],
-        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "flaps": "front"}, tiny=0.012)
+        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "flaps": "front",
+                "yokeL": ((-0.2207, -0.098, -0.347), (0, 0, 1)), "yokeR": ((0.2395, -0.096, -0.346), (0, 0, 1))}, tiny=0.012)
 
 MAX_PARTS = [("aileronL", r"^aileron\.L"), ("aileronR", r"^aileron\.R"), ("elevator", r"^elevators"), ("rudder", r"^rudder$"),
              ("flapL1", r"^flap\.L[12]"), ("flapL2", r"^flap\.L[34]"), ("flapR1", r"^flap\.R[12]"), ("flapR2", r"^flap\.R[34]"),
@@ -368,4 +402,4 @@ convert("max", [("max/Models/737-8.ac", NOUGHT)], limit=1024,
 
 convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035,
         drop=r"^screen|HotSpot|light\.|flood",
-        parts=[("yokeL", r"^yoke\.capt"), ("yokeR", r"^yoke\.FO")])
+        parts=[("yokeL", r"^yoke\.capt"), ("yokeR", r"^yoke\.FO")], hinges={"yokeL": "spin", "yokeR": "spin"})

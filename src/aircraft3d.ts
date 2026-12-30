@@ -75,6 +75,16 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
 
 type Loaded = Awaited<ReturnType<typeof load>>;
 
+/** Control wheels turn with the ailerons and slide with the elevator. */
+function moveYokes(model: Loaded, m: Motion, travel: number) {
+  for (const id of ['yokeL', 'yokeR']) {
+    const yoke = model.parts.get(id);
+    if (!yoke) continue;
+    model.turn(id, -m.aileron * 1.1);
+    yoke.node.position.z = yoke.home.z - m.elevator * travel;
+  }
+}
+
 /** Red and green wingtips, a white tail light and a flashing beacon. */
 function lamps(group: THREE.Group, tip: [number, number, number], tail: [number, number, number], top: [number, number, number], size: number) {
   const lamp = (colour: string, at: [number, number, number], r = size) => {
@@ -165,11 +175,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
       if (blades) blades.node.visible = !fast;
       if (disc) disc.node.visible = fast;
-      const yoke = model.parts.get('yoke');
-      if (yoke) {
-        yoke.node.position.set(yoke.home.x, yoke.home.y, yoke.home.z - m.elevator * 0.05);
-        yoke.node.quaternion.identity();
-      }
+      if (within) moveYokes(model, m, 0.05);
     },
     instruments(canvas) {
       if (panel.image !== canvas) {
@@ -195,7 +201,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, depthWrite: false, opacity: 0.45, alphaTest: 0 });
+        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, depthWrite: false, opacity: model === b ? 0.07 : 0.35, alphaTest: 0 });
         o.castShadow = false;
       });
     }
@@ -236,12 +242,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       spin += (m.rpm / 100) * 40 * m.dt;
       beacon.visible = performance.now() % 1200 < 120;
       if (within) {
-        for (const id of ['yokeL', 'yokeR']) {
-          const yoke = inside?.parts.get(id);
-          if (!yoke) continue;
-          yoke.node.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -m.aileron * 0.9);
-          yoke.node.position.z = yoke.home.z - m.elevator * 0.07;
-        }
+        if (inside) moveYokes(inside, m, 0.07);
         return;
       }
       if (!outside) return;

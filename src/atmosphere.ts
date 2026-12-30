@@ -13,10 +13,37 @@ export function createAtmosphere() {
     dull: { value: 0 },
     snow: { value: 0 },
     time: { value: 0 },
+    /** The landing light: where it is, where it points and whether it is on. */
+    lampPos: { value: new THREE.Vector3() },
+    lampDir: { value: new THREE.Vector3(0, 0, -1) },
+    lamp: { value: 0 },
   };
 }
 
 export type Atmosphere = ReturnType<typeof createAtmosphere>;
+
+/** Brightness the landing light adds at a point on the ground (GLSL). */
+export const BEAM = `
+  uniform vec3 lampPos, lampDir;
+  uniform float lamp;
+  float beam(vec3 at) {
+    vec3 d = at - lampPos;
+    float far = length(d);
+    return lamp * smoothstep(0.86, 0.985, dot(d / far, lampDir)) * 0.8 / (1.0 + far * far / 30000.0);
+  }
+`;
+
+/** Lets the landing light show on a material that otherwise ignores lamps. */
+export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere): M {
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { lampPos: air.lampPos, lampDir: air.lampDir, lamp: air.lamp });
+    shader.vertexShader = 'varying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\n vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = 'varying vec3 vAt;\n' + BEAM + shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n diffuseColor.rgb *= 1.0 + beam(vAt) / max(diffuse.g, 0.08);');
+  };
+  return material;
+}
 
 /** A dome that follows the camera: graded blue, the sun and its glow, and stars at night. */
 export function createSkyDome(air: Atmosphere) {

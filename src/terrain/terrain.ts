@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Atmosphere } from '../atmosphere';
+import { BEAM, type Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
 import { noiseTexture } from './noise';
@@ -10,6 +10,7 @@ import { createElevation, imagery, type Dem } from './source';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
+const NEAR_TREES_M = 600;
 
 interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: number }
 
@@ -37,6 +38,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform sampler2D waterMask, detailMap;
       varying vec3 vSlope, vAt;
+      ${BEAM}
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
       float grain(vec2 p) {
         vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -69,7 +71,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       float shade = 1.0 + (facing - level) * 1.3 * (1.0 - dull);
-      vec3 warmth = mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull));
+      // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
+      float up = smoothstep(-0.06, 0.12, sunDir.y);
+      vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
       float wet = smoothstep(0.35, 0.65, texture2D(waterMask, vMapUv).r);
       if (wet > 0.0) {
@@ -88,6 +92,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
       }
       diffuseColor *= vec4(land, ground.a);
+      diffuseColor.rgb += rich * beam(vAt);
     `);
   };
   const forest = createTreeKinds(shadows);
@@ -214,7 +219,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     request(t, n);
     if (n.mesh) {
       n.mesh.visible = true;
-      n.mesh.children.forEach(c => (c.visible = detail.scenery));
+      const close = tileDistanceM(t, at, heightM) < NEAR_TREES_M;
+      n.mesh.children.forEach(c => (c.visible = detail.scenery && c.userData.near === close));
     }
   }
 

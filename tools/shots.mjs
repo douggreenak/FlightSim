@@ -68,7 +68,7 @@ for (const [name, query, script] of shots) {
   if (script) await sleep(1500);
   const { result } = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(out, `${name}.png`), Buffer.from(result.data, 'base64'));
-  console.log(name, `${((Date.now() - began) / 1000).toFixed(0)} s`, 'busy', await run('document.body.dataset.busy'), await run("document.getElementById('engine').textContent.split('·').pop()"));
+  console.log(name, `${((Date.now() - began) / 1000).toFixed(0)} s`, 'busy', await run('document.body.dataset.busy'), await run("document.getElementById('engine').textContent.split('·').pop()"), '|', await run('document.body.dataset.cost'));
 }
 browser.kill();
 server.close();
