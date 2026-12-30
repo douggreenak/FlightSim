@@ -8,6 +8,26 @@ const SIZE = 256, BUCKET = 12;
 /** How far round a building the ground counts as built up, metres. */
 const TOWN_M = 90;
 
+/** How far either side of a bend its rounding reaches, metres. */
+const BEND_M = 90;
+
+/**
+ * Where a ring of points (x, y, x, y) should curve: for each corner, the points it
+ * leaves the straight edges, or null to keep it sharp, as the corners of a dug pond are.
+ */
+export function bends(ring: number[], reach: number): ([number, number, number, number] | null)[] {
+  const n = ring.length / 2;
+  return Array.from({ length: n }, (_, i) => {
+    const a = ((i + n - 1) % n) * 2, b = i * 2, c = ((i + 1) % n) * 2;
+    const ix = ring[b] - ring[a], iy = ring[b + 1] - ring[a + 1], ox = ring[c] - ring[b], oy = ring[c + 1] - ring[b + 1];
+    const into = Math.hypot(ix, iy), out = Math.hypot(ox, oy);
+    // Only turns gentler than 60 degrees are river bends and shorelines.
+    if (!into || !out || (ix * ox + iy * oy) / (into * out) < 0.5) return null;
+    const back = Math.min(reach, into / 2) / into, on = Math.min(reach, out / 2) / out;
+    return [ring[b] - ix * back, ring[b + 1] - iy * back, ring[b] + ox * on, ring[b + 1] + oy * on];
+  });
+}
+
 /** Draws rivers and lakes into a mask for one map tile. */
 export function createWater() {
   let bodies: { rings: number[][]; s: number; n: number; w: number; e: number }[] = [];
@@ -76,12 +96,21 @@ export function createWater() {
       for (const body of here) {
         g.beginPath();
         for (const ring of body.rings) {
+          const flat: number[] = [];
           for (let i = 0; i < ring.length; i += 2) {
             const p = tileXY({ lat: ring[i], lon: ring[i + 1] }, tile.z);
-            const x = (p.x - tile.x) * SIZE, y = (p.y - tile.y) * SIZE;
-            if (i) g.lineTo(x, y);
-            else g.moveTo(x, y);
+            flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
           }
+          // A ring that repeats its first point would leave that corner sharp.
+          const n = flat.length;
+          if (n > 4 && flat[0] === flat[n - 2] && flat[1] === flat[n - 1]) flat.length -= 2;
+          bends(flat, (BEND_M / tileWidthM(tile)) * SIZE).forEach((bend, i) => {
+            const x = flat[i * 2], y = flat[i * 2 + 1];
+            const [ax, ay] = bend ?? [x, y];
+            if (i) g.lineTo(ax, ay);
+            else g.moveTo(ax, ay);
+            if (bend) g.quadraticCurveTo(x, y, bend[2], bend[3]);
+          });
           g.closePath();
         }
         g.fill('evenodd'); // Islands are the inner rings.
