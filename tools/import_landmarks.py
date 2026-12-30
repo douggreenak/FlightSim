@@ -19,15 +19,43 @@ def packed(points):
     return line
 
 
-rail, pipe = [], []
+def joined(lines):
+    """Ways that meet end to end, where only two meet, made into one route."""
+    ends = {}
+    for i, line in enumerate(lines):
+        for p in (line[0], line[-1]):
+            ends.setdefault(p, []).append(i)
+    used, routes = set(), []
+    for i, line in enumerate(lines):
+        if i in used:
+            continue
+        used.add(i)
+        route = list(line)
+        for _ in range(2):  # Grow from one end, then turn round and grow from the other.
+            while True:
+                meeting = ends[route[-1]]
+                after = [j for j in meeting if j not in used]
+                if len(meeting) != 2 or not after:
+                    break
+                used.add(after[0])
+                step = lines[after[0]]
+                route += (step if step[0] == route[-1] else step[::-1])[1:]
+            route.reverse()
+        routes.append(route)
+    return routes
+
+
+main, side, pipe = [], [], []
 for way in json.load(open(sys.argv[1]))["elements"]:
     tags = way["tags"]
     points = [(p["lat"], p["lon"]) for p in way.get("geometry") or []]
     if len(points) < 2:
         continue
     if tags.get("railway") == "rail":
-        rail.append(packed(points))
+        (side if tags.get("service") else main).append(points)
     elif tags.get("location") != "underground":  # Buried pipe cannot be seen.
         pipe.append(packed(points))
-json.dump({"rail": rail, "pipe": pipe}, open("public/data/landmarks.json", "w"), separators=(",", ":"))
-print(len(rail), "lengths of track,", len(pipe), "of pipe")
+routes = joined(main)
+json.dump({"main": [packed(r) for r in routes], "side": [packed(r) for r in side], "pipe": pipe},
+          open("public/data/landmarks.json", "w"), separators=(",", ":"))
+print(len(routes), "routes,", len(side), "sidings and yard tracks,", len(pipe), "lengths of pipe")

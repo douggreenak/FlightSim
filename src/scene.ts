@@ -306,6 +306,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     air.daylight.value = ground;
     air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7));
     terrain.setSnow(snow);
+    landmarks.setSnow(snow);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
     runways.setBrightness(ground);
