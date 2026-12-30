@@ -57,6 +57,7 @@
     <h2>Controls</h2>
     <p>Arrows: pitch and roll (Down pulls the nose up)<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
       I / K or Home / End: pitch trim<br>[ / ]: flaps<br>Space or B: brakes<br>9 / 0: mixture leaner or richer (Cessna)<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view · drag the picture to look around, C to look ahead · H: hide instruments · M: map · L: easy handling (holds your heading when you let go)</p>
+    <p>In the cockpit, scroll the mouse wheel over a dial to turn it: the VOR courses, the altimeter setting, the standby NAV frequency (click to swap it in) and the 737 autopilot windows (click to hold). Shift turns in bigger steps.</p>
     <p>A connected joystick or yoke is picked up after you move it or press a button.</p>
     <h3>Joystick axes</h3>
     <div id="axes"></div>
@@ -68,6 +69,7 @@
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
+  <div id="tip" hidden></div>
   <div id="credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (buildings, roads, water) · Imagery: USDA, USGS The National Map; <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (contains modified Copernicus Sentinel data 2016 &amp; 2017) · Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain tiles</a></div>
   <script type="module" src="./src/main.ts"></script>
 </body>

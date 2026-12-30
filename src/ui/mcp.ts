@@ -40,6 +40,15 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
   };
 
   return {
+    /** The value set in a window, whether or not it is being held. */
+    selected: (m: 'hdg' | 'alt' | 'spd') => (input(m).value === '' ? null : +input(m).value),
+    /** Turns a window's knob, starting from what the aircraft is doing now. */
+    turn(m: 'hdg' | 'alt' | 'spd', delta: number) {
+      const was = input(m).value === '' ? current[m]() : +input(m).value;
+      input(m).value = String(m === 'hdg' ? wrap360(was + delta) : Math.max(m === 'spd' ? 120 : 0, Math.min(m === 'spd' ? 340 : 41000, was + delta)));
+      input(m).dispatchEvent(new Event('input'));
+    },
+    press: (m: 'hdg' | 'nav' | 'app' | 'alt' | 'spd') => button(m).click(),
     reset(visible: boolean) {
       box.hidden = !visible;
       for (const m of ['hdg', 'alt', 'spd']) input(m).value = '';

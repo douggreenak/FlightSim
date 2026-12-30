@@ -279,7 +279,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
-    .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6185], width, 0.018, '#f4f1e4'));
+    .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6165], width, 0.018, '#f4f1e4'));
 
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,

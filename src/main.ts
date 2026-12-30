@@ -8,6 +8,7 @@ import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
 import { createGpsBox } from './ui/gpsBox';
 import { createLook } from './ui/look';
+import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { createSound } from './sound';
 import { isBlocked } from './nav/sight';
@@ -389,6 +390,44 @@ async function main() {
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
   let last = performance.now(), behind = 0, sinceTrack = 0, frames = 0, since = last, fps = 0;
 
+  // The knobs and windows of the two cockpits, worked with the mouse.
+  const signed = (v: number) => String(Math.round(v) % 360).padStart(3, '0');
+  const course = (i: number, at: [number, number, number], radius: number): Dial => ({
+    at, radius,
+    tip: () => `NAV ${i + 1} course ${signed(radios.units[i].radio.obs)}° · scroll to turn (Shift: 10°)`,
+    turn: (step, big) => radios.units[i].turn(step * (big ? 10 : 1)),
+  });
+  const altimeter: Dial = {
+    at: [-0.132, 0.1, -0.376], radius: 0.042,
+    tip: () => `Altimeter setting ${setting.value} inHg · scroll to turn`,
+    turn: step => (setting.value = Math.max(28, Math.min(31, (+setting.value || pressure) + step * 0.01)).toFixed(2)),
+  };
+  // Frequencies are set as on the real radio: dial the standby window, then click to swap.
+  const receiver = (i: number, y: number): Dial[] => [
+    {
+      at: [0.162, y, -0.3485], radius: 0.017,
+      tip: () => `NAV ${i + 1} standby ${radios.units[i].radio.standby.toFixed(2)} · scroll to tune (Shift: MHz), click to swap`,
+      turn: (step, big) => radios.units[i].tune(step, big),
+      press: () => radios.units[i].swap(),
+    },
+    {
+      at: [0.13, y, -0.3485], radius: 0.017,
+      tip: () => `NAV ${i + 1} in use ${radios.units[i].radio.freq.toFixed(2)} · click to swap with standby`,
+      press: () => radios.units[i].swap(),
+    },
+  ];
+  const cessnaDials = [course(0, [-0.042, 0.101, -0.382], 0.042), course(1, [-0.042, -0.002, -0.382], 0.042), altimeter,
+    ...receiver(0, 0.1), ...receiver(1, 0.046)];
+  const held = (m: 'hdg' | 'alt' | 'spd', x: number, name: string, step: number, unit: string): Dial => ({
+    at: [x, 0.181, -0.6165], radius: 0.035,
+    tip: () => `${name} ${mcp.selected(m) ?? '—'}${unit} · scroll to set, click to ${autopilot.modes[m] === null ? 'hold' : 'let go'}`,
+    turn: (notch, big) => mcp.turn(m, notch * step * (big ? 10 : 1)),
+    press: () => mcp.press(m),
+  });
+  const jetDials = [course(0, [-0.243, 0.181, -0.6165], 0.03), held('spd', -0.153, 'Speed', 1, ' kt'), held('hdg', -0.059, 'Heading', 1, '°'),
+    held('alt', 0.037, 'Altitude', 100, ' ft'), course(1, [0.249, 0.181, -0.6165], 0.03)];
+  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? jetDials : cessnaDials), scene.project);
+
   function frame(now: number) {
     if (loading) {
       requestAnimationFrame(frame);
@@ -490,8 +529,8 @@ async function main() {
     const figure = (deg: number) => String(Math.round(wrap360(deg)) % 360).padStart(3, '0');
     scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
       // Course, speed, heading, altitude, vertical speed and the other course.
-      ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? s.ias)), figure(ap.hdg ?? headingMag),
-        String(Math.round((ap.alt ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs)]
+      ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
+        String(Math.round((ap.alt ?? mcp.selected('alt') ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs)]
       // Tower and ground on the communication radios, which are only for show.
       // Then the DME, a transponder squawking visual flight, and the time of day chosen.
       : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,

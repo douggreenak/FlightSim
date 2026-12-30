@@ -304,6 +304,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
   }
 
+  /** Where a point in the cockpit shows on screen, in CSS pixels. */
+  const project = (at: [number, number, number], radius: number) => {
+    if (!model.cockpit.visible) return null;
+    const p = model.cockpit.localToWorld(new THREE.Vector3(...at)).applyMatrix4(camera.matrixWorldInverse);
+    if (p.z > -0.1) return null;
+    const far = -p.z, h = canvas.clientHeight;
+    p.applyMatrix4(camera.projectionMatrix);
+    return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * h, radius: (radius * camera.projectionMatrix.elements[5] * h) / 2 / far };
+  };
+
   const loadBuildings = (list: Building[]) => buildings.load(list);
   const loadWater = (data: Water) => terrain.setWater(data);
   const loadAeroway = (data: Aeroway) => airfields.load(data);
@@ -318,5 +328,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadStreets, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadStreets, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

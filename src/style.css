@@ -29,6 +29,7 @@ input[type=number] { width: 62px; }
 #challengeBox p { margin: 6px 0; }
 #challengeBox .close { float: right; }
 dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-radius: 8px; }
+#tip { position: fixed; z-index: 5; pointer-events: none; padding: 3px 8px; border-radius: 4px; background: #000c; color: #fff; font-size: 12px; white-space: nowrap; }
 #credits { position: fixed; right: 6px; bottom: 2px; font-size: 10px; text-shadow: 0 0 3px #000; }
 #credits a { color: inherit; }
 #mcp { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; display: flex; gap: 12px; background: #1b1e22e6; border-radius: 8px; padding: 6px 10px; align-items: center; }

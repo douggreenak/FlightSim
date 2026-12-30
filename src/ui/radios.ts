@@ -52,6 +52,16 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
         radio.obs = wrap360(radio.obs + delta);
         obs.value = String(radio.obs);
       },
+      /** Turns the standby frequency, in whole megahertz or in 50 kHz steps, within the VOR band. */
+      tune(step: number, whole: boolean) {
+        const mhz = Math.floor(radio.standby), khz = Math.round((radio.standby - mhz) * 20);
+        const [m, k] = whole ? [108 + ((mhz - 108 + step + 10) % 10), khz] : [mhz, (khz + step + 20) % 20];
+        radio.standby = m + k / 20;
+        unit.show();
+      },
+      swap() {
+        q<HTMLButtonElement>('.swap').click();
+      },
     };
     freq.oninput = () => (radio.freq = +freq.value);
     standby.oninput = () => (radio.standby = +standby.value);
