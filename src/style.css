@@ -70,9 +70,21 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
 @media (max-height: 850px) {
   #map { width: 210px; }
   aside { max-width: 228px; }
+  aside button { padding: 2px 4px; font-size: 11px; }
   body.cockpit footer { max-height: calc(100vh - 318px); }
   body.cockpit #mcp { gap: 4px; padding: 4px 10px; }
   .radio { margin-bottom: 3px; padding: 3px 5px; }
+}
+/* Throttle, flaps, trim and brakes stay in sight however far the radios are scrolled. */
+body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padding: 3px 0; }
+/* Narrower windows: a slimmer column, so that the panel's own radios show beside it. */
+@media (max-width: 1150px) {
+  .radio, #engine { width: 212px; }
+  .radio input { width: 66px; padding: 3px 2px; }
+  .radio input.obs { width: 46px; }
+  .radio button { padding: 2px 2px; }
+  #engine { font-size: 11px; }
+  body.cockpit #mcp { max-width: 212px; }
 }
 /* Small windows and phones held sideways: keep the view. */
 @media (max-height: 600px), (max-width: 760px) {
