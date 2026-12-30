@@ -306,7 +306,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const busy = () => terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
 
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
-  const instruments = (panel: HTMLCanvasElement) => model.instruments(panel);
+  const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
 
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;

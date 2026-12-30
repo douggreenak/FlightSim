@@ -480,7 +480,14 @@ async function main() {
     } else drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
-    scene.instruments($<HTMLCanvasElement>('panel'));
+    const lit = radios.windows(), ap = autopilot.modes;
+    const figure = (deg: number) => String(Math.round(wrap360(deg)) % 360).padStart(3, '0');
+    scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
+      // Course, speed, heading, altitude, vertical speed and the other course.
+      ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? s.ias)), figure(ap.hdg ?? headingMag),
+        String(Math.round((ap.alt ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs)]
+      // Tower and ground on the communication radios, which are only for show.
+      : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf]);
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.

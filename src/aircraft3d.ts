@@ -9,7 +9,7 @@ export type AircraftId = 'c172' | 'b738max';
 
 export type { Motion };
 
-interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean }
+interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean; decal?: boolean }
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
 const textures = new Map<string, THREE.Texture>();
@@ -34,7 +34,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
   ]);
   const materials = list.map(info => {
-    const see = info.glass || info.opacity < 1;
+    // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
+    const see = info.glass || info.opacity < 1 || !!info.decal;
     const m = new THREE.MeshStandardMaterial({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
       map: info.map ? texture(info.map) : null,
@@ -46,8 +47,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       transparent: see,
       opacity: info.glass ? 0.16 : info.opacity,
       depthWrite: !see,
+      polygonOffset: !!info.decal,
+      polygonOffsetFactor: -2,
       // Cut-out parts of textures, without sorting trouble.
-      alphaTest: info.map && !see ? 0.4 : 0,
+      alphaTest: info.map && !see ? 0.4 : info.decal ? 0.02 : 0,
     });
     return m;
   });
@@ -93,6 +96,31 @@ function face(geometry: THREE.BufferGeometry, map: THREE.Texture, at: [number, n
   return mesh;
 }
 
+/** A small lit window showing figures, such as a radio frequency. */
+function lcd(parent: THREE.Group, at: [number, number, number], width: number, height: number, colour: string) {
+  const canvas = document.createElement('canvas');
+  canvas.height = 64;
+  canvas.width = Math.round((64 * width) / height);
+  const g = canvas.getContext('2d')!;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  parent.add(face(new THREE.PlaneGeometry(width, height), map, at));
+  let shown: string | undefined;
+  return (text: string) => {
+    if (text === shown) return;
+    shown = text;
+    g.fillStyle = '#060504';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = colour;
+    g.font = 'bold 50px "B612 Mono", "DejaVu Sans Mono", monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, canvas.width / 2, canvas.height / 2 + 3, canvas.width - 6);
+    map.needsUpdate = true;
+  };
+}
+
 export interface Aircraft3D {
   /** The outside of the aircraft, with its reference point at the origin. */
   group: THREE.Group;
@@ -103,8 +131,11 @@ export interface Aircraft3D {
   eye: [number, number, number];
   down: number;
   animate(m: Motion, inside: boolean): void;
-  /** Call after the instrument canvas has been redrawn. */
-  instruments(panel: HTMLCanvasElement): void;
+  /**
+   * Call after the instrument canvas has been redrawn. `figures` fill the lit
+   * windows: the Cessna's radios, or the 737's mode control panel.
+   */
+  instruments(panel: HTMLCanvasElement, figures: string[]): void;
   /** 0 by day to 1 at night: instruments turn down to their backlighting. */
   dim(dark: number): void;
   ready: boolean;
@@ -143,6 +174,12 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(ring);
   }
 
+  // NAV/COM one and two, each in use and standby, then the ADF.
+  const windows = [
+    ...[0.1, 0.046].flatMap(y => [0.056, 0.0925, 0.13, 0.162].map(x => lcd(cockpit, [x, y, -0.3485], 0.031, 0.0095, '#ff7a30'))),
+    ...[0.0695, 0.1135].map(x => lcd(cockpit, [x, -0.008, -0.3492], 0.031, 0.012, '#ff7a30')),
+  ];
+
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, ready: false,
     animate(m, within) {
@@ -159,7 +196,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       if (blades) blades.node.visible = !fast;
       if (disc) disc.node.visible = fast;
     },
-    instruments(canvas) {
+    instruments(canvas, figures) {
+      windows.forEach((show, i) => show(figures[i] ?? ''));
       if (panel.image !== canvas) {
         panel.dispose();
         panel.image = canvas;
@@ -218,6 +256,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     return screen.material;
   });
 
+  // The mode control panel: course, speed, heading, altitude, vertical speed, course.
+  const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
+    .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6185], width, 0.018, '#f4f1e4'));
+
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,
     animate(m, within) {
@@ -226,7 +268,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       if (!model) return;
       model.drive(jetValues(m), m.dt);
     },
-    instruments(canvas) {
+    instruments(canvas, figures) {
+      windows.forEach((show, i) => show(figures[i] ?? ''));
       for (const s of screens) {
         s.g.drawImage(canvas, s.from, 0, SCREEN_W * SHARP, SCREEN_H * SHARP, 0, 0, SCREEN_W * SHARP, SCREEN_H * SHARP);
         s.map.needsUpdate = true;

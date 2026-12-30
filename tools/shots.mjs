@@ -57,7 +57,7 @@ await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFac
 
 for (const [name, query, script] of shots) {
   const began = Date.now();
-  await send('Page.navigate', { url: `http://127.0.0.1:8766/?${query}` });
+  await send('Page.navigate', { url: `${process.env.BASE ?? 'http://127.0.0.1:8766/'}?${query}` });
   await sleep(2500);
   // Ready once nothing has been loading for three seconds.
   for (let quiet = 0; quiet < 6 && Date.now() - began < +(process.env.LIMIT ?? 90000);) {

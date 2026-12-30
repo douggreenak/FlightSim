@@ -85,6 +85,11 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
   return {
     units,
     ndb,
+    /** What the receivers' windows show: each frequency in use and standing by. */
+    windows: () => ({
+      nav: units.map(u => (u.radio.mystery ? ['---.--', '---.--'] : [u.radio.freq.toFixed(2), u.radio.standby.toFixed(2)])),
+      adf: String(adf.freq).padStart(4, '0'),
+    }),
     tuned: () => units.map(u => ({ station: station(u.radio.freq), obs: u.radio.obs, mystery: u.radio.mystery })),
     set(index: number, values: Partial<Radio>) {
       Object.assign(units[index].radio, { mystery: false }, values);

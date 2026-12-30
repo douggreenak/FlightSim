@@ -266,9 +266,9 @@ def build(objects, parts, hinges, textures, materials, moving):
                 around.setdefault(r[0], []).append(i)
         limit = math.cos(math.radians(o["crease"]))
         for i, (flags, (rgb, trans), refs, normal) in enumerate(faces):
-            texture = textures(o["texture"]) if o["texture"] else None
+            texture, decal = textures(o["texture"]) if o["texture"] else (None, False)
             glass = trans > 0.01 or bool(re.search(r"glas|window|windshield", o["name"], re.I))
-            key = (texture, (1, 1, 1) if texture else rgb, round(1 - trans, 2), glass)
+            key = (texture, (1, 1, 1) if texture else rgb, round(1 - trans, 2), glass, decal)
             mat = materials.setdefault(key, len(materials))
             corners = []
             for index, u, v in refs:
@@ -379,8 +379,19 @@ def write_glb(path, groups, origins, moving):
         f.write(struct.pack("<I4s", len(blob), b"BIN\0") + blob)
 
 
+def lettering(path):
+    """Whether a texture is mostly clear: labels and markings laid over a panel."""
+    result = subprocess.run(["convert", path, "-format", "%[opaque] %[fx:mean.a]", "info:"], capture_output=True, text=True)
+    words = result.stdout.split()
+    return len(words) == 2 and words[0].lower() == "false" and float(words[1]) < 0.35
+
+
 def texture_store(limit, replace):
-    """Copies each texture used, shrunk to at most `limit` pixels and packed as WebP."""
+    """Copies each texture used, shrunk to at most `limit` pixels and packed as WebP.
+
+    Returns the file's name and whether it is lettering, which is kept larger so
+    that the words can still be read.
+    """
     names = {}
 
     def store(path):
@@ -390,12 +401,15 @@ def texture_store(limit, replace):
             name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(source)[0]).strip("-") + ".webp"
             target = os.path.join(OUT, "tex", name)
             if not os.path.exists(os.path.join(FG, source)):
-                names[source] = None
+                names[source] = (None, False)
             else:
-                if not os.path.exists(target):
+                decal = lettering(os.path.join(FG, source))
+                if decal:
+                    size = max(size, 2048)
+                if decal or not os.path.exists(target):
                     subprocess.run(["convert", os.path.join(FG, source), "-resize", f"{size}x{size}>", "-strip",
                                     "-define", "webp:alpha-quality=90", "-quality", "86", target], check=True)
-                names[source] = name
+                names[source] = (name, decal)
         return names[source]
 
     return store
@@ -419,8 +433,8 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         thin(groups, cell)
     write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins, moving)
     listed = [None] * len(materials)
-    for (texture, rgb, opacity, glass), i in materials.items():
-        listed[i] = {"map": texture, "color": rgb, "opacity": opacity, "glass": glass}
+    for (texture, rgb, opacity, glass, decal), i in materials.items():
+        listed[i] = {"map": texture, "color": rgb, "opacity": opacity, "glass": glass, **({"decal": True} if decal else {})}
     json.dump(listed, open(os.path.join(OUT, f"{name}.json"), "w"), separators=(",", ":"))
     tris = sum(len(g["indices"]) // 3 for g in groups.values())
     print(f"{name}: {tris} triangles, {len(groups)} draws, {os.path.getsize(os.path.join(OUT, name + '.glb')) / 1e6:.1f} MB")
@@ -449,7 +463,8 @@ convert("c172-parked", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, re
 convert("c172-cockpit", [("c172p/Models/c172p.xml", NOUGHT)], replace=PAINT, wanted=C172_SURFACES + C172_CONTROLS,
         skip=r"garmin196|Effects|/(asi|AI|alt|tc|VSI|RPM|hi|vor|mag-compass|oat)/|kr87-adf/ki227|gear/|Human|EGT"
              r"|Immat|Exterior|FE-ELT|Baggages|control-lock|c172sp",
-        drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain",
+        drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain"
+             r"|^(Comm|Nav)(Use|Stby)|^indicator\.(Use|Stby)",   # The radio figures are drawn live.
         parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast")],
         hinges={"propeller": "spin", "disc": "spin"}, tiny=0.012)
 
