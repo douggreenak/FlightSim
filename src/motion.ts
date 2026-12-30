@@ -1,0 +1,66 @@
+import type { Values } from './rig';
+import { spoilerAngles } from './sim/spoilers';
+
+/** Everything that moves on the drawn aircraft. */
+export interface Motion {
+  aileron: number; elevator: number; rudder: number;
+  /** Flap position, and the lever that commands it, 0 up to 1 full. */
+  flaps: number; flapLever: number;
+  /** Speed brake and ground spoiler panels, and the speed brake lever. */
+  speedbrake: number; groundSpoilers: number; speedbrakeLever: number;
+  gear: number; throttle: number; mixture: number; trim: number; reverser: number;
+  /** Propeller RPM, or fan speed as N1 percent. */
+  rpm: number;
+  dt: number;
+}
+
+/** The FlightGear properties behind the Cessna's surfaces and controls. */
+export function cessnaValues(m: Motion): Values {
+  return {
+    'surface-positions/left-aileron-pos-norm': m.aileron,
+    'surface-positions/right-aileron-pos-norm': m.aileron,
+    'surface-positions/elevator-pos-norm': m.elevator,
+    // The real rudder moves 16 degrees each way.
+    'surface-positions/rudder-pos-norm': m.rudder * 1.25,
+    'surface-positions/flap-pos-norm': m.flaps,
+    'controls/flight/elevator-trim': m.trim,
+    'fdm/jsbsim/fcs/steer-pos-deg': m.rudder * 10,
+    'sim/model/c172p/cockpit/yoke-aileron': m.aileron,
+    'sim/model/c172p/cockpit/yoke-elevator': m.elevator,
+    'sim/model/c172p/cockpit/pedals-rudder': -m.rudder,
+    'sim/model/c172p/cockpit/flaps-lever': m.flapLever,
+    'params/controls/throttle': m.throttle,
+    'params/controls/mixture': m.mixture,
+  };
+}
+
+export function jetValues(m: Motion): Values {
+  const values: Values = {
+    // Scaled so the surfaces reach the real aircraft's limits: about 20 degrees.
+    'sim/multiplay/generic/float[7]': m.aileron * 0.55,
+    'sim/multiplay/generic/float[8]': m.aileron * 0.55,
+    'sim/multiplay/generic/float[9]': m.elevator * 0.7,
+    'sim/multiplay/generic/float[11]': -m.rudder * 0.87,
+    'surface-positions/flap-pos-norm': m.flaps,
+    'systems/hydraulic/elevator-manual': m.elevator,
+    'systems/hydraulic/aileron-manual': m.aileron,
+    'controls/flight/rudder': -m.rudder,
+    'controls/flight/elevator-trim': m.trim * 0.1,
+    'controls/flight/flaps': m.flapLever,
+    'controls/flight/speedbrake-norm': m.speedbrakeLever,
+  };
+  for (let i = 0; i < 3; i++) values[`gear/gear[${i}]/position-norm`] = m.gear;
+  for (let i = 0; i < 2; i++) {
+    values[`controls/engines/engine[${i}]/throttle`] = m.throttle;
+    values[`engines/engine[${i}]/n1`] = m.rpm;
+    values[`engines/engine[${i}]/reverser-pos-norm`] = m.reverser;
+  }
+  const { left, right } = spoilerAngles({ wheel: m.aileron, brake: m.speedbrake, ground: m.groundSpoilers });
+  // FlightGear numbers the panels from the left tip to the right tip.
+  [...left].reverse().concat(right).forEach((deg, i) => {
+    // The inboard ground spoilers are animated in degrees, the others as fractions.
+    const full = [60, 33, 33, 38, 38, -1, -1, 38, 38, 33, 33, 60][i];
+    values[`controls/flight/spoiler-${i + 1}`] = deg / full;
+  });
+  return values;
+}

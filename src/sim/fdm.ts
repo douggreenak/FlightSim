@@ -1,3 +1,4 @@
+import { groundSpoilers } from './spoilers';
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
 import { crashReason } from './crash';
@@ -55,6 +56,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     const air = start.altFt !== undefined;
     holdHeading = null;
     wingBias = 0;
+    lifting = false;
     wind.north = wind.east = 0;
     // A plain JSBSim reset keeps history from the last flight, which can throw the
     // aircraft into a spin, so each new flight gets a fresh instance.
@@ -89,6 +91,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     return c;
   }
 
+  let lifting = false;
+  const onGround = () => [0, 1, 2].some(i => get(`gear/unit[${i}]/WOW`) > 0);
+
   function apply(c: Controls) {
     set('fcs/elevator-cmd-norm', c.elevator);
     set('fcs/aileron-cmd-norm', c.aileron);
@@ -96,7 +101,10 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/rudder-cmd-norm', -c.rudder);
     for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, c.throttle);
     if (aircraft.retractableGear) set('gear/gear-cmd-norm', c.gear);
-    set('fcs/speedbrake-cmd-norm', c.speedbrake);
+    // The ground spoilers look after themselves, and take the flight spoilers up with them.
+    if (aircraft.jet) lifting = groundSpoilers(lifting, onGround(), c.throttle, get('velocities/vg-fps') / 1.68781);
+    set('fcs/speedbrake-cmd-norm', lifting ? 1 : c.speedbrake);
+    if (aircraft.jet) set('fcs/spoiler-cmd-norm', lifting ? 1 : 0);
     if (!aircraft.jet) set('fcs/mixture-cmd-norm', c.mixture);
     set('fcs/flap-cmd-norm', c.flaps);
     set('fcs/pitch-trim-cmd-norm', c.trim);
@@ -176,6 +184,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     n1: aircraft.jet ? get('propulsion/engine[0]/n1') : 0,
     mach: get('velocities/mach'),
     flapsNorm: get('fcs/flap-pos-norm'),
+    speedbrakePos: aircraft.jet ? get('fcs/speedbrake-pos-norm') : 0,
+    groundSpoilerPos: aircraft.jet ? get('fcs/spoiler-pos-norm') : 0,
+    onGround: onGround(),
     gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
     rollRate: (get('velocities/p-rad_sec') * 180) / Math.PI,
     pitchRate: (get('velocities/q-rad_sec') * 180) / Math.PI,

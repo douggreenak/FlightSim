@@ -1,51 +1,8 @@
 import type { FlightState } from '../sim/fdm';
 import type { VorReading } from '../nav/vor';
 
-const INK = '#e8e8e8';
-
-function dial(g: CanvasRenderingContext2D, x: number, y: number, label: string) {
-  g.save();
-  g.translate(x, y);
-  g.fillStyle = '#111';
-  g.beginPath(); g.arc(0, 0, 74, 0, 7); g.fill();
-  g.strokeStyle = '#555'; g.lineWidth = 3; g.stroke();
-  g.fillStyle = '#999'; g.font = '11px sans-serif'; g.textAlign = 'center';
-  g.fillText(label, 0, -30);
-}
-
-function needle(g: CanvasRenderingContext2D, angleDeg: number, length: number, width = 3) {
-  g.save(); g.rotate((angleDeg * Math.PI) / 180);
-  g.strokeStyle = INK; g.lineWidth = width;
-  g.beginPath(); g.moveTo(0, 8); g.lineTo(0, -length); g.stroke();
-  g.restore();
-}
-
-function pointer(g: CanvasRenderingContext2D, angleDeg: number, color: string) {
-  g.save(); g.rotate((angleDeg * Math.PI) / 180);
-  g.strokeStyle = color; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(0, 46); g.lineTo(0, -46); g.moveTo(-8, -34); g.lineTo(0, -46); g.lineTo(8, -34); g.stroke();
-  g.restore();
-}
-
-function scale(g: CanvasRenderingContext2D, marks: [number, string][]) {
-  g.fillStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (const [angle, text] of marks) {
-    const r = (angle * Math.PI) / 180;
-    g.fillText(text, 58 * Math.sin(r), -58 * Math.cos(r));
-  }
-}
-
-function compassCard(g: CanvasRenderingContext2D, heading: number) {
-  g.save(); g.rotate((-heading * Math.PI) / 180);
-  g.fillStyle = INK; g.strokeStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let a = 0; a < 360; a += 10) {
-    g.save(); g.rotate((a * Math.PI) / 180);
-    g.lineWidth = 1; g.beginPath(); g.moveTo(0, -72); g.lineTo(0, a % 30 ? -67 : -63); g.stroke();
-    if (a % 30 === 0) g.fillText(a === 0 ? 'N' : a === 90 ? 'E' : a === 180 ? 'S' : a === 270 ? 'W' : String(a / 10), 0, -53);
-    g.restore();
-  }
-  g.restore();
-}
+const INK = '#f2f2ec', AMBER = '#ffb52e', FONT = '"Arial Narrow", "Roboto Condensed", "Liberation Sans Narrow", Arial, sans-serif';
+const RAD = Math.PI / 180;
 
 export interface PanelData {
   s: FlightState; headingMag: number;
@@ -61,110 +18,372 @@ export interface PanelData {
 
 /** The canvas holds the flight instruments, then a tachometer used by the 3D cockpit. */
 export const PANEL_HEIGHT = 496;
+/** Canvas pixels to each unit of the layout, so markings stay sharp close up. */
+export const SHARP = 2;
 
-export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
-  const { s } = d;
-  g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+/** Where each instrument is drawn: its centre in layout units. Used for clicking on them too. */
+export const DIALS = {
+  asi: [80, 80], attitude: [240, 80], altimeter: [400, 80], vor1: [560, 80], adf: [720, 80],
+  turn: [80, 240], heading: [240, 240], vsi: [400, 240], vor2: [560, 240], rmi: [720, 240], tach: [80, 400],
+} as const;
 
-  dial(g, 80, 80, 'KT');
-  scale(g, [40, 60, 80, 100, 120, 140, 160].map(v => [(v - 20) * 2.2, String(v)]));
-  needle(g, (Math.max(20, s.ias) - 20) * 2.2, 52);
+type G = CanvasRenderingContext2D;
+
+/** The black face of an instrument; leaves the origin at its centre. */
+function face(g: G, [x, y]: readonly [number, number]) {
+  g.save();
+  g.translate(x, y);
+  const shade = g.createRadialGradient(0, -20, 10, 0, 0, 76);
+  shade.addColorStop(0, '#1c1d20');
+  shade.addColorStop(1, '#0a0a0b');
+  g.fillStyle = shade;
+  g.beginPath(); g.arc(0, 0, 75, 0, 7); g.fill();
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+}
+
+/** Raised rim, the shadow it casts and a faint reflection in the glass. */
+function close(g: G) {
+  const inner = g.createRadialGradient(0, 0, 62, 0, 0, 75);
+  inner.addColorStop(0, 'rgba(0,0,0,0)');
+  inner.addColorStop(1, 'rgba(0,0,0,0.55)');
+  g.fillStyle = inner;
+  g.beginPath(); g.arc(0, 0, 75, 0, 7); g.fill();
+  const glass = g.createLinearGradient(-50, -70, 20, 20);
+  glass.addColorStop(0, 'rgba(210,225,255,0.13)');
+  glass.addColorStop(0.55, 'rgba(210,225,255,0.02)');
+  glass.addColorStop(1, 'rgba(210,225,255,0)');
+  g.fillStyle = glass;
+  g.beginPath(); g.arc(0, 0, 73, 0, 7); g.fill();
+  const rim = g.createLinearGradient(-60, -60, 60, 60);
+  rim.addColorStop(0, '#77797d');
+  rim.addColorStop(0.5, '#34363a');
+  rim.addColorStop(1, '#18191b');
+  g.strokeStyle = rim;
+  g.lineWidth = 3.5;
+  g.beginPath(); g.arc(0, 0, 75.5, 0, 7); g.stroke();
   g.restore();
+}
 
-  dial(g, 240, 80, '');
-  g.save(); g.beginPath(); g.arc(0, 0, 70, 0, 7); g.clip();
-  g.rotate((-s.roll * Math.PI) / 180); g.translate(0, s.pitch * 2.5);
-  g.fillStyle = '#3d7fc4'; g.fillRect(-200, -300, 400, 300);
-  g.fillStyle = '#7a5230'; g.fillRect(-200, 0, 400, 300);
-  g.strokeStyle = INK; g.lineWidth = 1;
-  for (const p of [-20, -10, 0, 10, 20]) {
-    const w = p === 0 ? 70 : 20;
-    g.beginPath(); g.moveTo(-w, -p * 2.5); g.lineTo(w, -p * 2.5); g.stroke();
+function words(g: G, text: string, x: number, y: number, size = 10, colour = INK, bold = false) {
+  g.fillStyle = colour;
+  g.font = `${bold ? 'bold ' : ''}${size}px ${FONT}`;
+  g.fillText(text, x, y);
+}
+
+/** A radial mark at an angle clockwise from the top. */
+function tick(g: G, angle: number, from: number, to: number, width = 1.2, colour = INK) {
+  const s = Math.sin(angle * RAD), c = -Math.cos(angle * RAD);
+  g.strokeStyle = colour; g.lineWidth = width;
+  g.beginPath(); g.moveTo(s * from, c * from); g.lineTo(s * to, c * to); g.stroke();
+}
+
+function arc(g: G, from: number, to: number, radius: number, colour: string, width: number) {
+  g.strokeStyle = colour; g.lineWidth = width;
+  g.beginPath(); g.arc(0, 0, radius, (from - 90) * RAD, (to - 90) * RAD); g.stroke();
+}
+
+function around(g: G, angle: number, radius: number, text: string, size = 13) {
+  words(g, text, radius * Math.sin(angle * RAD), -radius * Math.cos(angle * RAD), size, INK, true);
+}
+
+/** A tapered pointer with a counterweight, casting a small shadow on the face. */
+function needle(g: G, angle: number, length: number, width = 3.2, colour = INK) {
+  for (const [dx, dy, paint] of [[2, 3, 'rgba(0,0,0,0.45)'], [0, 0, colour]] as const) {
+    g.save(); g.translate(dx, dy); g.rotate(angle * RAD);
+    g.fillStyle = paint;
+    g.beginPath();
+    g.moveTo(-width / 2, 4); g.lineTo(-width * 0.18, -length); g.lineTo(width * 0.18, -length); g.lineTo(width / 2, 4);
+    g.lineTo(width * 0.65, 18); g.lineTo(-width * 0.65, 18); g.closePath();
+    g.fill();
+    g.restore();
+  }
+}
+
+function hub(g: G, radius = 6) {
+  const cap = g.createRadialGradient(-2, -2, 1, 0, 0, radius);
+  cap.addColorStop(0, '#6a6c70');
+  cap.addColorStop(1, '#141416');
+  g.fillStyle = cap;
+  g.beginPath(); g.arc(0, 0, radius, 0, 7); g.fill();
+}
+
+/** A turning compass rose with the figure for each thirty degrees. */
+function compassCard(g: G, heading: number) {
+  g.save(); g.rotate(-heading * RAD);
+  for (let a = 0; a < 360; a += 5) tick(g, a, a % 10 ? 66 : 63, 71, a % 30 ? 1 : 1.8);
+  for (let a = 0; a < 360; a += 30) {
+    g.save(); g.rotate(a * RAD);
+    words(g, a === 0 ? 'N' : a === 90 ? 'E' : a === 180 ? 'S' : a === 270 ? 'W' : String(a / 10), 0, -53, a % 90 ? 12 : 15, INK, true);
+    g.restore();
   }
   g.restore();
-  g.strokeStyle = '#fc0'; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(-34, 0); g.lineTo(-10, 0); g.lineTo(0, 8); g.lineTo(10, 0); g.lineTo(34, 0); g.stroke();
-  g.restore();
+}
 
-  dial(g, 400, 80, 'FT');
-  scale(g, Array.from({ length: 10 }, (_, i) => [i * 36, String(i)] as [number, string]));
-  needle(g, ((d.altFt % 10000) / 10000) * 360, 34, 6);
-  needle(g, ((d.altFt % 1000) / 1000) * 360, 52);
-  g.fillStyle = '#000'; g.fillRect(-24, 16, 48, 17);
-  g.fillStyle = INK; g.fillText(String(Math.round(d.altFt / 10) * 10), 0, 25);
-  g.font = '10px sans-serif'; g.fillText(d.setting.toFixed(2), 0, -16);
+/** An arrow right across a card, as on an ADF or RMI. */
+function arrow(g: G, angle: number, colour: string, double = false) {
+  g.save(); g.rotate(angle * RAD);
+  g.strokeStyle = g.fillStyle = colour; g.lineWidth = double ? 1.6 : 3.4;
+  for (const x of double ? [-3, 3] : [0]) { g.beginPath(); g.moveTo(x, 48); g.lineTo(x, -40); g.stroke(); }
+  g.beginPath(); g.moveTo(0, -56); g.lineTo(-8, -38); g.lineTo(8, -38); g.closePath(); g.fill();
   g.restore();
+}
 
-  dial(g, 80, 240, 'TURN');
+/** A small symbol of an aeroplane seen from behind or above. */
+function plane(g: G, colour: string, scale = 1) {
+  g.save(); g.scale(scale, scale);
+  g.fillStyle = colour;
+  g.beginPath();
+  for (const [x, y] of [[0, -22], [3, -17], [3.5, -6], [24, 1], [24, 5], [3.5, 2], [2.5, 13], [10, 18], [10, 21], [0, 19]]) g.lineTo(x, y);
+  for (const [x, y] of [[-10, 21], [-10, 18], [-2.5, 13], [-3.5, 2], [-24, 5], [-24, 1], [-3.5, -6], [-3, -17]]) g.lineTo(x, y);
+  g.closePath(); g.fill();
+  g.restore();
+}
+
+function airspeed(g: G, d: PanelData) {
+  const at = (v: number) => (v - 20) * 2.02;
+  face(g, DIALS.asi);
+  arc(g, at(40), at(85), 67, '#f4f4f0', 3.5);
+  arc(g, at(48), at(129), 70.5, '#2fae46', 4);
+  arc(g, at(129), at(163), 70.5, '#f2c01e', 4);
+  tick(g, at(163), 62, 74, 3, '#e8322a');
+  for (let v = 40; v <= 190; v += 5) tick(g, at(v), v % 10 ? 63 : 59, 69, v % 10 ? 1 : 1.8);
+  for (let v = 40; v <= 180; v += 20) around(g, at(v), 47, String(v), 12);
+  words(g, 'AIRSPEED', 0, -20, 9);
+  words(g, 'KNOTS', 0, 24, 9);
+  needle(g, at(Math.max(20, Math.min(195, d.s.ias))), 60);
+  hub(g);
+  close(g);
+}
+
+function attitude(g: G, d: PanelData) {
+  const { s } = d, perDegree = 2.3;
+  face(g, DIALS.attitude);
+  g.save(); g.beginPath(); g.arc(0, 0, 68, 0, 7); g.clip();
+  g.rotate(-s.roll * RAD); g.translate(0, s.pitch * perDegree);
+  const sky = g.createLinearGradient(0, -110, 0, 0);
+  sky.addColorStop(0, '#1c5fa8'); sky.addColorStop(1, '#69a9e0');
+  g.fillStyle = sky; g.fillRect(-250, -400, 500, 400);
+  const earth = g.createLinearGradient(0, 0, 0, 110);
+  earth.addColorStop(0, '#8b5a2b'); earth.addColorStop(1, '#4e3017');
+  g.fillStyle = earth; g.fillRect(-250, 0, 500, 400);
   g.strokeStyle = INK; g.lineWidth = 2;
-  for (const a of [-90, -70, 70, 90]) { g.save(); g.rotate((a * Math.PI) / 180); g.beginPath(); g.moveTo(0, -70); g.lineTo(0, -60); g.stroke(); g.restore(); }
-  g.save(); g.rotate((Math.max(-30, Math.min(30, (s.yawRate / 3) * 20)) * Math.PI) / 180);
-  g.lineWidth = 4; g.beginPath(); g.moveTo(-50, 0); g.lineTo(50, 0); g.moveTo(0, 0); g.lineTo(0, -12); g.stroke(); g.restore();
-  g.strokeRect(-30, 20, 60, 14);
-  g.fillStyle = INK; g.beginPath(); g.arc(Math.max(-23, Math.min(23, -s.slip * 120)), 27, 6, 0, 7); g.fill();
+  g.beginPath(); g.moveTo(-200, 0); g.lineTo(200, 0); g.stroke();
+  g.lineWidth = 1.3;
+  for (let p = -30; p <= 30; p += 5) {
+    if (!p) continue;
+    const w = p % 10 ? 8 : 18;
+    g.beginPath(); g.moveTo(-w, -p * perDegree); g.lineTo(w, -p * perDegree); g.stroke();
+    if (p % 10 === 0) for (const side of [-26, 26]) words(g, String(Math.abs(p)), side, -p * perDegree, 9);
+  }
   g.restore();
+  // Bank scale turns with the sky; the pointer stays with the aeroplane.
+  g.save(); g.rotate(-s.roll * RAD);
+  for (const a of [-60, -45, -30, -20, -10, 10, 20, 30, 45, 60]) tick(g, a, 60, a % 30 ? 67 : 71, a % 30 ? 1.3 : 2.2);
+  g.fillStyle = INK; g.beginPath(); g.moveTo(0, -60); g.lineTo(-5, -69); g.lineTo(5, -69); g.fill();
+  g.restore();
+  g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -59); g.lineTo(-5, -48); g.lineTo(5, -48); g.fill();
+  for (const [width, colour] of [[6, '#111'], [3, AMBER]] as const) {
+    g.strokeStyle = colour; g.lineWidth = width;
+    g.beginPath(); g.moveTo(-40, 0); g.lineTo(-14, 0); g.lineTo(-7, 7); g.moveTo(40, 0); g.lineTo(14, 0); g.lineTo(7, 7); g.stroke();
+  }
+  g.fillStyle = AMBER; g.beginPath(); g.arc(0, 0, 2.5, 0, 7); g.fill();
+  close(g);
+}
 
-  dial(g, 240, 240, d.hsi ? 'HSI' : 'HDG');
+function altimeter(g: G, d: PanelData) {
+  face(g, DIALS.altimeter);
+  for (let i = 0; i < 50; i++) tick(g, i * 7.2, i % 5 ? 65 : 61, 71, i % 5 ? 1 : 2);
+  for (let i = 0; i < 10; i++) around(g, i * 36, 50, String(i), 15);
+  words(g, 'ALT', 0, -25, 10);
+  words(g, '100 FEET', 0, -15, 7);
+  // Pressure window on the right, and the height in figures for beginners.
+  g.fillStyle = '#000'; g.fillRect(10, -8, 33, 14);
+  words(g, d.setting.toFixed(2), 26.5, -1, 10);
+  g.fillStyle = '#000'; g.fillRect(-23, 17, 46, 16);
+  g.strokeStyle = '#444'; g.lineWidth = 1; g.strokeRect(-23, 17, 46, 16);
+  words(g, String(Math.round(d.altFt / 10) * 10), 0, 25.5, 12, INK, true);
+  needle(g, ((d.altFt % 100000) / 100000) * 360, 66, 1.6);
+  needle(g, ((d.altFt % 10000) / 10000) * 360, 36, 8);
+  needle(g, ((d.altFt % 1000) / 1000) * 360, 62, 3.4);
+  hub(g);
+  close(g);
+}
+
+function turnCoordinator(g: G, d: PanelData) {
+  const { s } = d;
+  face(g, DIALS.turn);
+  words(g, 'TURN COORDINATOR', 0, -40, 8.5);
+  // A standard rate turn of three degrees a second puts the wingtip on the L or R mark.
+  for (const a of [-90, -70, 70, 90]) tick(g, a, 58, 70, 2.4);
+  words(g, 'L', -52, 27, 11, INK, true);
+  words(g, 'R', 52, 27, 11, INK, true);
+  words(g, '2 MIN', 0, 58, 9);
+  g.save(); g.rotate(Math.max(-32, Math.min(32, (s.yawRate / 3) * 20)) * RAD);
+  g.fillStyle = INK;
+  g.fillRect(-52, -2, 104, 3.5);
+  g.fillRect(-16, -3, 32, 2);
+  g.beginPath(); g.moveTo(-1.5, -14); g.lineTo(1.5, -14); g.lineTo(3, 0); g.lineTo(-3, 0); g.fill();
+  g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fill();
+  g.restore();
+  // The ball rolls in a curved tube.
+  g.strokeStyle = '#e9e6d2'; g.lineWidth = 15; g.lineCap = 'round';
+  g.beginPath(); g.arc(0, -70, 107, 77 * RAD, 103 * RAD); g.stroke();
+  g.lineCap = 'butt';
+  const ball = Math.max(-11.5, Math.min(11.5, -s.slip * 55));
+  g.fillStyle = '#111'; g.beginPath(); g.arc(107 * Math.sin(ball * RAD), -70 + 107 * Math.cos(ball * RAD), 6.5, 0, 7); g.fill();
+  g.strokeStyle = '#111'; g.lineWidth = 1.5;
+  for (const x of [-8, 8]) { g.beginPath(); g.moveTo(x, 30); g.lineTo(x, 45); g.stroke(); }
+  close(g);
+}
+
+function headingIndicator(g: G, d: PanelData) {
+  face(g, DIALS.heading);
   compassCard(g, d.gyroHeading);
+  for (const a of [45, 90, 135, 180, 225, 270, 315]) tick(g, a, 72, 75, 2.5);
+  plane(g, 'rgba(242,242,236,0.9)');
   if (d.hsi) {
     const { obs, reading } = d.nav[0];
-    g.save(); g.rotate(((obs - d.gyroHeading) * Math.PI) / 180);
-    g.strokeStyle = '#6f6'; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(0, -48); g.lineTo(0, -28); g.moveTo(-6, -38); g.lineTo(0, -48); g.lineTo(6, -38); g.moveTo(0, 28); g.lineTo(0, 46); g.stroke();
-    if (reading.flag !== 'OFF') {
-      g.beginPath(); g.moveTo(reading.needle * 30, -24); g.lineTo(reading.needle * 30, 24); g.stroke();
-    }
+    g.save(); g.rotate((obs - d.gyroHeading) * RAD);
+    g.strokeStyle = g.fillStyle = '#5ce06a'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, -30); g.lineTo(0, -48); g.moveTo(0, 30); g.lineTo(0, 48); g.stroke();
+    g.beginPath(); g.moveTo(0, -56); g.lineTo(-6, -45); g.lineTo(6, -45); g.fill();
+    g.fillStyle = INK;
+    for (const k of [-2, -1, 1, 2]) { g.beginPath(); g.arc(k * 13, 0, 2, 0, 7); g.fill(); }
+    if (reading.flag !== 'OFF') { g.beginPath(); g.moveTo(reading.needle * 28, -27); g.lineTo(reading.needle * 28, 27); g.stroke(); }
     g.restore();
   }
-  g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -30); g.stroke();
-  g.fillStyle = INK; g.font = '14px sans-serif';
-  g.fillText(String(Math.round(d.gyroHeading) % 360).padStart(3, '0') + '°', 0, 8);
-  g.restore();
+  g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -62); g.lineTo(-5, -74); g.lineTo(5, -74); g.fill();
+  g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(-18, 27, 36, 14);
+  words(g, String(Math.round(d.gyroHeading) % 360).padStart(3, '0') + '°', 0, 34.5, 11.5, INK, true);
+  close(g);
+}
 
-  dial(g, 400, 240, '×100 FPM');
-  scale(g, [[-90, '0'], [-45, '5'], [0, '10'], [-135, '5'], [-180, '10'], [45, '15']]);
-  needle(g, -90 + Math.max(-1350, Math.min(1350, s.vsFpm)) * 0.09, 52);
-  g.restore();
+function verticalSpeed(g: G, d: PanelData) {
+  face(g, DIALS.vsi);
+  const at = (fpm: number) => -90 + fpm * 0.09;
+  for (let v = -1500; v <= 1500; v += 100) tick(g, at(v), v % 500 ? 64 : 59, 70, v % 500 ? 1 : 2);
+  for (const [v, t] of [[0, '0'], [500, '5'], [1000, '10'], [1500, '15'], [-500, '5'], [-1000, '10'], [-1500, '15']] as const) {
+    // Fifteen hundred up and down meet at the right-hand side, so it is written once.
+    if (v !== -1500) around(g, at(v), 47, t, 13);
+  }
+  words(g, 'VERTICAL SPEED', 0, -22, 8);
+  words(g, '100 FEET PER MIN', 0, 22, 7.5);
+  words(g, 'UP', -34, -13, 9);
+  words(g, 'DOWN', -34, 13, 9);
+  needle(g, at(Math.max(-1500, Math.min(1500, d.s.vsFpm))), 60);
+  hub(g);
+  close(g);
+}
 
-  d.nav.forEach((n, i) => {
-    dial(g, 560, 80 + i * 160, `VOR ${i + 1}`);
-    compassCard(g, n.obs);
-    g.fillStyle = '#fc0'; g.beginPath(); g.moveTo(-6, -74); g.lineTo(6, -74); g.lineTo(0, -64); g.fill();
-    g.fillStyle = INK;
-    for (let k = -5; k <= 5; k++) { g.beginPath(); g.arc(k * 8, 0, k ? 1.5 : 4, 0, 7); g.fill(); }
-    g.strokeStyle = '#fff'; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(n.reading.needle * 40, -38); g.lineTo(n.reading.needle * 40, 34); g.stroke();
-    // Glide slope needle, shown only on an ILS.
-    if (n.reading.glide != null) {
-      g.beginPath(); g.moveTo(-38, -n.reading.glide * 34); g.lineTo(34, -n.reading.glide * 34); g.stroke();
-    }
-    g.font = 'bold 13px sans-serif';
-    g.fillStyle = n.reading.flag === 'OFF' ? '#f55' : '#7f7';
-    g.fillText(n.reading.flag, 26, 20);
+function courseIndicator(g: G, d: PanelData, which: 0 | 1) {
+  const { reading, obs } = d.nav[which];
+  face(g, which ? DIALS.vor2 : DIALS.vor1);
+  compassCard(g, obs);
+  g.fillStyle = '#101113'; g.beginPath(); g.arc(0, 0, 43, 0, 7); g.fill();
+  g.strokeStyle = '#2c2e31'; g.lineWidth = 1.5; g.stroke();
+  g.fillStyle = AMBER; g.beginPath(); g.moveTo(-6, -74); g.lineTo(6, -74); g.lineTo(0, -62); g.fill();
+  g.beginPath(); g.moveTo(-4, 74); g.lineTo(4, 74); g.lineTo(0, 66); g.fill();
+  // Five dots each way; full deflection is ten degrees.
+  g.strokeStyle = g.fillStyle = INK; g.lineWidth = 1.2;
+  g.beginPath(); g.arc(0, 0, 4, 0, 7); g.stroke();
+  for (let k = -5; k <= 5; k++) {
+    if (!k) continue;
+    g.beginPath(); g.arc(k * 7.6, 0, 1.6, 0, 7); g.fill();
+    g.beginPath(); g.arc(0, k * 6.4, 1.6, 0, 7); g.fill();
+  }
+  words(g, `VOR ${which + 1}`, -19, -27, 9, '#b9bbc0');
+  // TO, FROM or the red warning flag.
+  g.fillStyle = '#000'; g.fillRect(8, 9, 30, 17);
+  if (reading.flag === 'OFF') {
+    g.save(); g.beginPath(); g.rect(8, 9, 30, 17); g.clip();
+    g.strokeStyle = '#e8322a'; g.lineWidth = 4;
+    for (let x = -10; x < 50; x += 9) { g.beginPath(); g.moveTo(x, 26); g.lineTo(x + 17, 9); g.stroke(); }
     g.restore();
-  });
+    words(g, 'NAV', 23, 17.5, 10, '#fff', true);
+  } else {
+    if (reading.flag === 'TO' || reading.flag === 'FROM') {
+      const up = reading.flag === 'TO', y = up ? 11 : 24;
+      g.fillStyle = INK; g.beginPath(); g.moveTo(11, y + (up ? 5 : -5)); g.lineTo(19, y + (up ? 5 : -5)); g.lineTo(15, y); g.fill();
+    }
+    words(g, reading.flag, reading.flag === 'LOC' ? 23 : 25, reading.flag === 'LOC' ? 17.5 : 19, 9, '#8ef08e', true);
+  }
+  const bar = (x1: number, y1: number, x2: number, y2: number) => {
+    for (const [dx, colour] of [[1.5, 'rgba(0,0,0,0.5)'], [0, '#fff']] as const) {
+      g.strokeStyle = colour; g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(x1 + dx, y1 + dx); g.lineTo(x2 + dx, y2 + dx); g.stroke();
+    }
+  };
+  bar(reading.needle * 38, -37, reading.needle * 38, 33);
+  // Glide slope needle, shown only on an ILS.
+  if (reading.glide != null) bar(-36, -reading.glide * 32, 33, -reading.glide * 32);
+  if (reading.glide == null) words(g, 'GS', -23, 17, 9, '#77797e');
+  // The knob that turns the course card.
+  g.fillStyle = '#26282b'; g.beginPath(); g.arc(-55, 55, 12, 0, 7); g.fill();
+  g.strokeStyle = '#66686c'; g.lineWidth = 1.5; g.stroke();
+  for (let a = 0; a < 360; a += 30) {
+    g.beginPath(); g.moveTo(-55 + 9 * Math.cos(a * RAD), 55 + 9 * Math.sin(a * RAD)); g.lineTo(-55 + 12 * Math.cos(a * RAD), 55 + 12 * Math.sin(a * RAD)); g.stroke();
+  }
+  words(g, 'OBS', -55, 55.5, 8, INK, true);
+  close(g);
+}
 
-  dial(g, 720, 80, 'ADF');
+function adf(g: G, d: PanelData) {
+  face(g, DIALS.adf);
   compassCard(g, 0);
-  if (d.adf !== null) pointer(g, d.adf, '#fc0');
-  g.restore();
+  plane(g, '#5d6066', 0.9);
+  words(g, 'ADF', 0, 30, 10);
+  if (d.adf !== null) arrow(g, d.adf, AMBER);
+  hub(g);
+  close(g);
+}
 
-  dial(g, 720, 240, 'RMI');
+function radioMagnetic(g: G, d: PanelData) {
+  face(g, DIALS.rmi);
   compassCard(g, d.headingMag);
-  g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -62); g.stroke();
-  if (d.vorBearing !== null) pointer(g, d.vorBearing - d.headingMag, '#5ee');
-  if (d.adf !== null) pointer(g, d.adf, '#fc0');
-  g.restore();
+  g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -64); g.lineTo(-5, -75); g.lineTo(5, -75); g.fill();
+  words(g, 'RMI', 0, 30, 10);
+  if (d.vorBearing !== null) arrow(g, d.vorBearing - d.headingMag, '#4fe3ee', true);
+  if (d.adf !== null) arrow(g, d.adf, AMBER);
+  hub(g);
+  close(g);
+}
 
-  dial(g, 80, 400, 'RPM');
-  scale(g, [0, 5, 10, 15, 20, 25, 30].map(v => [-135 + v * 9, String(v)]));
-  g.strokeStyle = '#3c6'; g.lineWidth = 5; g.beginPath(); g.arc(0, 0, 70, (79 - 90) * Math.PI / 180, (128 - 90) * Math.PI / 180); g.stroke();
-  needle(g, -135 + (Math.min(3000, s.rpm) / 100) * 9, 52);
-  g.fillStyle = INK; g.font = '11px sans-serif'; g.textAlign = 'center'; g.fillText('×100', 0, 28);
-  g.restore();
+function tachometer(g: G, d: PanelData) {
+  const at = (rpm: number) => -135 + rpm * 0.09;
+  face(g, DIALS.tach);
+  arc(g, at(2100), at(2650), 68, '#2fae46', 5);
+  tick(g, at(2700), 60, 74, 3, '#e8322a');
+  for (let v = 0; v <= 3000; v += 100) tick(g, at(v), v % 500 ? 63 : 58, 68, v % 500 ? 1 : 2);
+  for (let v = 0; v <= 3000; v += 500) around(g, at(v), 46, String(v / 100), 13);
+  words(g, 'RPM', 0, -18, 11);
+  words(g, '× 100', 0, 22, 9);
+  g.fillStyle = '#000'; g.fillRect(-20, 33, 40, 15);
+  words(g, String(Math.round(d.s.rpm / 10) * 10), 0, 41, 11, INK, true);
+  needle(g, at(Math.min(3000, d.s.rpm)), 58);
+  hub(g);
+  close(g);
+}
 
-  g.fillStyle = INK; g.font = '13px sans-serif'; g.textAlign = 'left';
-  g.fillText(`RPM ${Math.round(s.rpm)}`, 8, 336);
-  g.fillText(`GS ${Math.round(s.groundKts)} kt`, 110, 336);
+export function drawPanel(g: G, d: PanelData) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+  g.setTransform(SHARP, 0, 0, SHARP, 0, 0);
+  airspeed(g, d);
+  attitude(g, d);
+  altimeter(g, d);
+  turnCoordinator(g, d);
+  headingIndicator(g, d);
+  if (d.hsi) words(g, 'HSI', DIALS.heading[0], DIALS.heading[1] - 30, 9);
+  verticalSpeed(g, d);
+  courseIndicator(g, d, 0);
+  courseIndicator(g, d, 1);
+  adf(g, d);
+  radioMagnetic(g, d);
+  tachometer(g, d);
+
+  g.fillStyle = INK; g.font = `13px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
+  g.fillText(`GS ${Math.round(d.s.groundKts)} kt`, 110, 336);
   g.fillText(`Compass ${String(Math.round(d.headingMag) % 360).padStart(3, '0')}°`, 210, 336);
 }

@@ -19,7 +19,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 
 ## The 737 MAX 8
 
-It has a primary flight display, a navigation display, gear, flaps, speedbrake and an autopilot that holds heading, altitude and speed, follows a VOR course or the GPS, and flies an ILS (**APP**). The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. It wears the Alaska Airlines paint that comes with the FlightGear model.
+It has a primary flight display, a navigation display, gear, flaps, speedbrake and an autopilot that holds heading, altitude and speed, follows a VOR course or the GPS, and flies an ILS (**APP**). The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. The flight spoilers help the ailerons in a turn, and all twelve spoilers deploy on landing with the thrust levers at idle. It wears the Alaska Airlines paint that comes with the FlightGear model.
 
 ## Run it
 

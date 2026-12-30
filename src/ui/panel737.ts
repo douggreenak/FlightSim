@@ -1,6 +1,7 @@
 import { angleDiff, wrap360 } from '../nav/geo';
 import type { VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
+import { SHARP } from './panel';
 
 const INK = '#e8e8e8', MAGENTA = '#f6f', GREEN = '#6f6', CYAN = '#5ee';
 
@@ -117,7 +118,9 @@ function navigationDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
 }
 
 export function drawPanel737(g: CanvasRenderingContext2D, d: Panel737Data) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+  g.setTransform(SHARP, 0, 0, SHARP, 0, 0);
   g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, 640, 344);
   g.textBaseline = 'middle';
   primaryDisplay(g, d);

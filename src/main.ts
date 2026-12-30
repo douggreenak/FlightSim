@@ -21,7 +21,7 @@ import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
-import { drawPanel, PANEL_HEIGHT } from './ui/panel';
+import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
@@ -168,8 +168,10 @@ async function main() {
   /** The gauge drawing grows a tachometer only when the 3D cockpit is using it. */
   function sizePanel() {
     const canvas = $<HTMLCanvasElement>('panel');
-    canvas.width = aircraft.jet ? 640 : 800;
-    canvas.height = !aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344;
+    const width = aircraft.jet ? 640 : 800;
+    canvas.width = width * SHARP;
+    canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
+    canvas.style.width = `${width}px`;
   }
   const nextView = () => setView(view === 'cockpit' ? 'panel' : view === 'panel' ? 'outside' : 'cockpit');
   let track: { lat: number; lon: number }[] = [];
@@ -444,7 +446,9 @@ async function main() {
     const tuned = radios.tuned();
     scene.render(s, view, {
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
-      speedbrake: controls.speedbrake, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt,
+      speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
+      flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: 0,
+      gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
     }, look);
     sound({
       jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm,
@@ -484,7 +488,7 @@ async function main() {
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }

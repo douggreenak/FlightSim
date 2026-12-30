@@ -45,7 +45,7 @@ def read_ac(path, matrix, offset, out):
             materials.append((tuple(round(float(x), 3) for x in rgb), round(float(trans), 3)))
             line = f.readline()
 
-        def read_object(matrix, offset):
+        def read_object(matrix, offset, groups):
             o = {"name": "", "texture": None, "crease": 45.0, "verts": [], "surfaces": [], "rep": (1, 1), "off": (0, 0)}
             rot, loc = IDENTITY, (0, 0, 0)
             while True:
@@ -93,17 +93,67 @@ def read_ac(path, matrix, offset, out):
                     here = mat_mul(matrix, rot)
                     at = apply(matrix, offset, loc)
                     if o["verts"] and o["surfaces"]:
+                        o["groups"] = groups
                         o["verts"] = [apply(here, at, v) for v in o["verts"]]
                         out.append(o)
                     for _ in range(int(words[1])):
                         f.readline()  # OBJECT ...
-                        read_object(here, at)
+                        read_object(here, at, groups + (o["name"],))
                     return
 
-        read_object(matrix, offset)
+        read_object(matrix, offset, ())
 
 
-def read_xml_model(path, offset, out, skip, seen=()):
+def animations(root, path, offset, wanted):
+    """The moving parts a model file describes, as (object names, step) pairs.
+
+    Only those driven by a property in `wanted` are kept. Points and directions
+    are turned into the simulator's right, up, aft.
+    """
+    trees = [root] + [ET.parse(os.path.join(os.path.dirname(path), e.get("include"))).getroot()
+                      for e in root.iter() if e.get("include", "").endswith("animation-common.xml")]
+    params = {c.tag: (c.text or "").strip() for p in root.findall("params") for c in p}
+
+    def number(node, name, fallback=0.0):
+        text = None if node is None else node.findtext(name)
+        return float(text) if text and text.strip() else fallback
+
+    def place(x, y, z):
+        return to_world((offset[0] + x, offset[1] + z, offset[2] - y))
+
+    found = []
+    for a in (a for tree in trees for a in tree.findall("animation")):
+        kind, prop = a.findtext("type"), a.find("property")
+        if prop is None or kind not in ("rotate", "translate", "spin", "knob", "slider"):
+            continue
+        name = (prop.text or "").strip() or params.get(prop.get("alias", "").rsplit("/", 1)[-1], "")
+        name = name.lstrip("/")
+        if name not in wanted:
+            continue
+        # Knobs and sliders turn or slide as their rotate and translate kin do.
+        kind = {"knob": "rotate", "slider": "translate"}.get(kind, kind)
+        step = {"k": kind[0], "v": name, "f": number(a, "factor", 1.0),
+                "o": number(a, "offset-deg") + number(a, "offset-m")}
+        table = a.find("interpolation")
+        if table is not None:
+            step["tab"] = sorted([number(e, "ind"), number(e, "dep")] for e in table.findall("entry"))
+        axis, centre = a.find("axis"), a.find("center")
+        if axis is not None and axis.find("x1-m") is not None:
+            one = [number(axis, f"{c}1-m") for c in "xyz"]
+            two = [number(axis, f"{c}2-m") for c in "xyz"]
+            point, way = place(*one), sub(place(*two), place(*one))
+        else:
+            way = to_world(tuple(number(axis, c) for c in ("x", "z")) + (-number(axis, "y"),))
+            point = place(*(number(centre, f"{c}-m") for c in "xyz"))
+        length = math.sqrt(sum(x * x for x in way)) or 1
+        step["a"] = [round(x / length, 5) for x in way]
+        if kind != "translate":
+            step["p"] = [round(x, 4) for x in point]
+        found.append(([(o.text or "").strip() for o in a.findall("object-name")], step))
+    return found
+
+
+def read_xml_model(path, offset, out, skip, seen=(), wanted=(), mesh=None):
     """Follows a FlightGear model file and the models it includes."""
     if path.endswith(".ac"):
         read_ac(path, IDENTITY, offset, out)
@@ -128,9 +178,11 @@ def read_xml_model(path, offset, out, skip, seen=()):
             return os.path.join(FG, "max", ref[len("Aircraft/737-MAX/"):])
         return None if ref.startswith("Aircraft/") else os.path.join(os.path.dirname(path), ref)
 
+    first = len(out)
     own = root.findtext("path")
-    if own and resolve(own):
-        read_ac(resolve(own), IDENTITY, offset, out)
+    own = os.path.join(FG, mesh) if mesh else own and resolve(own)
+    if own:
+        read_ac(own, IDENTITY, offset, out)
     for model in root.findall("model"):
         ref = resolve(model.findtext("path") or "")
         if not ref or not os.path.exists(ref) or re.search(skip, ref):
@@ -138,14 +190,19 @@ def read_xml_model(path, offset, out, skip, seen=()):
         at, pitch = moved(model.find("offsets"), offset)
         if pitch:
             inner = []
-            read_xml_model(ref, (0, 0, 0), inner, skip, seen + (path,))
+            read_xml_model(ref, (0, 0, 0), inner, skip, seen + (path,), wanted)
             c, s = math.cos(pitch), math.sin(pitch)
             turn = (c, s, 0, -s, c, 0, 0, 0, 1)
             for item in inner:
                 item["verts"] = [apply(turn, at, v) for v in item["verts"]]
                 out.append(item)
         else:
-            read_xml_model(ref, at, out, skip, seen + (path,))
+            read_xml_model(ref, at, out, skip, seen + (path,), wanted)
+    # A file's animations reach everything it brought in, outside those of the files within.
+    mine = animations(root, path, offset, set(wanted))
+    for o in out[first:]:
+        names = {o["name"], *o["groups"]}
+        o["anim"] = [step for objects, step in mine if names.intersection(objects)] + o.get("anim", [])
 
 
 def to_world(v):
@@ -191,11 +248,14 @@ def thin(groups, cell):
         del groups[key]
 
 
-def build(objects, parts, hinges, textures, materials):
+def build(objects, parts, hinges, textures, materials, moving):
     """Groups triangles by moving part and material, with smoothed normals."""
     groups = {}
     for o in objects:
         part = next((name for name, pattern in parts if re.search(pattern, o["name"])), "body")
+        if o.get("anim"):  # Everything that moves in the same way shares a node.
+            chain = json.dumps(o["anim"], separators=(",", ":"))
+            part = moving.setdefault(chain, f"anim{len(moving)}")
         verts = [to_world(v) for v in o["verts"]]
         faces = []
         for flags, material, refs in o["surfaces"]:
@@ -266,7 +326,8 @@ def build(objects, parts, hinges, textures, materials):
     return groups, origins
 
 
-def write_glb(path, groups, origins):
+def write_glb(path, groups, origins, moving):
+    steps = {part: json.loads(chain) for chain, part in moving.items()}
     blob = bytearray()
     gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}], "nodes": [], "meshes": [],
             "materials": [], "accessors": [], "bufferViews": []}
@@ -304,7 +365,8 @@ def write_glb(path, groups, origins):
         gltf["meshes"].append({"primitives": primitives})
         gltf["scenes"][0]["nodes"].append(len(gltf["nodes"]))
         gltf["nodes"].append({"name": part, "mesh": len(gltf["meshes"]) - 1, "translation": list(origin),
-                              "extras": {"axis": [round(x, 4) for x in axis]}})
+                              "extras": {"axis": [round(x, 4) for x in axis],
+                                          **({"anim": steps[part]} if part in steps else {})}})
     while len(blob) % 4:
         blob.append(0)
     gltf["buffers"] = [{"byteLength": len(blob)}]
@@ -339,10 +401,10 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None):
     objects = []
     for path, offset in sources:
-        read_xml_model(os.path.join(FG, path), offset, objects, skip)
+        read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
     if drop:
         objects = [o for o in objects if not re.search(drop, o["name"])]
     if tiny:  # Screws and key caps cost far more triangles than they show.
@@ -351,11 +413,11 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
     if small:  # Seen only from a distance: leave out anything little.
         objects = [o for o in objects if max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3)) >= small]
-    materials = {}
-    groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials)
+    materials, moving = {}, {}
+    groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials, moving)
     if cell:
         thin(groups, cell)
-    write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins)
+    write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins, moving)
     listed = [None] * len(materials)
     for (texture, rgb, opacity, glass), i in materials.items():
         listed[i] = {"map": texture, "color": rgb, "opacity": opacity, "glass": glass}
@@ -368,38 +430,43 @@ os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
 NOUGHT = (0, 0, 0)
 
 PAINT = {f"c172p/Models/{n}.png": (f"c172p/Models/Liveries/N6575E/{n}.png", 2048) for n in ("fuselage", "tail", "wing", "prop")}
-convert("c172", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, replace=PAINT,
+C172_SURFACES = tuple(f"surface-positions/{n}-pos-norm" for n in ("elevator", "left-aileron", "right-aileron", "rudder", "flap")) \
+    + ("controls/flight/elevator-trim", "fdm/jsbsim/fcs/steer-pos-deg")
+C172_CONTROLS = ("sim/model/c172p/cockpit/yoke-aileron", "sim/model/c172p/cockpit/yoke-elevator",
+                 "sim/model/c172p/cockpit/pedals-rudder", "sim/model/c172p/cockpit/flaps-lever",
+                 "params/controls/throttle", "params/controls/mixture")
+# The .xml model carries the hinges; the parts inside it that do not move come from the .ac files.
+convert("c172", [("c172p/Models/c172p.xml", NOUGHT)], limit=1024, replace=PAINT, skip=r"^(?!.*c172-common)", wanted=C172_SURFACES,
         drop=r"HotSpot|blocker|^Beacon$|BeaconOffX|courtesy|PropellerCowlPlugs|_interior|_blur",
-        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("aileronL", r"^leftaileron"),
-               ("aileronR", r"^rightaileron"), ("elevator", r"^elevator"), ("rudder", r"^rudder_1"), ("flaps", r"^flaps$")],
-        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "elevator": "front",
-                "rudder": "upright", "flaps": "front"})
+        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast")],
+        hinges={"propeller": "spin", "disc": "spin"})
 
 # A far lighter copy for the aircraft parked about the airfields.
 convert("c172-parked", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, replace=PAINT, cell=0.14, small=0.45,
         drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_interior|_blur|Propeller\.Fast|seat|panel|Yoke|yoke")
 
 # The instruments drawn live by the simulator are left out of the cockpit.
-convert("c172-cockpit", [("c172p/Models/Interior/Panel/c172p-panel/c172p.xml", NOUGHT), ("c172p/Models/c172-common.ac", NOUGHT)],
-        replace=PAINT, skip=r"garmin196|Effects|/(asi|AI|alt|tc|VSI|RPM|hi|vor|mag-compass)/|kr87-adf/ki227|gear/|Human|EGT",
+convert("c172-cockpit", [("c172p/Models/c172p.xml", NOUGHT)], replace=PAINT, wanted=C172_SURFACES + C172_CONTROLS,
+        skip=r"garmin196|Effects|/(asi|AI|alt|tc|VSI|RPM|hi|vor|mag-compass|oat)/|kr87-adf/ki227|gear/|Human|EGT"
+             r"|Immat|Exterior|FE-ELT|Baggages|control-lock|c172sp",
         drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain",
-        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("yokeL", r"^LeftYoke(Main)?$"), ("yokeR", r"^RightYoke(Main)?$"), ("aileronL", r"^leftaileron"), ("aileronR", r"^rightaileron"),
-               ("flaps", r"^flaps$")],
-        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "flaps": "front",
-                "yokeL": ((-0.2207, -0.098, -0.347), (0, 0, 1)), "yokeR": ((0.2395, -0.096, -0.346), (0, 0, 1))}, tiny=0.012)
+        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast")],
+        hinges={"propeller": "spin", "disc": "spin"}, tiny=0.012)
 
-MAX_PARTS = [("aileronL", r"^aileron\.L"), ("aileronR", r"^aileron\.R"), ("elevator", r"^elevators"), ("rudder", r"^rudder$"),
-             ("flapL1", r"^flap\.L[12]"), ("flapL2", r"^flap\.L[34]"), ("flapR1", r"^flap\.R[12]"), ("flapR2", r"^flap\.R[34]"),
-             ("spoilerL", r"^spoiler\.L"), ("spoilerR", r"^spoiler\.R"), ("fanL", r"^n1\.fan"), ("fanR", r"^n2\.fan"),
-             ("gear", r"^(mlg|nlg)\.|gear")]
-convert("max", [("max/Models/737-8.ac", NOUGHT)], limit=1024,
+MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
+    + tuple(f"sim/multiplay/generic/float[{i}]" for i in (7, 8, 9, 11)) \
+    + tuple(f"controls/flight/spoiler-{i}" for i in range(1, 13)) \
+    + tuple(f"gear/gear[{i}]/position-norm" for i in range(3)) \
+    + tuple(f"engines/engine[{i}]/{n}" for i in range(2) for n in ("n1", "reverser-pos-norm"))
+# FlightGear keeps one model file for the whole family; its hinges suit the MAX 8 mesh too.
+convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFACES, skip=r".",
         replace={"max/Models/737-8.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/737-10.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
-        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone", parts=MAX_PARTS,
-        hinges={k: "front" for k in ("aileronL", "aileronR", "elevator", "flapL1", "flapL2", "flapR1", "flapR2", "spoilerL", "spoilerR")}
-        | {"rudder": "upright", "fanL": "spin", "fanR": "spin"})
+        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone", mesh="max/Models/737-8.ac")
 
-convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035,
-        drop=r"^screen|HotSpot|light\.|flood",
-        parts=[("yokeL", r"^yoke\.capt"), ("yokeR", r"^yoke\.FO")], hinges={"yokeL": "spin", "yokeR": "spin"})
+MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-manual", "controls/flight/rudder",
+                "controls/flight/elevator-trim", "controls/flight/flaps", "controls/flight/speedbrake-norm",
+                "controls/engines/engine[0]/throttle", "controls/engines/engine[1]/throttle")
+convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035, wanted=MAX_CONTROLS,
+        drop=r"^screen|HotSpot|light\.|flood")

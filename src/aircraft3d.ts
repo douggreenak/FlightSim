@@ -1,16 +1,12 @@
 import * as THREE from 'three';
+import { SHARP } from './ui/panel';
+import { rig } from './rig';
+import { cessnaValues, jetValues, type Motion } from './motion';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export type AircraftId = 'c172' | 'b738max';
 
-/** Everything that moves on the drawn aircraft. */
-export interface Motion {
-  aileron: number; elevator: number; rudder: number; flaps: number; speedbrake: number;
-  gear: number;
-  /** Propeller RPM, or fan speed as N1 percent. */
-  rpm: number;
-  dt: number;
-}
+export type { Motion };
 
 interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean }
 
@@ -70,20 +66,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const p = parts.get(part);
     p?.node.quaternion.setFromAxisAngle(p.axis, angle);
   };
-  return { group: gltf.scene, parts, turn };
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene) };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
-
-/** Control wheels turn with the ailerons and slide with the elevator. */
-function moveYokes(model: Loaded, m: Motion, travel: number) {
-  for (const id of ['yokeL', 'yokeR']) {
-    const yoke = model.parts.get(id);
-    if (!yoke) continue;
-    model.turn(id, -m.aileron * 1.1);
-    yoke.node.position.z = yoke.home.z - m.elevator * travel;
-  }
-}
 
 /** Red and green wingtips, a white tail light and a flashing beacon. */
 function lamps(group: THREE.Group, tip: [number, number, number], tail: [number, number, number], top: [number, number, number], size: number) {
@@ -163,11 +149,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       beacon.visible = performance.now() % 1200 < 120;
       const model = within ? inside : outside;
       if (!model) return;
-      model.turn('aileronL', m.aileron * 0.35);
-      model.turn('aileronR', -m.aileron * 0.35);
-      model.turn('elevator', m.elevator * 0.4);
-      model.turn('rudder', m.rudder * 0.4);
-      model.turn('flaps', m.flaps * 0.55);
+      model.drive(cessnaValues(m), m.dt);
       model.turn('propeller', spin % (Math.PI * 2));
       model.turn('disc', spin % (Math.PI * 2));
       // Blades blur into a disc once the engine is running.
@@ -175,7 +157,6 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
       if (blades) blades.node.visible = !fast;
       if (disc) disc.node.visible = fast;
-      if (within) moveYokes(model, m, 0.05);
     },
     instruments(canvas) {
       if (panel.image !== canvas) {
@@ -216,14 +197,14 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
   body.position.y = 2.19;
   group.add(body);
-  let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
+  let outside: Loaded | undefined, inside: Loaded | undefined;
   const beacon = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 22.4], [0, 2.2, 0], 0.11);
 
   // Primary flight and navigation displays for both pilots, from the two halves of the drawing.
   const screens = [0, 320].map(from => {
     const canvas = document.createElement('canvas');
-    canvas.width = 448;
-    canvas.height = 344;
+    canvas.width = 448 * SHARP;
+    canvas.height = 344 * SHARP;
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
@@ -239,37 +220,17 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,
     animate(m, within) {
-      spin += (m.rpm / 100) * 40 * m.dt;
       beacon.visible = performance.now() % 1200 < 120;
-      if (within) {
-        if (inside) moveYokes(inside, m, 0.07);
-        return;
-      }
-      if (!outside) return;
-      const { turn, parts } = outside;
-      turn('aileronL', m.aileron * 0.35);
-      turn('aileronR', -m.aileron * 0.35);
-      turn('elevator', m.elevator * 0.4);
-      turn('rudder', m.rudder * 0.4);
-      for (const id of ['flapL1', 'flapL2', 'flapR1', 'flapR2']) {
-        const flap = parts.get(id);
-        if (!flap) continue;
-        turn(id, m.flaps * 0.65);
-        // Flaps slide back as they come down.
-        flap.node.position.set(flap.home.x, flap.home.y - m.flaps * 0.15, flap.home.z + m.flaps * 0.45);
-      }
-      turn('spoilerL', -m.speedbrake * 0.7);
-      turn('spoilerR', -m.speedbrake * 0.7);
-      turn('fanL', spin % (Math.PI * 2));
-      turn('fanR', spin % (Math.PI * 2));
-      const gear = parts.get('gear');
-      if (gear) gear.node.visible = m.gear > 0.5;
+      const model = within ? inside : outside;
+      if (!model) return;
+      model.drive(jetValues(m), m.dt);
     },
     instruments(canvas) {
       for (const s of screens) {
+        s.g.setTransform(1, 0, 0, 1, 0, 0);
         s.g.fillStyle = '#0b0b0b';
-        s.g.fillRect(0, 0, 448, 344);
-        s.g.drawImage(canvas, s.from, 0, 320, 344, 64, 0, 320, 344);
+        s.g.fillRect(0, 0, 448 * SHARP, 344 * SHARP);
+        s.g.drawImage(canvas, s.from * SHARP, 0, 320 * SHARP, 344 * SHARP, 64 * SHARP, 0, 320 * SHARP, 344 * SHARP);
         s.map.needsUpdate = true;
       }
     },
