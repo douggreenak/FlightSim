@@ -80,7 +80,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), snow);
       // In autumn the birch, aspen and willow turn gold in stands; the black spruce stays dark.
       float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
-      rich = mix(rich, light * vec3(1.9, 1.2, 0.35), autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))));
+      // Above the trees the tundra turns a quieter rust instead, and the grass everywhere warms.
+      float tundra = smoothstep(750.0, 1100.0, vAt.y);
+      rich *= mix(vec3(1.0), vec3(1.1, 0.97, 0.84), autumn * (1.0 - pale));
+      vec3 turned = light * mix(vec3(1.9, 1.2, 0.35), vec3(1.55, 0.98, 0.6), tundra);
+      rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))) * (1.0 - 0.35 * tundra));
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.3 + light * 2.2, 0.62) + light * 0.35) * vec3(0.95, 0.98, 1.04);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
