@@ -13,6 +13,22 @@ Each phase is a GitHub milestone. The issues under it hold the detail.
 
 Still open: testing with real joystick hardware, a school laptop and the public web host.
 
+## Known limits
+
+Not yet checked by anyone:
+
+- Frame rate on a real graphics chip. All testing so far used software rendering.
+- A real joystick or yoke, a real touch screen, and Safari.
+- The sound, by ear.
+- An actual upload to the web host.
+- A person flying: takeoffs, landings and the challenges have been run by tests and scripted key presses.
+
+Known and not fixed:
+
+- The ILS back course is not modelled.
+- A few small humps stand in Cook Inlet. They are in the source elevation data.
+- Close to the ground the town imagery is soft, road edges can look wavy, and faint seams show between some map tiles.
+
 ## Principles
 
 - **VOR behavior comes first.** Where scenery and navigation accuracy compete, accuracy wins.
