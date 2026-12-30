@@ -73,7 +73,8 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   scale(g, Array.from({ length: 10 }, (_, i) => [i * 36, String(i)] as [number, string]));
   needle(g, ((s.altFt % 10000) / 10000) * 360, 34, 6);
   needle(g, ((s.altFt % 1000) / 1000) * 360, 52);
-  g.fillStyle = INK; g.fillText(String(Math.round(s.altFt / 10) * 10), 0, 24);
+  g.fillStyle = '#000'; g.fillRect(-24, 16, 48, 17);
+  g.fillStyle = INK; g.fillText(String(Math.round(s.altFt / 10) * 10), 0, 25);
   g.restore();
 
   dial(g, 80, 240, 'TURN');

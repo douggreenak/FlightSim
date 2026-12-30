@@ -2,12 +2,15 @@ import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
 import { wrap360 } from './nav/geo';
-import { readDme, readVor, type Navaid } from './nav/vor';
+import { buildChallenges } from './challenges';
+import { readVor, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { createInput, loadMapping, type Mapping } from './ui/input';
+import { createChallengePanel } from './ui/challengePanel';
 import { drawMap } from './ui/map';
 import { drawPanel } from './ui/panel';
+import { createRadios } from './ui/radios';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const json = async (path: string) => {
@@ -39,28 +42,15 @@ async function main() {
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
-  const radios = [
-    { freq: 108.6, obs: 0 },
-    { freq: 115.8, obs: 240 },
-  ];
-  const station = (freq: number) => navaids.find(n => n.freq !== null && Math.abs(n.freq - freq) < 0.001 && !n.type.startsWith('NDB'));
-  radios.forEach((r, i) => {
-    const box = document.createElement('div');
-    box.className = 'radio';
-    box.innerHTML = `<b>NAV ${i + 1}</b> <input aria-label="NAV ${i + 1} frequency" type="number" step="0.05" min="108" max="117.95" value="${r.freq.toFixed(2)}"><br>
-      OBS ${i + 1} <button data-d="-10">«</button><button data-d="-1">‹</button>
-      <input aria-label="OBS ${i + 1}" type="number" min="0" max="359" value="${r.obs}">
-      <button data-d="1">›</button><button data-d="10">»</button><br><span></span>`;
-    const [freq, obs] = box.querySelectorAll('input');
-    freq.oninput = () => (r.freq = +freq.value);
-    obs.oninput = () => (r.obs = wrap360(+obs.value || 0));
-    box.querySelectorAll('button').forEach(b => (b.onclick = () => {
-      r.obs = wrap360(r.obs + Number(b.dataset.d));
-      obs.value = String(r.obs);
-    }));
-    $('radios').append(box);
+  const radios = createRadios($('radios'), navaids);
+  radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
+  let challenges = buildChallenges(navaids);
+  const challengeSelect = $<HTMLSelectElement>('challenge');
+  challenges.forEach((c, i) => challengeSelect.add(new Option(c.title, String(i))));
+  const challengePanel = createChallengePanel($('challengeBox'), () => {
+    challengeSelect.value = '';
+    void restart();
   });
-  const dmeText = [...document.querySelectorAll<HTMLSpanElement>('.radio span')];
 
   const mapping = loadMapping();
   const updateInput = createInput(mapping);
@@ -84,23 +74,34 @@ async function main() {
   async function restart() {
     if (loading) return;
     loading = true;
-    const start = starts[+startSelect.value][1];
+    // A new set each time, so progress and random picks start over.
+    challenges = buildChallenges(navaids);
+    const challenge = challengeSelect.value === '' ? null : challenges[+challengeSelect.value];
+    const start = challenge?.start ?? starts[+startSelect.value][1];
     controls = await fdm.reset(start);
     wind();
     scene.setOrigin(start, start.groundElevFt);
+    radios.reset();
     track = [];
+    paused = false;
+    challengePanel.show(challenge);
+    if (challenge) {
+      challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
+      setMap(false); // The map would give the answer away.
+    } else setMap(true);
     loading = false;
   }
+  const setMap = (visible: boolean) => {
+    $('map').hidden = !visible;
+    $('mapToggle').textContent = visible ? 'Hide map (M)' : 'Show map (M)';
+  };
   await restart();
 
-  const toggleMap = () => {
-    const map = $('map');
-    map.hidden = !map.hidden;
-    $('mapToggle').textContent = map.hidden ? 'Show map (M)' : 'Hide map (M)';
-  };
+  const toggleMap = () => setMap(!!$('map').hidden);
   const togglePause = () => (paused = !paused);
   $('reset').onclick = restart;
-  startSelect.onchange = () => { restart(); startSelect.blur(); };
+  startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
+  challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
   $('pause').onclick = togglePause;
   $('chase').onclick = () => (chase = !chase);
   $('windDir').onchange = $('windKts').onchange = wind;
@@ -116,6 +117,8 @@ async function main() {
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'KeyV') chase = !chase;
     if (e.code === 'KeyM') toggleMap();
+    const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
+    if (obs) radios.units[obs[0]].turn(obs[1] * (e.shiftKey ? 10 : 1));
     if (e.code === 'BracketRight') controls.flaps = Math.min(1, controls.flaps + 1 / 3);
     if (e.code === 'BracketLeft') controls.flaps = Math.max(0, controls.flaps - 1 / 3);
   });
@@ -148,14 +151,13 @@ async function main() {
       track.push({ lat: s.lat, lon: s.lon });
       if (track.length > 1800) track.shift();
     }
-    const tuned = radios.map(r => ({ station: station(r.freq), obs: r.obs }));
+    const tuned = radios.tuned();
     scene.render(s, chase);
     drawPanel(panel, { s, headingMag, nav: tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) })) });
-    tuned.forEach((t, i) => {
-      const dme = readDme(t.station, s);
-      dmeText[i].textContent = `${t.station ? t.station.id : 'no station'} · DME ${dme === null ? '--.-' : dme.toFixed(1)} NM`;
-    });
-    drawMap(map, navaids, s, s.headingTrue, track, radius, tuned);
+    radios.update(s, paused ? 0 : dt);
+    // Finishing brings the map back, to see the track flown.
+    if (challengePanel.update(s, paused ? 0 : dt)) setMap(true);
+    drawMap(map, navaids, s, s.headingTrue, track, radius, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${Math.round(controls.flaps * 30)}° · Trim ${controls.trim.toFixed(2)}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
     $('status').textContent = '';
     requestAnimationFrame(frame);

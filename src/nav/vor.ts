@@ -58,6 +58,9 @@ const FULL_SCALE_DEG = 10;
 const CONE_HALF_ANGLE_DEG = 30;
 const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 
+/** Whether the station's signal, including its Morse identifier, can be heard. */
+export const receives = (s: Navaid, pos: Position) => hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt);
+
 export function readVor(station: Navaid | undefined, pos: Position, obs: number): VorReading {
   if (!station || !hasAzimuth(station)) return OFF;
   const nm = distanceNm(station, pos);

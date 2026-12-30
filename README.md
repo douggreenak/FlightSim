@@ -2,7 +2,7 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers and DME. The ground is flat: terrain and imagery are not in yet. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. The ground is flat: terrain and imagery are not in yet. See [ROADMAP.md](ROADMAP.md) and the issues.
 
 ## Run it
 
@@ -25,7 +25,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, L easy handling. Easy handling is on by default and holds your heading when you let go.
+Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go.
 
 ## Updating navigation data
 
