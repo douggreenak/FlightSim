@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
 import { createElevation, imagery, type Dem } from './source';
@@ -9,22 +10,45 @@ const SEGMENTS = 32;
 interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
-export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number) {
+export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere) {
   const group = new THREE.Group();
   const elevation = createElevation();
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
-  /** How much the imagery is whitened for winter. */
-  const snow = { value: 0 };
-  const snowy = (shader: { uniforms: Record<string, unknown>; fragmentShader: string }) => {
-    shader.uniforms.snow = snow;
-    // Open ground turns white; dark forest stays darker.
-    shader.fragmentShader = 'uniform float snow;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+  /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
+  const dress = (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air);
+    shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      vSlope = normal;
+      vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
+    `);
+    shader.fragmentShader = `
+      uniform float snow, daylight, dull;
+      uniform vec3 sunDir, sunColor;
+      varying vec3 vSlope, vAt;
+      float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
+      float grain(vec2 p) {
+        vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(speck(p), speck(p + vec2(1, 0)), u.x), mix(speck(p + vec2(0, 1)), speck(p + vec2(1, 1)), u.x), u.y);
+      }
+    ` + shader.fragmentShader.replace('#include <map_fragment>', `
       vec4 ground = texture2D(map, vMapUv);
       float light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      // Richer colour than the flat satellite pictures.
+      vec3 rich = max(mix(vec3(light), ground.rgb, 1.2), 0.0) * 1.12;
+      // Fine texture within a few hundred metres, where the picture runs out of detail.
+      float near = 1.0 - smoothstep(150.0, 900.0, length(vAt - cameraPosition));
+      rich *= 1.0 + near * (grain(vAt.xz / 3.0) + grain(vAt.xz / 0.8) - 1.0) * 0.45;
       vec3 white = min(vec3(0.16 + light * 4.0), vec3(0.82)) * vec3(0.95, 0.98, 1.04);
-      diffuseColor *= vec4(mix(ground.rgb, white, snow * 0.88), ground.a);
+      rich = mix(rich, white, snow * 0.88);
+      float facing = max(dot(normalize(vSlope), sunDir), 0.0);
+      float level = max(sunDir.y, 0.0);
+      // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
+      float shade = 1.0 + (facing - level) * 1.3 * (1.0 - dull);
+      vec3 warmth = mix(vec3(1.0), sunColor, 0.6 * (1.0 - dull));
+      diffuseColor *= vec4(rich * clamp(shade, 0.45, 1.6) * warmth, ground.a);
     `);
   };
   // One spruce, shared by every tree; its foot is at the origin.
@@ -68,6 +92,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
       const position = new Float32Array(side * side * 3), uv = new Float32Array(side * side * 2);
+      const normal = new Float32Array(side * side * 3);
+      const step = tileWidthM(t) / SEGMENTS, du = 1 / SEGMENTS;
       const drop = tileWidthM(t) * 0.04;
       for (let j = 0; j < side; j++) {
         for (let i = 0; i < side; i++) {
@@ -76,6 +102,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           const p = tilePoint(t, u, v), at = local(p), k = j * side + i;
           position.set([at.x - centre.x, flatten(p, elevation.sample(dem, p)) - (skirt ? drop : 0), at.z - centre.z], k * 3);
           uv.set([u, 1 - v], k * 2);
+          const h = (du2: number, dv2: number) => elevation.sample(dem, tilePoint(t, u + du2, v + dv2));
+          const n = new THREE.Vector3((h(-du, 0) - h(du, 0)) / (2 * step), 1, (h(0, -du) - h(0, du)) / (2 * step)).normalize();
+          normal.set([n.x, n.y, n.z], k * 3);
         }
       }
       const index: number[] = [];
@@ -89,13 +118,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
       geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       geometry.setIndex(index);
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
       const texture = new THREE.Texture(image);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = anisotropy;
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
-      (node.mesh.material as THREE.Material).onBeforeCompile = snowy;
+      (node.mesh.material as THREE.Material).onBeforeCompile = dress;
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
         const trees = plant(t, dem, image, centre);
@@ -163,7 +193,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       detail = value;
     },
     setSnow(value: number) {
-      snow.value = value;
+      air.snow.value = value;
       needles.color.copy(green).lerp(frosted, value);
     },
     setBrightness(value: number) {

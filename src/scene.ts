@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createAtmosphere, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
 import { visibilityInCloud, type Cloud } from './sky';
@@ -32,7 +33,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     const [a, b] = r.ends.map(e => ({ lat: e.lat, lon: e.lon, elevFt: e.elevFt ?? ap.elevFt }));
     return { a, b, widthFt: r.widthFt };
   }));
-  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy());
+  const air = createAtmosphere();
+  const dome = createSkyDome(air);
+  scene.add(dome);
+  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air);
   scene.add(terrain.group);
 
   const buildings = createBuildings(local, terrain.heightAt);
@@ -104,6 +108,17 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     model.setGear(p.gearPos > 0.5);
     model.animate?.(surfaces);
     weather(pos, p.altFt);
+    dome.position.copy(camera.position);
+    air.time.value = (performance.now() / 1000) % 1000;
+    // The aircraft's shadow falls away from the sun.
+    const ground = terrain.heightAt(p);
+    const sunUp = air.sunDir.value.y;
+    shadow.visible = ground !== null && sunUp > 0.08 && air.dull.value < 0.8 && p.aglFt < 3000;
+    if (shadow.visible) {
+      const drop = pos.y - ground!;
+      shadow.position.set(pos.x - (air.sunDir.value.x / sunUp) * drop, ground! + 0.7, pos.z - (air.sunDir.value.z / sunUp) * drop);
+      shadow.rotation.y = -p.headingTrue * rad;
+    }
     terrain.update(p, p.aglFt * M_PER_FT);
     buildings.update(p, scenery);
     renderer.render(scene, camera);
@@ -117,10 +132,28 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const models = createModels();
   let model = models.c172;
   scene.add(model.group);
+  const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+  /** The aircraft pressed flat and painted dark. */
+  function flattened() {
+    const flat = model.group.clone(true);
+    flat.visible = true;
+    flat.position.set(0, 0, 0);
+    flat.rotation.set(0, 0, 0);
+    flat.traverse(o => { if (o instanceof THREE.Mesh) o.material = shade; });
+    const holder = new THREE.Group();
+    flat.scale.y = 0.001;
+    holder.add(flat);
+    return holder;
+  }
+  let shadow = flattened();
+  scene.add(shadow);
   function setAircraft(id: keyof typeof models) {
     scene.remove(model.group);
     model = models[id];
     scene.add(model.group);
+    scene.remove(shadow);
+    shadow = flattened();
+    scene.add(shadow);
   }
 
   // A flat deck of cloud drawn at the base or top, whichever faces the aircraft.
@@ -168,7 +201,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     if (value) paintDeck(value.cover);
   }
 
-  let skyColour = new THREE.Color('#9cc3e6');
+  let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0;
   function weather(at: THREE.Vector3, altFt: number) {
     const visible = visibilityInCloud(cloud, altFt, clearSm), far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
@@ -176,9 +209,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     fog.far = Math.min(75000, far);
     // Inside cloud everything turns grey-white.
     const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
-    const colour = skyColour.clone().lerp(new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1)), thick);
-    (scene.background as THREE.Color).copy(colour);
-    fog.color.copy(colour);
+    const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1));
+    const under = !!cloud && cloud.cover >= 0.9 && altFt < cloud.topFt;
+    air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
+    air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
+    air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
+    fog.color.copy(air.horizon.value);
+    (scene.background as THREE.Color).copy(fog.color);
     deck.visible = !!cloud && thick < 1;
     if (!cloud) return;
     const base = cloud.baseFt * M_PER_FT, top = cloud.topFt * M_PER_FT, material = deck.material as THREE.MeshBasicMaterial;
@@ -189,19 +226,28 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     material.color.setScalar(Math.max(daylight, 0.12));
   }
 
-  /** Sky colour, ground brightness, visibility in statute miles and how snowy the ground is. */
-  function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number) {
-    const colour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
-    skyColour = colour;
+  /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
+  function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number,
+    sunAt: { elevation: number; azimuth: number }) {
+    skyColour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
     clearSm = visibilitySm;
     daylight = ground;
+    visibilityDull = visibilitySm >= 10 ? 0 : visibilitySm >= 3 ? 0.4 : 0.8;
+    const el = (sunAt.elevation * Math.PI) / 180, az = (sunAt.azimuth * Math.PI) / 180;
+    air.sunDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
+    // Orange when low, nearly white when high.
+    const high = Math.max(0, Math.min(1, sunAt.elevation / 25));
+    air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
+    air.daylight.value = ground;
     terrain.setSnow(snow);
     terrain.setBrightness(ground);
     // Runway paint stays readable at night, as if lit.
     paint.color.set('#3b3d40').multiplyScalar(Math.max(ground, 0.3));
     stripe.color.set('#e8e8e8').multiplyScalar(Math.max(ground, 0.8));
-    hemisphere.intensity = 2.6 * Math.max(ground, 0.25);
-    sun.intensity = 1.2 * ground;
+    hemisphere.intensity = 2.2 * Math.max(ground, 0.25);
+    sun.intensity = sunAt.elevation > 0 ? 2 * ground : 0;
+    sun.color.copy(air.sunColor.value);
+    sun.position.copy(air.sunDir.value);
   }
 
   /** Trades sharpness for speed on slower computers. */

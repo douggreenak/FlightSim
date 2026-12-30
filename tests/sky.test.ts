@@ -1,3 +1,4 @@
+import { sunAzimuth } from '../src/sky';
 import { snowFor, visibilityInCloud } from '../src/sky';
 import { describe, expect, it } from 'vitest';
 import { alaskaDate, lightFor, sunElevation } from '../src/sky';
@@ -28,5 +29,15 @@ describe('winter and cloud', () => {
     expect(visibilityInCloud(cloud, 6000, 50)).toBe(50);
     expect(visibilityInCloud(cloud, 4000, 50)).toBeCloseTo(0.08);
     expect(visibilityInCloud({ ...cloud, cover: 0.4 }, 4000, 50)).toBe(50);
+  });
+});
+
+describe('sun direction', () => {
+  // Solar noon in Fairbanks is near 21:50 UTC.
+  it('is south at noon, east in the morning, west in the evening', () => {
+    const az = (h: number) => sunAzimuth(new Date(Date.UTC(2026, 2, 21, h, 50)), 64.815, -147.856);
+    expect(Math.abs(az(21) - 180)).toBeLessThan(5);
+    expect(Math.abs(az(15) - 90)).toBeLessThan(12);
+    expect(Math.abs(az(27) - 270)).toBeLessThan(12);
   });
 });

@@ -10,7 +10,7 @@ import { createGpsBox } from './ui/gpsBox';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
-import { alaskaDate, lightFor, snowFor, sunElevation } from './sky';
+import { sunAzimuth, alaskaDate, lightFor, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
@@ -249,8 +249,10 @@ async function main() {
   month.value = '6';
   hour.value = '14';
   function conditions() {
-    const sun = sunElevation(alaskaDate(+month.value, +hour.value), 64.815, -147.856);
-    scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value));
+    const when = alaskaDate(+month.value, +hour.value);
+    const sun = sunElevation(when, 64.815, -147.856);
+    scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
+      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) });
     // Cover, base and top in feet above sea level.
     const [cover, baseFt, topFt] = clouds.value.split(' ').map(Number);
     scene.setClouds(cover ? { cover, baseFt, topFt } : null);

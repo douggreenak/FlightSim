@@ -51,3 +51,12 @@ export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: n
   // Blend by ratio so the ground fades away evenly.
   return Math.min(clearSm, clearSm * Math.pow(0.08 / clearSm, inside));
 }
+
+/** Compass direction of the sun, degrees true, good to a few degrees. */
+export function sunAzimuth(date: Date, lat: number, lon: number): number {
+  const day = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
+  const declination = -23.44 * Math.cos(rad * (360 / 365) * (day + 10)) * rad;
+  const hourAngle = (date.getUTCHours() + date.getUTCMinutes() / 60 + lon / 15 - 12) * 15 * rad;
+  const az = Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat * rad) - Math.tan(declination) * Math.cos(lat * rad));
+  return (az / rad + 180 + 360) % 360;
+}
