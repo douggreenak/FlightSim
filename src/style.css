@@ -63,6 +63,8 @@ body.cockpit #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250p
 body.cockpit #mcp[hidden] { display: none; }
 #mcp [hidden] { display: none; }
 body.cockpit footer { flex-direction: column; }
+/* One scrolling column, not a scroller inside a scroller. */
+body.cockpit #radios { max-height: none; overflow: visible; }
 /* Keep the radios clear of the map, which shrinks on short screens such as laptops. */
 body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overflow-y: auto; }
 @media (max-height: 850px) {

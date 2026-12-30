@@ -625,3 +625,9 @@ main().catch(e => {
   console.error(e);
   $('status').textContent = `The simulator could not start: ${e.message}`;
 });
+
+// Opening the GPS or a station's notes low in the column brings what opened into sight.
+document.querySelector('footer')!.addEventListener('toggle', e => {
+  const opened = e.target as HTMLDetailsElement;
+  if (opened.open) opened.scrollIntoView({ block: 'nearest' });
+}, true);
