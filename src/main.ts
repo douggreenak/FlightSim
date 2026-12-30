@@ -803,7 +803,7 @@ async function main() {
       $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
-    const hint = !flown && !paused && !wreck && state.onGround && !challengeSelect.value;
+    const hint = !flown && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
     if (hint) {
       $('status').textContent = aircraft.jet
         ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'press ] three times for flaps 5, hold R for full power, and pull back with the Down arrow'} at 140 knots.`
@@ -824,6 +824,13 @@ main().catch(e => {
   if (!note) return void ($('status').textContent = words);
   note.textContent = `${words}. Try reloading the page. It needs a recent browser with WebGL, and every file of the site uploaded.`;
   document.querySelector('#loading .bar')?.remove();
+});
+
+// A button or switch clicked with the mouse gives up the keyboard, so that Space still brakes
+// and does not press it again. Reaching one with Tab works as usual.
+addEventListener('click', e => {
+  if (e.detail > 0) (e.target as HTMLElement).closest<HTMLElement>('button, summary, input[type=checkbox], label')?.blur();
+  if (e.detail > 0 && document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'checkbox') document.activeElement.blur();
 });
 
 // Opening the GPS or a station's notes low in the column brings what opened into sight.
