@@ -73,16 +73,21 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
+      // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
+      // and none of the lowland colour corrections belong on it.
+      float alpine = smoothstep(1400.0, 1900.0, vAt.y) * smoothstep(0.16, 0.4, ground.b);
+      float blue = rich.b;
       // Haze in the pictures leaves dry ground bluish; water is painted separately below.
       rich.b = min(rich.b, max(rich.r, rich.g));
       // And leaves teal: boreal forest from the air is a dark olive.
       rich.b = mix(min(rich.b, mix(rich.r, rich.g, 0.25)), rich.b, snow);
+      rich.b = mix(rich.b, blue, alpine);
       // Bare gravel and concrete glare in the pictures, and in summer look like frost.
       float most = max(ground.r, max(ground.g, ground.b)), least = min(ground.r, min(ground.g, ground.b));
       float pale = smoothstep(0.16, 0.45, light) * (1.0 - smoothstep(0.15, 0.4, (most - least) / max(most, 0.001)));
-      rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow));
+      rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow) * (1.0 - alpine));
       // Northern grass is more olive than the satellite pictures make it.
-      rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), snow);
+      rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), max(snow, alpine));
       // In autumn the birch, aspen and willow turn gold in stands; the black spruce stays dark.
       float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
       // Above the trees the tundra turns a quieter rust instead, and the grass everywhere warms.
@@ -94,6 +99,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 white = vec3(min(0.3 + light * 2.2, 0.62) + light * 0.35) * vec3(0.95, 0.98, 1.04);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
       rich = mix(rich, white, snow * 0.9 * (1.0 - 0.7 * steep));
+      // Near the great summits some of the pictures have a brown cast; all but the dark rock there is snow.
+      rich = mix(rich, white, 0.85 * smoothstep(2600.0, 3500.0, vAt.y) * smoothstep(0.14, 0.32, light));
       // Forest still reads dark through snow, out past where the trees are planted one by one.
       float woods = (1.0 - smoothstep(0.03, 0.13, light)) * (1.0 - steep);
       // A dot for each tree, its size and place its own, blurring into an even shade far away.

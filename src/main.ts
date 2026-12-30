@@ -1,7 +1,7 @@
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
-import { bearingTrue, destination, wrap360, type LatLon } from './nav/geo';
+import { bearingTrue, destination, distanceNm, wrap360, type LatLon } from './nav/geo';
 import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
@@ -73,6 +73,8 @@ async function main() {
   ];
   // Eight miles out on an ILS, a little below the glide slope.
   const approaches = new Map<Start, Navaid>();
+  // The station to have tuned when starting away from Fairbanks.
+  const localStation = new Map<Start, Navaid>();
   const approach = (name: string, id: string, threshold: LatLon, fieldElevFt: number) => {
     const ils = navaids.find(n => n.id === id);
     if (!ils) return;
@@ -90,6 +92,19 @@ async function main() {
     starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.1), headingTrue: heading, groundElevFt: threshold.elevFt ?? eielson.elevFt }]);
     approach('ILS approach to Eielson runway 14, 8 miles out', 'I-EIL', threshold, eielson.elevFt);
   }
+  // Other fields with a VOR close by, each on its longest runway, facing the way the first end does.
+  for (const [name, id] of [['Nenana', 'ENN'], ['Delta Junction (Allen AAF)', 'BIG'], ['Fort Yukon', 'FYU'], ['Bettles', 'BTT']]) {
+    const field = airports.find(a => a.id === id);
+    const longest = field?.runways.filter(r => !r.ends[0].id.endsWith('W'))
+      .sort((a, b) => distanceNm(b.ends[0], b.ends[1]) - distanceNm(a.ends[0], a.ends[1]))[0];
+    if (!field || !longest) continue;
+    const [a, b] = longest.ends, heading = bearingTrue(a, b);
+    const start: Start = { ...destination(a, heading, 0.05), headingTrue: heading, groundElevFt: a.elevFt ?? field.elevFt };
+    const vor = navaids.find(n => n.id === id && n.type.startsWith('VOR'));
+    if (vor) localStation.set(start, vor);
+    starts.push([`${name}, runway ${a.id}`, start]);
+  }
+  starts.push(['Sightseeing: Denali, 12,500 ft', { lat: 63.5, lon: -150.85, headingTrue: 190, groundElevFt: 2000, altFt: 12500 }]);
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
@@ -323,6 +338,8 @@ async function main() {
     // Ready the radios for the approach.
     const ils = approaches.get(start);
     if (ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
+    const near = localStation.get(start);
+    if (near) radios.set(0, { freq: near.freq!, obs: 0 });
     challengeWind(challenge?.wind);
     wind();
     scene.setOrigin(start);
