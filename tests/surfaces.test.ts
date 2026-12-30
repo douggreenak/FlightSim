@@ -24,7 +24,7 @@ type Node = Awaited<ReturnType<typeof model>>[number];
 
 const rest: Motion = {
   aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
-  gear: 1, throttle: 0, mixture: 1, trim: 0, reverser: 0, rpm: 0, dt: 0,
+  gear: 1, throttle: 0, mixture: 1, trim: 0, reverser: 0, rpm: 0, fuelLbs: 240, clock: 14, dt: 0,
 };
 
 /** The average movement of the rearmost points of the parts driven by a property, on one side. */

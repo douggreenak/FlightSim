@@ -448,7 +448,10 @@ C172_SURFACES = tuple(f"surface-positions/{n}-pos-norm" for n in ("elevator", "l
     + ("controls/flight/elevator-trim", "fdm/jsbsim/fcs/steer-pos-deg")
 C172_CONTROLS = ("sim/model/c172p/cockpit/yoke-aileron", "sim/model/c172p/cockpit/yoke-elevator",
                  "sim/model/c172p/cockpit/pedals-rudder", "sim/model/c172p/cockpit/flaps-lever",
-                 "params/controls/throttle", "params/controls/mixture")
+                 "params/controls/throttle", "params/controls/mixture",
+                 "consumables/fuel/tank[0]/indicated-level-gal_us", "consumables/fuel/tank[1]/indicated-level-gal_us",
+                 "engines/active-engine/indicated-oil-final-temperature-degf", "engines/active-engine/indicated-oil-pressure-psi",
+                 "systems/electrical/amps", "systems/vacuum/suction-inhg", "sim/model/c172p/local-time-seconds")
 # The .xml model carries the hinges; the parts inside it that do not move come from the .ac files.
 convert("c172", [("c172p/Models/c172p.xml", NOUGHT)], limit=1024, replace=PAINT, skip=r"^(?!.*c172-common)", wanted=C172_SURFACES,
         drop=r"HotSpot|blocker|^Beacon$|BeaconOffX|courtesy|PropellerCowlPlugs|_interior|_blur",

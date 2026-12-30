@@ -143,14 +143,23 @@ function plane(g: G, colour: string, scale = 1) {
 function airspeed(g: G, d: PanelData) {
   const at = (v: number) => (v - 20) * 2.02;
   face(g, DIALS.asi);
-  arc(g, at(40), at(85), 67, '#f4f4f0', 3.5);
-  arc(g, at(48), at(129), 70.5, '#2fae46', 4);
-  arc(g, at(129), at(163), 70.5, '#f2c01e', 4);
-  tick(g, at(163), 62, 74, 3, '#e8322a');
+  // The 172P's limits: flaps down range, normal range, caution and never exceed.
+  arc(g, at(33), at(85), 66, '#f4f4f0', 3.5);
+  arc(g, at(44), at(127), 70.5, '#2fae46', 4);
+  arc(g, at(127), at(158), 70.5, '#f2c01e', 4);
+  tick(g, at(158), 62, 74, 3, '#e8322a');
   for (let v = 40; v <= 190; v += 5) tick(g, at(v), v % 10 ? 63 : 59, 69, v % 10 ? 1 : 1.8);
   for (let v = 40; v <= 180; v += 20) around(g, at(v), 47, String(v), 12);
   words(g, 'AIRSPEED', 0, -20, 9);
   words(g, 'KNOTS', 0, 24, 9);
+  // Inner ring of true airspeed, set for a standard day at about five thousand feet.
+  arc(g, at(75), at(185), 30, '#8a8d93', 1);
+  for (let v = 80; v <= 200; v += 20) {
+    const a = at(v / 1.078);
+    tick(g, a, 26, 30, 1, '#c8c9cc');
+    if (v % 40) words(g, String(v), 19 * Math.sin(a * RAD), -19 * Math.cos(a * RAD), 7, '#c8c9cc');
+  }
+  words(g, 'TAS', 0, 34, 6.5, '#c8c9cc');
   needle(g, at(Math.max(20, Math.min(195, d.s.ias))), 60);
   hub(g);
   close(g);
@@ -169,7 +178,9 @@ function attitude(g: G, d: PanelData) {
   g.fillStyle = earth; g.fillRect(-250, 0, 500, 400);
   g.strokeStyle = INK; g.lineWidth = 2;
   g.beginPath(); g.moveTo(-200, 0); g.lineTo(200, 0); g.stroke();
-  g.lineWidth = 1.3;
+  g.strokeStyle = 'rgba(242,242,236,0.5)'; g.lineWidth = 1;
+  for (const x of [-90, -45, -18, 18, 45, 90]) { g.beginPath(); g.moveTo(x * 0.08, 0); g.lineTo(x, 70); g.stroke(); }
+  g.strokeStyle = INK; g.lineWidth = 1.3;
   for (let p = -30; p <= 30; p += 5) {
     if (!p) continue;
     const w = p % 10 ? 8 : 18;
@@ -188,6 +199,7 @@ function attitude(g: G, d: PanelData) {
     g.beginPath(); g.moveTo(-40, 0); g.lineTo(-14, 0); g.lineTo(-7, 7); g.moveTo(40, 0); g.lineTo(14, 0); g.lineTo(7, 7); g.stroke();
   }
   g.fillStyle = AMBER; g.beginPath(); g.arc(0, 0, 2.5, 0, 7); g.fill();
+  words(g, 'VACUUM', 0, 57, 6.5, '#c8c9cc');
   close(g);
 }
 
@@ -197,13 +209,25 @@ function altimeter(g: G, d: PanelData) {
   for (let i = 0; i < 10; i++) around(g, i * 36, 50, String(i), 15);
   words(g, 'ALT', 0, -25, 10);
   words(g, '100 FEET', 0, -15, 7);
-  // Pressure window on the right, and the height in figures for beginners.
-  g.fillStyle = '#000'; g.fillRect(10, -8, 33, 14);
-  words(g, d.setting.toFixed(2), 26.5, -1, 10);
-  g.fillStyle = '#000'; g.fillRect(-23, 17, 46, 16);
-  g.strokeStyle = '#444'; g.lineWidth = 1; g.strokeRect(-23, 17, 46, 16);
-  words(g, String(Math.round(d.altFt / 10) * 10), 0, 25.5, 12, INK, true);
-  needle(g, ((d.altFt % 100000) / 100000) * 360, 66, 1.6);
+  // Kollsman window: the pressure scale turns past an index at three o'clock.
+  g.save(); g.beginPath(); g.rect(21, -13, 21, 26); g.clip();
+  g.fillStyle = '#000'; g.fillRect(21, -13, 21, 26);
+  const inches = Math.floor(d.setting * 10);
+  for (let k = -2; k <= 2; k++) words(g, ((inches + k) / 10).toFixed(1), 31.5, (k - (d.setting * 10 - inches)) * 9, 7.5);
+  g.restore();
+  tick(g, 90, 18, 21, 1.5);
+  // Striped flag uncovered below ten thousand feet.
+  if (d.altFt < 10000) {
+    g.save(); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 36, 68 * RAD, 112 * RAD); g.closePath(); g.clip();
+    g.strokeStyle = INK; g.lineWidth = 3;
+    for (let x = -60; x < 60; x += 8) { g.beginPath(); g.moveTo(x, 40); g.lineTo(x + 20, 10); g.stroke(); }
+    g.restore();
+  }
+  // The ten thousand foot pointer is a thin hand with a wedge at its tip.
+  needle(g, ((d.altFt % 100000) / 100000) * 360, 62, 1.6);
+  g.save(); g.rotate(((d.altFt % 100000) / 100000) * 2 * Math.PI);
+  g.fillStyle = INK; g.beginPath(); g.moveTo(0, -62); g.lineTo(-5, -71); g.lineTo(5, -71); g.fill();
+  g.restore();
   needle(g, ((d.altFt % 10000) / 10000) * 360, 36, 8);
   needle(g, ((d.altFt % 1000) / 1000) * 360, 62, 3.4);
   hub(g);
@@ -218,7 +242,8 @@ function turnCoordinator(g: G, d: PanelData) {
   for (const a of [-90, -70, 70, 90]) tick(g, a, 58, 70, 2.4);
   words(g, 'L', -52, 27, 11, INK, true);
   words(g, 'R', 52, 27, 11, INK, true);
-  words(g, '2 MIN', 0, 58, 9);
+  words(g, '2 MIN', 0, 55, 9);
+  words(g, 'NO PITCH INFORMATION', 0, 65, 6);
   g.save(); g.rotate(Math.max(-32, Math.min(32, (s.yawRate / 3) * 20)) * RAD);
   g.fillStyle = INK;
   g.fillRect(-52, -2, 104, 3.5);
@@ -254,8 +279,6 @@ function headingIndicator(g: G, d: PanelData) {
     g.restore();
   }
   g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -62); g.lineTo(-5, -74); g.lineTo(5, -74); g.fill();
-  g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(-18, 27, 36, 14);
-  words(g, String(Math.round(d.gyroHeading) % 360).padStart(3, '0') + '°', 0, 34.5, 11.5, INK, true);
   close(g);
 }
 
@@ -358,8 +381,9 @@ function tachometer(g: G, d: PanelData) {
   for (let v = 0; v <= 3000; v += 500) around(g, at(v), 46, String(v / 100), 13);
   words(g, 'RPM', 0, -18, 11);
   words(g, '× 100', 0, 22, 9);
-  g.fillStyle = '#000'; g.fillRect(-20, 33, 40, 15);
-  words(g, String(Math.round(d.s.rpm / 10) * 10), 0, 41, 11, INK, true);
+  // Hour meter in tenths, as fitted to the real tachometer.
+  g.fillStyle = '#000'; g.fillRect(-19, 33, 38, 11);
+  words(g, '1 2 8 4.6', 0, 39, 8);
   needle(g, at(Math.min(3000, d.s.rpm)), 58);
   hub(g);
   close(g);
@@ -386,4 +410,6 @@ export function drawPanel(g: G, d: PanelData) {
   g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
   g.fillText(`GS ${Math.round(d.s.groundKts)} kt`, 110, 336);
   g.fillText(`Compass ${String(Math.round(d.headingMag) % 360).padStart(3, '0')}°`, 210, 336);
+  g.fillText(`Altitude ${Math.round(d.altFt / 10) * 10} ft`, 350, 336);
+  g.fillText(`Heading gyro ${String(Math.round(d.gyroHeading) % 360).padStart(3, '0')}°`, 490, 336);
 }

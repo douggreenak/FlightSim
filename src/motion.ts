@@ -11,6 +11,8 @@ export interface Motion {
   gear: number; throttle: number; mixture: number; trim: number; reverser: number;
   /** Propeller RPM, or fan speed as N1 percent. */
   rpm: number;
+  /** Fuel aboard in pounds, and the local time of day in hours, for the Cessna's small gauges. */
+  fuelLbs: number; clock: number;
   dt: number;
 }
 
@@ -31,6 +33,15 @@ export function cessnaValues(m: Motion): Values {
     'sim/model/c172p/cockpit/flaps-lever': m.flapLever,
     'params/controls/throttle': m.throttle,
     'params/controls/mixture': m.mixture,
+    // Aviation gasoline weighs six pounds a gallon, shared between two wing tanks.
+    'consumables/fuel/tank[0]/indicated-level-gal_us': m.fuelLbs / 12,
+    'consumables/fuel/tank[1]/indicated-level-gal_us': m.fuelLbs / 12,
+    // Engine instruments, estimated from how fast the engine turns.
+    'engines/active-engine/indicated-oil-final-temperature-degf': m.rpm > 300 ? 180 : 60,
+    'engines/active-engine/indicated-oil-pressure-psi': m.rpm > 300 ? 40 + m.rpm * 0.015 : 0,
+    'systems/electrical/amps': m.rpm > 900 ? 3 : -8,
+    'systems/vacuum/suction-inhg': m.rpm > 300 ? Math.min(5.1, 3.2 + m.rpm / 1000) : 0,
+    'sim/model/c172p/local-time-seconds': m.clock * 3600,
   };
 }
 

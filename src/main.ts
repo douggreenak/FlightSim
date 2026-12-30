@@ -449,6 +449,7 @@ async function main() {
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: 0,
+      fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
       gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
     }, look);
     sound({
