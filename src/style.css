@@ -6,7 +6,7 @@ footer, aside, #status { position: fixed; }
 #top { position: fixed; top: 8px; left: 8px; max-width: calc(100vw - 340px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 aside { top: 8px; right: 8px; }
-footer { bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+footer { bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
 #panel { align-self: flex-end; max-width: min(800px, 60vw); height: auto; }
 footer { max-height: calc(100vh - 120px); }
 #radios { max-height: 345px; overflow-y: auto; }
@@ -53,11 +53,11 @@ body.cockpit #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250p
 body.cockpit #mcp[hidden] { display: none; }
 body.cockpit footer { flex-direction: column; }
 /* Keep the radios clear of the map, which shrinks on short screens such as laptops. */
-body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 90px); overflow-y: auto; }
+body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overflow-y: auto; }
 @media (max-height: 850px) {
   #map { width: 210px; }
   aside { max-width: 228px; }
-  body.cockpit footer { max-height: calc(100vh - 270px); }
+  body.cockpit footer { max-height: calc(100vh - 318px); }
   body.cockpit #mcp { gap: 4px; padding: 4px 10px; }
   .radio { margin-bottom: 3px; padding: 3px 5px; }
 }

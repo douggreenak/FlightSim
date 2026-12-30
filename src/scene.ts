@@ -78,15 +78,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   let sized = '';
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number }) {
+    motion: Motion, look: { yaw: number; pitch: number }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}`;
+    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}`;
     if (size !== sized) {
       sized = size;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       // With the flat instrument panel showing, raise the horizon above it.
-      if (view === 'cockpit') camera.clearViewOffset();
+      // In the cockpit, centre the view in what the radios at the side leave clear.
+      if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, 0, w, h);
       else camera.setViewOffset(w, h, 0, h * 0.18, w, h);
       camera.updateProjectionMatrix();
     }

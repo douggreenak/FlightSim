@@ -404,7 +404,8 @@ export function drawPanel(g: G, d: PanelData) {
   courseIndicator(g, d, 1);
   adf(g, d);
   radioMagnetic(g, d);
-  tachometer(g, d);
+  // The flat panel has no room for it, and shows the figure instead.
+  if (g.canvas.height >= PANEL_HEIGHT * SHARP) tachometer(g, d);
 
   g.fillStyle = INK; g.font = `13px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
