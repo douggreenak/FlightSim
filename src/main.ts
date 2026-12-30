@@ -22,7 +22,7 @@ import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { drawPanel737 } from './ui/panel737';
+import { SCREEN_W, drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
 
@@ -168,7 +168,8 @@ async function main() {
   /** The gauge drawing grows a tachometer only when the 3D cockpit is using it. */
   function sizePanel() {
     const canvas = $<HTMLCanvasElement>('panel');
-    const width = aircraft.jet ? 640 : 800;
+    // The 737's engine display is only needed on the screens in the 3D cockpit.
+    const width = aircraft.jet ? (view === 'cockpit' ? 3 : 2) * SCREEN_W : 800;
     canvas.width = width * SHARP;
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;
@@ -468,7 +469,7 @@ async function main() {
       ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
     if (aircraft.jet) {
       drawPanel737(panel, {
-        adf,
+        adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: +setting.value || pressure,
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];

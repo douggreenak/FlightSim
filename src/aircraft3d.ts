@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SHARP } from './ui/panel';
+import { SCREEN_H, SCREEN_W } from './ui/panel737';
 import { rig } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -200,19 +201,19 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let outside: Loaded | undefined, inside: Loaded | undefined;
   const beacon = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 22.4], [0, 2.2, 0], 0.11);
 
-  // Primary flight and navigation displays for both pilots, from the two halves of the drawing.
-  const screens = [0, 320].map(from => {
+  // Flight and navigation displays for the captain, engines and a flight display to the right.
+  const screens = [0, 1, 2].map(i => {
     const canvas = document.createElement('canvas');
-    canvas.width = 448 * SHARP;
-    canvas.height = 344 * SHARP;
+    canvas.width = SCREEN_W * SHARP;
+    canvas.height = SCREEN_H * SHARP;
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
-    return { from, g: canvas.getContext('2d')!, map };
+    return { from: i * SCREEN_W * SHARP, g: canvas.getContext('2d')!, map };
   });
   const glass = new THREE.PlaneGeometry(0.29, 0.222);
-  const faces = ([[-0.57, 0], [-0.23, 1], [0.21, 1], [0.55, 0]] as const).map(([x, which]) => {
-    const screen = face(glass, screens[which].map, [x, -0.07, -0.728]);
+  const faces = ([[-0.567, 0], [-0.227, 1], [0.208, 2], [0.548, 0]] as const).map(([x, which]) => {
+    const screen = face(glass, screens[which].map, [x, -0.069, -0.732]);
     cockpit.add(screen);
     return screen.material;
   });
@@ -227,10 +228,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     },
     instruments(canvas) {
       for (const s of screens) {
-        s.g.setTransform(1, 0, 0, 1, 0, 0);
-        s.g.fillStyle = '#0b0b0b';
-        s.g.fillRect(0, 0, 448 * SHARP, 344 * SHARP);
-        s.g.drawImage(canvas, s.from * SHARP, 0, 320 * SHARP, 344 * SHARP, 64 * SHARP, 0, 320 * SHARP, 344 * SHARP);
+        s.g.drawImage(canvas, s.from, 0, SCREEN_W * SHARP, SCREEN_H * SHARP, 0, 0, SCREEN_W * SHARP, SCREEN_H * SHARP);
         s.map.needsUpdate = true;
       }
     },

@@ -3,140 +3,377 @@ import type { VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
 import { SHARP } from './panel';
 
-const INK = '#e8e8e8', MAGENTA = '#f6f', GREEN = '#6f6', CYAN = '#5ee';
+/**
+ * The 737 MAX's large displays, laid out after the real ones: a primary flight
+ * display, a navigation display and the engine display. Each is 448 by 344.
+ */
+export const SCREEN_W = 448, SCREEN_H = 344;
+
+const INK = '#f0f0f0', MAGENTA = '#ff5cff', GREEN = '#35e03a', CYAN = '#30d8f0', AMBER = '#ffb400', RED = '#ff2a1a';
+const GREY = '#4a4d52', FONT = '"B612", "Roboto Condensed", "Liberation Sans Narrow", Arial, sans-serif';
+const RAD = Math.PI / 180;
 
 export interface Panel737Data {
   s: FlightState; headingMag: number; flapsDeg: number; bug: number | null; altBug: number | null; spdBug: number | null;
   nav: { reading: VorReading; obs: number; id: string; bearing: number | null }[];
   /** ADF bearing relative to the nose. */
   adf: number | null;
+  /** Autopilot lateral modes engaged. */
+  vor: boolean; app: boolean;
+  /** Altimeter setting, inches of mercury. */
+  setting: number;
 }
 
-/** A scrolling vertical scale with the current value boxed in the middle. */
-function tape(g: CanvasRenderingContext2D, x: number, value: number, step: number, pxPer: number, bug: number | null) {
+type G = CanvasRenderingContext2D;
+
+function text(g: G, s: string, x: number, y: number, size = 13, colour = INK, align: CanvasTextAlign = 'center') {
+  g.fillStyle = colour;
+  g.font = `${size}px ${FONT}`;
+  g.textAlign = align;
+  g.textBaseline = 'middle';
+  g.fillText(s, x, y);
+}
+
+function line(g: G, x1: number, y1: number, x2: number, y2: number, colour = INK, width = 1.3) {
+  g.strokeStyle = colour; g.lineWidth = width;
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+}
+
+function shape(g: G, points: number[][], fill: string | null, stroke: string | null = null, width = 1.5) {
+  g.beginPath();
+  for (const [x, y] of points) g.lineTo(x, y);
+  g.closePath();
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(); }
+}
+
+const three = (deg: number) => String(Math.round(wrap360(deg)) % 360 || 360).padStart(3, '0');
+
+/** A digit wheel: the last figures of a tape readout roll rather than jump. */
+function roll(g: G, value: number, step: number, x: number, y: number, digits: number, size: number) {
+  const at = value / step, below = Math.floor(at), part = at - below;
   g.save();
-  g.beginPath(); g.rect(x, 30, 56, 240); g.clip();
-  g.fillStyle = '#333'; g.fillRect(x, 30, 56, 240);
-  g.fillStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center';
-  for (let v = Math.floor(value / step - 8) * step; v <= value + 8 * step; v += step) {
-    if (v >= 0) g.fillText(String(v), x + 28, 150 - (v - value) * pxPer);
+  g.beginPath(); g.rect(x - digits * size * 0.35, y - size * 0.9, digits * size * 0.7, size * 1.8); g.clip();
+  for (let k = -1; k <= 2; k++) {
+    const shown = (((below + k) * step) % 10 ** digits + 10 ** digits) % 10 ** digits;
+    text(g, String(shown).padStart(digits, '0'), x, y - (k - part) * size * 0.95, size);
   }
-  if (bug !== null) {
-    g.fillStyle = MAGENTA;
-    g.fillRect(x, Math.max(30, Math.min(266, 148 - (bug - value) * pxPer)), 8, 4);
-  }
-  g.fillStyle = '#000'; g.fillRect(x, 138, 56, 24);
-  g.strokeStyle = INK; g.strokeRect(x, 138, 56, 24);
-  g.fillStyle = INK; g.font = 'bold 15px sans-serif';
-  g.fillText(String(Math.round(value)), x + 28, 150);
   g.restore();
 }
 
-function primaryDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
-  const { s } = d;
-  g.save(); g.beginPath(); g.rect(66, 30, 188, 240); g.clip();
-  g.translate(160, 150); g.rotate((-s.roll * Math.PI) / 180); g.translate(0, s.pitch * 6);
-  g.fillStyle = '#2f7fd0'; g.fillRect(-400, -600, 800, 600);
-  g.fillStyle = '#8a5a2c'; g.fillRect(-400, 0, 800, 600);
-  g.strokeStyle = g.fillStyle = INK; g.lineWidth = 1; g.font = '10px sans-serif'; g.textAlign = 'left';
-  for (let p = -30; p <= 30; p += 5) {
-    const w = p === 0 ? 120 : p % 10 ? 14 : 34;
-    g.beginPath(); g.moveTo(-w, -p * 6); g.lineTo(w, -p * 6); g.stroke();
-    if (p && p % 10 === 0) g.fillText(String(Math.abs(p)), w + 4, -p * 6);
-  }
-  g.restore();
-  g.strokeStyle = '#000'; g.lineWidth = 7;
-  for (const stroke of [7, 3]) {
-    g.lineWidth = stroke; g.strokeStyle = stroke === 7 ? '#000' : '#fc0';
-    g.beginPath(); g.moveTo(110, 150); g.lineTo(140, 150); g.lineTo(140, 160); g.moveTo(210, 150); g.lineTo(180, 150); g.lineTo(180, 160);
-    g.moveTo(158, 150); g.lineTo(162, 150); g.stroke();
-  }
-  tape(g, 6, s.ias, 20, 2.4, d.spdBug);
-  tape(g, 258, s.altFt, 200, 0.2, d.altBug);
-  g.fillStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center';
-  g.fillText('KT', 34, 18); g.fillText('FT', 286, 18);
-  g.fillText(`V/S ${Math.round(s.vsFpm / 50) * 50}`, 286, 286);
-  g.fillText(s.mach > 0.4 ? `M ${s.mach.toFixed(2)}` : `GS ${Math.round(s.groundKts)}`, 34, 286);
-  g.fillText(`RA ${s.aglFt < 2500 ? Math.round(s.aglFt / 10) * 10 : '----'}`, 160, 286);
+/** Flight mode annunciations across the top. */
+function modes(g: G, d: Panel737Data) {
+  g.fillStyle = '#14161a'; g.fillRect(96, 4, 252, 22);
+  line(g, 180, 4, 180, 26, GREY); line(g, 264, 4, 264, 26, GREY);
+  const roll = d.app && d.nav[0].reading.flag === 'LOC' ? 'VOR/LOC' : d.vor ? 'VOR/LOC' : d.bug !== null ? 'HDG SEL' : '';
+  const pitch = d.app && d.nav[0].reading.glide != null ? 'G/S' : d.altBug !== null ? 'ALT HOLD' : '';
+  if (d.spdBug !== null) text(g, 'MCP SPD', 138, 15, 13, GREEN);
+  text(g, roll, 222, 15, 13, GREEN);
+  text(g, pitch, 306, 15, 13, GREEN);
+  if (d.spdBug !== null || roll || pitch) text(g, roll || pitch ? 'CMD' : 'A/T', 222, 38, 14, GREEN);
 }
 
-function navigationDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
-  const [one, two] = d.nav, cx = 480, cy = 160, r = 118;
-  g.save(); g.translate(cx, cy);
-  g.strokeStyle = g.fillStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center';
+const ADI = { x: 222, y: 148, w: 92, h: 90 };
+
+function attitude(g: G, d: Panel737Data) {
+  const { s } = d, ppd = 5.2, { x, y, w, h } = ADI;
+  const frame = () => { g.beginPath(); g.roundRect(x - w, y - h, w * 2, h * 2, 34); };
+  g.save(); frame(); g.clip();
+  g.translate(x, y); g.rotate(-s.roll * RAD); g.translate(0, s.pitch * ppd);
+  const sky = g.createLinearGradient(0, -200, 0, 0);
+  sky.addColorStop(0, '#0f55b8'); sky.addColorStop(1, '#3d9be8');
+  g.fillStyle = sky; g.fillRect(-500, -800, 1000, 800);
+  g.fillStyle = '#8c5a24'; g.fillRect(-500, 0, 1000, 800);
+  line(g, -300, 0, 300, 0, INK, 1.8);
+  for (let p = -87.5; p <= 87.5; p += 2.5) {
+    if (!p || Math.abs(p - s.pitch) > 19) continue;
+    const major = p % 10 === 0, half = major ? 32 : p % 5 === 0 ? 17 : 8;
+    line(g, -half, -p * ppd, half, -p * ppd, INK, 1.2);
+    if (major) for (const side of [-1, 1]) text(g, String(Math.abs(p)), side * (half + 11), -p * ppd, 11);
+  }
+  g.restore();
+
+  // Bank scale fixed to the case; the sky pointer and slip bar move with the horizon.
+  g.save(); g.translate(x, y);
+  const R = h - 4;
+  for (const a of [-60, -45, -30, -20, -10, 10, 20, 30, 45, 60]) {
+    const long = a % 30 === 0 ? 12 : 7, sin = Math.sin(a * RAD), cos = -Math.cos(a * RAD);
+    line(g, sin * R, cos * R, sin * (R + long), cos * (R + long), INK, 1.4);
+  }
+  shape(g, [[0, -R], [-7, -R - 11], [7, -R - 11]], INK);
+  g.rotate(-s.roll * RAD);
+  const steep = Math.abs(s.roll) > 35 ? AMBER : null;
+  shape(g, [[0, -R + 1], [-7, -R + 12], [7, -R + 12]], steep, steep ?? INK);
+  const slip = Math.max(-14, Math.min(14, -s.slip * 60));
+  shape(g, [[-9 + slip, -R + 14], [9 + slip, -R + 14], [9 + slip, -R + 18], [-9 + slip, -R + 18]], null, INK);
+  g.restore();
+
+  // The aeroplane symbol: black wings edged in white.
+  g.save(); g.translate(x, y);
+  for (const side of [-1, 1]) {
+    shape(g, [[side * 72, -3], [side * 32, -3], [side * 32, 14], [side * 38, 14], [side * 38, 3], [side * 72, 3]], '#000', INK);
+  }
+  shape(g, [[-3, -3], [3, -3], [3, 3], [-3, 3]], '#000', INK);
+  g.restore();
+}
+
+/** Speed and height tapes either side of the attitude display. */
+function tapes(g: G, d: Panel737Data) {
+  const { s } = d, mid = ADI.y, top = 44, bottom = 252;
+  const tape = (x: number, width: number) => { g.fillStyle = GREY; g.fillRect(x, top, width, bottom - top); g.save(); g.beginPath(); g.rect(x - 14, top, width + 28, bottom - top); g.clip(); };
+
+  tape(52, 58);
+  const ias = Math.max(45, s.ias);
+  for (let v = Math.ceil((ias - 60) / 10) * 10; v <= ias + 60; v += 10) {
+    if (v < 40) continue;
+    const y = mid - (v - ias) * 2;
+    line(g, 100, y, 110, y);
+    if (v % 20 === 0) text(g, String(v), 82, y, 15);
+  }
+  // Stall warning and maximum speed barber poles.
+  const stall = [200, 185, 175, 165, 158, 150, 140, 132, 125][[0, 1, 2, 5, 10, 15, 25, 30, 40].indexOf(d.flapsDeg)] ?? 200;
+  for (const [from, to] of [[ias - 60, s.aglFt > 20 ? stall - 30 : ias - 60], [d.flapsDeg ? 210 : 340, ias + 60]]) {
+    for (let v = Math.max(from, ias - 60); v < Math.min(to, ias + 60); v += 4) {
+      g.fillStyle = Math.floor(v / 4) % 2 ? RED : '#000';
+      g.fillRect(110, mid - (v + 4 - ias) * 2, 7, 8.5);
+    }
+  }
+  if (d.spdBug !== null) {
+    const y = Math.max(top, Math.min(bottom, mid - (d.spdBug - ias) * 2));
+    shape(g, [[110, y], [118, y - 8], [124, y - 8], [124, y + 8], [118, y + 8]], null, MAGENTA, 2);
+  }
+  g.restore();
+  shape(g, [[50, mid - 18], [94, mid - 18], [94, mid - 6], [104, mid], [94, mid + 6], [94, mid + 18], [50, mid + 18]], '#000', INK);
+  text(g, String(Math.floor(ias / 10)), 68, mid + 0.5, 19, INK, 'center');
+  roll(g, ias, 1, 85, mid, 1, 19);
+  if (d.spdBug !== null) text(g, String(Math.round(d.spdBug)), 84, top - 11, 17, MAGENTA);
+  text(g, s.mach > 0.4 ? `.${Math.round(s.mach * 1000)}` : `GS ${Math.round(s.groundKts)}`, 82, bottom + 13, 14);
+
+  tape(334, 64);
+  for (let v = Math.floor(s.altFt / 100 - 6) * 100; v <= s.altFt + 600; v += 100) {
+    const y = mid - (v - s.altFt) * 0.2;
+    line(g, 334, y, 342, y);
+    if (v % 200 === 0) text(g, String(v), 372, y, 13);
+  }
+  // The ground comes up from the bottom of the tape.
+  if (s.aglFt < 700) {
+    const y = mid + s.aglFt * 0.2;
+    for (let x = 340; x < 400; x += 9) line(g, x, y, x - 14, y + 16, AMBER, 2);
+    line(g, 326, y, 398, y, AMBER, 2);
+  }
+  if (d.altBug !== null) {
+    const y = Math.max(top, Math.min(bottom, mid - (d.altBug - s.altFt) * 0.2));
+    shape(g, [[334, y - 14], [344, y - 14], [344, y - 7], [336, y], [344, y + 7], [344, y + 14], [334, y + 14]], null, MAGENTA, 2);
+  }
+  g.restore();
+  shape(g, [[336, mid], [346, mid - 7], [346, mid - 16], [406, mid - 16], [406, mid + 16], [346, mid + 16], [346, mid + 7]], '#000', INK);
+  const alt = Math.abs(s.altFt);
+  text(g, String(Math.floor(alt / 1000) || ''), 370, mid, 18, INK, 'right');
+  text(g, String(Math.floor((alt % 1000) / 100)), 378, mid, 15);
+  roll(g, alt, 20, 393, mid, 2, 14);
+  if (d.altBug !== null) text(g, String(Math.round(d.altBug)), 366, top - 11, 17, MAGENTA);
+  text(g, `${d.setting.toFixed(2)} IN`, 366, bottom + 13, 14, GREEN);
+
+  // Vertical speed, to the right.
+  shape(g, [[412, 66], [428, 66], [440, 108], [440, 188], [428, 230], [412, 230]], '#2c2f34');
+  const rise = (fpm: number) => {
+    const a = Math.min(6000, Math.abs(fpm)) / 1000;
+    return mid - Math.sign(fpm) * (a < 1 ? a * 38 : a < 2 ? 38 + (a - 1) * 22 : 60 + (a - 2) * 5);
+  };
+  for (const v of [-6, -2, -1, 0, 1, 2, 6]) {
+    line(g, 414, rise(v * 1000), 420, rise(v * 1000));
+    if (v) text(g, String(Math.abs(v)), 425, rise(v * 1000), 9);
+  }
+  g.save(); g.beginPath(); g.rect(412, 66, 28, 164); g.clip();
+  line(g, 470, mid, 416, rise(s.vsFpm), INK, 2);
+  g.restore();
+  if (Math.abs(s.vsFpm) > 400) text(g, String(Math.round(Math.abs(s.vsFpm) / 50) * 50), 426, s.vsFpm > 0 ? 56 : 240, 12);
+}
+
+/** The arc of the compass along the bottom of the flight display. */
+function headingArc(g: G, d: Panel737Data) {
+  const cx = ADI.x, cy = 372, r = 100;
+  g.save(); g.beginPath(); g.rect(110, 262, 224, 82); g.clip();
+  g.fillStyle = GREY; g.beginPath(); g.arc(cx, cy, r + 4, 0, 7); g.fill();
+  g.translate(cx, cy);
   for (let a = 0; a < 360; a += 5) {
-    g.save(); g.rotate(((a - d.headingMag) * Math.PI) / 180);
-    g.lineWidth = 1; g.beginPath(); g.moveTo(0, -r); g.lineTo(0, -r + (a % 10 ? 4 : 8)); g.stroke();
-    if (a % 30 === 0) g.fillText(String(a / 10), 0, -r + 18);
+    g.save(); g.rotate(angleDiff(a, d.headingMag) * RAD);
+    line(g, 0, -r, 0, -r + (a % 10 ? 5 : 9));
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 19, 13);
     g.restore();
   }
-  const turned = (deg: number, draw: () => void) => { g.save(); g.rotate((angleDiff(deg, d.headingMag) * Math.PI) / 180); draw(); g.restore(); };
-  if (d.bug !== null) turned(d.bug, () => { g.fillStyle = MAGENTA; g.fillRect(-7, -r - 4, 14, 6); });
-  // HSI: course arrow and deviation bar for NAV 1.
+  if (d.bug !== null) {
+    g.save(); g.rotate(angleDiff(d.bug, d.headingMag) * RAD);
+    shape(g, [[-9, -r], [-9, -r - 8], [-4, -r - 8], [0, -r - 1], [4, -r - 8], [9, -r - 8], [9, -r]], null, MAGENTA, 2);
+    g.restore();
+  }
+  g.restore();
+  shape(g, [[cx, cy - r], [cx - 7, cy - r - 11], [cx + 7, cy - r - 11]], null, INK);
+  text(g, `${three(d.headingMag)}H`, cx - 74, 332, 14, GREEN);
+  text(g, 'MAG', cx + 74, 332, 12, GREEN);
+}
+
+export function drawPfd(g: G, d: Panel737Data) {
+  modes(g, d);
+  attitude(g, d);
+  tapes(g, d);
+  headingArc(g, d);
+  const { s } = d, reading = d.nav[0].reading;
+  if (s.aglFt < 2500) {
+    g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(ADI.x - 22, ADI.y + ADI.h - 22, 44, 19);
+    text(g, String(s.aglFt < 100 ? Math.round(s.aglFt / 2) * 2 : Math.round(s.aglFt / 10) * 10), ADI.x, ADI.y + ADI.h - 12, 17);
+  }
+  if (reading.flag === 'LOC') {
+    // Localizer below the attitude display, glide slope to its right.
+    for (const k of [-2, -1, 1, 2]) { g.strokeStyle = INK; g.lineWidth = 1.2; g.beginPath(); g.arc(ADI.x + k * 28, 249, 3.5, 0, 7); g.stroke(); }
+    const x = ADI.x + reading.needle * 56;
+    line(g, ADI.x, 242, ADI.x, 256);
+    shape(g, [[x - 8, 249], [x, 244], [x + 8, 249], [x, 254]], MAGENTA);
+    if (reading.glide != null) {
+      for (const k of [-2, -1, 1, 2]) { g.strokeStyle = INK; g.beginPath(); g.arc(323, ADI.y + k * 28, 3.5, 0, 7); g.stroke(); }
+      const y = ADI.y - reading.glide * 56;
+      line(g, 316, ADI.y, 330, ADI.y);
+      shape(g, [[323, y - 8], [328, y], [323, y + 8], [318, y]], MAGENTA);
+    }
+    text(g, `${d.nav[0].id}/${three(d.nav[0].obs)}°`, 118, 40, 12, INK, 'left');
+  }
+}
+
+/** The navigation display in its centred VOR mode: the full rose with the course through it. */
+export function drawNd(g: G, d: Panel737Data) {
+  const [one, two] = d.nav, cx = 224, cy = 190, r = 132;
+  g.save(); g.translate(cx, cy);
+  for (let a = 0; a < 360; a += 5) {
+    g.save(); g.rotate(angleDiff(a, d.headingMag) * RAD);
+    line(g, 0, -r, 0, -r + (a % 10 ? 5 : 10));
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 20, 15);
+    g.restore();
+  }
+  for (let a = 45; a < 360; a += 45) {
+    g.save(); g.rotate(a * RAD); line(g, 0, -r - 1, 0, -r - 9); g.restore();
+  }
+  const turned = (deg: number, draw: () => void) => { g.save(); g.rotate(angleDiff(deg, d.headingMag) * RAD); draw(); g.restore(); };
+  if (d.bug !== null) turned(d.bug, () => {
+    shape(g, [[-10, -r], [-10, -r - 9], [-4, -r - 9], [0, -r - 1], [4, -r - 9], [10, -r - 9], [10, -r]], null, MAGENTA, 2);
+    g.setLineDash([6, 6]); line(g, 0, 0, 0, -r, MAGENTA); g.setLineDash([]);
+  });
   turned(one.obs, () => {
-    g.strokeStyle = GREEN; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(0, -r + 24); g.lineTo(0, -52); g.moveTo(-9, -r + 40); g.lineTo(0, -r + 24); g.lineTo(9, -r + 40);
-    g.moveTo(0, 52); g.lineTo(0, r - 24); g.stroke();
-    g.strokeStyle = INK; g.lineWidth = 1;
-    for (const k of [-2, -1, 1, 2]) { g.beginPath(); g.arc(k * 22, 0, 3, 0, 7); g.stroke(); }
-    if (one.reading.flag !== 'OFF') {
-      g.strokeStyle = GREEN; g.lineWidth = 4;
-      g.beginPath(); g.moveTo(one.reading.needle * 44, -48); g.lineTo(one.reading.needle * 44, 48); g.stroke();
-      if (one.reading.flag !== 'LOC') {
-        g.fillStyle = INK;
-        const y = one.reading.flag === 'TO' ? -30 : 30, tip = one.reading.flag === 'TO' ? -12 : 12;
-        g.beginPath(); g.moveTo(-9, y); g.lineTo(9, y); g.lineTo(0, y + tip); g.fill();
-      }
+    const colour = one.reading.flag === 'LOC' ? MAGENTA : GREEN;
+    shape(g, [[0, -r + 24], [-9, -r + 42], [-3, -r + 42], [-3, -58], [3, -58], [3, -r + 42], [9, -r + 42]], null, colour, 2);
+    shape(g, [[-3, 58], [3, 58], [3, r - 24], [-3, r - 24]], null, colour, 2);
+    for (const k of [-2, -1, 1, 2]) { g.strokeStyle = INK; g.lineWidth = 1.3; g.beginPath(); g.arc(k * 28, 0, 4, 0, 7); g.stroke(); }
+    if (one.reading.flag === 'OFF') return;
+    line(g, one.reading.needle * 56, -55, one.reading.needle * 56, 55, colour, 5);
+    if (one.reading.flag !== 'LOC') {
+      const up = one.reading.flag === 'TO' ? -1 : 1;
+      shape(g, [[26, up * 30], [44, up * 30], [35, up * 46]], null, INK, 2);
     }
   });
-  // RMI: needle pointing to the NAV 2 station.
-  if (two.bearing !== null) {
-    turned(two.bearing, () => {
-      g.strokeStyle = CYAN; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(0, r - 6); g.lineTo(0, r - 34); g.moveTo(0, -r + 34); g.lineTo(0, -r + 6);
-      g.moveTo(-7, -r + 16); g.lineTo(0, -r + 6); g.lineTo(7, -r + 16); g.stroke();
-    });
-  }
+  if (two.bearing !== null) turned(two.bearing, () => {
+    shape(g, [[0, -r + 4], [-8, -r + 22], [-3, -r + 22], [-3, -r + 46], [3, -r + 46], [3, -r + 22], [8, -r + 22]], null, CYAN, 1.6);
+    line(g, 0, r - 46, 0, r - 4, CYAN, 3);
+  });
   if (d.adf !== null) {
-    g.save(); g.rotate((d.adf * Math.PI) / 180);
-    g.strokeStyle = '#fc0'; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(0, r - 40); g.lineTo(0, r - 62); g.moveTo(0, -r + 62); g.lineTo(0, -r + 40);
-    g.moveTo(-6, -r + 50); g.lineTo(0, -r + 40); g.lineTo(6, -r + 50); g.stroke();
+    g.save(); g.rotate(d.adf * RAD);
+    line(g, -3, -r + 44, -3, -68, CYAN, 1.5); line(g, 3, -r + 44, 3, -68, CYAN, 1.5);
+    shape(g, [[0, -r + 30], [-8, -r + 46], [8, -r + 46]], null, CYAN, 1.5);
     g.restore();
   }
-  g.fillStyle = '#fc0'; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 8); g.lineTo(-6, 8); g.fill();
+  shape(g, [[0, -11], [8, 11], [-8, 11]], null, INK, 2);
   g.restore();
 
-  g.strokeStyle = INK; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy - r - 14); g.lineTo(cx, cy - r); g.stroke();
-  g.font = 'bold 14px sans-serif'; g.textAlign = 'center'; g.fillStyle = INK;
-  g.fillText(String(Math.round(wrap360(d.headingMag)) % 360).padStart(3, '0') + '°', cx, 18);
-  g.font = '12px sans-serif';
-  g.textAlign = 'left'; g.fillStyle = GREEN;
-  g.fillText(`${one.reading.flag === 'LOC' ? 'ILS' : 'VOR1'} ${one.id}`, 340, 18); g.fillText(`CRS ${String(Math.round(one.obs)).padStart(3, '0')}`, 340, 34);
-  g.fillText(one.reading.flag, 340, 50);
-  g.textAlign = 'right'; g.fillStyle = CYAN; g.fillText(`VOR2 ${two.id}`, 634, 18);
+  shape(g, [[cx, cy - r - 2], [cx - 7, cy - r - 13], [cx + 7, cy - r - 13]], null, INK);
+  g.strokeStyle = INK; g.lineWidth = 1.2; g.strokeRect(cx - 27, 16, 54, 23);
+  text(g, three(d.headingMag), cx, 28, 19);
+  text(g, 'HDG', cx - 48, 28, 13, GREEN);
+  text(g, 'MAG', cx + 48, 28, 13, GREEN);
+  text(g, `GS ${Math.round(d.s.groundKts)}`, 8, 14, 14, INK, 'left');
+
+  const course = one.reading.flag === 'LOC' ? 'ILS' : 'VOR 1';
+  text(g, course, 440, 14, 14, GREEN, 'right');
+  text(g, one.id, 440, 32, 14, INK, 'right');
+  text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');
+  text(g, one.reading.flag, 440, 68, 14, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
+  const station = (x: number, align: CanvasTextAlign, colour: string, name: string, n: typeof one) => {
+    text(g, name, x, 312, 14, colour, align);
+    text(g, n.id || '-----', x, 329, 14, colour, align);
+  };
+  station(8, 'left', GREEN, 'VOR 1', one);
+  station(440, 'right', CYAN, 'VOR 2', two);
 }
 
-export function drawPanel737(g: CanvasRenderingContext2D, d: Panel737Data) {
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, g.canvas.width, g.canvas.height);
-  g.setTransform(SHARP, 0, 0, SHARP, 0, 0);
-  g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, 640, 344);
-  g.textBaseline = 'middle';
-  primaryDisplay(g, d);
-  navigationDisplay(g, d);
+/** A round engine gauge: a two-thirds arc, pointer and boxed figure. */
+function dial(g: G, x: number, y: number, r: number, value: number, max: number, limit: number, shown: string) {
+  const at = (v: number) => (Math.max(0, Math.min(max, v)) / max) * 200 * RAD;
+  g.fillStyle = '#33363c';
+  g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, 0, at(value)); g.fill();
+  g.strokeStyle = INK; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, r, 0, at(max)); g.stroke();
+  const mark = (v: number, colour: string, from: number, to: number) => line(g, x + Math.cos(at(v)) * from, y + Math.sin(at(v)) * from, x + Math.cos(at(v)) * to, y + Math.sin(at(v)) * to, colour, 2.5);
+  mark(limit, RED, r - 2, r + 7);
+  mark(value, INK, 0, r);
+  g.strokeStyle = GREY; g.lineWidth = 1.2; g.strokeRect(x - 2, y - 24, r + 12, 20);
+  text(g, shown, x + r + 7, y - 14, 16, INK, 'right');
+}
+
+export function drawEngines(g: G, d: Panel737Data) {
   const { s } = d;
-  const glide = d.nav[0].reading.glide;
-  if (glide != null) {
-    // Glide slope scale beside the attitude display.
-    g.strokeStyle = INK; g.lineWidth = 1;
-    for (const k of [-2, -1, 1, 2]) { g.beginPath(); g.arc(244, 150 + k * 25, 3, 0, 7); g.stroke(); }
-    g.fillStyle = MAGENTA; g.beginPath(); g.moveTo(244, 143 - glide * 50); g.lineTo(250, 150 - glide * 50); g.lineTo(244, 157 - glide * 50); g.lineTo(238, 150 - glide * 50); g.fill();
+  text(g, 'TAT +9c', 8, 14, 13, CYAN, 'left');
+  text(g, d.s.onGround ? 'TO' : d.s.vsFpm > 500 ? 'CLB' : 'CRZ', 112, 14, 14, GREEN);
+  const columns = [62, 172];
+  // Estimates: the flight model reports fan and core speed and fuel flow only.
+  s.engines.forEach((e, i) => {
+    const x = columns[i];
+    dial(g, x, 70, 34, e.n1, 110, 101, e.n1.toFixed(1));
+    dial(g, x, 150, 34, 380 + Math.max(0, e.n1 - 20) * 6.2, 1100, 950, String(Math.round(380 + Math.max(0, e.n1 - 20) * 6.2)));
+    dial(g, x, 222, 24, e.n2, 120, 118, e.n2.toFixed(1));
+    text(g, ((e.fuelPph) / 1000).toFixed(2), x + 16, 264, 16);
+  });
+  text(g, 'N1', 117, 70, 13, CYAN);
+  text(g, 'EGT', 117, 150, 13, CYAN);
+  text(g, 'N2', 117, 222, 13, CYAN);
+  text(g, 'FF', 117, 264, 13, CYAN);
+  text(g, `FUEL  ${(s.fuelLbs / 1000).toFixed(1)}   LBS x 1000`, 117, 322, 14);
+
+  // Landing gear lights.
+  const down = s.gearPos > 0.99, moving = !down && s.gearPos > 0.01;
+  text(g, 'LANDING GEAR', 340, 20, 13, CYAN);
+  [['NOSE', 340, 40], ['LEFT', 296, 70], ['RIGHT', 384, 70]].forEach(([name, x, y]) => {
+    g.strokeStyle = down ? GREEN : moving ? RED : GREY; g.lineWidth = 2;
+    g.strokeRect((x as number) - 30, (y as number) - 11, 60, 22);
+    if (down || moving) text(g, down ? String(name) : 'GEAR', x as number, y as number, 12, down ? GREEN : RED);
+  });
+  text(g, down ? 'DOWN' : moving ? 'IN TRANSIT' : 'UP', 340, 98, 14, down ? GREEN : moving ? AMBER : INK);
+
+  // Flap position gauge.
+  const detents = [0, 1, 2, 5, 10, 15, 25, 30, 40];
+  const at = (deg: number) => {
+    let i = detents.findIndex(v => v >= deg);
+    if (i <= 0) return -90;
+    return -90 + (i - 1 + (deg - detents[i - 1]) / (detents[i] - detents[i - 1])) * 30;
+  };
+  const cx = 340, cy = 200, r = 56;
+  g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, r, -180 * RAD, 60 * RAD); g.stroke();
+  for (const deg of detents) {
+    const a = (at(deg) - 90) * RAD;
+    line(g, cx + Math.cos(a) * r, cy + Math.sin(a) * r, cx + Math.cos(a) * (r + 6), cy + Math.sin(a) * (r + 6));
+    text(g, deg ? String(deg) : 'UP', cx + Math.cos(a) * (r + 17), cy + Math.sin(a) * (r + 17), 11);
   }
-  g.textAlign = 'left'; g.font = 'bold 13px sans-serif';
-  g.fillStyle = INK; g.fillText(`N1 ${s.n1.toFixed(0)}%`, 8, 320);
-  g.fillText(`FLAPS ${d.flapsDeg}`, 110, 320);
-  g.fillStyle = s.gearPos > 0.99 ? GREEN : s.gearPos < 0.01 ? '#888' : '#fc0';
-  g.fillText(s.gearPos > 0.99 ? 'GEAR DOWN' : s.gearPos < 0.01 ? 'GEAR UP' : 'GEAR ···', 210, 320);
-  g.textBaseline = 'alphabetic';
+  const needle = (at(s.flapsNorm >= 1 ? 40 : detents[Math.floor(s.flapsNorm * 8)] + (s.flapsNorm * 8 % 1) * (detents[Math.floor(s.flapsNorm * 8) + 1] - detents[Math.floor(s.flapsNorm * 8)])) - 90) * RAD;
+  line(g, cx, cy, cx + Math.cos(needle) * (r - 6), cy + Math.sin(needle) * (r - 6), INK, 4);
+  g.fillStyle = GREY; g.beginPath(); g.arc(cx, cy, 6, 0, 7); g.fill();
+  text(g, 'FLAPS', cx, cy + 28, 13, CYAN);
+  text(g, String(d.flapsDeg), cx, cy + 48, 18, GREEN);
+  if (s.speedbrakePos > 0.01 || s.groundSpoilerPos > 0.01) text(g, 'SPEEDBRAKES EXTENDED', 340, 290, 13, AMBER);
+}
+
+/** Lays the displays side by side on one canvas, as many as it has room for. */
+export function drawPanel737(g: G, d: Panel737Data) {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#050607';
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  [drawPfd, drawNd, drawEngines].forEach((draw, i) => {
+    if ((i + 1) * SCREEN_W * SHARP > g.canvas.width) return;
+    g.setTransform(SHARP, 0, 0, SHARP, i * SCREEN_W * SHARP, 0);
+    g.save(); draw(g, d); g.restore();
+  });
 }
