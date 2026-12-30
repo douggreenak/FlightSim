@@ -136,7 +136,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 bounce = reflect(-eye, n);
         // Gusts roughen patches of the surface, which then mirror less of the sky.
         float gusts = grain(vAt.xz / 260.0 + time * 0.03) * 0.6 + grain(vAt.zx / 71.0) * 0.4;
-        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), (0.1 + 0.55 * glance) * (0.65 + 0.6 * gusts));
+        // With the sun low the banks are dim and the river shines with the sky, brightest up-sun.
+        float low = (1.0 - smoothstep(0.06, 0.3, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
+        // Only water on the map: the guessed ponds would glint like litter.
+        low *= smoothstep(0.35, 0.65, max(mapped.r, shore));
+        float toward = max(dot(bounce, sunDir), 0.0);
+        vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
+        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), sky, clamp((0.1 + 0.55 * glance + 0.45 * low) * (0.65 + 0.6 * gusts), 0.0, 0.95));
         open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 600.0) * 1.1 * (1.0 - dull);
         // Snow lies on the ice in drifts, lit like the snow on the banks.
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0)) * (0.9 + 0.2 * grain(vAt.xz / 260.0)) * warmth;
