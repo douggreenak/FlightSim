@@ -18,7 +18,7 @@ export function readLink(search: string) {
   return {
     start,
     aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'),
-    view: (['cockpit', 'panel', 'outside'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
+    view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'),
     /** Holds moving parts where asked, to look at them: pose=flaps:1,aileron:-1 */
     pose: Object.fromEntries((q.get('pose') ?? '').split(',').map(p => p.split(':')).filter(p => Number.isFinite(Number(p[1]))).map(([k, v]) => [k, Number(v)])),

@@ -188,7 +188,8 @@ async function main() {
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;
   }
-  const nextView = () => setView(view === 'cockpit' ? 'panel' : view === 'panel' ? 'outside' : 'cockpit');
+  const VIEWS: View[] = ['cockpit', 'panel', 'outside', 'flyby'];
+  const nextView = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
   let secretWind: [number, number] | null = null;

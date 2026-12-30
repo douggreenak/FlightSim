@@ -24,7 +24,7 @@ export interface Airport {
   runways: { id: string; widthFt: number; ends: (LatLon & { id: string; elevFt: number | null })[] }[];
 }
 
-export type View = 'cockpit' | 'panel' | 'outside';
+export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
 export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true });
@@ -92,10 +92,38 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   }
 
   let sized = '';
+  // The fly-by camera stands beside the path ahead, watches the aircraft pass, then moves on.
+  let stand: THREE.Vector3 | null = null, reachM = 0;
+  const lastPos = new THREE.Vector3();
+  let lastAt = 0, speedMs = 0;
+  /** Metres a second, from how far the aircraft has moved since the last frame. */
+  function follow(pos: THREE.Vector3) {
+    const now = performance.now(), moved = lastPos.distanceTo(pos);
+    // A jump to a new start is not movement.
+    speedMs = lastAt && moved < 200 ? Math.min(300, moved / Math.max(0.016, (now - lastAt) / 1000)) : 0;
+    lastPos.copy(pos);
+    lastAt = now;
+  }
+  function flyby(p: LatLon & { headingTrue: number }, pos: THREE.Vector3, size: number) {
+    if (!stand || stand.distanceTo(pos) > reachM) {
+      const h = (p.headingTrue * Math.PI) / 180, ahead = Math.max(size * 2, Math.min(600, speedMs * 4));
+      const x = Math.sin(h) * ahead + Math.cos(h) * size * 1.4, z = -Math.cos(h) * ahead + Math.sin(h) * size * 1.4;
+      stand = new THREE.Vector3(pos.x + x, pos.y + size * 0.15, pos.z + z);
+      const floor = terrain.heightAt({ lat: p.lat - z / 111320, lon: p.lon + x / (111320 * Math.cos((p.lat * Math.PI) / 180)) });
+      if (floor !== null) stand.y = Math.max(stand.y, floor + 2.5);
+      reachM = Math.max(150, ahead * 2.2);
+    }
+    camera.position.copy(stand);
+    camera.lookAt(pos);
+  }
+
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, view: View,
     motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    const lens = view === 'outside' ? 1 : look.lens ?? 1;
+    // The fly-by camera zooms in as the aircraft draws away.
+    const lens = view === 'outside' ? 1 : view === 'flyby'
+      ? (look.lens ?? 1) * Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))) / 70
+      : look.lens ?? 1;
     const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}:${lens}`;
     if (size !== sized) {
       sized = size;
@@ -105,22 +133,27 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       // With the flat instrument panel showing, raise the horizon above it.
       // In the cockpit, centre the view in what the radios at the side leave clear.
       if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, 0, w, h);
+      else if (view === 'flyby') camera.clearViewOffset();
       else camera.setViewOffset(w, h, 0, h * 0.18, w, h);
       camera.updateProjectionMatrix();
     }
     const pos = local(p).setY(p.altFt * M_PER_FT);
+    follow(pos);
     const rad = Math.PI / 180;
     camera.position.copy(pos);
     const attitude = new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
     const turned = new THREE.Quaternion().setFromEuler(attitude);
     const inside = view === 'cockpit';
+    if (view !== 'flyby') stand = null;
     model.group.position.copy(pos);
     model.group.quaternion.copy(turned);
-    model.group.visible = view === 'outside';
+    model.group.visible = view === 'outside' || view === 'flyby';
     model.cockpit.visible = inside;
     model.cockpit.position.copy(pos);
     model.cockpit.quaternion.copy(turned);
-    if (view === 'outside') {
+    if (view === 'flyby') {
+      flyby(p, pos, model.chase[0]);
+    } else if (view === 'outside') {
       // Dragging the view swings the camera round the aircraft.
       const h2 = p.headingTrue * rad + look.yaw, far = look.distance ?? 1, [back, up] = model.chase.map(v => v * far);
       camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
