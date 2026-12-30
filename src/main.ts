@@ -425,7 +425,11 @@ async function main() {
     press: () => mcp.press(m),
   });
   const jetDials = [course(0, [-0.243, 0.181, -0.6165], 0.03), held('spd', -0.153, 'Speed', 1, ' kt'), held('hdg', -0.059, 'Heading', 1, '°'),
-    held('alt', 0.037, 'Altitude', 100, ' ft'), course(1, [0.249, 0.181, -0.6165], 0.03)];
+    held('alt', 0.037, 'Altitude', 100, ' ft'), course(1, [0.249, 0.181, -0.6165], 0.03), {
+      at: [0.381, -0.07, -0.705] as [number, number, number], radius: 0.035,
+      tip: () => `Landing gear ${controls.gear ? 'down' : 'up'} · click to ${controls.gear ? 'raise' : 'lower'}`,
+      press: () => act('gear'),
+    }];
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? jetDials : cessnaDials), scene.project);
 
   function frame(now: number) {
@@ -494,7 +498,7 @@ async function main() {
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
       flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
-      gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
+      gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
     }, look);
     sound({
       jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm,

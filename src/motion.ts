@@ -8,6 +8,8 @@ export interface Motion {
   flaps: number; flapLever: number;
   /** Speed brake and ground spoiler panels, and the speed brake lever. */
   speedbrake: number; groundSpoilers: number; speedbrakeLever: number;
+  /** The landing gear lever: 1 down, 0 up. */
+  gearLever: number;
   gear: number; throttle: number; mixture: number; trim: number; reverser: number;
   /** How far the 737's wings are bent up by their load, in metres at the model's measure. */
   flex: number;

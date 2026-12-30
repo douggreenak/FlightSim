@@ -23,7 +23,7 @@ async function model(name: string) {
 type Node = Awaited<ReturnType<typeof model>>[number];
 
 const rest: Motion = {
-  aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
+  aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0, gearLever: 1,
   gear: 1, throttle: 0, mixture: 1, trim: 0, reverser: 0, rpm: 0, fuelLbs: 240, clock: 14, flex: 0, dt: 0,
 };
 

@@ -288,6 +288,19 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   cockpit.add(small);
   faces.push(small.material);
 
+  // The model has no landing gear lever: a slot on the centre panel, and a lever ending in a wheel.
+  const metal = new THREE.MeshLambertMaterial({ color: '#9aa0a8' });
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.11, 0.002), new THREE.MeshBasicMaterial({ color: '#0b0c0e' }));
+  slot.position.set(0.381, -0.07, -0.727);
+  const gearLever = new THREE.Group();
+  gearLever.position.set(0.381, -0.07, -0.727);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.03, 10).rotateX(Math.PI / 2).translate(0, 0, 0.015), metal);
+  const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.011, 24).rotateZ(Math.PI / 2).translate(0, 0, 0.034),
+    new THREE.MeshLambertMaterial({ color: '#e8e8e4' }));
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.013, 16).rotateZ(Math.PI / 2).translate(0, 0, 0.034), metal);
+  gearLever.add(arm, wheel, hub);
+  cockpit.add(slot, gearLever);
+
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
     .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6165], width, 0.018, '#f4f1e4'));
@@ -298,6 +311,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
+      // Down for gear down, as the wheels go.
+      gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
       const values = jetValues(m);
       model.drive(values, m.dt);
       bends.forEach((steps, side) => {
