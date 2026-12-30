@@ -256,7 +256,18 @@ async function main() {
     $('map').hidden = !visible;
     $('mapToggle').textContent = visible ? 'Hide map (M)' : 'Show map (M)';
   };
+  $('loadingNote').textContent = 'Loading the aircraft and Fairbanks…';
   await restart();
+  // The loading screen stays until the first scenery is in, or long enough that a slow line shows what it has.
+  let covered: HTMLElement | null = $('loading');
+  const uncover = () => {
+    const screen = covered;
+    if (!screen) return;
+    covered = null;
+    screen.classList.add('gone');
+    setTimeout(() => screen.remove(), 700);
+  };
+  setTimeout(uncover, 20000);
 
   const toggleMap = () => setMap(!!$('map').hidden);
   const togglePause = () => (paused = !paused);
@@ -546,6 +557,7 @@ async function main() {
     // Lets scripts wait for the scenery before taking a picture.
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
+    if (scene.busy() === 0) uncover();
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
