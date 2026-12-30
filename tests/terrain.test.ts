@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFlattener } from '../src/terrain/flatten';
+import { createFlattener, createClearway } from '../src/terrain/flatten';
 import { children, decodeHeight, demTile, rootTiles, tilePoint, tileXY, wantsSplit } from '../src/terrain/tiles';
 
 const fai = { lat: 64.815, lon: -147.856 };
@@ -31,4 +31,19 @@ describe('runway flattening', () => {
   const flatten = createFlattener([{ a: { lat: 64.8, lon: -147.88, elevFt: 436 }, b: { lat: 64.828, lon: -147.839, elevFt: 439 }, widthFt: 150 }]);
   it('levels the runway', () => expect(flatten({ lat: 64.814, lon: -147.8595 }, 150)).toBeCloseTo(437.5 * 0.3048, 1));
   it('leaves distant ground alone', () => expect(flatten({ lat: 64.814, lon: -147.8 }, 150)).toBe(150));
+});
+
+describe('runway approaches', () => {
+  const clear = createClearway([{ a: { lat: 64, lon: -147, elevFt: 0 }, b: { lat: 64.02, lon: -147, elevFt: 0 }, widthFt: 150 }]);
+  const east = (m: number) => -147 + m / (111320 * Math.cos((64 * Math.PI) / 180));
+  it('are kept free of trees off both ends, spreading outward', () => {
+    expect(clear({ lat: 63.997, lon: -147 })).toBe(true);
+    expect(clear({ lat: 64.023, lon: -147 })).toBe(true);
+    expect(clear({ lat: 63.997, lon: east(80) })).toBe(true);
+    expect(clear({ lat: 63.999, lon: east(80) })).toBe(false);
+  });
+  it('end after 900 m and leave the sides to their trees', () => {
+    expect(clear({ lat: 63.99, lon: -147 })).toBe(false);
+    expect(clear({ lat: 64.01, lon: east(200) })).toBe(false);
+  });
 });

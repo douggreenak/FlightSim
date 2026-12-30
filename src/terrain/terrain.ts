@@ -17,7 +17,8 @@ const NEAR_TREES_M = 600;
 interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
-export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows) {
+export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
+  cutBack: (p: LatLon) => boolean = () => false) {
   const group = new THREE.Group();
   const elevation = createElevation();
   const water = createWater();
@@ -181,7 +182,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const places: THREE.Vector3[] = [];
     for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data)) {
       const p = tilePoint(t, u, v);
-      if (flatten(p, -9999) !== -9999 || paved(p.lat, p.lon)) continue; // Keep the airfields clear.
+      if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon)) continue; // Keep the airfields clear.
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));

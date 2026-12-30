@@ -15,7 +15,7 @@ import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
-import { createFlattener } from './terrain/flatten';
+import { createClearway, createFlattener } from './terrain/flatten';
 import { createShadows } from './terrain/shadows';
 import { createTerrain } from './terrain/terrain';
 import type { Water } from './terrain/water';
@@ -57,7 +57,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const sceneryShadows = createShadows(air);
-  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows);
+  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows, createClearway(strips));
   scene.add(terrain.group);
 
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);

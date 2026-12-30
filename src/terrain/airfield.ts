@@ -111,7 +111,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const aluminium = new THREE.MeshLambertMaterial({ color: '#b9bec2' });
   const towerShapes = new Set<THREE.BufferGeometry>(towerParts.map(p => p.shape));
   /** The airport beacon: green and white in turn. */
-  const beacon = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false });
+  // A round lamp: a bare point would show as a square.
+  const round = document.createElement('canvas');
+  round.width = round.height = 32;
+  const pen = round.getContext('2d')!, fade = pen.createRadialGradient(16, 16, 0, 16, 16, 16);
+  fade.addColorStop(0.35, '#ffffff');
+  fade.addColorStop(1, 'rgba(255,255,255,0)');
+  pen.fillStyle = fade;
+  pen.fillRect(0, 0, 32, 32);
+  const beacon = new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false });
   const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
 
   // A dozen boxes' worth of light aircraft, for those too far off to tell apart.
