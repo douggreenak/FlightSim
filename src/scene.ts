@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createAtmosphere, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
+import { createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { DETAIL } from './terrain/tiles';
@@ -43,38 +44,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(buildings.group);
   let scenery = true;
 
-  const runways = new THREE.Group();
-  scene.add(runways);
-  const paint = new THREE.MeshBasicMaterial({ color: '#3b3d40', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
-  const stripe = new THREE.MeshBasicMaterial({ color: '#e8e8e8', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8 });
-  /** A painted rectangle from a to b, following their heights. */
-  function strip(a: THREE.Vector3, b: THREE.Vector3, width: number, lift: number, material: THREE.Material) {
-    const side = new THREE.Vector3(b.z - a.z, 0, a.x - b.x).normalize().multiplyScalar(width / 2);
-    const corners = [a.clone().sub(side), a.clone().add(side), b.clone().sub(side), b.clone().add(side)];
-    corners.forEach(c => (c.y += lift));
-    const geometry = new THREE.BufferGeometry().setFromPoints(corners);
-    geometry.setIndex([0, 1, 2, 2, 1, 3]);
-    runways.add(new THREE.Mesh(geometry, material));
-  }
+  const runways = createAirports(local, airports);
+  scene.add(runways.group);
 
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
     terrain.clear();
     buildings.clear();
-    runways.children.forEach(m => (m as THREE.Mesh).geometry.dispose());
-    runways.clear();
-    for (const ap of airports) {
-      if (distanceNm(origin, ap.runways[0].ends[0]) > 40) continue;
-      for (const r of ap.runways) {
-        const [a, b] = r.ends.map(e => local(e).setY((e.elevFt ?? ap.elevFt) * M_PER_FT));
-        strip(a, b, r.widthFt * M_PER_FT, 0.4, paint);
-        const count = Math.floor((a.distanceTo(b) - 120) / 60);
-        for (let i = 0; i < count; i++) {
-          const from = (60 + i * 60) / a.distanceTo(b), to = from + 30 / a.distanceTo(b);
-          strip(a.clone().lerp(b, from), a.clone().lerp(b, to), 0.9, 0.6, stripe);
-        }
-      }
-    }
+    runways.build(origin);
   }
 
   let sized = '';
@@ -120,6 +97,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       shadow.rotation.y = -p.headingTrue * rad;
     }
     terrain.update(p, p.aglFt * M_PER_FT);
+    runways.update(camera.position);
     buildings.update(p, scenery);
     renderer.render(scene, camera);
   }
@@ -241,9 +219,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     air.daylight.value = ground;
     terrain.setSnow(snow);
     terrain.setBrightness(ground);
-    // Runway paint stays readable at night, as if lit.
-    paint.color.set('#3b3d40').multiplyScalar(Math.max(ground, 0.3));
-    stripe.color.set('#e8e8e8').multiplyScalar(Math.max(ground, 0.8));
+    runways.setBrightness(ground);
     hemisphere.intensity = 2.2 * Math.max(ground, 0.25);
     sun.intensity = sunAt.elevation > 0 ? 2 * ground : 0;
     sun.color.copy(air.sunColor.value);
