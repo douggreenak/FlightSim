@@ -112,6 +112,13 @@ body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padd
   body.cockpit .radio, body.cockpit #engine { width: auto; }
   body.cockpit #mcp { max-width: none; }
   body.cockpit:has(#touch:not([hidden])) footer { bottom: 186px; }
+  /* The flat panel across the width, with the autopilot above it and the radios below, scrolling as one. */
+  body:not(.cockpit) footer { left: 4px; right: 4px; bottom: 16px; transform: none; flex-direction: column; gap: 4px; padding: 4px; max-height: 58vh; overflow-y: auto; }
+  body:not(.cockpit):has(#touch:not([hidden])) footer { bottom: 186px; }
+  body:not(.cockpit) #panel { align-self: center; max-width: 100%; flex: none; }
+  body:not(.cockpit) #mcp { position: static; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+  body:not(.cockpit) #radios { max-height: none; overflow: visible; }
+  body:not(.cockpit) .radio, body:not(.cockpit) #engine { width: auto; }
 }
 #replayBar { position: fixed; z-index: 4; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; width: min(640px, 94vw); background: #1b1e22e6; border-radius: 8px; padding: 8px; }
 #replayBar[hidden] { display: none; }
