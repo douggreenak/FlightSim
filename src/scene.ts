@@ -150,10 +150,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       sized = size;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      camera.fov = 70 * lens;
+      // On a tall screen, such as a phone held upright, see more up and down to keep some width.
+      camera.fov = Math.max(70, Math.min(100, (Math.atan(0.6 / camera.aspect) * 360) / Math.PI)) * lens;
       // With the flat instrument panel showing, raise the horizon above it.
       // In the cockpit, centre the view in what the radios at the side leave clear.
-      if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, 0, w, h);
+      // Held upright, the radios lie along the bottom instead, so the panel is raised above them.
+      if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, w < 600 && h > w ? h * 0.22 : 0, w, h);
       else if (view === 'flyby') camera.clearViewOffset();
       else camera.setViewOffset(w, h, 0, h * 0.18, w, h);
       camera.updateProjectionMatrix();

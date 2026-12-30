@@ -103,6 +103,13 @@ body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padd
   #credits { left: 6px; right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; font-size: 9px; }
   #credits:hover, #credits:focus-within { white-space: normal; }
 }
+/* A phone held upright: the radios along the bottom, above the touch controls, and the whole panel over them. */
+@media (orientation: portrait) and (max-width: 600px) {
+  body.cockpit footer { left: 4px; right: 4px; max-height: 27vh; }
+  body.cockpit .radio, body.cockpit #engine { width: auto; }
+  body.cockpit #mcp { max-width: none; }
+  body.cockpit:has(#touch:not([hidden])) footer { bottom: 186px; }
+}
 /* Flying with fingers. */
 #touch { position: fixed; left: 10px; bottom: 38px; display: flex; gap: 10px; align-items: flex-end; touch-action: none; user-select: none; -webkit-user-select: none; }
 #touch[hidden], body.bare #touch, #touch [hidden] { display: none; }
