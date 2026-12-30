@@ -26,6 +26,7 @@ import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
+import { fetchWeather } from './weather';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
@@ -186,6 +187,8 @@ async function main() {
   const touch = createTouch($('touch'), what => act(what));
   // Today's pressure, and what the altimeter and heading gyro have been set to.
   let pressure = 29.92, gyroError = 0;
+  /** The real pressure, once live weather has been asked for. */
+  let livePressure: number | null = null;
   const setting = $<HTMLInputElement>('setting');
   $('sync').onclick = () => { gyroError = 0; $('sync').blur(); };
   let paused = false, radius = 40;
@@ -273,7 +276,7 @@ async function main() {
     controls = await fdm.reset(start);
     sight.clear();
     gyroError = 0;
-    pressure = Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
+    pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
     setting.value = pressure.toFixed(2);
     $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
@@ -359,6 +362,42 @@ async function main() {
     (document.activeElement as HTMLElement)?.blur();
   };
   conditions();
+  $('live').onclick = async () => {
+    const button = $<HTMLButtonElement>('live'), note = $('liveNote');
+    button.disabled = true;
+    note.textContent = 'Asking…';
+    try {
+      const now = await fetchWeather();
+      secretWind = null;
+      $('surprise').textContent = 'Surprise wind';
+      [windDir.value, windKts.value] = now.wind.map(String);
+      aloftDir.value = aloftKts.value = '';
+      wind();
+      // The month and hour it is in Alaska now.
+      const alaska = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Anchorage', month: 'numeric', hour: 'numeric', hourCycle: 'h23' })
+        .formatToParts(now.at);
+      const part = (type: string) => String(Number(alaska.find(p => p.type === type)!.value));
+      [month.value, hour.value] = [part('month'), part('hour')];
+      visibility.value = String(now.visibility);
+      clouds.querySelector('[data-live]')?.remove();
+      if (now.cloud) {
+        const option = new Option(`Live: ${now.cloud.label}`, now.cloud.value, true, true);
+        option.dataset.live = '';
+        clouds.add(option);
+      } else clouds.value = '0';
+      conditions();
+      if (now.inHg) {
+        pressure = livePressure = now.inHg;
+        setting.value = pressure.toFixed(2);
+        $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
+      }
+      note.textContent = `${now.summary} (${now.at.toLocaleTimeString('en-US', { timeZone: 'America/Anchorage', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} Alaska time)`;
+    } catch (e) {
+      console.warn('No live weather', e);
+      note.textContent = 'Live weather is not available just now.';
+    }
+    button.disabled = false;
+  };
   $('help').onclick = () => {
     $<HTMLDialogElement>('helpBox').showModal();
     $('helpBox').scrollTop = 0;
