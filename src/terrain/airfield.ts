@@ -76,9 +76,19 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   };
   const lamp = new THREE.PointsMaterial({ color: '#4070ff', size: 3, sizeAttenuation: false });
 
-  const socks = new THREE.MeshLambertMaterial({ color: '#f26a1b', side: THREE.DoubleSide });
+  const socks = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const pole = new THREE.MeshLambertMaterial({ color: '#9a9ea2' });
-  const sock = new THREE.CylinderGeometry(0.18, 0.5, 2.6, 10, 1, true).rotateZ(-Math.PI / 2 - 0.35).translate(1.25, 5.55, 0);
+  // Lying along +x from its pivot at the top of the mast, in five bands of orange and white.
+  const sock = new THREE.CylinderGeometry(0.2, 0.5, 2.8, 10, 5, true).rotateZ(-Math.PI / 2).translate(1.4, 0, 0).toNonIndexed();
+  const bands = new Float32Array(sock.getAttribute('position').count * 3);
+  for (let i = 0; i < bands.length / 3; i += 3) {
+    const x = [0, 1, 2].reduce((sum, k) => sum + sock.getAttribute('position').getX(i + k), 0) / 3;
+    const colour = new THREE.Color(Math.floor(x / 0.56) % 2 ? '#f2f2ee' : '#f26a1b');
+    for (let k = 0; k < 3; k++) bands.set([colour.r, colour.g, colour.b], (i + k) * 3);
+  }
+  sock.setAttribute('color', new THREE.BufferAttribute(bands, 3));
+  const flags: THREE.Mesh[] = [];
+  let windFrom = 270, windKts = 0;
   const mast = new THREE.CylinderGeometry(0.06, 0.09, 6, 6).translate(0, 3, 0);
 
   // A tapering concrete shaft, a balcony, windows leaning outward all round, and a roof with its mast.
@@ -274,11 +284,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     for (const p of site.data.windsocks) {
       const at = ground(p, 0);
       if (!at) return undefined;
-      for (const [shape, material] of [[mast, pole], [sock, socks]] as const) {
-        const m = new THREE.Mesh(shape, material);
-        m.position.copy(at);
-        out.add(m);
-      }
+      const post = new THREE.Mesh(mast, pole), flag = new THREE.Mesh(sock, socks);
+      post.position.copy(at);
+      flag.position.copy(at).y += 5.8;
+      flag.userData.windsock = true;
+      flags.push(flag);
+      out.add(post, flag);
     }
     for (const p of site.data.towers) {
       const at = ground(p, 0);
@@ -334,6 +345,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       site.group = undefined;
     }
     group.clear();
+    flags.length = 0; // Every site is built again after this.
   }
 
   const shade = () => {
@@ -373,6 +385,21 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
       clear(); // Build again with them.
     },
+    /** More windsocks, for fields the map has none for. */
+    addWindsocks(places: [number, number][]) {
+      places.forEach(w => {
+        const key = `${Math.floor(w[0] / CELL)},${Math.floor(w[1] / CELL / 2)}`;
+        let s = sites.get(key);
+        if (!s) sites.set(key, (s = { at: { lat: w[0], lon: w[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        s.data.windsocks.push(w);
+      });
+      clear();
+    },
+    /** Surface wind, degrees true it blows from. */
+    setWind(from: number, kts: number) {
+      windFrom = from;
+      windKts = kts;
+    },
     /** Call every frame. Builds at most one patch of airfield each time. */
     update(at: LatLon, show: boolean, frozen = false) {
       group.visible = show;
@@ -382,6 +409,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       beacon.color.set(second < 1.5 ? '#40ff70' : '#ffffff');
       beacon.visible = brightness < 0.6 && second % 1.5 < 0.6;
       if (!show) return;
+      // A windsock stands straight out at 15 knots and hangs in calm, never quite still.
+      const t = performance.now() / 1000;
+      flags.forEach((flag, i) => {
+        const full = Math.min(1, windKts / 15), flutter = Math.sin(t * 7 + i) * 0.04 * full + Math.sin(t * 1.3 + i * 2) * 0.05;
+        flag.rotation.set(0, Math.PI / 2 - ((windFrom + 180) * Math.PI) / 180 + flutter, -(1 - full) * 1.4 - 0.05 + flutter, 'YZX');
+      });
       let built = false;
       for (const site of sites.values()) {
         const near = Math.abs(site.at.lat - at.lat) < 0.2 && distanceNm(site.at, at) < SHOW_NM;

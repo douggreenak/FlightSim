@@ -72,6 +72,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(runways.group);
   const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows, air);
   scene.add(airfields.group);
+  // A windsock left of each runway, by the touchdown zone, where the map marks none near.
+  airfields.addWindsocks(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [number, number] => {
+    const [a, b] = r.ends, side = (r.widthFt * M_PER_FT) / 2 + 30;
+    const length = distanceNm(a, b) * 1852, along = Math.min(300, length / 4) / length;
+    const h = (bearingTrue(a, b) * Math.PI) / 180;
+    return [a.lat + (b.lat - a.lat) * along + (Math.sin(h) * side) / 111320, a.lon + (b.lon - a.lon) * along - (Math.cos(h) * side) / (111320 * Math.cos((a.lat * Math.PI) / 180))];
+  })));
 
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
@@ -326,5 +333,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setClouds, setConditions, setAutumn: terrain.setAutumn, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

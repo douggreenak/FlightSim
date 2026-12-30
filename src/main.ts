@@ -191,6 +191,7 @@ async function main() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
     fdm.setWind(...windAt(fdm.state().aglFt, surface, aloft));
+    scene.setWind(...surface);
   }
   function surprise() {
     secretWind = secretWind ? null : [Math.floor(Math.random() * 36) * 10, 10 + Math.floor(Math.random() * 21)];

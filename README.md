@@ -15,6 +15,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you.
 - **Phones and tablets:** an on-screen stick, throttle, rudder and buttons.
+- **Windsocks:** by each runway, swinging and lifting with the surface wind.
 - **Seasons:** snow from November to March, gold birch and tundra in September.
 - **Autopilot:** the 737 holds heading, VOR course, altitude and speed and flies the ILS; the Cessna has the same less the speed, as on its KAP 140.
 - **Sound:** engines, wind, stall warning and touchdown; the 737 calls its heights on landing and warns of sink rate, bank angle and gear still up.
