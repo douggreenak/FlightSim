@@ -368,11 +368,15 @@ async function main() {
     note.textContent = 'Asking…';
     try {
       const now = await fetchWeather();
-      secretWind = null;
-      $('surprise').textContent = 'Surprise wind';
-      [windDir.value, windKts.value] = now.wind.map(String);
-      aloftDir.value = aloftKts.value = '';
-      wind();
+      // A challenge's secret wind stays; today's is kept for afterwards.
+      if (typedWind) typedWind = now.wind.map(String) as [string, string];
+      else {
+        secretWind = null;
+        $('surprise').textContent = 'Surprise wind';
+        [windDir.value, windKts.value] = now.wind.map(String);
+        aloftDir.value = aloftKts.value = '';
+        wind();
+      }
       // The month and hour it is in Alaska now.
       const alaska = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Anchorage', month: 'numeric', hour: 'numeric', hourCycle: 'h23' })
         .formatToParts(now.at);
