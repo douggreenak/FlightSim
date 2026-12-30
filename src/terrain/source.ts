@@ -94,7 +94,8 @@ export function createElevation() {
         g.drawImage(image, 0, 0);
         const rgba = g.getImageData(0, 0, 256, 256).data;
         const heights = new Float32Array(65536);
-        for (let i = 0; i < 65536; i++) heights[i] = decodeHeight(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+        // The tiles carry the sea floor too: the sea is drawn and flown over at its surface.
+        for (let i = 0; i < 65536; i++) heights[i] = Math.max(0, decodeHeight(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]));
         const dem = { tile, heights };
         ready.set(key, dem);
         return dem;

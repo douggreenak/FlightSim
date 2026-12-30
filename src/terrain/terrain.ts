@@ -146,6 +146,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
         max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
       wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.016, 0.034, around)));
+      // The sea and its tide flats lie at nought; no map outline marks them.
+      wet = max(wet, 1.0 - smoothstep(0.4, 1.6, vAt.y));
+      // Higher flats show as reddish silt; grass is greener than it is red, and pavement is grey.
+      float silt = (1.0 - smoothstep(16.0, 28.0, vAt.y)) * smoothstep(0.0, 0.012, ground.r - ground.g);
+      wet = max(wet, silt);
+      // Its true colour, without the warming meant for grass and brush.
+      rich = mix(rich, vec3(light) * vec3(1.06, 1.0, 0.9), silt);
       if (wet > 0.0) {
         // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
         vec2 p = vAt.xz / 14.0;
@@ -205,7 +212,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon)) continue; // Keep the airfields clear.
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
-      places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));
+      const height = elevation.sample(dem, p);
+      if (height < 1) continue; // Nothing grows in the sea.
+      places.push(new THREE.Vector3(at.x - centre.x, height, at.z - centre.z));
     }
     return forest.plant(places);
   }
