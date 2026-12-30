@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
+import { createTreeKinds } from './trees';
 import { createElevation, imagery, type Dem } from './source';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
@@ -51,10 +52,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor *= vec4(rich * clamp(shade, 0.45, 1.6) * warmth, ground.a);
     `);
   };
-  // One spruce, shared by every tree; its foot is at the origin.
-  const spruce = new THREE.ConeGeometry(3.2, 11, 5, 1, true).translate(0, 5.5, 0);
-  const green = new THREE.Color('#38552f'), frosted = new THREE.Color('#64736a');
-  const needles = new THREE.MeshLambertMaterial({ color: green.clone() });
+  const forest = createTreeKinds();
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
   /** Trees for one of the closest tiles, placed relative to its centre. */
@@ -69,14 +67,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const at = local(p);
       places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));
     }
-    if (!places.length) return null;
-    const trees = new THREE.InstancedMesh(spruce, needles, places.length);
-    const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), upright = new THREE.Quaternion();
-    places.forEach((at, i) => {
-      const k = 0.6 + ((i * 7919) % 100) / 130;
-      trees.setMatrixAt(i, matrix.compose(at, upright, size.set(k, k, k)));
-    });
-    return trees;
+    return forest.plant(places);
   }
 
   /** Darkens the imagery at dusk and night. */
@@ -129,7 +120,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
         const trees = plant(t, dem, image, centre);
-        if (trees) node.mesh.add(trees);
+        if (trees.length) node.mesh.add(...trees);
       }
       node.mesh.visible = false;
       group.add(node.mesh);
@@ -194,7 +185,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setSnow(value: number) {
       air.snow.value = value;
-      needles.color.copy(green).lerp(frosted, value);
+      forest.setSnow(value);
     },
     setBrightness(value: number) {
       tint.setScalar(value);
