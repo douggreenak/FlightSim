@@ -5,6 +5,7 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
 import { frosted } from './airport';
+import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -126,6 +127,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const slab = (w: number, h: number, l: number, y: number, z: number) => new THREE.BoxGeometry(w, h, l).translate(0, y, z);
   const standIn = mergeGeometries([slab(1.05, 1.2, 5, -0.6, -0.4), slab(0.45, 0.5, 3.4, -0.45, 3.6), slab(11, 0.14, 1.5, 0.2, -0.5), slab(3.5, 0.1, 0.9, -0.4, 4.9), slab(0.1, 1.5, 1, 0.4, 4.9)]);
   const white = new THREE.MeshLambertMaterial({ color: '#d9dcde' });
+  const military = militaryShapes();
+  const grey = new THREE.MeshLambertMaterial({ color: '#7d848c', flatShading: true });
+  const olive = new THREE.MeshLambertMaterial({ color: '#3f4636', flatShading: true });
   let sorted = 0;
   const spot = new THREE.Vector3(), eye = new THREE.Vector3();
   /** Puts the aircraft near this place first, to be drawn in full. */
@@ -233,7 +237,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (!loose) strip('line', 0.22, 0.05);
     }
 
-    const spots: { lat: number; lon: number; angle: number }[] = [];
+    const spots: Spot[] = [];
     for (const [loose, path] of site.data.aprons) {
       const ring = densify(path);
       ring.pop(); // The last point repeats the first.
@@ -292,7 +296,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const p = u.clone().multiplyScalar(along).addScaledVector(v, across);
           const clear = [[0, 0], [8, 0], [-8, 0], [0, 7], [0, -7]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)));
           if (!clear) continue;
-          spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle });
+          const roomy = [[24, 0], [-24, 0], [0, 22], [0, -22]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)));
+          spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle, roomy });
         }
       }
     }
@@ -303,12 +308,30 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const share = Math.min(0.5, 150 / spots.length);
     for (const { lat, lon, angle } of spots) {
-      if (random() > share) continue;
+      if (baseAt({ lat, lon }) || random() > share) continue;
       const at = ground([lat, lon], PARKED_HEIGHT);
       if (!at) return undefined;
       // Noses point across the row; the model faces north.
       const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle + (random() - 0.5) * 0.08);
       parked.push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
+    }
+
+    // The bases have their own aircraft.
+    const ramp: Record<Kind, THREE.Matrix4[]> = { fighter: [], tanker: [], helicopter: [] };
+    for (const { spot, kind } of parkMilitary(spots, random)) {
+      const at = ground([spot.lat, spot.lon], 0.3);
+      if (!at) return undefined;
+      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spot.angle + (random() - 0.5) * 0.08);
+      ramp[kind].push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
+    }
+    for (const kind of Object.keys(ramp) as Kind[]) {
+      if (!ramp[kind].length) continue;
+      const copies = new THREE.InstancedMesh(military[kind], kind === 'helicopter' ? olive : grey, ramp[kind].length);
+      ramp[kind].forEach((m, i) => copies.setMatrixAt(i, m));
+      copies.computeBoundingSphere();
+      const shadow = shadows.of(copies, 0.3);
+      copies.userData.parked = shadow.userData.parked = true;
+      out.add(copies, shadow);
     }
 
     for (const kind of ['paved', 'apron', 'loose', 'line'] as const) {

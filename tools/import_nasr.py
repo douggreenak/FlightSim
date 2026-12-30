@@ -44,7 +44,9 @@ def main(path):
     airports = {}
     for r in rows(z, "APT_BASE.csv"):
         lat, lon = float(r["LAT_DECIMAL"]), float(r["LONG_DECIMAL"])
-        if inside(lat, lon) and r["SITE_TYPE_CODE"] == "A" and r["FACILITY_USE_CODE"] == "PU":
+        # Military fields are listed as private, but their runways are very much there.
+        military = r["OWNERSHIP_TYPE_CODE"] in ("MA", "MR", "MN", "CG")
+        if inside(lat, lon) and r["SITE_TYPE_CODE"] == "A" and (r["FACILITY_USE_CODE"] == "PU" or military):
             airports[r["SITE_NO"]] = {"id": r["ARPT_ID"], "icao": r["ICAO_ID"], "name": r["ARPT_NAME"],
                                       "elevFt": num(r["ELEV"]), "runways": {}}
     for r in rows(z, "APT_RWY_END.csv"):
