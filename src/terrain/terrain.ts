@@ -26,15 +26,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap } });
+  const dress = (mask: THREE.Texture, coarse: boolean) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, daylight, dull, time;
+      uniform float snow, daylight, dull, time, coarse;
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform sampler2D waterMask, detailMap;
       varying vec3 vSlope, vAt;
@@ -47,6 +47,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
       vec4 ground = texture2D(map, vMapUv);
       float light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      // The distant pictures come from another satellite and show forest much darker than the near ones.
+      ground.rgb *= mix(vec3(1.0), vec3(1.7, 1.62, 1.55), coarse * (1.0 - smoothstep(0.05, 0.3, light)));
+      light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       // Richer colour than the flat satellite pictures.
       // Snow and gravel are already bright; lift only the darker ground.
       vec3 rich = max(mix(vec3(light), ground.rgb, 1.06), 0.0) * mix(1.1, 0.92, smoothstep(0.35, 0.75, light));
@@ -81,7 +84,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Ponds missing from the map show as nearly black patches of dead level ground.
       float around = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
       float level0 = smoothstep(0.993, 0.999, normalize(vSlope).y);
-      wet = max(wet, level0 * (1.0 - smoothstep(0.012, 0.028, around)));
+      // Only nearby: far off, the coarse pictures turn dark forest into sheets of false lake.
+      float close = 1.0 - smoothstep(7000.0, 14000.0, length(vAt - cameraPosition));
+      wet = max(wet, level0 * close * (1.0 - smoothstep(0.012, 0.028, around)));
       if (wet > 0.0) {
         // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
         vec2 p = vAt.xz / 14.0;
@@ -91,8 +96,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 eye = normalize(cameraPosition - vAt);
         float glance = pow(1.0 - max(dot(n, eye), 0.0), 4.0);
         vec3 bounce = reflect(-eye, n);
-        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), 0.12 + 0.8 * glance);
-        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 250.0) * 2.5 * (1.0 - dull);
+        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), 0.12 + 0.65 * glance);
+        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 600.0) * 1.1 * (1.0 - dull);
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0));
         // The tint applied to the ground at dusk is already in the sky colours.
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
@@ -169,7 +174,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry);
+      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, t.z <= 11);
       node.mesh.userData.wet = wet;
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
