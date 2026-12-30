@@ -1,3 +1,4 @@
+import { snowFor, visibilityInCloud } from '../src/sky';
 import { describe, expect, it } from 'vitest';
 import { alaskaDate, lightFor, sunElevation } from '../src/sky';
 
@@ -16,5 +17,16 @@ describe('lighting', () => {
     expect(lightFor(-30).ground).toBeLessThan(0.1);
     expect(lightFor(30).ground).toBe(1);
     expect(lightFor(-4).ground).toBeCloseTo(0.3);
+  });
+});
+
+describe('winter and cloud', () => {
+  it('snows in winter only', () => expect([1, 4, 7, 12].map(snowFor)).toEqual([1, 0.5, 0, 1]));
+  it('cuts visibility inside an overcast layer and nowhere else', () => {
+    const cloud = { cover: 1, baseFt: 3000, topFt: 5000 };
+    expect(visibilityInCloud(cloud, 2000, 50)).toBe(50);
+    expect(visibilityInCloud(cloud, 6000, 50)).toBe(50);
+    expect(visibilityInCloud(cloud, 4000, 50)).toBeCloseTo(0.08);
+    expect(visibilityInCloud({ ...cloud, cover: 0.4 }, 4000, 50)).toBe(50);
   });
 });

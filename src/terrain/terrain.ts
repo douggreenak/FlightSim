@@ -14,6 +14,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
+  /** How much the imagery is whitened for winter. */
+  const snow = { value: 0 };
+  const snowy = (shader: { uniforms: Record<string, unknown>; fragmentShader: string }) => {
+    shader.uniforms.snow = snow;
+    // Open ground turns white; dark forest stays darker.
+    shader.fragmentShader = 'uniform float snow;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+      vec4 ground = texture2D(map, vMapUv);
+      float light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 white = min(vec3(0.16 + light * 4.0), vec3(0.82)) * vec3(0.95, 0.98, 1.04);
+      diffuseColor *= vec4(mix(ground.rgb, white, snow * 0.88), ground.a);
+    `);
+  };
   /** Darkens the imagery at dusk and night. */
   const tint = new THREE.Color(1, 1, 1);
 
@@ -54,6 +66,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
+      (node.mesh.material as THREE.Material).onBeforeCompile = snowy;
       node.mesh.position.set(centre.x, 0, centre.z);
       node.mesh.visible = false;
       group.add(node.mesh);
@@ -111,6 +124,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setDetail(value: Detail) {
       detail = value;
+    },
+    setSnow(value: number) {
+      snow.value = value;
     },
     setBrightness(value: number) {
       tint.setScalar(value);

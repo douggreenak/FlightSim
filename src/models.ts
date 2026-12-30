@@ -7,23 +7,66 @@ const paint = (color: string) => new THREE.MeshLambertMaterial({ color, side: TH
 export interface Model {
   group: THREE.Group;
   setGear: (down: boolean) => void;
+  animate?: () => void;
   /** Camera distance behind and above in the outside view, metres. */
   chase: [number, number];
   /** Pilot's eye relative to the reference point: [forward, up] in metres. */
   eye: [number, number];
 }
 
+/** A high-wing, strut-braced single in the shape of a Cessna 172. Nose points to -z. */
 function cessna(): Model {
-  const group = new THREE.Group(), white = paint(WHITE), trim = paint('#c0392b'), dark = paint('#333');
-  const box = (x: number, y: number, z: number, at: [number, number, number], m = white, parent: THREE.Object3D = group) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), m);
-    mesh.position.set(...at);
-    parent.add(mesh);
+  const group = new THREE.Group(), white = paint(WHITE), trim = paint('#b8322a'), dark = paint('#2c2f33'),
+    glass = new THREE.MeshLambertMaterial({ color: '#27435a', side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+  const add = <T extends THREE.Object3D>(mesh: T, x = 0, y = 0, z = 0) => {
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+    return mesh;
   };
-  box(1.2, 1.4, 7, [0, 0, 0.5]); box(11, 0.15, 1.5, [0, 0.8, 0]); box(3.4, 0.1, 0.9, [0, 0.2, 3.6]); box(0.1, 1.5, 1, [0, 0.9, 3.6], trim);
-  for (const x of [-1.1, 1.1]) box(0.25, 0.55, 0.55, [x, -1.05, 0.4], dark);
-  box(0.2, 0.5, 0.5, [0, -1.05, -2], dark);
-  return { group, setGear: () => {}, chase: [30, 8], eye: [0, 0.7] };
+  /** A fuselage section between two stations, each [along, half width, bottom, top]. */
+  type Station = [number, number, number, number];
+  const section = (a: Station, b: Station, material = white) => {
+    const corners = [a, b].flatMap(([z, w, lo, hi]) => [[-w, lo, z], [w, lo, z], [w * 0.85, hi, z], [-w * 0.85, hi, z]]);
+    const faces = [[0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0], [0, 1, 2, 3], [4, 7, 6, 5]];
+    const points = faces.flatMap(([p, q, r, t]) => [p, q, r, p, r, t].map(i => new THREE.Vector3(...(corners[i] as [number, number, number]))));
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    geometry.computeVertexNormals();
+    add(new THREE.Mesh(geometry, material));
+  };
+  // Cowling, cabin and tail cone.
+  section([-2.9, 0.3, -0.45, 0.2], [-2.3, 0.5, -0.65, 0.35]);
+  section([-2.3, 0.5, -0.65, 0.35], [-1.2, 0.58, -0.72, 0.42]);
+  section([-1.2, 0.58, -0.72, 0.42], [-0.5, 0.56, -0.72, 0.92], glass);
+  section([-0.5, 0.56, -0.72, 0.2], [1.2, 0.54, -0.7, 0.2]);
+  section([-0.5, 0.55, 0.2, 0.92], [1.2, 0.52, 0.2, 0.9], glass);
+  section([1.2, 0.54, -0.7, 0.9], [2.2, 0.36, -0.4, 0.45]);
+  section([2.2, 0.36, -0.4, 0.45], [5.2, 0.08, 0.05, 0.35]);
+  for (const s of [-1, 1]) {
+    // Wing: straight inner panel, tapered outer one.
+    const wing = slab([[-0.6, 0], [-0.6, 2.6], [-0.3, 5.5], [0.8, 5.5], [1.05, 2.6], [1.05, 0]], 0.14, white);
+    wing.geometry.rotateY(-Math.PI / 2).rotateZ(-Math.PI / 2);
+    wing.geometry.scale(s, 1, 1);
+    add(wing, 0, 0.92, 0).rotation.z = s * 0.03;
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 1.2), trim), s * 5.5, 1.08, 0.25);
+    // Lift strut from the belly to mid-wing.
+    add(new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.07, 0.14), white), s * 1.6, 0.14, 0).rotation.z = s * 0.66;
+    const tailplane = slab([[4.3, 0], [4.6, 1.75], [5.2, 1.75], [5.3, 0]], 0.08, white);
+    tailplane.geometry.rotateY(-Math.PI / 2).rotateZ(-Math.PI / 2);
+    tailplane.geometry.scale(s, 1, 1);
+    add(tailplane, 0, 0.2, 0);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 4.6), trim), s * 0.6, -0.15, -0.2);
+    // Spring-steel main gear and wheels.
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.09, 0.2), white), s * 0.8, -0.85, 0.45).rotation.z = -s * 0.55;
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.18, 16).rotateZ(Math.PI / 2), dark), s * 1.18, -1.13, 0.45);
+  }
+  const fin = slab([[3.5, 0.3], [4.8, 1.8], [5.35, 1.8], [5.3, 0.3]], 0.08, trim);
+  fin.geometry.rotateY(-Math.PI / 2);
+  add(fin, 0.04, 0, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.1), dark), 0, -0.85, -2.1);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.13, 16).rotateZ(Math.PI / 2), dark), 0, -1.18, -2.1);
+  add(new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 16).rotateX(-Math.PI / 2), trim), 0, -0.12, -3.1);
+  const prop = add(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.04), dark), 0, -0.12, -2.98);
+  return { group, setGear: () => {}, animate: () => (prop.rotation.z += 1.9), chase: [18, 4.5], eye: [0, 0.7] };
 }
 
 /** A canvas for the tail, painted in Alaska Airlines' navy, teal and green. */
@@ -103,6 +146,15 @@ function max8(): Model {
     const title = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.25), new THREE.MeshBasicMaterial({ map: titleArt(), transparent: true }));
     add(title, s * 1.9, 0.35, -9).rotation.y = (s * Math.PI) / 2;
     add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.28, 17), dark), s * 1.89, 0.55, 3.5);
+  }
+
+  // Flight deck glass, cabin windows and doors.
+  const glass = paint('#1d2c3c');
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.45, 0.1), glass), s * 0.42, 0.78, -17.5).rotation.set(-0.5, -s * 0.3, 0);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 0.9), glass), s * 1.33, 0.7, -16.7).rotation.y = s * 0.2;
+    for (let z = -12.5; z < 11; z += 0.75) add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.32, 0.24), glass), s * 1.885, 0.12, z);
+    for (const z of [-13.8, 11.8]) add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.7, 0.85), grey), s * 1.882, -0.15, z);
   }
 
   const gear = new THREE.Group();

@@ -10,7 +10,7 @@ import { createGpsBox } from './ui/gpsBox';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
-import { alaskaDate, lightFor, sunElevation } from './sky';
+import { alaskaDate, lightFor, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
@@ -239,7 +239,7 @@ async function main() {
   };
   $('surprise').onclick = surprise;
 
-  const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility');
+  const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility'), clouds = $<HTMLSelectElement>('clouds');
   'January February March April May June July August September October November December'.split(' ')
     .forEach((name, i) => month.add(new Option(name, String(i + 1))));
   for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
@@ -248,9 +248,12 @@ async function main() {
   hour.value = '14';
   function conditions() {
     const sun = sunElevation(alaskaDate(+month.value, +hour.value), 64.815, -147.856);
-    scene.setConditions(lightFor(sun), +visibility.value);
+    scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value));
+    // Cover, base and top in feet above sea level.
+    const [cover, baseFt, topFt] = clouds.value.split(' ').map(Number);
+    scene.setClouds(cover ? { cover, baseFt, topFt } : null);
   }
-  month.onchange = hour.onchange = visibility.onchange = () => {
+  month.onchange = hour.onchange = visibility.onchange = clouds.onchange = () => {
     conditions();
     (document.activeElement as HTMLElement)?.blur();
   };

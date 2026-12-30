@@ -38,3 +38,16 @@ export function lightFor(elevation: number): Light {
   }
   return stops[stops.length - 1][1];
 }
+
+/** How much of the ground is snow-covered in the interior, 0 to 1. */
+export const snowFor = (month: number) => (month >= 11 || month <= 3 ? 1 : month === 4 || month === 10 ? 0.5 : 0);
+
+export interface Cloud { cover: number; baseFt: number; topFt: number }
+
+/** Visibility left when flying through a cloud layer, fading in over its edges. */
+export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: number): number {
+  if (!cloud || cloud.cover < 0.9) return clearSm;
+  const inside = Math.max(0, Math.min(1, Math.min(altFt - cloud.baseFt, cloud.topFt - altFt) / 150));
+  // Blend by ratio so the ground fades away evenly.
+  return Math.min(clearSm, clearSm * Math.pow(0.08 / clearSm, inside));
+}

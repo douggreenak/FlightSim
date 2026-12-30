@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
+import { visibilityInCloud, type Cloud } from './sky';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createTerrain } from './terrain/terrain';
@@ -83,7 +84,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     if (chase) {
       const h2 = p.headingTrue * rad, [back, up] = model.chase;
       camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up, back * Math.cos(h2)));
-      camera.lookAt(pos);
+      // Look below the aircraft so it sits above the instrument panel.
+      camera.lookAt(pos.x, pos.y - back * 0.22, pos.z);
     } else {
       const [forward, up] = model.eye;
       camera.position.add(new THREE.Vector3(0, up, -forward).applyEuler(attitude));
@@ -92,6 +94,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     model.group.rotation.copy(attitude);
     model.group.visible = chase;
     model.setGear(p.gearPos > 0.5);
+    model.animate?.();
+    weather(pos, p.altFt);
     terrain.update(p, p.aglFt * M_PER_FT);
     renderer.render(scene, camera);
   }
@@ -110,14 +114,79 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     scene.add(model.group);
   }
 
-  /** Sky colour, ground brightness and how far you can see in statute miles. */
-  function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number) {
-    const colour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
-    scene.background = colour;
-    const fog = scene.fog as THREE.Fog, far = visibilitySm * 1609;
-    fog.color.copy(colour);
+  // A flat deck of cloud drawn at the base or top, whichever faces the aircraft.
+  const puffs = document.createElement('canvas');
+  puffs.width = puffs.height = 512;
+  const deck = new THREE.Mesh(new THREE.PlaneGeometry(120000, 120000).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+  deck.visible = false;
+  scene.add(deck);
+  let cloud: Cloud | null = null, clearSm = 50, daylight = 1;
+
+  /** Paints soft blobs that repeat without seams; more cover leaves less sky between. */
+  function paintDeck(cover: number) {
+    const g = puffs.getContext('2d')!;
+    g.clearRect(0, 0, 512, 512);
+    if (cover >= 0.9) {
+      g.fillStyle = 'rgba(225,230,236,0.96)';
+      g.fillRect(0, 0, 512, 512);
+    }
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < cover * 260; i++) {
+      const x = random() * 512, y = random() * 512, r = 14 + random() * 34, shade = 215 + Math.floor(random() * 40);
+      for (const dx of [-512, 0, 512]) {
+        for (const dy of [-512, 0, 512]) {
+          const soft = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+          soft.addColorStop(0, `rgba(${shade},${shade},${shade + 4},0.9)`);
+          soft.addColorStop(1, `rgba(${shade},${shade},${shade + 4},0)`);
+          g.fillStyle = soft;
+          g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+        }
+      }
+    }
+    const material = deck.material as THREE.MeshBasicMaterial;
+    material.map?.dispose();
+    material.map = new THREE.CanvasTexture(puffs);
+    material.map.colorSpace = THREE.SRGBColorSpace;
+    material.map.wrapS = material.map.wrapT = THREE.RepeatWrapping;
+    material.map.repeat.set(16, 16);
+    material.needsUpdate = true;
+  }
+
+  function setClouds(value: Cloud | null) {
+    cloud = value;
+    if (value) paintDeck(value.cover);
+  }
+
+  let skyColour = new THREE.Color('#9cc3e6');
+  function weather(at: THREE.Vector3, altFt: number) {
+    const visible = visibilityInCloud(cloud, altFt, clearSm), far = visible * 1609;
+    const fog = scene.fog as THREE.Fog;
     fog.near = Math.min(6000, far * 0.1);
     fog.far = Math.min(75000, far);
+    // Inside cloud everything turns grey-white.
+    const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
+    const colour = skyColour.clone().lerp(new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1)), thick);
+    (scene.background as THREE.Color).copy(colour);
+    fog.color.copy(colour);
+    deck.visible = !!cloud && thick < 1;
+    if (!cloud) return;
+    const base = cloud.baseFt * M_PER_FT, top = cloud.topFt * M_PER_FT, material = deck.material as THREE.MeshBasicMaterial;
+    const height = altFt * M_PER_FT > (base + top) / 2 && cloud.cover >= 0.9 ? top : base;
+    deck.position.set(at.x, height, at.z);
+    // Keep the puffs fixed over the ground as the deck follows the aircraft.
+    material.map!.offset.set((at.x / 120000) * 16 % 1, (-at.z / 120000) * 16 % 1);
+    material.color.setScalar(Math.max(daylight, 0.12));
+  }
+
+  /** Sky colour, ground brightness, visibility in statute miles and how snowy the ground is. */
+  function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number) {
+    const colour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
+    skyColour = colour;
+    clearSm = visibilitySm;
+    daylight = ground;
+    terrain.setSnow(snow);
     terrain.setBrightness(ground);
     // Runway paint stays readable at night, as if lit.
     paint.color.set('#3b3d40').multiplyScalar(Math.max(ground, 0.3));
@@ -133,5 +202,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   }
 
-  return { setQuality, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

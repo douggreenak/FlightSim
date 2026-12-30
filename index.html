@@ -28,6 +28,10 @@
     <select id="visibility" aria-label="Visibility">
       <option value="50">Clear</option><option value="10">Visibility 10 mi</option><option value="3">Visibility 3 mi</option><option value="1">Visibility 1 mi</option>
     </select>
+    <select id="clouds" aria-label="Cloud">
+      <option value="0">No cloud</option><option value="0.4 4000 5000">Scattered at 4,000 ft</option>
+      <option value="1 3000 5000">Overcast 3,000 to 5,000 ft</option><option value="1 1400 3500">Low overcast 1,400 to 3,500 ft</option>
+    </select>
     <button id="surprise" title="Sets a wind you are not told">Surprise wind</button>
     <label><input id="hsi" type="checkbox"> HSI</label>
     <label><span id="atis"></span> · set <input id="setting" type="number" step="0.01" min="28" max="31" aria-label="Altimeter setting"></label>
