@@ -53,6 +53,17 @@ describe('737 handling', () => {
     expect(Math.abs(angleDiff(s.headingTrue, 38))).toBeLessThan(15);
   });
 
+  // The Down arrow reaches full elevator in a second, and a new pilot simply holds it.
+  it('takes off cleanly with the pitch key held right down', async () => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset(runway);
+    fly(25, { ...c, throttle: 1, flaps: 0.375 }, true);
+    const s = fly(25, { ...c, throttle: 1, flaps: 0.375, elevator: -1 }, true);
+    expect(fdm.crash()).toBeFalsy();
+    expect(s.aglFt).toBeGreaterThan(200);
+    expect(s.pitch).toBeLessThan(18);
+  });
+
   it('retracts the gear', async () => {
     const c = await fdm.reset(runway);
     expect(fdm.state().gearPos).toBe(1);

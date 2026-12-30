@@ -163,13 +163,21 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   /**
    * Easy handling: when you let go it holds your heading, in the air with aileron
    * and on the ground with rudder, against propeller torque. In the Cessna it
-   * also steadies the nose, so that it does not porpoise.
+   * also steadies the nose, so that it does not porpoise. In both it keeps a long
+   * pull from raising the nose too far.
    */
   function assist(c: Controls): Controls {
     const airborne = get('position/h-agl-ft') > 8;
     const out = { ...c };
     const heading = get('attitude/psi-deg');
     if (airborne && !aircraft.jet && c.elevator === 0) out.elevator = clamp(1.5 * get('velocities/q-rad_sec'), 0.25);
+    // A held key gives all the elevator there is, enough to strike the tail or stall. Pulling,
+    // the pull eases as the nose reaches a comfortable climbing attitude.
+    if (c.elevator < 0) {
+      const room = (aircraft.jet ? 15 : 10) - get('attitude/theta-deg');
+      const pull = Math.max(0, Math.min(aircraft.jet ? 0.5 : 0.6, 0.08 * room - 4 * get('velocities/q-rad_sec')));
+      out.elevator = Math.max(c.elevator, -pull);
+    }
     if (airborne ? c.aileron !== 0 : c.rudder !== 0) {
       holdHeading = null;
       return out;

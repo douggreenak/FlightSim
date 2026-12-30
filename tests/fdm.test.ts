@@ -73,6 +73,16 @@ describe('easy handling', () => {
     expect(Math.abs(turn(s.headingTrue, 38))).toBeLessThan(20);
     expect(Math.abs(s.roll)).toBeLessThan(10);
   });
+  // The Down arrow reaches full elevator in a second; holding it must not strike the tail.
+  it('takes off cleanly with the pitch key held right down', async () => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset(runway);
+    fly(17, { ...c, throttle: 1 }, true);
+    const s = fly(25, { ...c, throttle: 1, elevator: -1 }, true);
+    expect(fdm.crash()).toBeFalsy();
+    expect(s.aglFt).toBeGreaterThan(100);
+    expect(s.pitch).toBeLessThan(16);
+  });
   it('holds heading and altitude roughly after an air start', async () => {
     const c = await fdm.reset(air);
     const s = fly(60, c, true);
