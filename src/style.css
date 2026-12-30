@@ -141,3 +141,7 @@ dialog a { color: #7cc4ff; }
 @media (min-height: 601px) and (min-width: 761px) {
   body:not(.cockpit):has(#touch:not([hidden])) footer { zoom: 0.75; bottom: 252px; }
 }
+@media (max-height: 600px) and (min-width: 601px) {
+  /* Beside the touch controls, where there is room to stay readable. */
+  body:not(.cockpit):has(#touch:not([hidden])) footer { zoom: 0.62; left: auto; right: 6px; transform: none; bottom: 28px; max-height: none; }
+}
