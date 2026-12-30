@@ -523,7 +523,7 @@ async function main() {
       gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
     }, look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({
-      jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm,
+      jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm, gear: s.gearPos, onGround: s.onGround,
       stalling: s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
       quiet: paused || !!wreck || !$<HTMLInputElement>('sounds').checked,
     });

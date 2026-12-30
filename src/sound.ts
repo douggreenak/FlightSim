@@ -1,13 +1,19 @@
 export interface Noises {
   /** Engine speed: RPM for the propeller, N1 percent for the jets. */
   rpm: number; jet: boolean; kts: number; aglFt: number; flaps: number; stalling: boolean; quiet: boolean;
+  /** Gear position, 0 up to 1 down, and whether the wheels are on the ground. */
+  gear: number; onGround: boolean;
 }
 
-/** Engine, propeller, wind, stall warning and touchdown, all made on the fly. */
+/** How loud the wheels are: louder with speed, silent in the air or stopped. */
+export const rumble = (onGround: boolean, kts: number) => (onGround ? Math.min(1, Math.max(0, kts - 2) / 60) : 0);
+
+/** Engine, propeller, wind, wheels, flap and gear motors, stall warning and touchdown, all made on the fly. */
 export function createSound() {
   let audio: AudioContext | undefined;
   let parts: ReturnType<typeof build> | undefined;
   let airborne = false;
+  let before = { flaps: 0, gear: 1, flapsUntil: 0, gearUntil: 0, seen: false };
 
   function build(ctx: AudioContext) {
     const out = ctx.createGain();
@@ -30,10 +36,28 @@ export function createSound() {
     const tone = (type: OscillatorType) => Object.assign(ctx.createOscillator(), { type });
     const firing = tone('sawtooth'), beat = tone('square'), whine = tone('sine'), horn = tone('square');
     horn.frequency.value = 620;
+    const flapMotor = tone('sawtooth'), gearPump = tone('sawtooth'), rattle = tone('square');
+    flapMotor.frequency.value = 190;
+    gearPump.frequency.value = 118;
+    // The stick shaker: a hard rattle, chopped twenty times a second.
+    rattle.frequency.value = 62;
+    const chop = tone('square'), depth = ctx.createGain(), shaken = ctx.createGain();
+    chop.frequency.value = 21;
+    depth.gain.value = 0.5;
+    shaken.gain.value = 0.5;
+    chop.connect(depth).connect(shaken.gain);
+    rattle.connect(shaken);
+    chop.start();
+    rattle.start();
+    const shaker = ctx.createGain();
+    shaker.gain.value = 0;
+    shaken.connect(shaker).connect(out);
     return {
       out, firing, beat, whine,
       engine: voice(firing, 'lowpass', 500), prop: voice(beat, 'lowpass', 260), fan: voice(whine, 'lowpass', 6000),
       roar: voice(hiss(), 'lowpass', 400), wind: voice(hiss(), 'bandpass', 900), stall: voice(horn, 'lowpass', 1800),
+      wheels: voice(hiss(), 'lowpass', 120), flapMotor: voice(flapMotor, 'bandpass', 800), gearPump: voice(gearPump, 'bandpass', 500),
+      shaker: shaker.gain,
       thump(strength: number) {
         const source = Object.assign(ctx.createBufferSource(), { buffer: noise });
         const { filter, gain } = voice(source, 'lowpass', 180);
@@ -69,7 +93,23 @@ export function createSound() {
     set(parts.roar.filter.frequency, n.jet ? 250 + power * 600 : 300);
     set(parts.roar.gain, n.jet ? 0.15 + power * 0.9 : power * 0.5);
     set(parts.wind.gain, Math.min(1.2, (n.kts / (n.jet ? 320 : 150)) ** 2 * (1 + n.flaps * 0.6)));
-    set(parts.stall.gain, n.stalling ? 0.09 : 0);
+    set(parts.stall.gain, n.stalling && !n.jet ? 0.09 : 0);
+    set(parts.shaker, n.stalling && n.jet ? 0.16 : 0);
+    const roll = rumble(n.onGround, n.kts);
+    // Seams and frost heaves: the rumble swells and fades as the wheels cross them.
+    set(parts.wheels.gain, roll * (1.6 + Math.random() * 1.2));
+    set(parts.wheels.filter.frequency, 80 + roll * 160);
+    // The motors run while what they drive is moving. A jump to a new start is not movement.
+    const now = audio.currentTime;
+    if (before.seen) {
+      if (Math.abs(n.flaps - before.flaps) > 0.0005 && Math.abs(n.flaps - before.flaps) < 0.2) before.flapsUntil = now + 0.25;
+      if (Math.abs(n.gear - before.gear) > 0.0005 && Math.abs(n.gear - before.gear) < 0.2) before.gearUntil = now + 0.25;
+      // The gear locks with a clunk.
+      if ((n.gear > 0.999 && before.gear <= 0.999 && before.gear > 0.8) || (n.gear < 0.001 && before.gear >= 0.001 && before.gear < 0.2)) parts.thump(0.9);
+    }
+    before = { ...before, flaps: n.flaps, gear: n.gear, seen: true };
+    set(parts.flapMotor.gain, now < before.flapsUntil ? 0.05 : 0);
+    set(parts.gearPump.gain, now < before.gearUntil ? 0.09 : 0);
     // A thump on touching down, harder for a harder landing.
     if (airborne && n.aglFt < 2 && n.kts > 20) parts.thump(1.5);
     if (n.aglFt > 8) airborne = true;
