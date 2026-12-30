@@ -8,10 +8,11 @@ import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
 import { createGpsBox } from './ui/gpsBox';
 import { createLook } from './ui/look';
+import { readLink } from './ui/link';
 import { createSound } from './sound';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
-import { createScene, type Airport } from './scene';
+import { createScene, type Airport, type View } from './scene';
 import { sunAzimuth, alaskaDate, lightFor, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
@@ -20,7 +21,7 @@ import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
-import { drawPanel } from './ui/panel';
+import { drawPanel, PANEL_HEIGHT } from './ui/panel';
 import { drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
@@ -69,8 +70,16 @@ async function main() {
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
+  const link = readLink(location.search);
+  if (link.start) {
+    startSelect.add(new Option('Linked position', String(starts.length)));
+    startSelect.value = String(starts.length);
+    starts.push(['Linked position', link.start]);
+  }
+  if (link.aircraft && link.aircraft in AIRCRAFT) aircraftSelect.value = link.aircraft;
   // Scenery can arrive after the flight has started.
   json('data/buildings.json').then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
+  json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
   json('data/water.json').then(scene.loadWater).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);
   // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
@@ -148,7 +157,21 @@ async function main() {
   let pressure = 29.92, gyroError = 0;
   const setting = $<HTMLInputElement>('setting');
   $('sync').onclick = () => { gyroError = 0; $('sync').blur(); };
-  let paused = false, chase = false, radius = 40;
+  let paused = false, radius = 40;
+  // Inside the cockpit, the flat instrument panel over the view, or outside.
+  let view: View = 'cockpit';
+  function setView(next: View) {
+    view = next;
+    document.body.classList.toggle('cockpit', view === 'cockpit');
+    sizePanel();
+  }
+  /** The gauge drawing grows a tachometer only when the 3D cockpit is using it. */
+  function sizePanel() {
+    const canvas = $<HTMLCanvasElement>('panel');
+    canvas.width = aircraft.jet ? 640 : 800;
+    canvas.height = !aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344;
+  }
+  const nextView = () => setView(view === 'cockpit' ? 'panel' : view === 'panel' ? 'outside' : 'cockpit');
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
   let secretWind: [number, number] | null = null;
@@ -206,7 +229,7 @@ async function main() {
     autopilot.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
-    $<HTMLCanvasElement>('panel').width = aircraft.jet ? 640 : 800;
+    sizePanel();
     // Ready the radios for the approach.
     if (start.approach && ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
     wind();
@@ -236,7 +259,7 @@ async function main() {
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
   aircraftSelect.onchange = () => { challengeSelect.value = ''; void restart(); aircraftSelect.blur(); };
   $('pause').onclick = togglePause;
-  $('chase').onclick = () => (chase = !chase);
+  $('chase').onclick = nextView;
   aloftDir.onchange = aloftKts.onchange = wind;
   windDir.onchange = windKts.onchange = () => {
     secretWind = null;
@@ -250,8 +273,10 @@ async function main() {
     .forEach((name, i) => month.add(new Option(name, String(i + 1))));
   for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
   // A bright summer afternoon to begin with.
-  month.value = '6';
-  hour.value = '14';
+  month.value = String(link.month ?? 6);
+  hour.value = String(link.hour ?? 14);
+  if (link.clouds !== null) clouds.selectedIndex = link.clouds;
+  if (link.visibility !== null) visibility.value = String(link.visibility);
   function conditions() {
     const when = alaskaDate(+month.value, +hour.value);
     const sun = sunElevation(when, 64.815, -147.856);
@@ -286,7 +311,13 @@ async function main() {
     try { localStorage.setItem('quality', quality.value); } catch { /* storage disabled */ }
     quality.blur();
   };
+  if (link.quality) quality.value = link.quality;
   scene.setQuality(quality.value as 'low' | 'normal' | 'high');
+  setView(link.view ?? 'cockpit');
+  if (link.paused) paused = true;
+  if (link.bare) document.body.classList.add('bare');
+  if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
+  if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));
   // Keep Space for the brakes rather than re-pressing the last clicked button.
@@ -296,7 +327,7 @@ async function main() {
     if (e.code === 'KeyL') leveler.checked = !leveler.checked;
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
-    if (e.code === 'KeyV') chase = !chase;
+    if (e.code === 'KeyV') nextView();
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
     if (obs) radios.units[obs[0]].turn(obs[1] * (e.shiftKey ? 10 : 1));
@@ -318,7 +349,7 @@ async function main() {
     if (action === 'speedbrake' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
     if (action === 'obs1Down' || action === 'obs1Up') radios.units[0].turn(action === 'obs1Up' ? 1 : -1);
     if (action === 'obs2Down' || action === 'obs2Up') radios.units[1].turn(action === 'obs2Up' ? 1 : -1);
-    if (action === 'view') chase = !chase;
+    if (action === 'view') nextView();
     if (action === 'pause') togglePause();
   }
   function joystickButtons(dt: number) {
@@ -411,7 +442,10 @@ async function main() {
       if (track.length > 1800) track.shift();
     }
     const tuned = radios.tuned();
-    scene.render(s, chase, controls, look);
+    scene.render(s, view, {
+      aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
+      speedbrake: controls.speedbrake, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt,
+    }, look);
     sound({
       jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm,
       stalling: s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
@@ -441,10 +475,13 @@ async function main() {
     } else drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
+    scene.instruments($<HTMLCanvasElement>('panel'));
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
+    // Lets scripts wait for the scenery before taking a picture.
+    document.body.dataset.busy = String(scene.busy());
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';

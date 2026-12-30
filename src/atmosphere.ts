@@ -34,7 +34,18 @@ export function createSkyDome(air: Atmosphere) {
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform float daylight, dull;
+      uniform float time;
       varying vec3 vDir;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+      }
+      float layers(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.52; }
+        return v;
+      }
       void main() {
         vec3 d = normalize(vDir);
         float up = clamp(d.y, 0.0, 1.0);
@@ -42,6 +53,14 @@ export function createSkyDome(air: Atmosphere) {
         float near = max(dot(d, sunDir), 0.0);
         float clear = 1.0 - dull;
         colour += sunColor * clear * (pow(near, 8.0) * 0.12 + pow(near, 200.0) * 0.5);
+        // Thin high cloud, drawn out by the wind.
+        if (d.y > 0.0) {
+          vec2 p = d.xz / (d.y + 0.12);
+          float streak = layers(p * vec2(0.8, 2.6) + vec2(layers(p * 1.7) * 1.4, time * 0.002));
+          float veil = smoothstep(0.52, 0.85, streak) * smoothstep(0.02, 0.22, d.y) * clear;
+          vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
+          colour = mix(colour, lit, veil * 0.55);
+        }
         colour = mix(colour, sunColor * 4.0, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
         vec3 cell = floor(d * 420.0);
         float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -54,4 +73,28 @@ export function createSkyDome(air: Atmosphere) {
   dome.renderOrder = -10;
   dome.frustumCulled = false;
   return dome;
+}
+
+/** A small picture of the sky and ground for glossy paint and glass to reflect. */
+export function createReflections(renderer: THREE.WebGLRenderer, air: Atmosphere) {
+  const scene = new THREE.Scene();
+  const dome = createSkyDome(air);
+  dome.material.depthTest = true;
+  scene.add(dome);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4a5540' }));
+  ground.position.y = -40;
+  scene.add(ground);
+  const generator = new THREE.PMREMGenerator(renderer);
+  const target = new THREE.WebGLCubeRenderTarget(128);
+  const camera = new THREE.CubeCamera(1, 2000, target);
+  let out: THREE.WebGLRenderTarget | null = null;
+  return {
+    /** The same texture object is refreshed, so materials need not change. */
+    update(snow: number) {
+      (ground.material as THREE.MeshBasicMaterial).color.set('#4a5540').lerp(new THREE.Color('#c8ccd4'), snow).multiplyScalar(air.daylight.value);
+      camera.update(renderer, scene);
+      out = generator.fromCubemap(target.texture, out as THREE.WebGLCubeRenderTarget | null) as THREE.WebGLRenderTarget;
+      return out.texture;
+    },
+  };
 }

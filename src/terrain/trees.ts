@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Shadows } from './shadows';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Colours a geometry from dark at the bottom to light at the top. */
@@ -11,13 +12,28 @@ function graded(geometry: THREE.BufferGeometry, height: number) {
 }
 
 /** Spruce and birch, the two common trees round Fairbanks, a few triangles each. */
-export function createTreeKinds() {
-  // Two ragged tiers make a spruce; foot at the origin.
+export function createTreeKinds(shadows: Shadows) {
+  // Ragged tiers of drooping branches make a spruce; foot at the origin.
+  const bough = (radius: number, height: number, y: number, turn: number) => {
+    const cone = new THREE.ConeGeometry(radius, height, 12, 1, true);
+    const p = cone.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) > 0) continue; // The tip stays put.
+      const reach = Math.round((Math.atan2(p.getX(i), p.getZ(i)) * 12) / (Math.PI * 2)) % 2 ? 0.55 : 1.12;
+      p.setXYZ(i, p.getX(i) * reach, p.getY(i) + (reach > 1 ? -0.35 : 0.35), p.getZ(i) * reach);
+    }
+    cone.computeVertexNormals();
+    return cone.rotateY(turn).translate(0, y, 0);
+  };
+  const trunk = (radius: number, height: number) => new THREE.CylinderGeometry(radius * 0.6, radius, height, 5, 1, true).translate(0, height / 2, 0);
   const spruce = graded(mergeGeometries([
-    new THREE.ConeGeometry(2.6, 7, 6, 1, true).translate(0, 5, 0),
-    new THREE.ConeGeometry(1.8, 6, 5, 1, true).translate(0, 8.5, 0),
+    trunk(0.28, 3), bough(2.5, 3.6, 3.6, 0), bough(2.05, 3.3, 5.5, 0.3), bough(1.6, 3, 7.3, 0.55), bough(1.1, 2.9, 9.1, 0.1),
   ]), 11.5);
-  const birch = graded(new THREE.IcosahedronGeometry(2.6, 0).scale(1, 1.6, 1).translate(0, 5.5, 0), 9.5);
+  // A birch crown is a few uneven clumps.
+  const clump = (radius: number, x: number, y: number, z: number) => new THREE.IcosahedronGeometry(radius, 0).scale(1, 1.25, 1).translate(x, y, z);
+  const birch = graded(mergeGeometries([
+    trunk(0.22, 4).toNonIndexed(), clump(2, 0, 5.4, 0), clump(1.5, 1.2, 6.9, 0.4), clump(1.4, -1.1, 6.6, -0.6), clump(1.2, 0.1, 8.3, 0.1),
+  ]), 9.5);
   const leaf = () => new THREE.MeshLambertMaterial({ vertexColors: true });
   const kinds = [
     { geometry: spruce, material: leaf(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66') },
@@ -46,7 +62,7 @@ export function createTreeKinds() {
           mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
         });
         mesh.computeBoundingSphere();
-        return [mesh];
+        return [mesh, shadows.of(mesh)];
       });
     },
   };

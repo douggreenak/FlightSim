@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
+import type { Shadows } from './shadows';
 
 /** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from OpenStreetMap. */
 export type Building = [number, number, number, number, number, number];
@@ -7,23 +8,24 @@ export type Building = [number, number, number, number, number, number];
 const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 3.5;
 
 /** Draws buildings as plain boxes, a neighbourhood at a time. */
-export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
+export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows) {
   const group = new THREE.Group();
   const cells = new Map<string, { centre: LatLon; list: Building[]; mesh?: THREE.Group }>();
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   /** 0 by day, 1 at night. */
-  const night = { value: 0 };
+  const night = { value: 0 }, snowed = { value: 0 };
   const walls = new THREE.MeshLambertMaterial();
   // Windows are worked out from the size of each box, so they are the same size on every building.
   walls.onBeforeCompile = shader => {
     shader.uniforms.night = night;
+    shader.uniforms.snowed = snowed;
     shader.vertexShader = 'varying vec3 vMetres;\nvarying vec3 vSide;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vMetres = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
       vSide = normal;
       vLot = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291);
     `);
-    shader.fragmentShader = 'uniform float night;\nvarying vec3 vMetres;\nvarying vec3 vSide;\nvarying float vLot;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float along = abs(vSide.x) > 0.5 ? vMetres.z : vMetres.x;
@@ -34,8 +36,11 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float pane = step(abs(vSide.y), 0.5) * step(0.3, f.x) * step(f.x, 0.72) * step(0.32, f.y) * step(f.y, 0.78) * step(0.0, cell.y);
         float lit = step(0.62, fract(sin(dot(floor(cell) + vLot * 97.0, vec2(12.9898, 78.233))) * 43758.5453));
         diffuseColor.rgb *= 1.0 - 0.6 * pane * fine - 0.08 * (1.0 - fine) * step(abs(vSide.y), 0.5);
-        // Flat roofs are darker than walls.
-        diffuseColor.rgb *= 1.0 - 0.18 * step(0.5, vSide.y);
+        // Shade gathers where walls meet the ground.
+        diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 4.0, vMetres.y);
+        // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
+        vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(roof, vec3(0.75, 0.78, 0.82), snowed), step(0.5, vSide.y));
       `)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
@@ -50,10 +55,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   ].map(p => new THREE.Vector3(...(p as [number, number, number]))));
   gable.computeVertexNormals();
   const roofing = new THREE.MeshLambertMaterial();
-  const roofs = ['#6e3b32', '#3f4a55', '#4d5a44', '#7b7f84', '#5a4436'].map(c => new THREE.Color(c));
+  const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
   /** Houses get pitched roofs; large buildings stay flat. */
   const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
-  const colours = ['#b9b2a5', '#8d949b', '#a7765c', '#d4d0c6', '#6f7f8c', '#9c4f43'].map(c => new THREE.Color(c));
+  const colours = ['#b9b4a8', '#989ea3', '#a38b78', '#d6d3ca', '#7d8a94', '#8f6a60', '#c2b49a'].map(c => new THREE.Color(c));
 
   function make(list: Building[]): THREE.Group | undefined {
     const ground: number[] = [];
@@ -86,6 +91,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
+    group.add(shadows.of(boxes));
     return group;
   }
 
@@ -97,10 +103,14 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     group.clear();
   }
 
+  let waiting = 0;
+
   return {
+    get waiting() { return waiting; },
     group,
     /** Lights the windows as it gets dark; snow covers the roofs. */
     setConditions(daylight: number, snow: number) {
+      snowed.value = snow;
       night.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       roofing.color.setRGB(1 + snow * 2.5, 1 + snow * 2.6, 1 + snow * 2.8);
     },
@@ -119,8 +129,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       group.visible = show;
       if (!show) return;
       let built = false;
+      waiting = cells.size ? 0 : 1;
       for (const cell of cells.values()) {
         const near = Math.abs(cell.centre.lat - at.lat) < 0.1 && distanceNm(cell.centre, at) < SHOW_NM;
+        if (near && !cell.mesh) waiting++;
         if (near && !cell.mesh && !built) {
           cell.mesh = make(cell.list);
           if (cell.mesh) {

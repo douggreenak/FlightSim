@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Airport } from '../scene';
+import { noiseField } from './noise';
 
 const M_PER_FT = 0.3048;
 
@@ -23,61 +24,98 @@ function glow() {
   return new THREE.CanvasTexture(c);
 }
 
-/** Asphalt with its markings, drawn along the canvas from the first runway end to the second. */
-function paintRunway(lengthM: number, widthM: number, names: [string, string]) {
+const PAINT = '#e6e6e0';
+
+/** A square of weathered asphalt that repeats without seams. */
+export function asphalt() {
+  const size = 256;
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 4096;
+  c.width = c.height = size;
   const g = c.getContext('2d')!;
-  const sx = c.width / widthM, sy = c.height / lengthM;
-  g.fillStyle = '#45474a';
-  g.fillRect(0, 0, c.width, c.height);
-  let seed = 3;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 5000; i++) {
-    const v = 55 + random() * 30;
-    g.fillStyle = `rgba(${v},${v},${v + 3},0.5)`;
-    g.fillRect(random() * c.width, random() * c.height, 2 + random() * 8, 1 + random() * 5);
+  const image = g.createImageData(size, size);
+  const stone = noiseField(size, 64, 9), stain = noiseField(size, 4, 23);
+  for (let i = 0; i < size * size; i++) {
+    const v = 74 + (stone[i] - 0.5) * 30 + (stain[i] - 0.5) * 14;
+    image.data.set([v, v + 1, v + 4, 255], i * 4);
   }
-  /** A rectangle in metres: across from the centreline, along from the threshold. */
-  const mark = (across: number, along: number, w: number, len: number) =>
-    g.fillRect(c.width / 2 + across * sx - (w * sx) / 2, c.height - (along + len) * sy, w * sx, len * sy);
-  names.forEach((name, end) => {
-    g.save();
-    if (end) { g.translate(c.width, c.height); g.rotate(Math.PI); }
-    g.fillStyle = '#e4e4e0';
-    // Threshold bars, number, touchdown zone and aiming points.
-    for (let i = 1; i <= 5; i++) for (const s of [-1, 1]) mark(s * i * widthM * 0.08, 6, widthM * 0.04, 30);
-    const digits = name.replace(/[LRCW]$/, ''), side = name.slice(digits.length).replace('W', '');
-    const write = (text: string, along: number, tall: number) => {
-      g.save();
-      g.translate(c.width / 2, c.height - along * sy);
-      g.scale(sx, sy);
-      g.font = `bold ${tall}px sans-serif`;
-      g.textAlign = 'center';
-      g.scale(Math.min(1, (widthM * 0.6) / g.measureText(text).width), 1);
-      g.fillText(text, 0, 0);
-      g.restore();
-    };
-    if (side) write(side, 58, 20);
-    write(digits, side ? 84 : 66, 24);
-    for (const at of [150, 450]) for (const s of [-1, 1]) for (const k of [0, 1]) mark(s * (widthM * 0.18 + k * 3), at, 2, 22);
-    for (const s of [-1, 1]) mark(s * widthM * 0.2, 300, widthM * 0.1, 45);
-    g.restore();
-  });
-  g.fillStyle = '#e4e4e0';
-  for (let at = 110; at < lengthM - 140; at += 60) mark(0, at, 0.9, 30);
-  for (const s of [-1, 1]) mark(s * (widthM / 2 - 1.5), 0, 0.9, lengthM);
+  g.putImageData(image, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 16;
   return t;
 }
 
+/** A runway number or side letter, filling the canvas. */
+function lettering(text: string) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d')!;
+  g.fillStyle = PAINT;
+  g.font = 'bold 500px "Arial Narrow", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+  const m = g.measureText(text);
+  g.translate(256, 0);
+  g.scale(Math.min(1.6, 500 / m.width), 512 / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent));
+  g.fillText(text, 0, m.actualBoundingBoxAscent);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
+  return t;
+}
+
+/** Black rubber laid down where wheels touch, fading at both ends. */
+function rubber() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 512;
+  const g = c.getContext('2d')!;
+  let seed = 17;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 260; i++) {
+    const side = i % 2 ? 40 : 88, x = side + (random() - 0.5) * 26, y = 60 + random() * 320, len = 30 + random() * 120;
+    const streak = g.createLinearGradient(0, y, 0, y + len);
+    streak.addColorStop(0, 'rgba(8,8,10,0)');
+    streak.addColorStop(0.5, `rgba(8,8,10,${0.05 + random() * 0.1})`);
+    streak.addColorStop(1, 'rgba(8,8,10,0)');
+    g.fillStyle = streak;
+    g.fillRect(x, y, 1 + random() * 3, len);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
+  return t;
+}
+
+/** A point m metres down the runway and x metres right of the centreline, lifted off it. */
+type Place = (m: number, x: number, lift: number) => THREE.Vector3;
+
+/** Flat rectangles on the runway, gathered into one shape. */
+function patches(point: Place, lift: number) {
+  const points: number[] = [], uvs: number[] = [], index: number[] = [];
+  return {
+    /** From along0 to along1 and across0 to across1; the picture reads upright flying down the runway. */
+    add(across0: number, across1: number, along0: number, along1: number, uv = [0, 0, 1, 1]) {
+      const k = points.length / 3;
+      for (const p of [point(along0, across0, lift), point(along0, across1, lift), point(along1, across0, lift), point(along1, across1, lift)]) points.push(p.x, p.y, p.z);
+      uvs.push(uv[0], uv[1], uv[2], uv[1], uv[0], uv[3], uv[2], uv[3]);
+      index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+    },
+    geometry() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      g.setIndex(index);
+      return g;
+    },
+  };
+}
+
 /** Runways with markings, edge and approach lighting, and a PAPI at each end of the long ones. */
-export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[]) {
+export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[], tarmac: THREE.Texture) {
   const group = new THREE.Group();
   const lamp = glow();
-  const surfaces: THREE.MeshBasicMaterial[] = [];
+  const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let brightness = 1;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
@@ -97,7 +135,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       mesh.geometry.dispose();
       if (child instanceof THREE.Mesh) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        material.map?.dispose();
+        if (material.map !== tarmac) material.map?.dispose();
         material.dispose();
       }
     }
@@ -107,7 +145,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   }
 
   function shadeSurfaces() {
-    surfaces.forEach(m => m.color.setScalar(Math.max(brightness, 0.2)));
+    surfaces.forEach(({ material, colour }) => material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2)));
     lampMaterial.size = brightness < 0.5 ? 7 : 4;
     lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
   }
@@ -126,13 +164,50 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           /** A point m metres down the runway and x metres right of the centreline. */
           const point = (m: number, x: number, lift: number) => a.clone().addScaledVector(along, m).addScaledVector(right, x).setY(a.y + ((b.y - a.y) * m) / length + lift);
 
-          const geometry = new THREE.BufferGeometry().setFromPoints([point(0, -width / 2, 0.4), point(0, width / 2, 0.4), point(length, -width / 2, 0.4), point(length, width / 2, 0.4)]);
-          geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
-          geometry.setIndex([0, 1, 2, 2, 1, 3]);
-          const material = new THREE.MeshBasicMaterial({ map: paintRunway(length, width, [r.ends[0].id, r.ends[1].id]),
-            side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
-          surfaces.push(material);
-          group.add(new THREE.Mesh(geometry, material));
+          const water = r.ends[0].id.endsWith('W'); // Float plane water lane.
+          if (water) continue;
+          const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}) => {
+            const material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, ...extra });
+            surfaces.push({ material, colour: material.color.clone() });
+            group.add(new THREE.Mesh(shape, material));
+          };
+          const half = width / 2;
+          // Paved shoulders, then the runway itself with the texture repeating every 24 m.
+          const shoulder = patches(point, 0.34);
+          shoulder.add(-half - 5, half + 5, -40, length + 40, [0, 0, (width + 10) / 24, (length + 80) / 24]);
+          // Lighter and browner than the runway: the gravel edge.
+          surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
+          const paved = patches(point, 0.4);
+          paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
+          surface(paved.geometry(), tarmac);
+          const worn = patches(point, 0.43), paint = patches(point, 0.46);
+          for (const s of [-1, 1]) paint.add(s * (half - 1.8), s * (half - 0.9), 0, length);
+          for (let at = 120; at < length - 150; at += 61) paint.add(-0.45, 0.45, at, at + 36);
+          r.ends.forEach((end, e) => {
+            /** Measured from this end's threshold, mirrored for the far end. */
+            const bar = (across: number, along: number, w: number, len: number) =>
+              e ? paint.add(-across + w / 2, -across - w / 2, length - along, length - along - len)
+                : paint.add(across - w / 2, across + w / 2, along, along + len);
+            for (let i = 1; i <= (width > 40 ? 6 : 4); i++) for (const s of [-1, 1]) bar(s * (i * 3.5 - 1), 6, 1.8, 45);
+            const digits = end.id.replace(/[LRCW]$/, ''), side = end.id.slice(digits.length);
+            const write = (text: string, along: number, wide: number, tall: number) => {
+              const block = patches(point, 0.47);
+              if (e) block.add(wide / 2, -wide / 2, length - along, length - along - tall);
+              else block.add(-wide / 2, wide / 2, along, along + tall);
+              const map = lettering(text);
+              surface(block.geometry(), map, { transparent: true, depthWrite: false });
+            };
+            const tall = width > 30 ? 18 : 11, wide = Math.min(width * 0.5, tall * 0.9);
+            if (side) write(side, 63, wide * 0.55, tall * 0.8);
+            write(digits, side ? 63 + tall : 66, wide, tall);
+            if (width < 30) return;
+            for (const at of [150, 500, 650]) for (const s of [-1, 1]) for (const k of at === 150 ? [0, 1, 2] : [0, 1]) bar(s * (width * 0.16 + k * 2.6), at, 1.6, 22.5);
+            for (const s of [-1, 1]) bar(s * width * 0.2, 300, 6, 45);
+            if (e) worn.add(8, -8, length - 130, length - 620);
+            else worn.add(-8, 8, 130, 620);
+          });
+          surface(worn.geometry(), rubber(), { transparent: true, depthWrite: false });
+          surface(paint.geometry(), null, { color: PAINT });
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
           const points: THREE.Vector3[] = [], colours: THREE.Color[] = [];

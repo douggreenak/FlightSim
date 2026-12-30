@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
+import { noiseTexture } from './noise';
+import type { Shadows } from './shadows';
 import { createTreeKinds } from './trees';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
@@ -12,18 +14,19 @@ const SEGMENTS = 32;
 interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
-export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere) {
+export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows) {
   const group = new THREE.Group();
   const elevation = createElevation();
   const water = createWater();
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   dry.needsUpdate = true;
+  const detailMap = noiseTexture();
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { waterMask: { value: mask } });
+    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -32,7 +35,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     shader.fragmentShader = `
       uniform float snow, daylight, dull, time;
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform sampler2D waterMask;
+      uniform sampler2D waterMask, detailMap;
       varying vec3 vSlope, vAt;
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
       float grain(vec2 p) {
@@ -43,18 +46,31 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec4 ground = texture2D(map, vMapUv);
       float light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       // Richer colour than the flat satellite pictures.
-      vec3 rich = max(mix(vec3(light), ground.rgb, 1.2), 0.0) * 1.12;
+      // Snow and gravel are already bright; lift only the darker ground.
+      vec3 rich = max(mix(vec3(light), ground.rgb, 1.06), 0.0) * mix(1.1, 0.92, smoothstep(0.35, 0.75, light));
       // Fine texture within a few hundred metres, where the picture runs out of detail.
-      float near = 1.0 - smoothstep(150.0, 900.0, length(vAt - cameraPosition));
-      rich *= 1.0 + near * (grain(vAt.xz / 3.0) + grain(vAt.xz / 0.8) - 1.0) * 0.45;
-      vec3 white = min(vec3(0.16 + light * 4.0), vec3(0.82)) * vec3(0.95, 0.98, 1.04);
-      rich = mix(rich, white, snow * 0.88);
+      // Three sizes of noise: tussocks, bushes and the patchwork of the ground.
+      float far = length(vAt - cameraPosition);
+      float tuft = texture2D(detailMap, vAt.xz / 9.0).r - 0.5;
+      float clump = texture2D(detailMap, vAt.zx / 61.0).r - 0.5;
+      float patchy = texture2D(detailMap, vAt.xz / 430.0).r - 0.5;
+      float near = 1.0 - smoothstep(120.0, 700.0, far);
+      float mid = 1.0 - smoothstep(900.0, 5000.0, far);
+      rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
+      // Grass and brush differ in tint as well as brightness.
+      rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
+      // Northern grass is more olive than the satellite pictures make it.
+      rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), snow);
+      // Snow keeps the shape of what lies under it, and slides off steep rock.
+      vec3 white = vec3(min(0.3 + light * 2.2, 0.62) + light * 0.35) * vec3(0.95, 0.98, 1.04);
+      float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
+      rich = mix(rich, white, snow * 0.9 * (1.0 - 0.7 * steep));
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       float shade = 1.0 + (facing - level) * 1.3 * (1.0 - dull);
       vec3 warmth = mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull));
-      vec3 land = rich * clamp(shade, 0.45, 1.6) * warmth;
+      vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
       float wet = smoothstep(0.35, 0.65, texture2D(waterMask, vMapUv).r);
       if (wet > 0.0) {
         // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
@@ -74,7 +90,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor *= vec4(land, ground.a);
     `);
   };
-  const forest = createTreeKinds();
+  const forest = createTreeKinds(shadows);
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
   /** Trees for one of the closest tiles, placed relative to its centre. */
@@ -208,6 +224,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h);
     },
+    /** Tiles still on their way. */
+    get pending() { return pending; },
     setDetail(value: Detail) {
       detail = value;
     },

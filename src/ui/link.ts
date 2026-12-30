@@ -1,0 +1,24 @@
+import type { Start } from '../sim/fdm';
+
+/**
+ * A link can open the simulator at a chosen place and time, for sharing and for screenshots:
+ * ?lat=64.8&lon=-147.8&alt=2000&hdg=90&aircraft=b738max&month=1&hour=13&clouds=2&view=outside&paused=1
+ */
+export function readLink(search: string) {
+  const q = new URLSearchParams(search);
+  const num = (name: string) => {
+    const v = q.get(name);
+    return v === null || v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+  };
+  const lat = num('lat'), lon = num('lon'), alt = num('alt');
+  const start: Start | null = lat === null || lon === null ? null : {
+    lat, lon, headingTrue: num('hdg') ?? 0, groundElevFt: num('elev') ?? 439,
+    ...(alt === null ? {} : { altFt: alt }), ...(q.has('approach') ? { approach: true } : {}),
+  };
+  return {
+    start,
+    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'),
+    view: (['cockpit', 'panel', 'outside'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
+    yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'),
+  };
+}

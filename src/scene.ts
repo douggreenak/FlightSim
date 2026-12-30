@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { createAtmosphere, createSkyDome } from './atmosphere';
+import { createAircraft, type AircraftId, type Motion } from './aircraft3d';
+import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
-import { createModels } from './models';
-import { createCockpits } from './cockpit';
 import { createCumulus } from './clouds';
-import { createAirports } from './terrain/airport';
+import { createAirfields, type Aeroway } from './terrain/airfield';
+import { asphalt, createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
+import { createShadows } from './terrain/shadows';
 import { createTerrain } from './terrain/terrain';
 import type { Water } from './terrain/water';
 
@@ -19,8 +20,12 @@ export interface Airport {
   runways: { id: string; widthFt: number; ends: (LatLon & { id: string; elevFt: number | null })[] }[];
 }
 
+export type View = 'cockpit' | 'panel' | 'outside';
+
 export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true });
+  // Keeps bright paint and snow from burning out to flat white.
+  renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9cc3e6');
   scene.fog = new THREE.Fog('#9cc3e6', 6000, 75000);
@@ -40,63 +45,82 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const air = createAtmosphere();
   const dome = createSkyDome(air);
   scene.add(dome);
-  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air);
+  const reflections = createReflections(renderer, air);
+  const envMap = reflections.update(0);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const sceneryShadows = createShadows(air);
+  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows);
   scene.add(terrain.group);
 
-  const buildings = createBuildings(local, terrain.heightAt);
+  const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
   let scenery = true;
 
-  const runways = createAirports(local, airports);
+  const tarmac = asphalt();
+  const runways = createAirports(local, airports, tarmac);
   scene.add(runways.group);
+  const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows);
+  scene.add(airfields.group);
 
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
     terrain.clear();
     buildings.clear();
+    airfields.clear();
     runways.build(origin);
     cumulus.clear();
   }
 
   let sized = '';
-  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean,
-    surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }, look: { yaw: number; pitch: number }) {
+  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, view: View,
+    motion: Motion, look: { yaw: number; pitch: number }) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    const size = `${w}x${h}@${renderer.getPixelRatio()}`;
+    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}`;
     if (size !== sized) {
       sized = size;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      // Raise the horizon so the instrument panel does not cover it.
-      camera.setViewOffset(w, h, 0, h * 0.18, w, h);
+      // With the flat instrument panel showing, raise the horizon above it.
+      if (view === 'cockpit') camera.clearViewOffset();
+      else camera.setViewOffset(w, h, 0, h * 0.18, w, h);
+      camera.updateProjectionMatrix();
     }
     const pos = local(p).setY(p.altFt * M_PER_FT);
     const rad = Math.PI / 180;
     camera.position.copy(pos);
-    camera.rotation.set(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
     const attitude = new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
-    for (const [id, cockpit] of Object.entries(cockpits.kinds)) cockpit.group.visible = !chase && id === flying;
-    if (chase) {
+    const turned = new THREE.Quaternion().setFromEuler(attitude);
+    const inside = view === 'cockpit';
+    model.group.position.copy(pos);
+    model.group.quaternion.copy(turned);
+    model.group.visible = view === 'outside';
+    model.cockpit.visible = inside;
+    model.cockpit.position.copy(pos);
+    model.cockpit.quaternion.copy(turned);
+    if (view === 'outside') {
       // Dragging the view swings the camera round the aircraft.
       const h2 = p.headingTrue * rad + look.yaw, [back, up] = model.chase;
       camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
       camera.lookAt(pos);
     } else {
-      const [forward, up] = model.eye;
-      camera.position.add(new THREE.Vector3(0, up, -forward).applyEuler(attitude));
-      camera.quaternion.setFromEuler(attitude).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(look.pitch, look.yaw, 0, 'YXZ')));
-      const cockpit = cockpits.kinds[flying].group;
-      cockpit.position.copy(camera.position);
-      cockpit.quaternion.setFromEuler(attitude);
-      cockpits.animate(flying, surfaces);
+      const eye = inside ? new THREE.Vector3(...model.eye) : new THREE.Vector3(0, model.eye[1] + 0.4, -1.5);
+      camera.position.add(eye.applyQuaternion(turned));
+      const glance = new THREE.Euler(look.pitch - (inside ? model.down : 0), look.yaw, 0, 'YXZ');
+      camera.quaternion.copy(turned).multiply(new THREE.Quaternion().setFromEuler(glance));
     }
-    model.group.position.copy(pos);
-    model.group.rotation.copy(attitude);
-    model.group.visible = chase;
-    model.setGear(p.gearPos > 0.5);
-    model.animate?.(surfaces);
+    model.animate(motion, inside);
     weather(pos, p.altFt);
     dome.position.copy(camera.position);
+    const reach = inside ? 1.8 : model.chase[0];
+    const view3 = sun.shadow.camera;
+    if (view3.right !== reach) {
+      Object.assign(view3, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: reach * 6 });
+      view3.updateProjectionMatrix();
+    }
+    sun.target.position.copy(pos);
+    sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(pos);
+    flood.position.copy(pos).add(new THREE.Vector3(model.eye[0], model.eye[1] + 0.15, model.eye[2] - 0.2).applyQuaternion(turned));
     air.time.value = (performance.now() / 1000) % 1000;
     // The aircraft's shadow falls away from the sun.
     const ground = terrain.heightAt(p);
@@ -107,9 +131,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       shadow.position.set(pos.x - (air.sunDir.value.x / sunUp) * drop, ground! + 0.7, pos.z - (air.sunDir.value.z / sunUp) * drop);
       shadow.rotation.y = -p.headingTrue * rad;
     }
+    sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT);
     runways.update(camera.position);
     buildings.update(p, scenery);
+    airfields.update(p, scenery);
     renderer.render(scene, camera);
   }
 
@@ -118,12 +144,24 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const sun = new THREE.DirectionalLight('#ffffff', 1.2);
   sun.position.set(-1, 2, 1);
   scene.add(sun);
-  const models = createModels();
-  let model = models.c172, flying: keyof typeof models = 'c172';
-  scene.add(model.group);
-  const cockpits = createCockpits();
-  for (const c of Object.values(cockpits.kinds)) scene.add(c.group);
-  const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+  const aircraftFor = createAircraft(envMap, () => { setAircraft(flying); night(); });
+  let flying: AircraftId = 'c172';
+  let model = aircraftFor(flying);
+  scene.add(model.group, model.cockpit);
+  // The sun casts the aircraft's own shadows, in the cockpit and on the wings.
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  scene.add(sun.target);
+  // A soft light over the instruments after dark.
+  const flood = new THREE.PointLight('#ffc890', 0, 3, 1.5);
+  scene.add(flood);
+  let dark = 0;
+  const night = () => { flood.intensity = dark * 0.5; model.dim(dark); };
+  const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide,
+    // Darken each pixel once, however many parts of the aircraft overlap there.
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
   /** The aircraft pressed flat and painted dark. */
   function flattened() {
     const flat = model.group.clone(true);
@@ -138,14 +176,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   }
   let shadow = flattened();
   scene.add(shadow);
-  function setAircraft(id: keyof typeof models) {
-    scene.remove(model.group);
-    model = models[id];
+  function setAircraft(id: AircraftId) {
+    scene.remove(model.group, model.cockpit, shadow);
     flying = id;
-    scene.add(model.group);
-    scene.remove(shadow);
+    model = aircraftFor(id);
     shadow = flattened();
-    scene.add(shadow);
+    scene.add(model.group, model.cockpit, shadow);
   }
 
   // A flat deck of cloud drawn at the base or top, whichever faces the aircraft.
@@ -240,10 +276,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
     runways.setBrightness(ground);
-    hemisphere.intensity = 2.2 * Math.max(ground, 0.25);
-    sun.intensity = sunAt.elevation > 0 ? 2 * ground : 0;
+    airfields.setBrightness(ground);
+    hemisphere.intensity = 1.7 * Math.max(ground, 0.25);
+    sun.intensity = sunAt.elevation > 0 ? 2.3 * ground : 0;
     sun.color.copy(air.sunColor.value);
-    sun.position.copy(air.sunDir.value);
+    envMap.userData.snow = snow;
+    reflections.update(snow);
+    dark = Math.max(0, Math.min(1, (0.6 - ground) * 2));
+    night();
   }
 
   /** Trades sharpness for speed on slower computers. */
@@ -255,6 +295,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   const loadBuildings = (list: Building[]) => buildings.load(list);
   const loadWater = (data: Water) => terrain.setWater(data);
+  const loadAeroway = (data: Aeroway) => airfields.load(data);
 
-  return { loadBuildings, loadWater, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  /** How much scenery is still loading. */
+  const busy = () => terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
+
+  /** Draws the flat instrument canvas onto the cockpit's instruments. */
+  const instruments = (panel: HTMLCanvasElement) => model.instruments(panel);
+
+  return { instruments, busy, loadBuildings, loadWater, loadAeroway, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

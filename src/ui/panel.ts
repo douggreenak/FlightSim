@@ -59,6 +59,9 @@ export interface PanelData {
   gyroHeading: number;
 }
 
+/** The canvas holds the flight instruments, then a tachometer used by the 3D cockpit. */
+export const PANEL_HEIGHT = 496;
+
 export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   const { s } = d;
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
@@ -151,6 +154,13 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -62); g.stroke();
   if (d.vorBearing !== null) pointer(g, d.vorBearing - d.headingMag, '#5ee');
   if (d.adf !== null) pointer(g, d.adf, '#fc0');
+  g.restore();
+
+  dial(g, 80, 400, 'RPM');
+  scale(g, [0, 5, 10, 15, 20, 25, 30].map(v => [-135 + v * 9, String(v)]));
+  g.strokeStyle = '#3c6'; g.lineWidth = 5; g.beginPath(); g.arc(0, 0, 70, (79 - 90) * Math.PI / 180, (128 - 90) * Math.PI / 180); g.stroke();
+  needle(g, -135 + (Math.min(3000, s.rpm) / 100) * 9, 52);
+  g.fillStyle = INK; g.font = '11px sans-serif'; g.textAlign = 'center'; g.fillText('×100', 0, 28);
   g.restore();
 
   g.fillStyle = INK; g.font = '13px sans-serif'; g.textAlign = 'left';

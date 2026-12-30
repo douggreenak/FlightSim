@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Converts FlightGear aircraft models (AC3D) to glTF for the browser.
+
+    git clone https://github.com/c172p-team/c172p.git .cache/fg/c172p      (GPL-2.0)
+    git clone https://github.com/REXO-77/737-MAX.git .cache/fg/max         (GPL-2.0)
+    python3 tools/convert_models.py
+
+Moving parts become named nodes placed at their hinges. Colours and textures are
+described in the material names' companion list (public/models/<name>.json).
+Needs ImageMagick for the textures.
+"""
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import xml.etree.ElementTree as ET
+
+FG = ".cache/fg"
+OUT = "public/models"
+IDENTITY = (1, 0, 0, 0, 1, 0, 0, 0, 1)
+
+
+def mat_mul(a, b):
+    return tuple(sum(a[r * 3 + k] * b[k * 3 + c] for k in range(3)) for r in range(3) for c in range(3))
+
+
+def apply(m, t, v):
+    return (m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + t[0],
+            m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + t[1],
+            m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + t[2])
+
+
+def read_ac(path, matrix, offset, out):
+    """Appends every polygon object in an .ac file, with its transforms applied."""
+    with open(path, encoding="latin-1") as f:
+        assert f.readline().startswith("AC3D"), path
+        materials = []
+        line = f.readline()
+        while line.startswith("MATERIAL"):
+            parts = line.split()
+            rgb = parts[parts.index("rgb") + 1:][:3]
+            trans = parts[parts.index("trans") + 1]
+            materials.append((tuple(round(float(x), 3) for x in rgb), round(float(trans), 3)))
+            line = f.readline()
+
+        def read_object(matrix, offset):
+            o = {"name": "", "texture": None, "crease": 45.0, "verts": [], "surfaces": [], "rep": (1, 1), "off": (0, 0)}
+            rot, loc = IDENTITY, (0, 0, 0)
+            while True:
+                words = f.readline().split()
+                if not words:
+                    continue
+                key = words[0]
+                if key == "name":
+                    o["name"] = " ".join(words[1:]).strip('"')
+                elif key == "data":
+                    f.read(int(words[1]))
+                    f.readline()
+                elif key == "texture":
+                    o["texture"] = os.path.join(os.path.dirname(path), " ".join(words[1:]).strip('"'))
+                elif key == "texrep":
+                    o["rep"] = (float(words[1]), float(words[2]))
+                elif key == "texoff":
+                    o["off"] = (float(words[1]), float(words[2]))
+                elif key == "crease":
+                    o["crease"] = float(words[1])
+                elif key == "rot":
+                    rot = tuple(map(float, words[1:10]))
+                elif key == "loc":
+                    loc = tuple(map(float, words[1:4]))
+                elif key == "numvert":
+                    o["verts"] = [tuple(map(float, f.readline().split()[:3])) for _ in range(int(words[1]))]
+                elif key == "numsurf":
+                    for _ in range(int(words[1])):
+                        flags, mat = 0, 0
+                        while True:
+                            s = f.readline().split()
+                            if s[0] == "SURF":
+                                flags = int(s[1], 16)
+                            elif s[0] == "mat":
+                                mat = int(s[1])
+                            elif s[0] == "refs":
+                                refs = []
+                                for _ in range(int(s[1])):
+                                    r = f.readline().split()
+                                    refs.append((int(r[0]), float(r[1]), float(r[2])))
+                                if flags & 0x0F == 0 and len(refs) >= 3:
+                                    o["surfaces"].append((flags, materials[mat], refs))
+                                break
+                elif key == "kids":
+                    here = mat_mul(matrix, rot)
+                    at = apply(matrix, offset, loc)
+                    if o["verts"] and o["surfaces"]:
+                        o["verts"] = [apply(here, at, v) for v in o["verts"]]
+                        out.append(o)
+                    for _ in range(int(words[1])):
+                        f.readline()  # OBJECT ...
+                        read_object(here, at)
+                    return
+
+        read_object(matrix, offset)
+
+
+def read_xml_model(path, offset, out, skip, seen=()):
+    """Follows a FlightGear model file and the models it includes."""
+    if path.endswith(".ac"):
+        read_ac(path, IDENTITY, offset, out)
+        return
+    if path in seen:
+        return
+    root = ET.parse(path).getroot()
+
+    def moved(o, base):
+        """FlightGear offsets are aft, right, up; the .ac files are aft, up, left."""
+        get = lambda n: float((o.findtext(n) if o is not None else None) or 0)
+        return (base[0] + get("x-m"), base[1] + get("z-m"), base[2] - get("y-m")), math.radians(get("pitch-deg"))
+
+    # A file may shift its own contents.
+    offset, _ = moved(root.find("offsets"), offset)
+
+    def resolve(ref):
+        ref = ref.strip()
+        if ref.startswith("Aircraft/c172p/"):
+            return os.path.join(FG, "c172p", ref[len("Aircraft/c172p/"):])
+        if ref.startswith("Aircraft/737-MAX/"):
+            return os.path.join(FG, "max", ref[len("Aircraft/737-MAX/"):])
+        return None if ref.startswith("Aircraft/") else os.path.join(os.path.dirname(path), ref)
+
+    own = root.findtext("path")
+    if own and resolve(own):
+        read_ac(resolve(own), IDENTITY, offset, out)
+    for model in root.findall("model"):
+        ref = resolve(model.findtext("path") or "")
+        if not ref or not os.path.exists(ref) or re.search(skip, ref):
+            continue
+        at, pitch = moved(model.find("offsets"), offset)
+        if pitch:
+            inner = []
+            read_xml_model(ref, (0, 0, 0), inner, skip, seen + (path,))
+            c, s = math.cos(pitch), math.sin(pitch)
+            turn = (c, s, 0, -s, c, 0, 0, 0, 1)
+            for item in inner:
+                item["verts"] = [apply(turn, at, v) for v in item["verts"]]
+                out.append(item)
+        else:
+            read_xml_model(ref, at, out, skip, seen + (path,))
+
+
+def to_world(v):
+    """AC3D (aft, up, left) to the simulator (right, up, aft)."""
+    return (-v[2], v[1], v[0])
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def normal_of(points):
+    """Newell's method, which copes with polygons that are not quite flat."""
+    n = [0.0, 0.0, 0.0]
+    for a, b in zip(points, points[1:] + points[:1]):
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    length = math.sqrt(sum(x * x for x in n))
+    return (n[0] / length, n[1] / length, n[2] / length) if length else (0.0, 1.0, 0.0)
+
+
+def build(objects, parts, hinges, textures, materials):
+    """Groups triangles by moving part and material, with smoothed normals."""
+    groups = {}
+    for o in objects:
+        part = next((name for name, pattern in parts if re.search(pattern, o["name"])), "body")
+        verts = [to_world(v) for v in o["verts"]]
+        faces = []
+        for flags, material, refs in o["surfaces"]:
+            faces.append((flags, material, refs, normal_of([verts[r[0]] for r in refs])))
+        around = {}
+        for i, (_, _, refs, _) in enumerate(faces):
+            for r in refs:
+                around.setdefault(r[0], []).append(i)
+        limit = math.cos(math.radians(o["crease"]))
+        for i, (flags, (rgb, trans), refs, normal) in enumerate(faces):
+            texture = textures(o["texture"]) if o["texture"] else None
+            glass = trans > 0.01 or bool(re.search(r"glas|window|windshield", o["name"], re.I))
+            key = (texture, (1, 1, 1) if texture else rgb, round(1 - trans, 2), glass)
+            mat = materials.setdefault(key, len(materials))
+            corners = []
+            for index, u, v in refs:
+                n = normal
+                if flags & 0x10:  # Smooth: average with neighbours that are nearly in line.
+                    total = [0.0, 0.0, 0.0]
+                    for j in around[index]:
+                        other = faces[j][3]
+                        if sum(a * b for a, b in zip(normal, other)) >= limit:
+                            total = [a + b for a, b in zip(total, other)]
+                    length = math.sqrt(sum(x * x for x in total)) or 1
+                    n = (total[0] / length, total[1] / length, total[2] / length)
+                uv = (u * o["rep"][0] + o["off"][0], v * o["rep"][1] + o["off"][1])
+                corners.append((verts[index], n, uv))
+            group = groups.setdefault((part, mat), {"lookup": {}, "vertices": [], "indices": []})
+
+            def vertex(c):
+                p, n, uv = c
+                k = (tuple(round(x, 4) for x in p), tuple(round(x, 2) for x in n), (round(uv[0], 4), round(uv[1], 4)))
+                found = group["lookup"].get(k)
+                if found is None:
+                    found = group["lookup"][k] = len(group["vertices"])
+                    group["vertices"].append(c)
+                return found
+
+            for a in range(1, len(corners) - 1):
+                group["indices"] += [vertex(corners[0]), vertex(corners[a]), vertex(corners[a + 1])]
+
+    # Put each moving part's origin on its hinge line, or at its middle.
+    origins = {}
+    for part in {p for p, _ in groups}:
+        points = [v[0] for (p, _), g in groups.items() if p == part for v in g["vertices"]]
+        lo = [min(p[i] for p in points) for i in range(3)]
+        hi = [max(p[i] for p in points) for i in range(3)]
+        how = hinges.get(part)
+        if how == "front":  # A control surface: hinge along the leading edge.
+            span = hi[0] - lo[0]
+            left = min((p for p in points if p[0] < lo[0] + span * 0.04), key=lambda p: p[2])
+            right = min((p for p in points if p[0] > hi[0] - span * 0.04), key=lambda p: p[2])
+            origin = tuple((a + b) / 2 for a, b in zip(left, right))
+            axis = sub(right, left)
+        elif how == "upright":  # The rudder: hinge up its leading edge.
+            low = min((p for p in points if p[1] < lo[1] + (hi[1] - lo[1]) * 0.06), key=lambda p: p[2])
+            high = min((p for p in points if p[1] > hi[1] - (hi[1] - lo[1]) * 0.06), key=lambda p: p[2])
+            origin = tuple((a + b) / 2 for a, b in zip(low, high))
+            axis = sub(high, low)
+        elif how == "spin":
+            origin, axis = tuple((a + b) / 2 for a, b in zip(lo, hi)), (0, 0, 1)
+        else:
+            origin, axis = (0, 0, 0), (1, 0, 0)
+        length = math.sqrt(sum(x * x for x in axis)) or 1
+        origins[part] = (origin, tuple(x / length for x in axis))
+    return groups, origins
+
+
+def write_glb(path, groups, origins):
+    blob = bytearray()
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": []}], "nodes": [], "meshes": [],
+            "materials": [], "accessors": [], "bufferViews": []}
+
+    def add(data, component, kind, count, target, **extra):
+        while len(blob) % 4:
+            blob.append(0)
+        gltf["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data), "target": target})
+        blob.extend(data)
+        gltf["accessors"].append({"bufferView": len(gltf["bufferViews"]) - 1, "componentType": component,
+                                  "count": count, "type": kind, **extra})
+        return len(gltf["accessors"]) - 1
+
+    for mat in sorted({m for _, m in groups}):
+        while len(gltf["materials"]) <= mat:
+            gltf["materials"].append({"name": str(len(gltf["materials"]))})
+    for part, (origin, axis) in sorted(origins.items()):
+        primitives = []
+        for (p, mat), g in sorted(groups.items()):
+            if p != part:
+                continue
+            pos = [sub(v[0], origin) for v in g["vertices"]]
+            data = b"".join(struct.pack("<3f", *v) for v in pos)
+            position = add(data, 5126, "VEC3", len(pos), 34962,
+                           min=[min(v[i] for v in pos) for i in range(3)], max=[max(v[i] for v in pos) for i in range(3)])
+            normals = b"".join(struct.pack("<3bx", *(int(round(x * 127)) for x in v[1])) for v in g["vertices"])
+            normal = add(normals, 5120, "VEC3", len(pos), 34962, normalized=True)
+            gltf["bufferViews"][-1]["byteStride"] = 4
+            uv = add(b"".join(struct.pack("<2f", *v[2]) for v in g["vertices"]), 5126, "VEC2", len(pos), 34962)
+            big = len(pos) > 65535
+            index = add(struct.pack(f"<{len(g['indices'])}{'I' if big else 'H'}", *g["indices"]),
+                        5125 if big else 5123, "SCALAR", len(g["indices"]), 34963)
+            primitives.append({"attributes": {"POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv},
+                               "indices": index, "material": mat})
+        gltf["meshes"].append({"primitives": primitives})
+        gltf["scenes"][0]["nodes"].append(len(gltf["nodes"]))
+        gltf["nodes"].append({"name": part, "mesh": len(gltf["meshes"]) - 1, "translation": list(origin),
+                              "extras": {"axis": [round(x, 4) for x in axis]}})
+    while len(blob) % 4:
+        blob.append(0)
+    gltf["buffers"] = [{"byteLength": len(blob)}]
+    gltf["extensionsUsed"] = gltf["extensionsRequired"] = ["KHR_mesh_quantization"]
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(blob)))
+        f.write(struct.pack("<I4s", len(text), b"JSON") + text)
+        f.write(struct.pack("<I4s", len(blob), b"BIN\0") + blob)
+
+
+def texture_store(limit, replace):
+    """Copies each texture used, shrunk to at most `limit` pixels and packed as WebP."""
+    names = {}
+
+    def store(path):
+        key = os.path.relpath(path, FG)
+        source, size = replace.get(key, (key, limit))
+        if source not in names:
+            name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.splitext(source)[0]).strip("-") + ".webp"
+            target = os.path.join(OUT, "tex", name)
+            if not os.path.exists(os.path.join(FG, source)):
+                names[source] = None
+            else:
+                if not os.path.exists(target):
+                    subprocess.run(["convert", os.path.join(FG, source), "-resize", f"{size}x{size}>", "-strip",
+                                    "-define", "webp:alpha-quality=90", "-quality", "86", target], check=True)
+                names[source] = name
+        return names[source]
+
+    return store
+
+
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^"):
+    objects = []
+    for path, offset in sources:
+        read_xml_model(os.path.join(FG, path), offset, objects, skip)
+    if drop:
+        objects = [o for o in objects if not re.search(drop, o["name"])]
+    if tiny:  # Screws and key caps cost far more triangles than they show.
+        def size(o):
+            return max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3))
+        objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
+    materials = {}
+    groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials)
+    write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins)
+    listed = [None] * len(materials)
+    for (texture, rgb, opacity, glass), i in materials.items():
+        listed[i] = {"map": texture, "color": rgb, "opacity": opacity, "glass": glass}
+    json.dump(listed, open(os.path.join(OUT, f"{name}.json"), "w"), separators=(",", ":"))
+    tris = sum(len(g["indices"]) // 3 for g in groups.values())
+    print(f"{name}: {tris} triangles, {len(groups)} draws, {os.path.getsize(os.path.join(OUT, name + '.glb')) / 1e6:.1f} MB")
+
+
+os.makedirs(os.path.join(OUT, "tex"), exist_ok=True)
+NOUGHT = (0, 0, 0)
+
+PAINT = {f"c172p/Models/{n}.png": (f"c172p/Models/Liveries/N6575E/{n}.png", 2048) for n in ("fuselage", "tail", "wing", "prop")}
+convert("c172", [("c172p/Models/c172-common.ac", NOUGHT)], limit=1024, replace=PAINT,
+        drop=r"HotSpot|blocker|^Beacon$|BeaconOffX|courtesy|PropellerCowlPlugs|_interior|_blur",
+        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("aileronL", r"^leftaileron"),
+               ("aileronR", r"^rightaileron"), ("elevator", r"^elevator"), ("rudder", r"^rudder_1"), ("flaps", r"^flaps$")],
+        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "elevator": "front",
+                "rudder": "upright", "flaps": "front"})
+
+# The instruments drawn live by the simulator are left out of the cockpit.
+convert("c172-cockpit", [("c172p/Models/Interior/Panel/c172p-panel/c172p.xml", NOUGHT), ("c172p/Models/c172-common.ac", NOUGHT)],
+        replace=PAINT, skip=r"garmin196|Effects|/(asi|AI|alt|tc|VSI|RPM|hi|vor|mag-compass)/|kr87-adf/ki227|gear/|Human|EGT",
+        drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain",
+        parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast"), ("yoke", r"(?i)^yoke|^pilotyoke|handle.*yoke"), ("aileronL", r"^leftaileron"), ("aileronR", r"^rightaileron"),
+               ("flaps", r"^flaps$")],
+        hinges={"propeller": "spin", "disc": "spin", "aileronL": "front", "aileronR": "front", "flaps": "front"}, tiny=0.012)
+
+MAX_PARTS = [("aileronL", r"^aileron\.L"), ("aileronR", r"^aileron\.R"), ("elevator", r"^elevators"), ("rudder", r"^rudder$"),
+             ("flapL1", r"^flap\.L[12]"), ("flapL2", r"^flap\.L[34]"), ("flapR1", r"^flap\.R[12]"), ("flapR2", r"^flap\.R[34]"),
+             ("spoilerL", r"^spoiler\.L"), ("spoilerR", r"^spoiler\.R"), ("fanL", r"^n1\.fan"), ("fanR", r"^n2\.fan"),
+             ("gear", r"^(mlg|nlg)\.|gear")]
+convert("max", [("max/Models/737-8.ac", NOUGHT)], limit=1024,
+        replace={"max/Models/737-8.png": ("max/Models/Liveries-9/ASA.png", 4096),
+                 "max/Models/737-10.png": ("max/Models/Liveries-9/ASA.png", 4096),
+                 "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
+        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone", parts=MAX_PARTS,
+        hinges={k: "front" for k in ("aileronL", "aileronR", "elevator", "flapL1", "flapL2", "flapR1", "flapR2", "spoilerL", "spoilerR")}
+        | {"rudder": "upright", "fanL": "spin", "fanR": "spin"})
+
+convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035,
+        drop=r"^screen|HotSpot|light\.|flood",
+        parts=[("yokeL", r"^yoke\.capt"), ("yokeR", r"^yoke\.FO")])

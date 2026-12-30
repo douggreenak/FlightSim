@@ -12,6 +12,7 @@ footer { max-height: calc(100vh - 120px); }
 #radios { max-height: 345px; overflow-y: auto; }
 #status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; }
 footer[hidden] { display: none; }
+body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display: none; }
 #status:empty { display: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }
@@ -43,3 +44,10 @@ header select, header button { max-width: 100%; }
 .radio input[type=checkbox] { width: auto; }
 #map { width: min(300px, 35vh); height: auto; display: block; }
 .radio summary { cursor: pointer; }
+/* In the 3D cockpit the gauges are on its own panel, so only the radios are laid over the view. */
+body.cockpit #panel { position: absolute; visibility: hidden; width: 10px; }
+body.cockpit footer { left: auto; right: 8px; transform: none; }
+/* With no flat panel beneath it, the autopilot sits above the radios as a compact grid. */
+body.cockpit #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250px; justify-content: space-between; white-space: nowrap; }
+body.cockpit #mcp[hidden] { display: none; }
+body.cockpit footer { flex-direction: column; }
