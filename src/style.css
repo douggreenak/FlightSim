@@ -14,6 +14,7 @@ footer { max-height: calc(100vh - 120px); }
 footer[hidden] { display: none; }
 body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display: none; }
 #status:empty { display: none; }
+#status.hint { top: 17%; font-size: 14px; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }
 /* Firefox's arrows sit over the digits of a frequency; the radios have buttons and the wheel for turning. */

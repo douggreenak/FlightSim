@@ -328,6 +328,12 @@ async function main() {
   let wreck: string | null = null;
   // For the landing report: how long since the wheels last touched, and how fast it was coming down.
   let flying = 0, sinking = 0, landed = { words: '', until: 0 };
+  // Until someone has been airborne once, the runway says how to get there.
+  let flown = false;
+  try { flown = localStorage.getItem('flown') === '1'; } catch { /* storage disabled */ }
+  const fingers = matchMedia('(pointer: coarse)').matches;
+  // Only a takeoff counts: starting in the air teaches nothing about leaving the ground.
+  let fromRunway = false;
   async function restart(from?: Start) {
     if (loading) return;
     loading = true;
@@ -339,6 +345,7 @@ async function main() {
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
     controls = await fdm.reset(start);
+    fromRunway = start.altFt === undefined && !start.approach;
     sight.clear();
     gyroError = 0;
     pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
@@ -673,6 +680,10 @@ async function main() {
         // A bounce is part of the same landing, so only a real flight counts.
         if (!state.onGround) {
           flying += STEP;
+          if (flying > 3 && !flown && fromRunway) {
+            flown = true;
+            try { localStorage.setItem('flown', '1'); } catch { /* storage disabled */ }
+          }
           sinking = state.vsFpm;
         } else {
           if (flying > 3 && state.groundKts > 30) {
@@ -791,6 +802,13 @@ async function main() {
       $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
+    const hint = !flown && !paused && !wreck && state.onGround && !challengeSelect.value;
+    if (hint) {
+      $('status').textContent = aircraft.jet
+        ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'press ] three times for flaps 5, hold R for full power, and pull back with the Down arrow'} at 140 knots.`
+        : `To take off: ${fingers ? 'slide the throttle up, then drag the stick gently toward you' : 'hold R for full power, then pull back gently with the Down arrow'} at 55 knots.${fingers ? '' : ' Help lists every control.'}`;
+    }
+    $('status').classList.toggle('hint', hint);
     if (replay) $('status').textContent = '';
     requestAnimationFrame(frame);
   }
