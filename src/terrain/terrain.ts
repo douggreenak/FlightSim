@@ -14,7 +14,7 @@ import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistan
 const SEGMENTS = 32;
 const NEAR_TREES_M = 600;
 
-interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: number }
+interface Node { mesh?: THREE.Mesh; built?: number; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
@@ -27,6 +27,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const detailMap = noiseTexture();
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
+  /** Goes up when the map data changes, and tiles built before then are due to be redone. */
+  let version = 0;
   let detail: Detail = DETAIL.normal;
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture, coarse: boolean, planted = false) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
@@ -194,7 +196,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const tint = new THREE.Color(1, 1, 1);
 
   async function build(t: Tile, node: Node) {
-    const owner = nodes;
+    const owner = nodes, from = version;
     node.loading = true;
     pending++;
     try {
@@ -235,18 +237,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       texture.anisotropy = anisotropy;
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
-      node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM);
-      node.mesh.userData.wet = wet;
-      node.mesh.position.set(centre.x, 0, centre.z);
+      (mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM);
+      mesh.userData.wet = wet;
+      mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
         const trees = plant(t, dem, image, centre, outline);
-        if (trees.length) node.mesh.add(...trees);
+        if (trees.length) mesh.add(...trees);
       }
-      node.mesh.visible = false;
-      group.add(node.mesh);
+      mesh.visible = false;
+      // The tile it replaces stayed on screen until now.
+      dispose(node);
+      node.mesh = mesh;
+      node.built = from;
+      group.add(mesh);
     } catch (e) {
       console.warn('Terrain tile failed', e);
       node.failed = performance.now();
@@ -276,7 +282,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   }
 
   const request = (t: Tile, n: Node) => {
-    if (!n.mesh && !n.loading && pending < 16 && !(n.failed && performance.now() - n.failed < 10000)) void build(t, n);
+    if ((!n.mesh || n.built !== version) && !n.loading && pending < 16 && !(n.failed && performance.now() - n.failed < 10000)) void build(t, n);
   };
 
   function show(t: Tile, at: LatLon, heightM: number) {
@@ -313,24 +319,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
     setRoads(roads: Road[]) {
       water.roads(roads);
-      nodes.forEach(dispose);
-      nodes = new Map();
+      version++;
     },
     setTown(buildings: ArrayLike<number>[]) {
       water.town(buildings);
-      nodes.forEach(dispose);
-      nodes = new Map();
+      version++;
     },
     setWater(data: Water) {
       water.load(data);
-      nodes.forEach(dispose);
-      nodes = new Map();
+      version++;
     },
     /** Outlines of pavement, where no trees grow. */
     setPaved(rings: [number, number][][]) {
       paved = within(rings);
-      nodes.forEach(dispose);
-      nodes = new Map();
+      version++;
     },
     setSnow(value: number) {
       air.snow.value = value;
@@ -350,7 +352,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     update(at: LatLon, heightM: number) {
       frame++;
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
-      for (const root of rootTiles(at)) show(root, at, Math.max(0, heightM));
+      const roots = rootTiles(at);
+      // The coarse tiles go first, so that there is ground out to the horizon while the fine ones load.
+      for (const root of roots) if (!node(root).mesh) request(root, node(root));
+      for (const root of roots) show(root, at, Math.max(0, heightM));
       if (frame % 300 === 0) {
         for (const [key, n] of nodes) {
           if (frame - n.used > 600 && !n.loading) {
