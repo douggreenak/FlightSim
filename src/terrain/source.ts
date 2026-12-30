@@ -74,9 +74,9 @@ export function createElevation() {
   }
 
   /** Terrain height under a position, or null while it is still loading. */
-  function heightAt(p: LatLon): number | null {
-    const xy = tileXY(p, DEM_ZOOM);
-    const tile = { z: DEM_ZOOM, x: Math.floor(xy.x), y: Math.floor(xy.y) };
+  function heightAt(p: LatLon, z = DEM_ZOOM): number | null {
+    const xy = tileXY(p, z);
+    const tile = { z, x: Math.floor(xy.x), y: Math.floor(xy.y) };
     const dem = ready.get(tileKey(tile));
     if (dem) return sample(dem, p);
     load(tile).catch(() => { /* retried later */ });

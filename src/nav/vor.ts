@@ -6,7 +6,11 @@ export interface Navaid extends LatLon {
   status: string; remarks: string[];
 }
 
-export interface Position extends LatLon { altFt: number }
+export interface Position extends LatLon {
+  altFt: number;
+  /** Set when terrain can be checked: true if it hides the station. */
+  blocked?: (station: Navaid) => boolean;
+}
 
 export interface Restriction { from: number; to: number; beyondNm: number; withinNm: number; belowFt: number }
 
@@ -29,8 +33,8 @@ export function isRestricted(list: Restriction[], radial: number, nm: number, al
 }
 
 /**
- * Approximate reception limit: radio line of sight over flat ground, capped by
- * station class. Terrain blocking is not modelled yet.
+ * Approximate reception limit: radio horizon over flat ground, capped by station
+ * class. Terrain is checked separately (see sight.ts).
  */
 export function receptionRangeNm(station: Navaid, altFt: number): number {
   const above = Math.max(0, altFt - (station.elevFt ?? 0));
@@ -59,12 +63,12 @@ const CONE_HALF_ANGLE_DEG = 30;
 const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 
 /** Whether the station's signal, including its Morse identifier, can be heard. */
-export const receives = (s: Navaid, pos: Position) => hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt);
+export const receives = (s: Navaid, pos: Position) => hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s);
 
 export function readVor(station: Navaid | undefined, pos: Position, obs: number): VorReading {
   if (!station || !hasAzimuth(station)) return OFF;
   const nm = distanceNm(station, pos);
-  if (nm > receptionRangeNm(station, pos.altFt)) return OFF;
+  if (nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return OFF;
   const radial = radialFrom(station, pos);
   if (isRestricted(parseRestrictions(station.remarks, 'VOR'), radial, nm, pos.altFt)) return OFF;
   // Cone of confusion above the station.
@@ -83,7 +87,7 @@ export function readVor(station: Navaid | undefined, pos: Position, obs: number)
 export function readDme(station: Navaid | undefined, pos: Position): number | null {
   if (!station || !hasDme(station)) return null;
   const nm = distanceNm(station, pos);
-  if (nm > receptionRangeNm(station, pos.altFt)) return null;
+  if (nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
   if (isRestricted(parseRestrictions(station.remarks, 'DME'), radialFrom(station, pos), nm, pos.altFt)) return null;
   return Math.hypot(nm, (pos.altFt - (station.elevFt ?? 0)) / 6076.12);
 }

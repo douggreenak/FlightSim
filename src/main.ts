@@ -3,6 +3,7 @@ import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
 import { bearingTrue, wrap360 } from './nav/geo';
 import { buildChallenges } from './challenges';
+import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
@@ -82,6 +83,16 @@ async function main() {
   let track: { lat: number; lon: number }[] = [];
   const wind = () => fdm.setWind(+$<HTMLInputElement>('windDir').value, +$<HTMLInputElement>('windKts').value);
   const magnetic = geomagnetism.model(new Date());
+  // Line of sight is worked out twice a second for each station in use.
+  const sight = new Map<string, { at: number; blocked: boolean }>();
+  const blocked = (pos: { lat: number; lon: number; altFt: number }) => (s: Navaid) => {
+    let known = sight.get(s.id);
+    if (!known || performance.now() - known.at > 500) {
+      known = { at: performance.now(), blocked: isBlocked(s, pos, scene.farHeightAt) };
+      sight.set(s.id, known);
+    }
+    return known.blocked;
+  };
   const mcp = createMcp($('mcp'), autopilot.modes, () => {
     const s = fdm.state();
     return { headingMag: wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl), altFt: s.altFt, ias: s.ias };
@@ -99,6 +110,7 @@ async function main() {
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
     controls = await fdm.reset(start);
+    sight.clear();
     autopilot.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
@@ -182,8 +194,9 @@ async function main() {
         let c = controls;
         if (aircraft.jet) {
           const state = fdm.state(), one = radios.tuned()[0];
+          const here = { ...state, blocked: blocked(state) };
           c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation),
-            { reading: readVor(one.station, state, one.obs), course: one.obs }, STEP);
+            { reading: readVor(one.station, here, one.obs), course: one.obs }, STEP);
         }
         const steering = before.aglFt > 100 && (modes.nav || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
@@ -192,7 +205,8 @@ async function main() {
         if (wreck) break;
       }
     }
-    const s = fdm.state();
+    const state = fdm.state();
+    const s = { ...state, blocked: blocked(state) };
     const headingMag = wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl);
     if (!paused && !wreck && (sinceTrack += dt) > 2) {
       sinceTrack = 0;

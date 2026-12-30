@@ -106,6 +106,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h);
     },
+    /** Coarser heights (about 260 m a pixel) for long radio paths, to limit downloads. */
+    farHeightAt: (p: LatLon) => elevation.heightAt(p, 8),
     /** Call every frame; heightM is the height above the ground. */
     update(at: LatLon, heightM: number) {
       frame++;

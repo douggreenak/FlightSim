@@ -107,5 +107,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     scene.add(model.group);
   }
 
-  return { setOrigin, setAircraft, render, heightAt: terrain.heightAt };
+  return { setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }
