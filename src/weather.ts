@@ -11,6 +11,7 @@ export interface Observation {
   textDescription?: string;
   windDirection?: Measure;
   windSpeed?: Measure;
+  windGust?: Measure;
   visibility?: Measure;
   barometricPressure?: Measure;
   temperature?: Measure;
@@ -21,6 +22,9 @@ export interface Observation {
 export interface LiveWeather {
   /** Degrees true the wind blows from, and knots. */
   wind: [number, number];
+  /** Knots in the gusts, 0 when none are reported. */
+  gustKts: number;
+  tempC: number | null;
   /** One of the visibility choices: 50 (clear), 10, 3 or 1 statute miles. */
   visibility: 50 | 10 | 3 | 1;
   /** Cover, base and top in feet above sea level, and whether snow or rain is falling; null for a clear sky. */
@@ -42,8 +46,8 @@ const COVER: Record<string, [number, string]> = {
 };
 
 export function readWeather(o: Observation): LiveWeather {
-  const speed = o.windSpeed?.value ?? 0;
-  const knots = Math.round(speed * (o.windSpeed?.unitCode?.includes('m_s') ? 1.94384 : 0.539957));
+  const inKnots = (m?: Measure) => Math.round((m?.value ?? 0) * (m?.unitCode?.includes('m_s') ? 1.94384 : 0.539957));
+  const knots = inKnots(o.windSpeed), gustKts = inKnots(o.windGust);
   const miles = (o.visibility?.value ?? 16093) / 1609.34;
   const falling = !!o.presentWeather?.some(w => /snow|rain|drizzle|ice_pellets/.test(w.weather ?? ''));
   // The lowest layer that makes a ceiling matters most; failing that, the lowest of any.
@@ -66,6 +70,8 @@ export function readWeather(o: Observation): LiveWeather {
   ].filter(Boolean).join(', ');
   return {
     wind: [knots ? Math.round(o.windDirection?.value ?? 0) % 360 : 0, knots],
+    gustKts,
+    tempC: typeof temperature === 'number' ? temperature : null,
     visibility: miles >= 9.5 ? 50 : miles >= 4.5 ? 10 : miles >= 1.9 ? 3 : 1,
     cloud,
     inHg: o.barometricPressure?.value ? altimeter(o.barometricPressure.value) : null,

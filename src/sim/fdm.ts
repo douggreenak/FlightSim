@@ -2,6 +2,7 @@ import { groundSpoilers } from './spoilers';
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
 import { crashReason } from './crash';
+import { createGusts, type Roughness } from './air';
 
 export const STEP = 1 / 120;
 
@@ -85,11 +86,16 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       flaps: start.approach ? aircraft.approach.flaps : 0, gear: air && !start.approach && aircraft.retractableGear ? 0 : 1,
       throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : aircraft.takeoffTrim,
     };
+    // High up a piston engine wants more throttle and a leaner mixture.
+    if (air && !aircraft.jet) {
+      c.throttle = Math.min(1, c.throttle + Math.max(0, start.altFt! - 4500) / 20000);
+      c.mixture = Math.max(0.75, Math.min(1, 1 - (start.altFt! - 3000) / 25000));
+    }
     // Gear starts where it is commanded, not part way through moving.
     if (aircraft.retractableGear) set('gear/gear-pos-norm', c.gear);
     if (start.approach) set('fcs/flap-pos-norm', c.flaps);
     apply(c);
-    set('fcs/mixture-cmd-norm', 1);
+    set('fcs/mixture-cmd-norm', c.mixture);
     sdk.runIc();
     set('propulsion/set-running', -1);
     // Engines start at full power and take seconds to slow to the throttle's setting,
@@ -150,11 +156,22 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     wind.toEast = -fps * Math.sin(r);
   }
 
+  const gusts = createGusts();
+  let rough: Roughness = { across: 0, upDown: 0 };
+  /** Degrees hotter or colder than the standard atmosphere. */
+  let warmth = 0;
+  const setRoughness = (value: Roughness) => { rough = value; };
+  /** The temperature at the field, which sets how thick the air is. */
+  const setAir = (tempC: number) => { warmth = (tempC - (15 - 0.0019812 * 439)) * 1.8; };
+
   function step() {
     wind.north = ease(wind.north, wind.toNorth);
     wind.east = ease(wind.east, wind.toEast);
-    set('atmosphere/wind-north-fps', wind.north);
-    set('atmosphere/wind-east-fps', wind.east);
+    const gust = gusts(STEP, rough);
+    set('atmosphere/wind-north-fps', wind.north + gust.north);
+    set('atmosphere/wind-east-fps', wind.east + gust.east);
+    set('atmosphere/wind-down-fps', gust.down);
+    set('atmosphere/delta-T', warmth);
     return sdk.run();
   }
 
@@ -258,7 +275,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, setWind, setGround, state, assist, crash, get, set };
+  return { step, apply, reset, setWind, setAir, setRoughness, setGround, state, assist, crash, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

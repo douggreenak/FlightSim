@@ -4,11 +4,13 @@
  *   npm run build && node tools/shots.mjs <shots.json> <out-dir>
  * shots.json is a list of [name, query] pairs; the query is a link as read by src/ui/link.ts.
  * The browser profile is kept, so map tiles are only downloaded once.
+ * Without a graphics card a frame takes a second or so to draw, so nothing is put on
+ * screen while the scenery loads: only the frames that are photographed are drawn.
  */
-import { spawn } from 'node:child_process';
 import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
+import { startBrowser } from './browser-guard.mjs';
 
 const [list, out] = process.argv.slice(2);
 const shots = JSON.parse(readFileSync(list, 'utf8'));
@@ -31,8 +33,8 @@ const server = createServer((req, res) => {
 
 // Snap Chromium can only write inside its own folder.
 const profile = join(process.env.HOME, 'snap/chromium/common/flightsim-test');
-const browser = spawn('chromium-browser', ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu',
-  '--remote-debugging-port=9444', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
+const browser = startBrowser(['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu',
+  '--remote-debugging-port=9444', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {
@@ -55,6 +57,20 @@ await send('Runtime.enable');
 await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+  window.drawing = false;
+  for (const gl of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const bind = gl.prototype.bindFramebuffer;
+    gl.prototype.bindFramebuffer = function (target, buffer) { this.offScreen = !!buffer; return bind.call(this, target, buffer); };
+    // Pictures made off screen (reflections, shadows) are still drawn.
+    for (const f of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
+      const draw = gl.prototype[f];
+      if (draw) gl.prototype[f] = function (...args) { if (window.drawing || this.offScreen) draw.apply(this, args); };
+    }
+  }
+` });
+const frames = "new Promise(d => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(d))))";
+
 for (const [name, query, script] of shots) {
   const began = Date.now();
   await send('Page.navigate', { url: `${process.env.BASE ?? 'http://127.0.0.1:8766/'}?${query}` });
@@ -66,6 +82,7 @@ for (const [name, query, script] of shots) {
   }
   if (script) await run(script);
   if (script) await sleep(1500);
+  await run(`window.drawing = true, ${frames}`);
   const { result } = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(out, `${name}.png`), Buffer.from(result.data, 'base64'));
   console.log(name, `${((Date.now() - began) / 1000).toFixed(0)} s`, 'busy', await run('document.body.dataset.busy'), await run("document.getElementById('engine').textContent.split('·').pop()"), '|', await run('document.body.dataset.cost'));

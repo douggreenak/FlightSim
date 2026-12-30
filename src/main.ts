@@ -6,6 +6,7 @@ import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
+import { roughness, usualTempC } from './sim/air';
 import { createGpsBox } from './ui/gpsBox';
 import { createLook } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
@@ -22,11 +23,12 @@ import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevat
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
+import { takeOver } from './sim/swap';
 import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
-import { fetchWeather } from './weather';
+import { fetchWeather, type LiveWeather } from './weather';
 import { landingReport } from './sim/touchdown';
 import { createRecorder } from './replay';
 import { unreachable } from './terrain/source';
@@ -279,12 +281,34 @@ async function main() {
   let secretWind: [number, number] | null = null;
   const windDir = $<HTMLInputElement>('windDir'), windKts = $<HTMLInputElement>('windKts');
   const aloftDir = $<HTMLInputElement>('aloftDir'), aloftKts = $<HTMLInputElement>('aloftKts');
+  const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility'), clouds = $<HTMLSelectElement>('clouds');
+  'January February March April May June July August September October November December'.split(' ')
+    .forEach((name, i) => month.add(new Option(name, String(i + 1))));
+  for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
+  // A bright summer afternoon to begin with.
+  month.value = String(link.month ?? 6);
+  hour.value = String(link.hour ?? 14);
+  if (link.clouds !== null) clouds.selectedIndex = link.clouds;
+  if (link.visibility !== null) visibility.value = String(link.visibility);
   function wind() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
-    fdm.setWind(...windAt(fdm.state().aglFt, surface, aloft));
+    const { aglFt } = fdm.state();
+    fdm.setWind(...windAt(aglFt, surface, aloft));
     scene.setWind(...surface);
+    // Today's report has its own temperature and gusts; otherwise a usual day for the month and hour.
+    const tempC = live?.tempC ?? usualTempC(+month.value, +hour.value);
+    fdm.setAir(tempC);
+    $('tempNote').textContent = `${Math.round(tempC)} °C at the field`;
+    const [cover, baseFt] = clouds.value.split(' ').map(Number);
+    const rough = roughness({
+      windKts: surface[1], gustKts: live && surface[1] === live.wind[1] ? live.gustKts : 0, aglFt, sunElevation: sunUp, tempC,
+      baseAglFt: cover ? baseFt - 439 : null, cover: cover || 0,
+    });
+    const much = +$<HTMLSelectElement>('bumps').value;
+    fdm.setRoughness({ across: much * Math.max(rough.across, much > 1 ? 4 : 0), upDown: much * Math.max(rough.upDown, much > 1 && aglFt > 60 ? 3 : 0) });
   }
+  let live: LiveWeather | null = null, sunUp = 30;
   function surprise() {
     secretWind = secretWind ? null : [Math.floor(Math.random() * 36) * 10, 10 + Math.floor(Math.random() * 21)];
     if (!secretWind) [windDir.value, windKts.value] = lastSecret.map(String);
@@ -388,6 +412,40 @@ async function main() {
     } else setMap(!matchMedia('(max-height: 600px), (max-width: 760px)').matches);
     loading = false;
   }
+  /** The other aircraft takes over where this one is, with the radios, map and weather left alone. */
+  async function swap() {
+    const next = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
+    if (loading || next === aircraft) return;
+    loading = true;
+    try {
+      // Loaded before the place is read, so that nothing is lost while it comes.
+      const model = fdms[next.id] ??= await createFdm(assets, next);
+      if (replay) toggleReplay();
+      const start = takeOver(fdm.state(), next);
+      const { hdg, alt, nav, app } = autopilot.modes;
+      aircraft = next;
+      fdm = model;
+      controls = await fdm.reset(start);
+      fromRunway = start.altFt === undefined;
+      autopilot.reset(aircraft.jet ? 'jet' : 'light');
+      if (start.altFt !== undefined) Object.assign(autopilot.modes, { hdg, alt, nav, app });
+      callouts.reset();
+      mcp.reset(aircraft.jet);
+      touch.setAircraft(aircraft.jet);
+      scene.setAircraft(aircraft.id);
+      sizePanel();
+      wind();
+      recorder.clear();
+      wreck = null;
+      flying = 0;
+      landed.until = 0;
+      // A challenge was set for the aircraft it began in.
+      challengeSelect.value = '';
+      challengePanel.show(null);
+    } finally {
+      loading = false;
+    }
+  }
   const setMap = (visible: boolean) => {
     $('map').hidden = !visible;
     $('mapToggle').textContent = visible ? 'Hide map (M)' : 'Show map (M)';
@@ -411,7 +469,7 @@ async function main() {
   $('reset').onclick = () => void restart();
   startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
-  aircraftSelect.onchange = () => { challengeSelect.value = ''; void restart(); aircraftSelect.blur(); };
+  aircraftSelect.onchange = () => { void swap(); aircraftSelect.blur(); };
   $('pause').onclick = togglePause;
   $('chase').onclick = nextView;
   aloftDir.onchange = aloftKts.onchange = wind;
@@ -422,18 +480,10 @@ async function main() {
   };
   $('surprise').onclick = surprise;
 
-  const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility'), clouds = $<HTMLSelectElement>('clouds');
-  'January February March April May June July August September October November December'.split(' ')
-    .forEach((name, i) => month.add(new Option(name, String(i + 1))));
-  for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
-  // A bright summer afternoon to begin with.
-  month.value = String(link.month ?? 6);
-  hour.value = String(link.hour ?? 14);
-  if (link.clouds !== null) clouds.selectedIndex = link.clouds;
-  if (link.visibility !== null) visibility.value = String(link.visibility);
   function conditions() {
     const when = alaskaDate(+month.value, +hour.value);
     const sun = sunElevation(when, 64.815, -147.856);
+    sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
       { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856));
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
@@ -443,6 +493,8 @@ async function main() {
     scene.setClouds(cover ? { cover, baseFt, topFt, falling: !!falling } : null);
   }
   month.onchange = hour.onchange = visibility.onchange = clouds.onchange = () => {
+    // Choosing another time leaves today's weather behind.
+    if (document.activeElement === month || document.activeElement === hour) live = null;
     conditions();
     (document.activeElement as HTMLElement)?.blur();
   };
@@ -453,6 +505,7 @@ async function main() {
     note.textContent = 'Asking…';
     try {
       const now = await fetchWeather();
+      live = now;
       // A challenge's secret wind stays; today's is kept for afterwards.
       if (typedWind) typedWind = now.wind.map(String) as [string, string];
       else {

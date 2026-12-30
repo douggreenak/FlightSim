@@ -761,3 +761,23 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']])
     s = await until(x => x.reverser > 0.9, 15000);
     check('the touch Reverse button deploys on the ground', s.reverser > 0.9, s.reverser);
   };
+
+GROUPS['Changing aircraft'] = async t => {
+  const { open, state, until, check, run, sleep } = t;
+  const choose = async id => {
+    await run(`(() => { const s = document.getElementById('aircraft'); s.value = '${id}'; s.dispatchEvent(new Event('change')); })()`);
+    await sleep(1500);
+  };
+  const near = (a, b) => Math.abs(a.lat - b.lat) < 0.03 && Math.abs(a.lon - b.lon) < 0.06;
+  for (const [where, link] of [['in the air', `aircraft=c172&${AIR}`], ['on the ground', 'aircraft=c172']]) {
+    await open(link);
+    const was = await state();
+    for (const [id, name] of [['b738max', '737'], ['c172', 'Cessna']]) {
+      await choose(id);
+      const s = await until(x => near(x, was) && (id === 'c172') === (x.rpm > 100), 60000);
+      check(`${where}, the ${name} takes over at the same place`, near(s, was), [was.lat, was.lon, s.lat, s.lon]);
+      check(`${where}, the ${name} keeps the heading`, Math.abs(((s.hdg - was.hdg + 540) % 360) - 180) < 8, [was.hdg, s.hdg]);
+      check(`${where}, the ${name} keeps the height`, Math.abs(s.alt - was.alt) < 400, [was.alt, s.alt]);
+    }
+  }
+};

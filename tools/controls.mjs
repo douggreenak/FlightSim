@@ -5,10 +5,10 @@
  *   npm run build && node tools/controls.mjs [only-these-groups…]
  * Nothing is drawn, so that the simulation runs at full speed.
  */
-import { spawn } from 'node:child_process';
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
+import { startBrowser } from './browser-guard.mjs';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp' };
 const server = createServer((req, res) => {
@@ -21,8 +21,8 @@ const server = createServer((req, res) => {
   createReadStream(path).pipe(res);
 }).listen(8767, '127.0.0.1');
 
-const browser = spawn('chromium-browser', ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
-  '--remote-debugging-port=9445', `--user-data-dir=${join(process.env.HOME, 'snap/chromium/common/flightsim-test')}`, '--window-size=1600,900', 'about:blank'], { stdio: 'ignore' });
+const browser = startBrowser(['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
+  '--remote-debugging-port=9445', `--user-data-dir=${join(process.env.HOME, 'snap/chromium/common/flightsim-test')}`, '--window-size=1600,900', 'about:blank']);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {

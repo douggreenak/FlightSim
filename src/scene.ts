@@ -35,7 +35,7 @@ export interface Airport {
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
 export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = []) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene();

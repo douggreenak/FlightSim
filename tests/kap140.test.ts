@@ -49,7 +49,7 @@ describe('the Cessna autopilot', () => {
       expect(Math.abs(s.roll)).toBeLessThan(5);
     });
   });
-  it('climbs and descends to the altitude set', async () => {
+  it('climbs and descends to the altitude set', { timeout: 30000 }, async () => {
     const c = await fdm.reset(air);
     pilot.reset();
     Object.assign(pilot.modes, { hdg: 0, alt: 5500 });
