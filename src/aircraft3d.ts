@@ -117,9 +117,11 @@ function lamps(group: THREE.Group, tip: [number, number, number], tail: [number,
   };
   const red = lamp('#ff2020', [-tip[0], tip[1], tip[2]]);
   const green = lamp('#20ff50', tip);
-  lamp('#ffffff', tail);
+  // The tail lamp is a far smaller lens than those at the tips.
+  const stern = lamp('#ffffff', tail, size * 0.5);
   const strobes = [-1, 1].map(side => lamp('#eef4ff', [side * tip[0], tip[1], tip[2] + size * 2.5], size * 1.6));
   return {
+    stern,
     wingtips: [[red, strobes[0]], [green, strobes[1]]],
     /** A red beacon once a second or so, and a double white flash from each wingtip. */
     flash(beacon: THREE.Mesh) {
@@ -193,7 +195,9 @@ const GAUGES: [number, number, number, number][] = [
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
-  const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.98, 6.1], [0, 1.12, 5.5], 0.045);
+  const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
+  const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
+  let rudder: Step[] = [];
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
   panel.colorSpace = THREE.SRGBColorSpace;
@@ -245,7 +249,11 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
-      model.drive(cessnaValues(m), m.dt);
+      const values = cessnaValues(m);
+      model.drive(values, m.dt);
+      // The Cessna's tail lamp is on the rudder, and swings with it.
+      pose(swung, rudder, values);
+      lights.stern.position.copy(home).applyMatrix4(swung);
       model.turn('propeller', spin % (Math.PI * 2));
       model.turn('disc', spin % (Math.PI * 2));
       // Blades blur into a disc once the engine is running.
@@ -273,6 +281,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
+    rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
     group.add(a.group);
     cockpit.add(b.group);
     // The spinning blades are only a faint blur.
