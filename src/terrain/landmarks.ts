@@ -293,14 +293,19 @@ export function createLandmarks(local: (p: LatLon) => THREE.Vector3, heightAt: (
   };
   shade();
 
+  /** Throws away what was built for a cell; it is built again if the aircraft returns. */
+  function drop(cell: Cell) {
+    if (!cell.group) return;
+    group.remove(cell.group);
+    cell.group.children.forEach(c => {
+      if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
+      else (c as THREE.Mesh).geometry.dispose();
+    });
+    cell.group = undefined;
+  }
+
   function clear() {
-    for (const cell of cells.values()) {
-      cell.group?.children.forEach(c => {
-        if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
-        else (c as THREE.Mesh).geometry.dispose();
-      });
-      cell.group = undefined;
-    }
+    cells.forEach(drop);
     group.clear();
     group.add(...train.meshes);
     running = null;
@@ -360,6 +365,7 @@ export function createLandmarks(local: (p: LatLon) => THREE.Vector3, heightAt: (
           }
         }
         if (cell.group) cell.group.visible = near;
+        if (!near && cell.group && distanceNm(cell.at, at) > SHOW_NM * 2) drop(cell);
       }
     },
   };
