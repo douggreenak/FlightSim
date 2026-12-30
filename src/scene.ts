@@ -67,7 +67,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     }
   }
 
-  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean) {
+  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean,
+    surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }) {
     const { clientWidth: w, clientHeight: h } = canvas;
     const ratio = renderer.getPixelRatio();
     if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(h * ratio)) {
@@ -94,7 +95,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     model.group.rotation.copy(attitude);
     model.group.visible = chase;
     model.setGear(p.gearPos > 0.5);
-    model.animate?.();
+    model.animate?.(surfaces);
     weather(pos, p.altFt);
     terrain.update(p, p.aglFt * M_PER_FT);
     renderer.render(scene, camera);

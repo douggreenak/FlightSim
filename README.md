@@ -2,15 +2,20 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** early. You can fly the Cessna 172 and a Boeing 737 MAX 8 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. Terrain and satellite imagery stream in as you fly. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** ready to try. It has not yet been tested with a real joystick, on a school laptop or on a live web host. See [ROADMAP.md](ROADMAP.md) and the issues.
+
+## What is in it
+
+- **Aircraft:** Cessna 172 and Boeing 737 MAX 8, flown by JSBSim in the browser.
+- **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
+- **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Back courses and marker beacons are not modelled.
+- **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
+- **Practice:** five VOR challenges, hidden surprise wind, moving map with compass roses and your track, double-click to move.
+- **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
 
 ## The 737 MAX 8
 
-It has a primary flight display, a navigation display with VOR course and bearing needles, gear, flaps, speedbrake and an autopilot that holds heading, altitude, speed or a VOR course. The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. The 3D model is simple and original, painted in Alaska Airlines' colours without the face on the tail.
-
-## Conditions
-
-Choose the month, local time and visibility to practise in winter twilight or in murk. **Surprise wind** sets a wind you are not told, so you have to find the correction from the needle. Mountains block VOR, DME and identifier signals, as they do in real interior Alaska. Double-click the map to move the aircraft.
+It has a primary flight display, a navigation display, gear, flaps, speedbrake and an autopilot that holds heading, altitude and speed, follows a VOR course or the GPS, and flies an ILS (**APP**). The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. Both 3D models are simple originals made for this project (GPL-2.0-or-later); the 737 is painted in Alaska Airlines' colours without the face on the tail.
 
 ## Run it
 
@@ -33,7 +38,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go.
+Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
 
 ## Map data
 

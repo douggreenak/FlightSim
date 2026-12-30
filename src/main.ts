@@ -392,7 +392,7 @@ async function main() {
       if (track.length > 1800) track.shift();
     }
     const tuned = radios.tuned();
-    scene.render(s, chase);
+    scene.render(s, chase, controls);
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
     const variation = magnetic.point([s.lat, s.lon]).decl;
     const route = gpsBox.gps.update(s);

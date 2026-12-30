@@ -7,7 +7,7 @@ const paint = (color: string) => new THREE.MeshLambertMaterial({ color, side: TH
 export interface Model {
   group: THREE.Group;
   setGear: (down: boolean) => void;
-  animate?: () => void;
+  animate?: (surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }) => void;
   /** Camera distance behind and above in the outside view, metres. */
   chase: [number, number];
   /** Pilot's eye relative to the reference point: [forward, up] in metres. */
@@ -41,6 +41,20 @@ function cessna(): Model {
   section([-0.5, 0.55, 0.2, 0.92], [1.2, 0.52, 0.2, 0.9], glass);
   section([1.2, 0.54, -0.7, 0.9], [2.2, 0.36, -0.4, 0.45]);
   section([2.2, 0.36, -0.4, 0.45], [5.2, 0.08, 0.05, 0.35]);
+  /** A control surface hinged along its front edge. */
+  const hinged = (span: number, chord: number, x: number, y: number, z: number, material = white) => {
+    const hinge = add(new THREE.Group(), x, y, z), mesh = new THREE.Mesh(new THREE.BoxGeometry(span, 0.07, chord), material);
+    mesh.position.z = chord / 2;
+    hinge.add(mesh);
+    return hinge;
+  };
+  const ailerons = [-1, 1].map(s => hinged(2.5, 0.35, s * 4, 1.04, 0.95, trim));
+  const flaps = [-1, 1].map(s => hinged(2.1, 0.4, s * 1.65, 0.98, 1.05));
+  const elevators = [-1, 1].map(s => hinged(1.55, 0.35, s * 0.9, 0.2, 5.25));
+  const rudder = add(new THREE.Group(), 0, 0, 5.3);
+  const rudderPanel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.45, 0.4), trim);
+  rudderPanel.position.set(0, 1.05, 0.2);
+  rudder.add(rudderPanel);
   for (const s of [-1, 1]) {
     // Wing: straight inner panel, tapered outer one.
     const wing = slab([[-0.6, 0], [-0.6, 2.6], [-0.3, 5.5], [0.8, 5.5], [1.05, 2.6], [1.05, 0]], 0.14, white);
@@ -66,7 +80,14 @@ function cessna(): Model {
   add(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.13, 16).rotateZ(Math.PI / 2), dark), 0, -1.18, -2.1);
   add(new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.4, 16).rotateX(-Math.PI / 2), trim), 0, -0.12, -3.1);
   const prop = add(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.04), dark), 0, -0.12, -2.98);
-  return { group, setGear: () => {}, animate: () => (prop.rotation.z += 1.9), chase: [18, 4.5], eye: [0, 0.7] };
+  return { group, setGear: () => {}, animate: c => {
+    prop.rotation.z += 1.9;
+    // Stick right raises the right aileron; stick back raises the elevator.
+    ailerons.forEach((a, i) => (a.rotation.x = (i ? -1 : 1) * c.aileron * 0.35));
+    elevators.forEach(e => (e.rotation.x = c.elevator * 0.4));
+    rudder.rotation.y = c.rudder * 0.4;
+    flaps.forEach(f => (f.rotation.x = c.flaps * 0.6));
+  }, chase: [18, 4.5], eye: [0, 0.7] };
 }
 
 /** A canvas for the tail, painted in Alaska Airlines' navy, teal and green. */
@@ -132,6 +153,11 @@ function max8(): Model {
     tube(1.15, 1.2, 2.6, navy, -3.4, s * 5.8, -2);
     tube(1.2, 0.7, 2.2, white, -1.1, s * 5.8, -2);
     tube(0.95, 0.95, 0.1, dark, -4.75, s * 5.8, -2);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const tooth = add(new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 3), navy), s * 5.8 + Math.cos(a) * 1.02, -2 + Math.sin(a) * 1.02, -1.9);
+      tooth.rotation.x = Math.PI / 2;
+    }
   }
 
   // Fin as [along, up], with the livery painted across it.

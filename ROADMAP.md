@@ -9,7 +9,9 @@ Each phase is a GitHub milestone. The issues under it hold the detail.
 | 2. VOR training | The reason the project exists | A user can tune, identify, intercept and track VOR radials, and the math is tested |
 | 3. Public release | Ready to share | Hosted and documented |
 | 4. 737 MAX 8 | Second aircraft | The MAX 8 flies with its own instruments and Alaska Airlines livery |
-| Later | More navigation and teaching features | Not scheduled |
+| Later | ILS, ADF, GPS, weather | Done |
+
+Still open: testing with real joystick hardware, a school laptop and the public web host.
 
 ## Principles
 
@@ -26,5 +28,5 @@ These are starting choices, to be confirmed in phase 0.
 - Hosting: static files on an ordinary web server (GoDaddy), no Vercel or server code
 - Rendering: three.js (WebGL for now)
 - Language: TypeScript, built with Vite
-- Terrain: AWS Terrain Tiles elevation; satellite imagery source to be chosen
+- Terrain: AWS Terrain Tiles elevation; USGS and EOX Sentinel-2 imagery
 - Navigation data: FAA NASR 28-day subscription
