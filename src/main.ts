@@ -357,7 +357,7 @@ async function main() {
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
     mcp.reset(aircraft.jet);
-    touch.setAircraft(aircraft.retractableGear);
+    touch.setAircraft(aircraft.jet);
     scene.setAircraft(aircraft.id);
     sizePanel();
     // Ready the radios for the approach.
