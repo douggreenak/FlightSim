@@ -4,6 +4,13 @@ import { readDme, receives, type Navaid, type Position } from '../nav/vor';
 import { createIdent } from './audio';
 import { hearsNdb, isNdb } from '../nav/adf';
 
+/** The DME's window: miles to run, groundspeed and minutes to the station, from the first receiver. */
+export function dmeFigures({ id, nm, kts }: { id: string; nm: number; kts: number | null }): string {
+  if (!id) return '--.-  ---  --';
+  const minutes = kts !== null && kts > 30 ? Math.min(99, Math.round((nm / kts) * 60)) : null;
+  return `${nm.toFixed(1)}  ${kts === null ? '---' : Math.round(kts)}  ${minutes ?? '--'}`;
+}
+
 export interface Radio { freq: number; standby: number; obs: number; mystery: boolean }
 
 /** The two NAV receivers: tuning, OBS, identifier audio and DME. */
@@ -89,6 +96,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
     windows: () => ({
       nav: units.map(u => (u.radio.mystery ? ['---.--', '---.--'] : [u.radio.freq.toFixed(2), u.radio.standby.toFixed(2)])),
       adf: String(adf.freq).padStart(4, '0'),
+      dme: dmeFigures(units[0].sample),
     }),
     tuned: () => units.map(u => ({ station: station(u.radio.freq), obs: u.radio.obs, mystery: u.radio.mystery })),
     set(index: number, values: Partial<Radio>) {

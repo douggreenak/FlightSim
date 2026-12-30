@@ -493,7 +493,9 @@ async function main() {
       ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? s.ias)), figure(ap.hdg ?? headingMag),
         String(Math.round((ap.alt ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs)]
       // Tower and ground on the communication radios, which are only for show.
-      : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf]);
+      // Then the DME, a transponder squawking visual flight, and the time of day chosen.
+      : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
+        lit.dme, '1200  ALT', `${$<HTMLSelectElement>('hour').value.padStart(2, '0')}:10`]);
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.

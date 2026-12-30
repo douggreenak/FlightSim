@@ -191,6 +191,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const windows = [
     ...[0.1, 0.046].flatMap(y => [0.056, 0.0925, 0.13, 0.162].map(x => lcd(cockpit, [x, y, -0.3485], 0.031, 0.0095, '#ff7a30'))),
     ...[0.0695, 0.1135].map(x => lcd(cockpit, [x, -0.008, -0.3492], 0.031, 0.012, '#ff7a30')),
+    // The DME, the transponder's code and the clock above the engine gauges.
+    lcd(cockpit, [0.144, -0.048, -0.3532], 0.062, 0.0105, '#ff7a30'),
+    lcd(cockpit, [0.137, -0.136, -0.348], 0.086, 0.0095, '#ff7a30'),
+    lcd(cockpit, [-0.388, 0.087, -0.3672], 0.032, 0.0095, '#b8e6a0'),
   ];
 
   const aircraft: Aircraft3D = {
