@@ -85,7 +85,7 @@ It is for learning and fun, not for real-world navigation.
 
 ## Aircraft models
 
-The aircraft in `public/models/` are converted from FlightGear add-ons with `tools/convert_models.py`, which needs ImageMagick. See [CREDITS.txt](public/models/CREDITS.txt). To look at a change, `npm run build && node tools/shots.mjs <list.json> <folder>` takes screenshots in headless Chromium.
+The aircraft in `public/models/` are converted from FlightGear add-ons with `tools/convert_models.py`, which needs ImageMagick and NumPy. FlightGear draws one shape for the 737 MAX 8 and 9, the longer 9's; `tools/shorten.py` takes out two lengths of body to make it an 8. See [CREDITS.txt](public/models/CREDITS.txt). To look at a change, `npm run build && node tools/shots.mjs <list.json> <folder>` takes screenshots in headless Chromium.
 
 ## License
 

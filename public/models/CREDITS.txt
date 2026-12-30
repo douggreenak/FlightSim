@@ -14,6 +14,9 @@ Boeing 737 MAX (max.glb, max-cockpit.glb)
   Marsdolphin and others, from an original model by omri_ha_muglob.
   https://github.com/REXO-77/737-MAX
   Paint: the Alaska Airlines livery from the same repository.
+  Changed here: the body is shortened from MAX 9 to MAX 8 length, the paint is
+  retouched round the tail, windows and lettering, and small hardware is left
+  out (tools/shorten.py, tools/tail_paint.py, tools/convert_models.py).
 
 Licence: GNU General Public License version 2. The full text is in GPL-2.0.txt
 beside this file.
