@@ -58,6 +58,19 @@ async function main() {
   let fdm = cessna, aircraft = AIRCRAFT.c172;
   const aircraftSelect = $<HTMLSelectElement>('aircraft');
   Object.values(AIRCRAFT).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
+  // The aircraft and the switches stay as you left them; a link's own choices still come first.
+  for (const id of ['aircraft', 'leveler', 'sounds', 'hsi', 'airways']) {
+    const control = $<HTMLInputElement | HTMLSelectElement>(id);
+    const box = control instanceof HTMLInputElement;
+    try {
+      const kept = localStorage.getItem(`set-${id}`);
+      if (kept !== null && box) control.checked = kept === '1';
+      else if (kept !== null && kept in AIRCRAFT) control.value = kept;
+    } catch { /* storage disabled */ }
+    control.addEventListener('change', () => {
+      try { localStorage.setItem(`set-${id}`, box ? (control.checked ? '1' : '0') : control.value); } catch { /* storage disabled */ }
+    });
+  }
   const autopilot = createAutopilot();
   const navaids: Navaid[] = nav.navaids, airports: Airport[] = apt.airports, airways = stretches(victor.legs);
   $('cycle').textContent = nav.cycle;
@@ -500,7 +513,7 @@ async function main() {
   document.querySelectorAll('button').forEach(b => b.addEventListener('mouseup', () => b.blur()));
   addEventListener('keydown', e => {
     if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
-    if (e.code === 'KeyL') leveler.checked = !leveler.checked;
+    if (e.code === 'KeyL') leveler.click();
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
     if (e.code === 'KeyV') nextView();
