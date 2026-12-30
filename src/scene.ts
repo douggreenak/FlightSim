@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createAircraft, type AircraftId, type Motion } from './aircraft3d';
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
-import { createCumulus } from './clouds';
+import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
@@ -193,51 +193,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     scene.add(model.group, model.cockpit, shadow);
   }
 
-  // A flat deck of cloud drawn at the base or top, whichever faces the aircraft.
-  const puffs = document.createElement('canvas');
-  puffs.width = puffs.height = 512;
-  const deck = new THREE.Mesh(new THREE.PlaneGeometry(120000, 120000).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-  deck.visible = false;
+  // Overcast is a sheet at the base or top, whichever faces the aircraft; broken cloud is separate heaps.
+  const deck = createOvercast(air);
   scene.add(deck);
-  const cumulus = createCumulus();
+  const cumulus = createCumulus(air);
   scene.add(cumulus.group);
   let cloud: Cloud | null = null, clearSm = 50, daylight = 1;
 
-  /** Paints soft blobs that repeat without seams; more cover leaves less sky between. */
-  function paintDeck(cover: number) {
-    const g = puffs.getContext('2d')!;
-    g.clearRect(0, 0, 512, 512);
-    if (cover >= 0.9) {
-      g.fillStyle = 'rgba(225,230,236,0.96)';
-      g.fillRect(0, 0, 512, 512);
-    }
-    let seed = 7;
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < cover * 260; i++) {
-      const x = random() * 512, y = random() * 512, r = 14 + random() * 34, shade = 215 + Math.floor(random() * 40);
-      for (const dx of [-512, 0, 512]) {
-        for (const dy of [-512, 0, 512]) {
-          const soft = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
-          soft.addColorStop(0, `rgba(${shade},${shade},${shade + 4},0.9)`);
-          soft.addColorStop(1, `rgba(${shade},${shade},${shade + 4},0)`);
-          g.fillStyle = soft;
-          g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
-        }
-      }
-    }
-    const material = deck.material as THREE.MeshBasicMaterial;
-    material.map?.dispose();
-    material.map = new THREE.CanvasTexture(puffs);
-    material.map.colorSpace = THREE.SRGBColorSpace;
-    material.map.wrapS = material.map.wrapT = THREE.RepeatWrapping;
-    material.map.repeat.set(16, 16);
-    material.needsUpdate = true;
-  }
-
   function setClouds(value: Cloud | null) {
     cloud = value;
-    if (value && value.cover >= 0.9) paintDeck(value.cover);
     cumulus.set(value && value.cover < 0.9 ? value.cover : 0);
   }
 
@@ -256,16 +220,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
     fog.color.copy(air.horizon.value);
     (scene.background as THREE.Color).copy(fog.color);
-    // Broken cloud is drawn as separate heaps, overcast as a sheet.
-    cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT, daylight);
+    cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
     deck.visible = !!cloud && cloud.cover >= 0.9 && thick < 1;
-    if (!cloud || cloud.cover < 0.9) return;
-    const base = cloud.baseFt * M_PER_FT, top = cloud.topFt * M_PER_FT, material = deck.material as THREE.MeshBasicMaterial;
-    const height = altFt * M_PER_FT > (base + top) / 2 && cloud.cover >= 0.9 ? top : base;
-    deck.position.set(at.x, height, at.z);
-    // Keep the puffs fixed over the ground as the deck follows the aircraft.
-    material.map!.offset.set((at.x / 120000) * 16 % 1, (-at.z / 120000) * 16 % 1);
-    material.color.setScalar(Math.max(daylight, 0.12));
+    if (!deck.visible) return;
+    const base = cloud!.baseFt * M_PER_FT, top = cloud!.topFt * M_PER_FT;
+    deck.position.set(at.x, altFt * M_PER_FT > (base + top) / 2 ? top : base, at.z);
   }
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */

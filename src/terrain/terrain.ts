@@ -34,7 +34,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, daylight, dull, time, coarse;
+      uniform float snow, daylight, dull, time, coarse, cloudBase, cloudShade;
+      uniform vec3 cloudArea;
+      uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform sampler2D waterMask, detailMap;
       varying vec3 vSlope, vAt;
@@ -101,6 +103,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0));
         // The tint applied to the ground at dusk is already in the sky colours.
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
+      }
+      // Cloud shadows: look back along the sunlight to the height of the cloud.
+      if (cloudShade > 0.0 && sunDir.y > 0.05) {
+        vec2 under = vAt.xz + sunDir.xz * ((cloudBase + 150.0 - vAt.y) / max(sunDir.y, 0.18));
+        vec2 at = (under - cloudArea.xy) / cloudArea.z;
+        float edge = smoothstep(0.0, 0.1, min(min(at.x, at.y), min(1.0 - at.x, 1.0 - at.y)));
+        float covered = smoothstep(0.1, 0.75, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull);
+        land *= mix(vec3(1.0), vec3(0.34, 0.41, 0.58), covered);
       }
       diffuseColor *= vec4(land, ground.a);
       diffuseColor.rgb += rich * beam(vAt);

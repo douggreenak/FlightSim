@@ -12,6 +12,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
+- **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, and the northern lights in dark skies.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.

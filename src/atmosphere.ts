@@ -15,6 +15,11 @@ export function createAtmosphere() {
     /** How brightly the northern lights show: only in a properly dark sky. */
     aurora: { value: 0 },
     time: { value: 0 },
+    /** Shadows of the broken cloud: a picture of cover from above, the square it shows and the height of the cloud. */
+    cloudMap: { value: null as THREE.Texture | null },
+    cloudArea: { value: new THREE.Vector3(0, 0, 1) },
+    cloudBase: { value: 0 },
+    cloudShade: { value: 0 },
     /** The landing light: where it is, where it points and whether it is on. */
     lampPos: { value: new THREE.Vector3() },
     lampDir: { value: new THREE.Vector3(0, 0, -1) },
