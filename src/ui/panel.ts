@@ -53,6 +53,10 @@ export interface PanelData {
   /** ADF bearing relative to the nose, and magnetic bearing to the NAV 2 station. */
   adf: number | null; vorBearing: number | null;
   hsi: boolean;
+  /** What the altimeter shows, and the pressure dialled into it. */
+  altFt: number; setting: number;
+  /** What the heading gyro shows, which may have drifted from the compass. */
+  gyroHeading: number;
 }
 
 export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
@@ -81,10 +85,11 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
 
   dial(g, 400, 80, 'FT');
   scale(g, Array.from({ length: 10 }, (_, i) => [i * 36, String(i)] as [number, string]));
-  needle(g, ((s.altFt % 10000) / 10000) * 360, 34, 6);
-  needle(g, ((s.altFt % 1000) / 1000) * 360, 52);
+  needle(g, ((d.altFt % 10000) / 10000) * 360, 34, 6);
+  needle(g, ((d.altFt % 1000) / 1000) * 360, 52);
   g.fillStyle = '#000'; g.fillRect(-24, 16, 48, 17);
-  g.fillStyle = INK; g.fillText(String(Math.round(s.altFt / 10) * 10), 0, 25);
+  g.fillStyle = INK; g.fillText(String(Math.round(d.altFt / 10) * 10), 0, 25);
+  g.font = '10px sans-serif'; g.fillText(d.setting.toFixed(2), 0, -16);
   g.restore();
 
   dial(g, 80, 240, 'TURN');
@@ -97,10 +102,10 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   g.restore();
 
   dial(g, 240, 240, d.hsi ? 'HSI' : 'HDG');
-  compassCard(g, d.headingMag);
+  compassCard(g, d.gyroHeading);
   if (d.hsi) {
     const { obs, reading } = d.nav[0];
-    g.save(); g.rotate(((obs - d.headingMag) * Math.PI) / 180);
+    g.save(); g.rotate(((obs - d.gyroHeading) * Math.PI) / 180);
     g.strokeStyle = '#6f6'; g.lineWidth = 3;
     g.beginPath(); g.moveTo(0, -48); g.lineTo(0, -28); g.moveTo(-6, -38); g.lineTo(0, -48); g.lineTo(6, -38); g.moveTo(0, 28); g.lineTo(0, 46); g.stroke();
     if (reading.flag !== 'OFF') {
@@ -110,7 +115,7 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   }
   g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -30); g.stroke();
   g.fillStyle = INK; g.font = '14px sans-serif';
-  g.fillText(String(Math.round(d.headingMag) % 360).padStart(3, '0') + '°', 0, 8);
+  g.fillText(String(Math.round(d.gyroHeading) % 360).padStart(3, '0') + '°', 0, 8);
   g.restore();
 
   dial(g, 400, 240, '×100 FPM');
@@ -151,4 +156,5 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   g.fillStyle = INK; g.font = '13px sans-serif'; g.textAlign = 'left';
   g.fillText(`RPM ${Math.round(s.rpm)}`, 8, 336);
   g.fillText(`GS ${Math.round(s.groundKts)} kt`, 110, 336);
+  g.fillText(`Compass ${String(Math.round(d.headingMag) % 360).padStart(3, '0')}°`, 210, 336);
 }

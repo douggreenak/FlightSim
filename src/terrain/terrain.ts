@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { LatLon } from '../nav/geo';
 import { createElevation, imagery } from './source';
-import { children, demTile, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
+import { children, demTile, DETAIL, type Detail, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
 
@@ -13,6 +13,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const elevation = createElevation();
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
+  let detail: Detail = DETAIL.normal;
   /** Darkens the imagery at dusk and night. */
   const tint = new THREE.Color(1, 1, 1);
 
@@ -88,7 +89,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 
   function show(t: Tile, at: LatLon, heightM: number) {
     const n = node(t);
-    if (wantsSplit(t, at, heightM)) {
+    if (wantsSplit(t, at, heightM, detail)) {
       const parts = children(t).map(c => [c, node(c)] as const);
       parts.sort((a, b) => tileDistanceM(a[0], at, heightM) - tileDistanceM(b[0], at, heightM));
       parts.forEach(([c, part]) => request(c, part));
@@ -107,6 +108,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h);
+    },
+    setDetail(value: Detail) {
+      detail = value;
     },
     setBrightness(value: number) {
       tint.setScalar(value);

@@ -49,8 +49,15 @@ export function tileDistanceM(t: Tile, at: LatLon, heightM: number): number {
 }
 
 /** Whether a tile is close enough to be drawn as its four children. */
-export const wantsSplit = (t: Tile, at: LatLon, heightM: number) =>
-  t.z < MAX_ZOOM && tileDistanceM(t, at, heightM) < tileWidthM(t);
+export const wantsSplit = (t: Tile, at: LatLon, heightM: number, detail = DETAIL.normal) =>
+  t.z < detail.maxZoom && tileDistanceM(t, at, heightM) < tileWidthM(t) * detail.reach;
+
+export const DETAIL = {
+  low: { maxZoom: 13, reach: 0.7, pixelRatio: 0.75 },
+  normal: { maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1 },
+  high: { maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2 },
+};
+export type Detail = typeof DETAIL.normal;
 
 /** Terrarium encoding, in metres. */
 export const decodeHeight = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768;

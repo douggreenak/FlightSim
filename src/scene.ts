@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
+import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createTerrain } from './terrain/terrain';
 
@@ -67,7 +68,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    if (canvas.width !== w || canvas.height !== h) {
+    const ratio = renderer.getPixelRatio();
+    if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(h * ratio)) {
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       // Raise the horizon so the instrument panel does not cover it.
@@ -124,5 +126,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     sun.intensity = 1.2 * ground;
   }
 
-  return { setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  /** Trades sharpness for speed on slower computers. */
+  function setQuality(name: keyof typeof DETAIL) {
+    terrain.setDetail(DETAIL[name]);
+    renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  }
+
+  return { setQuality, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

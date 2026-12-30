@@ -1,6 +1,7 @@
 import type { Controls } from '../sim/fdm';
+import { calibrate, type Calibration } from '../sim/instruments';
 
-export interface AxisMap { axis: number; invert: boolean }
+export interface AxisMap { axis: number; invert: boolean; calibration?: Calibration }
 export type Mapping = Record<'aileron' | 'elevator' | 'rudder' | 'throttle', AxisMap>;
 
 const DEFAULTS: Mapping = {
@@ -45,13 +46,15 @@ export function createInput(mapping: Mapping) {
     c.throttle = clamp(c.throttle + dir('KeyF', 'KeyR') * 0.5 * dt, 0, 1);
     c.trim = clamp(c.trim + dir('End', 'Home') * 0.15 * dt + dir('KeyK', 'KeyI') * 0.15 * dt);
     c.brake = held.has('Space') || held.has('KeyB') ? 1 : 0;
+    c.mixture = clamp(c.mixture + dir('Digit9', 'Digit0') * 0.4 * dt, 0, 1);
 
     const pad = navigator.getGamepads?.().find(p => p);
     if (!pad) return;
     for (const name of Object.keys(mapping) as (keyof Mapping)[]) {
-      const { axis, invert } = mapping[name];
+      const { axis, invert, calibration } = mapping[name];
       let v = pad.axes[axis];
       if (v === undefined) continue;
+      v = calibrate(v, calibration);
       if (invert) v = -v;
       if (name === 'throttle') {
         // Only take over once the lever moves, so keys still work.

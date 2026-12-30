@@ -5,6 +5,7 @@ import { bearingTrue, destination, wrap360 } from './nav/geo';
 import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
+import { indicatedAltitude, windAt } from './sim/instruments';
 import { createGpsBox } from './ui/gpsBox';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
@@ -94,12 +95,41 @@ async function main() {
       <label><input type="checkbox" ${mapping[name].invert ? 'checked' : ''}> reversed</label>`;
     const [axis, invert] = row.querySelectorAll('input');
     row.onchange = () => {
-      mapping[name] = { axis: +axis.value, invert: invert.checked };
+      mapping[name] = { ...mapping[name], axis: +axis.value, invert: invert.checked };
       try { localStorage.setItem('axes', JSON.stringify(mapping)); } catch { /* storage disabled */ }
     };
     $('axes').append(row);
   }
 
+  // Calibration: press Start, move every control to its limits, centre them, press Done.
+  let calibrating: { min: number; max: number }[] | null = null;
+  const calibrateButton = $('calibrate');
+  calibrateButton.onclick = () => {
+    const axes = navigator.getGamepads?.().find(p => p)?.axes;
+    if (!axes) return void (calibrateButton.textContent = 'No joystick found. Move it, then try again');
+    if (!calibrating) {
+      calibrating = axes.map(v => ({ min: v, max: v }));
+      calibrateButton.textContent = 'Move to all limits, centre, then press here';
+      const watch = () => {
+        navigator.getGamepads().find(p => p)?.axes.forEach((v, i) => {
+          if (!calibrating?.[i]) return;
+          calibrating[i].min = Math.min(calibrating[i].min, v);
+          calibrating[i].max = Math.max(calibrating[i].max, v);
+        });
+        if (calibrating) requestAnimationFrame(watch);
+      };
+      watch();
+      return;
+    }
+    for (const name of Object.keys(mapping) as (keyof Mapping)[]) {
+      const seen = calibrating[mapping[name].axis];
+      // The throttle has no centre of its own.
+      if (seen) mapping[name].calibration = { ...seen, centre: name === 'throttle' ? (seen.min + seen.max) / 2 : axes[mapping[name].axis] };
+    }
+    calibrating = null;
+    calibrateButton.textContent = 'Calibrated. Press to redo';
+    try { localStorage.setItem('axes', JSON.stringify(mapping)); } catch { /* storage disabled */ }
+  };
   let controls: Controls;
   const buttons: ButtonMap = (() => {
     try { return JSON.parse(localStorage.getItem('buttons') ?? '{}'); } catch { return {}; }
@@ -108,12 +138,21 @@ async function main() {
     try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
   });
   const readButtons = createButtonReader();
+  // Today's pressure, and what the altimeter and heading gyro have been set to.
+  let pressure = 29.92, gyroError = 0;
+  const setting = $<HTMLInputElement>('setting');
+  $('sync').onclick = () => { gyroError = 0; $('sync').blur(); };
   let paused = false, chase = false, radius = 40;
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
   let secretWind: [number, number] | null = null;
   const windDir = $<HTMLInputElement>('windDir'), windKts = $<HTMLInputElement>('windKts');
-  const wind = () => fdm.setWind(...(secretWind ?? [+windDir.value, +windKts.value] as [number, number]));
+  const aloftDir = $<HTMLInputElement>('aloftDir'), aloftKts = $<HTMLInputElement>('aloftKts');
+  function wind() {
+    const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
+    const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
+    fdm.setWind(...windAt(fdm.state().aglFt, surface, aloft));
+  }
   function surprise() {
     secretWind = secretWind ? null : [Math.floor(Math.random() * 36) * 10, 10 + Math.floor(Math.random() * 21)];
     if (!secretWind) [windDir.value, windKts.value] = lastSecret.map(String);
@@ -154,6 +193,10 @@ async function main() {
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
     controls = await fdm.reset(start);
     sight.clear();
+    gyroError = 0;
+    pressure = Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
+    setting.value = pressure.toFixed(2);
+    $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
     autopilot.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
@@ -188,6 +231,7 @@ async function main() {
   aircraftSelect.onchange = () => { challengeSelect.value = ''; void restart(); aircraftSelect.blur(); };
   $('pause').onclick = togglePause;
   $('chase').onclick = () => (chase = !chase);
+  aloftDir.onchange = aloftKts.onchange = wind;
   windDir.onchange = windKts.onchange = () => {
     secretWind = null;
     $('surprise').textContent = 'Surprise wind';
@@ -213,6 +257,21 @@ async function main() {
   conditions();
   $('help').onclick = () => $<HTMLDialogElement>('helpBox').showModal();
   $('mapToggle').onclick = toggleMap;
+  // Widen the map until the whole flight so far fits, to look back over it.
+  $('fit').onclick = () => {
+    const now = fdm.state(), cos = Math.cos((now.lat * Math.PI) / 180);
+    const far = Math.max(5, ...track.map(p => Math.max(Math.abs(p.lat - now.lat) * 60, Math.abs(p.lon - now.lon) * 60 * cos)));
+    radius = Math.min(160, far * 1.1);
+    setMap(true);
+  };
+  const quality = $<HTMLSelectElement>('quality');
+  try { quality.value = localStorage.getItem('quality') ?? 'normal'; } catch { /* storage disabled */ }
+  quality.onchange = () => {
+    scene.setQuality(quality.value as 'low' | 'normal' | 'high');
+    try { localStorage.setItem('quality', quality.value); } catch { /* storage disabled */ }
+    quality.blur();
+  };
+  scene.setQuality(quality.value as 'low' | 'normal' | 'high');
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));
   // Keep Space for the brakes rather than re-pressing the last clicked button.
@@ -318,6 +377,11 @@ async function main() {
     }
     const state = fdm.state();
     const s = { ...state, blocked: blocked(state) };
+    if (!paused && !wreck) {
+      // Wind layers change with height; a drifting gyro wanders about a degree a minute.
+      wind();
+      if ($<HTMLInputElement>('drift').checked) gyroError += dt / 60;
+    }
     const headingMag = wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl);
     if (!paused && !wreck && (sinceTrack += dt) > 2) {
       sinceTrack = 0;
@@ -347,13 +411,15 @@ async function main() {
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
         }),
       });
-    } else drawPanel(panel, { s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
+    } else drawPanel(panel, {
+      altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
+      gyroHeading: wrap360(headingMag + gyroError), s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }

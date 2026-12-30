@@ -20,6 +20,8 @@ export interface Controls {
   /** 1 is down. */
   gear: number;
   speedbrake: number;
+  /** 1 is full rich. Piston engines only. */
+  mixture: number;
 }
 
 export interface Assets {
@@ -73,7 +75,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (air) set('ic/h-sl-ft', start.altFt!);
     else set('ic/h-agl-ft', aircraft.groundHeightFt);
     const c: Controls = {
-      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0,
+      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, mixture: 1,
       flaps: start.approach ? aircraft.approach.flaps : 0, gear: air && !start.approach && aircraft.retractableGear ? 0 : 1,
       throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : 0,
     };
@@ -95,6 +97,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, c.throttle);
     if (aircraft.retractableGear) set('gear/gear-cmd-norm', c.gear);
     set('fcs/speedbrake-cmd-norm', c.speedbrake);
+    if (!aircraft.jet) set('fcs/mixture-cmd-norm', c.mixture);
     set('fcs/flap-cmd-norm', c.flaps);
     set('fcs/pitch-trim-cmd-norm', c.trim);
     set('fcs/left-brake-cmd-norm', c.brake);
