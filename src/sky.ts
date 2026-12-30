@@ -42,6 +42,9 @@ export function lightFor(elevation: number): Light {
 /** How much of the ground is snow-covered in the interior, 0 to 1. */
 export const snowFor = (month: number) => (month >= 11 || month <= 3 ? 1 : month === 4 || month === 10 ? 0.5 : 0);
 
+/** How far the leaves have turned: interior Alaska goes gold in September. */
+export const autumnFor = (month: number) => (month === 9 ? 1 : month === 8 ? 0.2 : 0);
+
 export interface Cloud { cover: number; baseFt: number; topFt: number; falling?: boolean }
 
 /** Visibility left when flying through a cloud layer, fading in over its edges. */

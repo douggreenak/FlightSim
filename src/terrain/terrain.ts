@@ -27,15 +27,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 } });
+  const dress = (mask: THREE.Texture, coarse: boolean, planted = false) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, { waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted ? 1 : 0 } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, daylight, dull, time, coarse, cloudBase, cloudShade;
+      uniform float snow, autumn, daylight, dull, time, coarse, planted, cloudBase, cloudShade;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
@@ -75,10 +75,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow));
       // Northern grass is more olive than the satellite pictures make it.
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), snow);
+      // In autumn the birch, aspen and willow turn gold in stands; the black spruce stays dark.
+      float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
+      rich = mix(rich, light * vec3(1.9, 1.2, 0.35), autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))));
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.3 + light * 2.2, 0.62) + light * 0.35) * vec3(0.95, 0.98, 1.04);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
       rich = mix(rich, white, snow * 0.9 * (1.0 - 0.7 * steep));
+      // Forest still reads dark through snow, out past where the trees are planted one by one.
+      float woods = (1.0 - smoothstep(0.03, 0.13, light)) * (1.0 - steep);
+      float specks = mix(0.5, grain(vAt.xz / 11.0), 1.0 - smoothstep(1500.0, 6000.0, far));
+      rich *= 1.0 - snow * woods * (1.0 - planted) * (0.06 + 0.34 * specks);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
@@ -207,7 +214,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, t.z <= 11);
+      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, t.z <= 11, t.z === MAX_ZOOM);
       node.mesh.userData.wet = wet;
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
@@ -298,6 +305,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     setSnow(value: number) {
       air.snow.value = value;
       forest.setSnow(value);
+    },
+    setAutumn(value: number) {
+      air.autumn.value = value;
+      forest.setAutumn(value);
     },
     setBrightness(value: number) {
       tint.setScalar(value);

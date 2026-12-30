@@ -140,17 +140,28 @@ export function createTreeKinds(shadows: Shadows) {
     { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
     { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
   ];
-  const colour = (amount: number) => kinds.forEach(k => {
-    k.distant.color.copy(k.summer).lerp(k.winter, amount);
+  const gold = new THREE.Color('#b8922c');
+  const colour = (amount: number, autumn: number) => kinds.forEach((k, kind) => {
+    // Only the birch turns; spruce stays dark.
+    k.distant.color.copy(k.summer).lerp(gold, kind === 1 ? autumn : 0).lerp(k.winter, amount);
     k.material.color.copy(k.distant.color).multiplyScalar(k.lift);
   });
-  colour(0);
+  let snow = 0, autumn = 0;
+  const season = () => {
+    colour(snow, autumn);
+    kinds[1].material.map = snow > 0.75 ? twigs : leaves;
+  };
+  season();
 
   return {
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
-      colour(amount);
-      kinds[1].material.map = amount > 0.75 ? twigs : leaves;
+      snow = amount;
+      season();
+    },
+    setAutumn(amount: number) {
+      autumn = amount;
+      season();
     },
     /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
     plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {

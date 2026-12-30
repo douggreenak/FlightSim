@@ -12,6 +12,7 @@ export function createAtmosphere() {
     /** 0 under clear sky to 1 when overcast or inside cloud: no sun, no shadows. */
     dull: { value: 0 },
     snow: { value: 0 },
+    autumn: { value: 0 },
     /** How brightly the northern lights show: only in a properly dark sky. */
     aurora: { value: 0 },
     time: { value: 0 },
