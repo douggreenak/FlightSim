@@ -7,10 +7,11 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 ## What is in it
 
 - **Aircraft:** Cessna 172 and Boeing 737 MAX 8, flown by JSBSim in the browser.
+- **Places to start:** the Fairbanks runways, Eielson, Nenana, Delta Junction, Fort Yukon and Bettles (each with its own VOR tuned), ILS approaches, in the air, and a sightseeing start off Denali, which keeps its snow all summer.
 - **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Runway 02L has its inner marker beacon, with its lamp and tone. Back courses are not modelled.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
-- **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
+- **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you.
