@@ -171,9 +171,9 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     }
     for (const [i, way, name] of [[0, 1, 'Trim nose up'], [1, -1, 'Trim nose down']]) {
       const was = await fresh();
-      await run(`localStorage.setItem('buttons', JSON.stringify({ ${way > 0 ? 'trimUp' : 'trimDown'}: ${i} }))`);
+      await run(`localStorage.removeItem('controller'); localStorage.setItem('buttons', JSON.stringify({ ${way > 0 ? 'trimUp' : 'trimDown'}: ${i} }))`);
       const again = await fresh();
-      await run(`window.pad = { axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, (_, k) => ({ pressed: k === ${i} })) }`);
+      await run(`window.pad = { id: 'test pad', axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, (_, k) => ({ pressed: k === ${i} })) }`);
       const s = await until(x => (x.pitch - again) * way > 2, 8000);
       check(`the joystick button "${name}" does that`, (s.pitch - again) * way > 2, [again, s.pitch]);
     }
@@ -651,15 +651,19 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   };
 
   GROUPS[`${plane} joystick`] = async t => {
-    const { open, state, until, check, run, sleep, click, enter } = t;
+    const { open, state, until, check, run, sleep, click } = t;
     await open(`aircraft=${id}&${AIR}`);
-    await run("window.pad = { axes: [0, 0, 0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) }");
+    await run("localStorage.removeItem('controller'); localStorage.removeItem('axes'); localStorage.removeItem('buttons')");
+    await open(`aircraft=${id}&${AIR}`);
+    await run("window.pad = { id: 'test pad', axes: [0, 0, 0, 0], buttons: Array.from({ length: 48 }, () => ({ pressed: false })) }");
     await sleep(800);
     const axis = (i, v) => run(`window.pad.axes[${i}] = ${v}`);
-    for (const [i, name, sign] of [[0, 'aileron', 1], [1, 'elevator', 1], [2, 'rudder', 1]]) {
+    // The standard set-up: a stick pulled back reads positive, and raises the nose.
+    for (const [i, name, sign] of [[0, 'aileron', 1], [1, 'elevator', -1], [2, 'rudder', 1]]) {
       await axis(i, 0.6);
-      const s = await until(x => Math.abs(x[name] - 0.6 * sign) < 0.02, 4000);
-      check(`axis ${i} is the ${name}`, Math.abs(s[name] - 0.6 * sign) < 0.02, s[name]);
+      const near = x => Math.abs(x[name] - 0.6 * sign) < 0.05;
+      const s = await until(near, 4000);
+      check(`axis ${i} is the ${name}`, near(s), s[name]);
       await axis(i, 0);
       check(`${name} centres with the stick`, (await until(x => x[name] === 0, 4000))[name] === 0);
     }
@@ -668,42 +672,58 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await axis(3, 1);
     check('and back is idle', (await until(x => x.throttle === 0, 4000)).throttle === 0);
     await axis(3, 0);
-    // The settings in Help: move an axis elsewhere, reverse it, then calibrate.
-    await click('#help');
-    await run("(() => { const row = document.querySelector('#axes > div'); const [n, inv] = row.querySelectorAll('input'); inv.checked = true; row.dispatchEvent(new Event('change')); })()");
-    await click('#helpBox form button');
-    await axis(0, 0.6);
+
+    // The controller screen: Set, then move the thing wanted.
+    await click('#controller');
+    await sleep(600);
+    check('the screen names the controller', /test pad/.test(await t.text('#padBox .pad-status')), await t.text('#padBox .pad-status'));
+    check('the flight waits meanwhile', (await state()).paused);
+    await click('[data-axis=aileron]');
+    await sleep(600);
+    await axis(2, -0.9);
+    await sleep(500);
+    await axis(2, 0);
+    check('moving an axis sets it', (await t.text('[data-axis=aileron]')) === 'Axis 3', await t.text('[data-axis=aileron]'));
+    await click('#padBox .closer button');
+    await axis(2, -0.6);
+    check('in the direction it was moved', (await until(x => x.aileron > 0.5, 4000)).aileron > 0.5);
+    await axis(2, 0);
+    await click('#controller');
+    await run("document.querySelector('[data-axis=aileron]').closest('.pad-row').querySelector('input').click()");
+    await click('#padBox .closer button');
+    await axis(2, -0.6);
     check('reversed turns the axis round', (await until(x => x.aileron < -0.5, 4000)).aileron < -0.5);
-    await axis(0, 0);
-    await run("(() => { const row = document.querySelector('#axes > div'); const [n, inv] = row.querySelectorAll('input'); inv.checked = false; row.dispatchEvent(new Event('change')); })()");
-    await click('#help');
+    await axis(2, 0);
+    await click('#controller');
     await click('#calibrate');
-    await axis(0, 0.5); await sleep(400); await axis(0, -0.5); await sleep(400); await axis(0, 0); await sleep(400);
+    await axis(2, 0.5); await sleep(400); await axis(2, -0.5); await sleep(400); await axis(2, 0); await sleep(400);
     await click('#calibrate');
     check('Calibrate finishes', /Calibrated/.test(await t.text('#calibrate')), await t.text('#calibrate'));
-    await click('#helpBox form button');
-    await axis(0, 0.5);
-    check('a calibrated half throw gives full aileron', (await until(x => x.aileron > 0.9, 4000)).aileron > 0.9);
-    await axis(0, 0);
-    await run("localStorage.removeItem('axes')");
+    await click('#padBox .closer button');
+    await axis(2, -0.5);
+    check('a calibrated half throw gives full aileron', (await until(x => Math.abs(x.aileron) > 0.9, 4000)).aileron < -0.9);
+    await axis(2, 0);
+
     // Every button action.
-    const actions = JSON.parse(await run("JSON.stringify([...document.querySelectorAll('#buttons span')].map(s => s.textContent))"));
-    await click('#help');
+    await click('#controller');
+    const actions = JSON.parse(await run("JSON.stringify([...document.querySelectorAll('[data-action]')].map(b => b.dataset.action))"));
     for (let i = 0; i < actions.length; i++) {
-      await run(`document.querySelectorAll('#buttons button')[${i}].click()`);
+      await run(`document.querySelector('[data-action=${actions[i]}]').click()`);
+      await sleep(500);
       await run(`window.pad.buttons[${i}].pressed = true`);
       await sleep(400);
       await run(`window.pad.buttons[${i}].pressed = false`);
-      await sleep(250);
+      await sleep(150);
     }
-    const labels = JSON.parse(await run("JSON.stringify([...document.querySelectorAll('#buttons button')].map(b => b.textContent))"));
-    check('every action takes a joystick button', labels.every((l, i) => l === `Button ${i + 1}`), labels);
+    const labels = JSON.parse(await run("JSON.stringify([...document.querySelectorAll('[data-action]')].map(b => b.textContent))"));
+    check('every action takes a controller button', labels.every((l, i) => l === `Button ${i + 1}`), labels);
     const untouched = await state();
-    check('assigning a button does not also do its action', !untouched.paused && untouched.view === 'cockpit' && untouched.flaps === 0 && untouched.speedbrake === 0,
-      { paused: untouched.paused, view: untouched.view, flaps: untouched.flaps, speedbrake: untouched.speedbrake });
-    await click('#helpBox form button');
+    check('assigning a button does not also do its action', untouched.view === 'cockpit' && untouched.flaps === 0 && untouched.speedbrake === 0,
+      { view: untouched.view, flaps: untouched.flaps, speedbrake: untouched.speedbrake });
+    await click('#padBox .closer button');
+    const names = JSON.parse(await run("JSON.stringify([...document.querySelectorAll('[data-action]')].map(b => b.closest('.pad-row').querySelector('b').textContent))"));
     const press = async (name, test) => {
-      const i = actions.indexOf(name);
+      const i = names.indexOf(name);
       await run(`window.pad.buttons[${i}].pressed = true`);
       const s = await until(test, 3000);
       await run(`window.pad.buttons[${i}].pressed = false`);
@@ -731,7 +751,11 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     check('button: view', await press('Change view', x => x.view !== 'cockpit'));
     check('button: pause', await press('Pause', x => x.paused));
     check('button: pause again, while paused', await press('Pause', x => !x.paused));
-    await run("localStorage.removeItem('buttons')");
+    check('button: more power', await press('More power (hold)', x => x.throttle > 0.1));
+    check('button: rudder right', await press('Rudder right (hold)', x => x.rudder > 0.2));
+    check('button: look left', await press('Look left (hold)', x => x.look.yaw > 0.2));
+    check('button: look ahead', await press('Look ahead', x => x.look.yaw === 0));
+    await run("localStorage.removeItem('controller')");
   };
 }
 

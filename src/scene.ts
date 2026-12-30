@@ -279,7 +279,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const flood = new THREE.PointLight('#ffd8b8', 0, 3, 1.5);
   scene.add(flood);
   let dark = 0;
-  const night = () => { flood.intensity = dark * 0.22; model.dim(dark); };
+  const night = () => { flood.intensity = dark * 0.5; model.dim(dark); };
   const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     // Darken each pixel once, however many parts of the aircraft overlap there.
     stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });

@@ -279,7 +279,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       panel.needsUpdate = true;
     },
     dim(dark) {
-      for (const m of faces) m.color.setRGB(1 - 0.45 * dark, 1 - 0.55 * dark, 1 - 0.68 * dark);
+      // Backlit and warm, but easy to read.
+      for (const m of faces) m.color.setRGB(1 - 0.15 * dark, 1 - 0.28 * dark, 1 - 0.45 * dark);
     },
   };
 
@@ -297,7 +298,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: model === b ? 0.035 : 0.35, alphaTest: 0 });
+        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: model === b ? 0.035 : 0.12, alphaTest: 0 });
         o.castShadow = false;
       });
     }
@@ -399,7 +400,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       standby.needsUpdate = true;
     },
     dim(dark) {
-      for (const m of faces) m.color.setScalar(1 - 0.3 * dark);
+      for (const m of faces) m.color.setScalar(1 - 0.12 * dark);
       darkness = dark;
       shine();
     },

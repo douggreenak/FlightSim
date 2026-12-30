@@ -16,13 +16,15 @@ const RAD = Math.PI / 180;
 
 export interface Panel737Data {
   s: FlightState; headingMag: number; flapsDeg: number; bug: number | null; altBug: number | null; spdBug: number | null;
-  nav: { reading: VorReading; obs: number; id: string; bearing: number | null }[];
+  nav: { reading: VorReading; obs: number; id: string; bearing: number | null; dme?: number | null }[];
   /** ADF bearing relative to the nose. */
   adf: number | null;
   /** Autopilot lateral modes engaged. */
   vor: boolean; app: boolean;
-  /** Altimeter setting, inches of mercury. */
+  /** Altimeter setting, inches of mercury; 29.92 is shown as STD. */
   setting: number;
+  /** What the altimeter shows. */
+  altFt: number;
   /** The marker beacon overhead, while keyed on. */
   marker?: 'OM' | 'MM' | 'IM' | null;
 }
@@ -153,8 +155,8 @@ function tapes(g: G, d: Panel737Data) {
   text(g, s.mach > 0.4 ? `.${Math.round(s.mach * 1000)}` : `GS ${Math.round(s.groundKts)}`, 82, bottom + 13, 14);
 
   tape(334, 64);
-  for (let v = Math.floor(s.altFt / 100 - 6) * 100; v <= s.altFt + 600; v += 100) {
-    const y = mid - (v - s.altFt) * 0.2;
+  for (let v = Math.floor(d.altFt / 100 - 6) * 100; v <= d.altFt + 600; v += 100) {
+    const y = mid - (v - d.altFt) * 0.2;
     line(g, 334, y, 342, y);
     if (v % 200 === 0) text(g, String(v), 372, y, 13);
   }
@@ -165,17 +167,17 @@ function tapes(g: G, d: Panel737Data) {
     line(g, 326, y, 398, y, AMBER, 2);
   }
   if (d.altBug !== null) {
-    const y = Math.max(top, Math.min(bottom, mid - (d.altBug - s.altFt) * 0.2));
+    const y = Math.max(top, Math.min(bottom, mid - (d.altBug - d.altFt) * 0.2));
     shape(g, [[334, y - 14], [344, y - 14], [344, y - 7], [336, y], [344, y + 7], [344, y + 14], [334, y + 14]], null, MAGENTA, 2);
   }
   g.restore();
   shape(g, [[336, mid], [346, mid - 7], [346, mid - 16], [406, mid - 16], [406, mid + 16], [346, mid + 16], [346, mid + 7]], '#000', INK);
-  const alt = Math.abs(s.altFt);
+  const alt = Math.abs(d.altFt);
   text(g, String(Math.floor(alt / 1000) || ''), 370, mid, 18, INK, 'right');
   text(g, String(Math.floor((alt % 1000) / 100)), 378, mid, 15);
   roll(g, alt, 20, 393, mid, 2, 14);
   if (d.altBug !== null) text(g, String(Math.round(d.altBug)), 366, top - 11, 17, MAGENTA);
-  text(g, `${d.setting.toFixed(2)} IN`, 366, bottom + 13, 14, GREEN);
+  text(g, d.setting === 29.92 ? 'STD' : `${d.setting.toFixed(2)} IN`, 366, bottom + 13, 14, GREEN);
 
   // Vertical speed, to the right.
   shape(g, [[412, 66], [428, 66], [440, 108], [440, 188], [428, 230], [412, 230]], '#2c2f34');
@@ -212,8 +214,9 @@ function headingArc(g: G, d: Panel737Data) {
   }
   g.restore();
   shape(g, [[cx, cy - r], [cx - 7, cy - r - 11], [cx + 7, cy - r - 11]], null, INK);
-  text(g, `${three(d.headingMag)}H`, cx - 74, 332, 14, GREEN);
-  text(g, 'MAG', cx + 74, 332, 12, GREEN);
+  // Beside the rose, clear of its figures.
+  text(g, `${three(d.headingMag)}H`, cx - 134, 332, 14, GREEN);
+  text(g, 'MAG', cx + 134, 332, 12, GREEN);
 }
 
 export function drawPfd(g: G, d: Panel737Data) {
@@ -239,6 +242,7 @@ export function drawPfd(g: G, d: Panel737Data) {
       shape(g, [[323, y - 8], [328, y], [323, y + 8], [318, y]], MAGENTA);
     }
     text(g, `${d.nav[0].id}/${three(d.nav[0].obs)}°`, 118, 40, 12, INK, 'left');
+      if (d.nav[0].dme != null) text(g, `DME ${d.nav[0].dme.toFixed(1)}`, 118, 54, 12, INK, 'left');
   }
   if (d.marker) {
     // Named above the attitude display's right shoulder, flashing with the tone.
@@ -304,6 +308,7 @@ export function drawNd(g: G, d: Panel737Data) {
   text(g, course, 440, 14, 14, GREEN, 'right');
   text(g, one.id, 440, 32, 14, INK, 'right');
   text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');
+  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 14, INK, 'right');
   text(g, one.reading.flag, 440, 68, 14, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
   const station = (x: number, align: CanvasTextAlign, colour: string, name: string, n: typeof one) => {
     text(g, name, x, 312, 14, colour, align);
@@ -395,7 +400,8 @@ export function drawPanel737(g: G, d: Panel737Data) {
 }
 
 /** The small standby instrument: attitude, speed and height, for when the large displays fail. */
-function drawStandby(g: G, { s, setting }: Panel737Data) {
+function drawStandby(g: G, d: Panel737Data) {
+  const { s, setting } = d;
   const mid = STANDBY_H / 2, cx = 106, ppd = 3.6;
   g.save();
   g.beginPath(); g.rect(0, 0, STANDBY_W, STANDBY_H); g.clip();
@@ -429,17 +435,17 @@ function drawStandby(g: G, { s, setting }: Panel737Data) {
   for (let v = Math.ceil((ias - 45) / 20) * 20; v <= ias + 45; v += 20) {
     if (v >= 40) text(g, String(v), 22, mid - (v - ias) * 2, 13);
   }
-  for (let v = Math.ceil((s.altFt - 450) / 200) * 200; v <= s.altFt + 450; v += 200) text(g, String(v), STANDBY_W - 28, mid - (v - s.altFt) * 0.2, 11);
+  for (let v = Math.ceil((d.altFt - 450) / 200) * 200; v <= d.altFt + 450; v += 200) text(g, String(v), STANDBY_W - 28, mid - (v - d.altFt) * 0.2, 11);
   const box = (x: number, width: number, value: number) => {
     shape(g, [[x, mid - 12], [x + width, mid - 12], [x + width, mid + 12], [x, mid + 12]], '#000', INK);
     text(g, String(Math.round(value)), x + width / 2, mid + 1, 16);
   };
   box(2, 42, ias);
-  box(STANDBY_W - 58, 56, Math.round(s.altFt / 20) * 20);
+  box(STANDBY_W - 58, 56, Math.round(d.altFt / 20) * 20);
   g.fillStyle = '#000';
   g.fillRect(0, STANDBY_H - 24, STANDBY_W, 24);
   g.fillRect(0, 0, STANDBY_W, 22);
-  text(g, `${setting.toFixed(2)} IN`, cx, STANDBY_H - 12, 14, GREEN);
+  text(g, setting === 29.92 ? 'STD' : `${setting.toFixed(2)} IN`, cx, STANDBY_H - 12, 14, GREEN);
   text(g, `.${String(Math.round(s.mach * 1000)).padStart(3, '0')}`, 24, STANDBY_H - 12, 13);
   g.restore();
 }

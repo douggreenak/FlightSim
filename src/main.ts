@@ -24,9 +24,9 @@ import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { takeOver } from './sim/swap';
-import { createInput, loadMapping, type Mapping, typing } from './ui/input';
+import { createInput, typing } from './ui/input';
+import { createAxisReader, createButtonReader, createControllerSettings, heldActions, loadConfig, type Action } from './ui/controller';
 import { createChallengePanel } from './ui/challengePanel';
-import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
 import { fetchWeather, type LiveWeather } from './weather';
 import { landingReport } from './sim/touchdown';
@@ -164,56 +164,32 @@ async function main() {
   }
   $('toVorHelp').onclick = vorHelp;
 
-  const mapping = loadMapping();
-  const updateInput = createInput(mapping);
-  for (const name of Object.keys(mapping) as (keyof Mapping)[]) {
-    const row = document.createElement('div');
-    row.innerHTML = `<label>${name} axis <input type="number" min="0" max="15" value="${mapping[name].axis}"></label>
-      <label><input type="checkbox" ${mapping[name].invert ? 'checked' : ''}> reversed</label>`;
-    const [axis, invert] = row.querySelectorAll('input');
-    row.onchange = () => {
-      mapping[name] = { ...mapping[name], axis: +axis.value, invert: invert.checked };
-      try { localStorage.setItem('axes', JSON.stringify(mapping)); } catch { /* storage disabled */ }
-    };
-    $('axes').append(row);
-  }
-
-  // Calibration: press Start, move every control to its limits, centre them, press Done.
-  let calibrating: { min: number; max: number }[] | null = null;
-  const calibrateButton = $('calibrate');
-  calibrateButton.onclick = () => {
-    const axes = navigator.getGamepads?.().find(p => p)?.axes;
-    if (!axes) return void (calibrateButton.textContent = 'No joystick found. Move it, then try again');
-    if (!calibrating) {
-      calibrating = axes.map(v => ({ min: v, max: v }));
-      calibrateButton.textContent = 'Move to all limits, centre, then press here';
-      const watch = () => {
-        navigator.getGamepads().find(p => p)?.axes.forEach((v, i) => {
-          if (!calibrating?.[i]) return;
-          calibrating[i].min = Math.min(calibrating[i].min, v);
-          calibrating[i].max = Math.max(calibrating[i].max, v);
-        });
-        if (calibrating) requestAnimationFrame(watch);
-      };
-      watch();
-      return;
-    }
-    for (const name of Object.keys(mapping) as (keyof Mapping)[]) {
-      const seen = calibrating[mapping[name].axis];
-      // The throttle has no centre of its own.
-      if (seen) mapping[name].calibration = { ...seen, centre: name === 'throttle' ? (seen.min + seen.max) / 2 : axes[mapping[name].axis] };
-    }
-    calibrating = null;
-    calibrateButton.textContent = 'Calibrated. Press to redo';
-    try { localStorage.setItem('axes', JSON.stringify(mapping)); } catch { /* storage disabled */ }
+  const stored = (key: string) => {
+    try { return localStorage.getItem(key); } catch { return null; /* storage disabled */ }
   };
+  const controller = loadConfig(stored);
+  const updateInput = createInput();
+  const applyAxes = createAxisReader(controller);
+  const gamepads = () => [...(navigator.getGamepads?.() ?? [])].filter(p => !!p);
+  const controllerSettings = createControllerSettings($<HTMLDialogElement>('padBox'), controller, () => {
+    try { localStorage.setItem('controller', JSON.stringify(controller)); } catch { /* storage disabled */ }
+  }, gamepads);
+  /** The flight waits while the controller is being set up, so that trying things out flies nothing. */
+  function openController() {
+    const box = $<HTMLDialogElement>('padBox');
+    if (box.open) return;
+    $<HTMLDialogElement>('helpBox').close();
+    // Closing the help restarts the flight a moment later; wait for that first.
+    setTimeout(() => {
+      const was = paused;
+      paused = true;
+      box.addEventListener('close', () => (paused = was), { once: true });
+      controllerSettings.open();
+    });
+  }
+  $('controller').onclick = openController;
+  $('toController').onclick = openController;
   let controls: Controls;
-  const buttons: ButtonMap = (() => {
-    try { return JSON.parse(localStorage.getItem('buttons') ?? '{}'); } catch { return {}; }
-  })();
-  const buttonSettings = createButtonSettings($('buttons'), buttons, () => {
-    try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
-  });
   const readButtons = createButtonReader();
   const look = createLook($('view'), () => view === 'outside'), sound = createSound(), markerSound = createMarker(), callouts = createCallouts();
   // (act is declared further down, and hoisted.)
@@ -235,8 +211,9 @@ async function main() {
   /** The gauge drawing grows a tachometer only when the 3D cockpit is using it. */
   function sizePanel() {
     const canvas = $<HTMLCanvasElement>('panel');
-    // The 737's engine display is only needed on the screens in the 3D cockpit.
-    const width = aircraft.jet ? (view === 'cockpit' ? 3 * SCREEN_W + STANDBY_W : 2 * SCREEN_W) : 800;
+    // The 737's standby instrument is only needed on the screens in the 3D cockpit.
+    const width = aircraft.jet ? 3 * SCREEN_W + (view === 'cockpit' ? STANDBY_W : 0) : 800;
+    canvas.classList.toggle('wide', aircraft.jet);
     canvas.width = width * SHARP;
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;
@@ -463,6 +440,11 @@ async function main() {
   setTimeout(uncover, 20000);
 
   const toggleMap = () => setMap(!!$('map').hidden);
+  // A phone starts with a clear view: the map and, held sideways, the radios wait to be asked for.
+  const panels = document.querySelector('footer')!;
+  $('panelToggle').onclick = () => panels.toggleAttribute('hidden');
+  if (innerWidth <= 600 || innerHeight <= 500) setMap(false);
+  if (innerHeight <= 500) panels.hidden = true;
   // In a replay the pause key stops and starts the playing instead.
   const togglePause = () => (replay ? replayPlay.click() : void (paused = !paused));
   $('reset').onclick = () => void restart();
@@ -618,19 +600,27 @@ async function main() {
     if (action === 'obs2Down' || action === 'obs2Up') radios.units[1].turn(action === 'obs2Up' ? 1 : -1);
     if (action === 'view') nextView();
     if (action === 'pause') togglePause();
+    if (action === 'lookAhead') Object.assign(look, { yaw: 0, pitch: 0, distance: 1, lens: 1 });
+    if (action === 'map') toggleMap();
+    if (action === 'replay') toggleReplay();
+    if (action === 'easy') leveler.click();
   }
-  function joystickButtons(dt: number) {
-    const pad = navigator.getGamepads?.().find(p => p);
-    if (!pad) return;
-    const pressed = pad.buttons.map(b => b.pressed);
-    // A press that assigns a button must not also do what the button now does.
-    if (buttonSettings.capture(pressed)) return void readButtons({}, pressed);
-    const active = readButtons(buttons, pressed);
-    if (active.has('brake')) controls.brake = 1;
-    // (Positive trim is nose down, as positive elevator is.)
-    if (active.has('trimUp')) controls.trim = Math.max(-1, controls.trim - 0.15 * dt);
-    if (active.has('trimDown')) controls.trim = Math.min(1, controls.trim + 0.15 * dt);
-    for (const a of active) if (!HELD.includes(a)) act(a);
+  /** Buttons that do what holding a key does. */
+  const AS_KEYS: Partial<Record<Action, string>> = { brake: 'Space', trimUp: 'KeyK', trimDown: 'KeyI', throttleUp: 'KeyR', throttleDown: 'KeyF',
+    rudderLeft: 'KeyZ', rudderRight: 'KeyX', mixtureUp: 'Digit0', mixtureDown: 'Digit9' };
+  /** Acts on the controller's buttons, and returns the keys they are holding down. */
+  function joystickButtons(dt: number): Set<string> {
+    const keys = new Set<string>();
+    // While it is being set up, pressing things does nothing to the aircraft.
+    const open = !!document.querySelector('dialog[open]');
+    for (const a of readButtons(open ? new Set() : heldActions(controller, gamepads()))) {
+      const key = AS_KEYS[a];
+      if (key) keys.add(key);
+      else if (a === 'lookLeft' || a === 'lookRight') look.yaw += (a === 'lookLeft' ? 1.5 : -1.5) * dt;
+      else if (a === 'lookUp' || a === 'lookDown') look.pitch = Math.max(-1, Math.min(1, look.pitch + (a === 'lookUp' ? -1 : 1) * dt));
+      else act(a);
+    }
+    return keys;
   }
 
   // Double-click the map to carry on from somewhere else.
@@ -755,9 +745,9 @@ async function main() {
     if (paused || wreck) joystickButtons(0);
     if (!paused && !wreck) {
       const throttle = controls.throttle;
-      updateInput(controls, dt);
+      updateInput(controls, dt, joystickButtons(dt));
+      applyAxes(controls, gamepads(), aircraft.flaps.length - 1);
       touch.apply(controls, dt);
-      joystickButtons(dt);
       // Taking hold of a control takes it back from the autopilot.
       const modes = autopilot.modes;
       if (Math.abs(controls.aileron) > 0.3) Object.assign(modes, { hdg: null, nav: false, app: false });
@@ -863,19 +853,25 @@ async function main() {
     const adf = readAdf(radios.ndb(), s, headingTrue);
     const bearingTo = (t: (typeof tuned)[number]) => t.station && !t.station.ils && receives(t.station, s)
       ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
+    const gpsDrives = !!route && gpsBox.following && !(autopilot.modes.app && readings[0].reading.flag === 'LOC');
+    // Miles from each receiver's DME.
+    const miles = radios.units.map(u => (u.sample.id && !u.radio.mystery ? u.sample.nm : null));
     if (aircraft.jet) {
+      // High up every altimeter is set to the standard pressure.
+      const dialled = +setting.value || pressure, set = indicatedAltitude(s.altFt, 29.92, pressure) >= 18000 ? 29.92 : dialled;
       drawPanel737(panel, {
-        marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: +setting.value || pressure,
+        altFt: indicatedAltitude(s.altFt, set, pressure),
+        marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
           const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && r.reading.flag === 'LOC');
-          return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
+          return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]), dme: gpsShown ? route.distanceNm : miles[i] };
         }),
       });
     } else drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
-      gyroHeading: wrap360(headingMag + gyroError), s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
+      gyroHeading: wrap360(headingMag + gyroError), s, headingMag, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
     const figure = (deg: number) => String(Math.round(wrap360(deg)) % 360).padStart(3, '0');
     scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
@@ -906,7 +902,7 @@ async function main() {
     drawMap(map, navaids, watched, watched.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
-      $<HTMLInputElement>('explain').checked && !challengeSelect.value);
+      $<HTMLInputElement>('explain').checked && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     const hint = !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;

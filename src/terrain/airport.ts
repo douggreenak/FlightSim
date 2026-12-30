@@ -25,6 +25,16 @@ function glow() {
   return new THREE.CanvasTexture(c);
 }
 
+/** Lamps keep their size close by and shrink to pin-points far off, so rows of them stay rows. */
+export function dwindle<T extends THREE.PointsMaterial>(material: T, within = 700, least = 0.3): T {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>',
+      `#include <fog_vertex>\n gl_PointSize *= clamp(${within.toFixed(1)} / -mvPosition.z, ${least.toFixed(2)}, 1.0);`);
+  };
+  material.customProgramCacheKey = () => `dwindle ${within} ${least}`;
+  return material;
+}
+
 const PAINT = '#e6e6e0';
 
 /** A square of weathered asphalt that repeats without seams. */
@@ -162,7 +172,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let brightness = 1, snow = 0;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
-  const lampMaterial = new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
+  const lampMaterial = dwindle(new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }));
   const papiMaterial = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
 
   const lights = (points: THREE.Vector3[], colours: THREE.Color[], material: THREE.PointsMaterial) => {
@@ -193,7 +203,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       // Frost and packed snow pale the pavement, though not the paint.
       if (material.map === tarmac) material.color.multiply(frosted(snow));
     });
-    lampMaterial.size = brightness < 0.5 ? 7 : 4;
+    // By day only the PAPI shows from a distance; edge and approach lamps come on in poor light.
+    lampMaterial.visible = brightness < 0.75;
+    lampMaterial.size = brightness < 0.5 ? 6 : 4;
     lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
   }
 

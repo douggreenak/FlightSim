@@ -40,7 +40,7 @@ export const BEAM = `
   float beam(vec3 at) {
     vec3 d = at - lampPos;
     float far = length(d);
-    return lamp * smoothstep(0.86, 0.985, dot(d / far, lampDir)) * 0.8 / (1.0 + far * far / 30000.0);
+    return lamp * smoothstep(0.86, 0.985, dot(d / far, lampDir)) * 1.8 / (1.0 + far * far / 45000.0);
   }
 `;
 

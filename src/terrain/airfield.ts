@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
+import { dwindle } from './airport';
 import { frosted } from './airport';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
 
@@ -81,7 +82,6 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
     line: paint('#c9a21e'),
   };
-  const lamp = new THREE.PointsMaterial({ color: '#4070ff', size: 3, sizeAttenuation: false });
 
   const socks = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const pole = new THREE.MeshLambertMaterial({ color: '#9a9ea2' });
@@ -120,6 +120,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   fade.addColorStop(1, 'rgba(255,255,255,0)');
   pen.fillStyle = fade;
   pen.fillRect(0, 0, 32, 32);
+  // Taxiway lamps are dim and small beside the runway's.
+  const lamp = dwindle(new THREE.PointsMaterial({ color: '#2450c0', size: 2.6, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false }), 350, 0.35);
   const beacon = new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false });
   const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
 

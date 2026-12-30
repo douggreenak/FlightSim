@@ -7,6 +7,27 @@ export type Building = [number, number, number, number, number, number];
 
 const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 3.5;
 
+/** Answers whether a place is on a building, or close enough for a tree there to grow into it. */
+export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
+  const size = 0.002, cells = new Map<string, ArrayLike<number>[]>();
+  const key = (lat: number, lon: number) => `${Math.floor(lat / size)},${Math.floor(lon / (size * 2))}`;
+  for (const b of buildings) {
+    // Listed in every square its corners can reach.
+    const reach = Math.hypot(b[2], b[3]) / 2 + margin, dLat = reach / 111320, dLon = dLat / Math.cos((b[0] * Math.PI) / 180);
+    for (const k of new Set([-1, 1].flatMap(i => [-1, 1].map(j => key(b[0] + i * dLat, b[1] + j * dLon))))) {
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k)!.push(b);
+    }
+  }
+  return (lat: number, lon: number) => (cells.get(key(lat, lon)) ?? []).some(b => {
+    const at = b[0], on = b[1], width = b[2], depth = b[3], angle = b[4];
+    const east = (lon - on) * 111320 * Math.cos((at * Math.PI) / 180), north = (lat - at) * 111320;
+    const a = (angle * Math.PI) / 180;
+    return Math.abs(east * Math.cos(a) + north * Math.sin(a)) < width / 2 + margin
+      && Math.abs(north * Math.cos(a) - east * Math.sin(a)) < depth / 2 + margin;
+  });
+}
+
 /** Draws buildings as plain boxes, a neighbourhood at a time. */
 export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows) {
   const group = new THREE.Group();

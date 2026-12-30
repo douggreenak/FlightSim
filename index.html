@@ -35,12 +35,14 @@
     <button id="replayToggle" title="Watch the last five minutes again">Replay (Y)</button>
     <button id="chase">View (V)</button>
     <button id="help">Help</button>
+    <button id="controller">Controller</button>
+    <button id="panelToggle" title="Show or hide the radios and instruments (H)">Radios</button>
     <details id="settings"><summary>Weather and settings</summary><div>
     <label>Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
       at <input id="windKts" type="number" value="0" min="0" max="60"> kt</label>
     <label>Aloft <input id="aloftDir" type="number" min="0" max="359" step="10" placeholder="°T" aria-label="Wind aloft direction">
       at <input id="aloftKts" type="number" min="0" max="80" placeholder="kt" aria-label="Wind aloft speed"></label>
-    <label><input id="leveler" type="checkbox" checked> Easy handling (L)</label>
+    <label><input id="leveler" type="checkbox"> Easy handling (L)</label>
     <select id="month" aria-label="Month"></select>
     <select id="hour" aria-label="Time of day"></select>
     <span id="tempNote"></span>
@@ -78,18 +80,14 @@
     <div><div id="radios"></div><div id="engine"></div></div>
   </footer>
   <dialog id="helpBox">
+    <form method="dialog" class="closer"><button aria-label="Close help">✕</button></form>
     <h2>Controls</h2>
     <p><button type="button" id="toVorHelp">Finding your way with a VOR</button></p>
     <p>Arrows: pitch and roll (Down pulls the nose up)<br>To land: bring the power back, and just above the runway tap the Down arrow briefly to flare.<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
-      I / K or Home / End: pitch trim nose down / up<br>[ / ]: flaps<br>Space or B: brakes (the parking brake comes off when you add power or tap the brakes)<br>9 / 0: mixture leaner or richer (Cessna)<br>Y: replay the last five minutes, from outside (V swaps between chase and fly-by)<br>Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again.<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view (cockpit, panel, outside, fly-by) · drag the picture to look around, wheel or pinch to zoom, C to look ahead · H: hide instruments · M: map · L: easy handling (holds your heading when you let go, and stops held keys from rolling over, diving or stalling; turn it off for steeper flying)</p>
+      I / K or Home / End: pitch trim nose down / up<br>[ / ]: flaps<br>Space or B: brakes (the parking brake comes off when you add power or tap the brakes)<br>9 / 0: mixture leaner or richer (Cessna)<br>Y: replay the last five minutes, from outside (V swaps between chase and fly-by)<br>Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again.<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view (cockpit, panel, outside, fly-by) · drag the picture to look around, wheel or pinch to zoom, C to look ahead · H: hide instruments · M: map · L: easy handling, off to start with (holds your heading when you let go, and limits bank and pitch so that held keys cannot roll over, dive or stall)</p>
     <p>In the cockpit, scroll the mouse wheel over a dial to turn it: the VOR courses, the altimeter setting, the standby NAV frequency (click to swap it in), the Cessna's heading gyro and autopilot window and the 737 autopilot windows (click to hold). Shift turns in bigger steps.</p>
     <p>On a phone or tablet: drag the round stick (toward you to raise the nose), slide the throttle, and use the buttons for brakes, pitch trim and flaps, plus gear, spoilers and reverse thrust on the 737.</p>
-    <p>A connected joystick or yoke is picked up after you move it or press a button.</p>
-    <h3>Joystick axes</h3>
-    <div id="axes"></div>
-    <button id="calibrate" type="button">Calibrate joystick</button>
-    <h3>Joystick buttons</h3>
-    <div id="buttons"></div>
+    <p>Joysticks, yokes, throttle quadrants, pedals and gamepads all work, several at once. Set each stick, lever, button and hat switch just by moving or pressing it: <button type="button" id="toController">Set up your controller</button></p>
     <h2 id="vorHelp">Finding your way with a VOR</h2>
     <svg class="diagram" viewBox="0 0 320 200" role="img" aria-label="A VOR station with radials going out like spokes. An aircraft west of the station is on the 270 radial; flying course 090 takes it to the station.">
       <g stroke="currentColor" stroke-width="1" opacity="0.5"><path d="M160 100V20M160 100V180M160 100H250M160 100L217 43M160 100L103 43M160 100L217 157M160 100L103 157"/></g>
@@ -103,7 +101,7 @@
       <li><b>Tune it.</b> Dial the frequency in the NAV standby window, swap it in, and press <b>Ident</b>: the Morse must spell the station's three letters.</li>
       <li><b>Where am I?</b> Turn the OBS until the needle centres with a <b>FROM</b> flag. The number at the top is your radial. DME shows how far out you are.</li>
       <li><b>Fly to it.</b> Centre the needle with a <b>TO</b> flag and fly that heading.</li>
-      <li><b>Follow the needle.</b> It is the road. When your heading is near the OBS course, a needle to the left means the road is to your left. Each dot is 2 degrees.</li>
+      <li><b>Follow the needle.</b> It is the road. When your heading is near the OBS course, a needle to the left means the road is to your left. On the round VOR dial each dot is 2 degrees; on the HSI and the 737 display each dot is 5 degrees; on a localizer (ILS) every instrument is four times as sensitive.</li>
       <li><b>Join a radial.</b> Set it on the OBS, turn 30 to 45 degrees toward the needle, and turn onto the course as the needle nears the middle.</li>
       <li><b>Wind.</b> If the needle keeps sliding one way, turn about 10 degrees toward it, bring it back to the middle, then take out half. That angle holds you on the road.</li>
       <li><b>Where two radials cross</b> you are at a fix: tune one station on NAV 1 and another on NAV 2.</li>
@@ -117,6 +115,7 @@
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
     <form method="dialog"><button>Close</button></form>
   </dialog>
+  <dialog id="padBox"></dialog>
   <div id="tip" hidden></div>
   <div id="touch" hidden></div>
   <div id="credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (buildings, roads, water, railway, pipeline) · Imagery: USDA, USGS The National Map; <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (contains modified Copernicus Sentinel data 2016 &amp; 2017) · Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain tiles</a></div>

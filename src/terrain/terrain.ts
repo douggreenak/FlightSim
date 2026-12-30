@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { builtOn } from './buildings';
 import { BEAM, type Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
@@ -25,6 +26,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   dry.needsUpdate = true;
   const detailMap = noiseTexture();
+  let built: (lat: number, lon: number) => boolean = () => false;
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
   /** Goes up when the map data changes, and tiles built before then are due to be redone. */
@@ -108,9 +110,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 turned = light * mix(vec3(1.9, 1.2, 0.35), vec3(1.55, 0.98, 0.6), tundra);
       rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))) * (1.0 - 0.35 * tundra));
       // Snow keeps the shape of what lies under it, and slides off steep rock.
-      vec3 white = vec3(min(0.3 + light * 2.2, 0.62) + light * 0.35) * vec3(0.95, 0.98, 1.04);
+      vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
-      rich = mix(rich, white, snow * 0.9 * (1.0 - 0.7 * steep));
+      rich = mix(rich, white, snow * 0.95 * (1.0 - 0.7 * steep));
       // Shadows on snow come out a flat bright blue in the pictures; they are greyer than that.
       float bluish = smoothstep(0.02, 0.14, ground.b - ground.r);
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);
@@ -125,7 +127,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
       // Where the trees themselves stand, the ground needs none.
       float standing = planted * (1.0 - smoothstep(treeReach * 0.65, treeReach * 0.95, length(vAt - cameraPosition)));
-      rich *= 1.0 - snow * woods * (1.0 - standing) * (0.08 + 0.5 * specks);
+      // Spruce stays nearly black-green against it.
+      rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
@@ -248,7 +251,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const places: THREE.Vector3[] = [];
     for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data)) {
       const p = tilePoint(t, u, v);
-      if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon)) continue; // Keep the airfields clear.
+      if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       const height = elevation.sample(dem, p);
@@ -392,6 +395,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setTown(buildings: ArrayLike<number>[]) {
       water.town(buildings);
+      built = builtOn(buildings);
       version++;
     },
     setWater(data: Water) {

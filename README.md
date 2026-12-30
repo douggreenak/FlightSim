@@ -64,7 +64,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 The flight models are JSBSim's, tuned until test flights match published figures for the 172P and MAX 8 (climb, cruise, stall, glide, takeoff, fuel); `tests/performance.test.ts` flies them.
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down/up, [ ] flaps, Space brakes, P pause, Y replay, V view, M map, H hide instruments, drag to look around, C look ahead, G gear, N speedbrake and J reverse thrust (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default: it holds your heading when you let go and keeps held keys from rolling over, diving or stalling the aircraft. On a phone or tablet there is an on-screen stick, throttle, rudder and buttons. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
+Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down/up, [ ] flaps, Space brakes, P pause, Y replay, V view, M map, H hide instruments, drag to look around, C look ahead, G gear, N speedbrake and J reverse thrust (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). The controls have their full authority. Easy handling, off unless you turn it on, holds your heading when you let go and keeps held keys from rolling over, diving or stalling the aircraft. On a phone or tablet there is an on-screen stick, throttle, rudder and buttons. Joysticks, yokes, pedals and gamepads are set up under **Controller**: move or press the thing you want for each job. On a slow computer choose **Low graphics** under **Weather and settings**.
 
 ## Map data
 

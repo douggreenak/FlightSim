@@ -154,3 +154,28 @@ dialog a { color: #7cc4ff; }
   /* Beside the touch controls, where there is room to stay readable. */
   body:not(.cockpit):has(#touch:not([hidden])) footer { zoom: 0.62; left: auto; right: 6px; transform: none; bottom: 28px; max-height: none; }
 }
+
+/* A way out of the help that stays in view however far it is scrolled. */
+#helpBox .closer { position: sticky; top: 0; float: right; margin: 0; }
+/* Only small screens need a button to put the radios away. */
+#panelToggle { display: none; }
+@media (max-height: 600px), (max-width: 760px) { #panelToggle { display: inline-block; } }
+/* The 737's three displays side by side need more width than the Cessna's dials. */
+@media (min-width: 761px) { #panel.wide { max-width: min(1150px, calc(100vw - 310px)); } }
+
+/* The controller screen. */
+#padBox { width: 640px; }
+#padBox .closer { position: sticky; top: 0; float: right; margin: 0; }
+.pad-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: 4px; }
+.pad-row b { flex: 1; font-weight: 500; }
+.pad-row > button[data-axis], .pad-row > button[data-action] { min-width: 108px; }
+.pad-row.live { background: #2e6b3a80; }
+.pad-row span:not(.pad-meter) { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.pad-meter { position: relative; width: 110px; height: 8px; border-radius: 4px; background: #0008; overflow: hidden; }
+.pad-meter i { position: absolute; top: 0; bottom: 0; background: #6fd68a; }
+.pad-row input[type=range] { width: 200px; }
+.pad-prompt { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; background: #24506e; border-radius: 6px; padding: 10px; font-size: 15px; }
+.pad-prompt[hidden] { display: none; }
+.pad-prompt span { flex: 1; }
+.pad-status { color: #9fd2ff; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .pad-row { flex-wrap: wrap; } .pad-row b { flex-basis: 100%; } }

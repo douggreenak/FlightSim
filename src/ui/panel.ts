@@ -14,6 +14,10 @@ export interface PanelData {
   altFt: number; setting: number;
   /** What the heading gyro shows, which may have drifted from the compass. */
   gyroHeading: number;
+  /** Whether the first indicator is following the GPS rather than the radio. */
+  gps?: boolean;
+  /** The heading the autopilot is set to, magnetic. */
+  bug?: number | null;
 }
 
 /** The canvas holds the flight instruments, then a tachometer used by the 3D cockpit. */
@@ -109,12 +113,13 @@ function hub(g: G, radius = 6) {
 }
 
 /** A turning compass rose with the figure for each thirty degrees. */
-function compassCard(g: G, heading: number) {
+/** `bearings` numbers the card all round, for a needle read from the nose rather than from north. */
+function compassCard(g: G, heading: number, bearings = false) {
   g.save(); g.rotate(-heading * RAD);
   for (let a = 0; a < 360; a += 5) tick(g, a, a % 10 ? 66 : 63, 71, a % 30 ? 1 : 1.8);
   for (let a = 0; a < 360; a += 30) {
     g.save(); g.rotate(a * RAD);
-    words(g, a === 0 ? 'N' : a === 90 ? 'E' : a === 180 ? 'S' : a === 270 ? 'W' : String(a / 10), 0, -53, a % 90 ? 12 : 15, INK, true);
+    words(g, bearings ? String(a / 10) : a === 0 ? 'N' : a === 90 ? 'E' : a === 180 ? 'S' : a === 270 ? 'W' : String(a / 10), 0, -53, a % 90 ? 12 : 15, INK, true);
     g.restore();
   }
   g.restore();
@@ -152,14 +157,6 @@ function airspeed(g: G, d: PanelData) {
   for (let v = 40; v <= 180; v += 20) around(g, at(v), 47, String(v), 12);
   words(g, 'AIRSPEED', 0, -20, 9);
   words(g, 'KNOTS', 0, 24, 9);
-  // Inner ring of true airspeed, set for a standard day at about five thousand feet.
-  arc(g, at(75), at(185), 30, '#8a8d93', 1);
-  for (let v = 80; v <= 200; v += 20) {
-    const a = at(v / 1.078);
-    tick(g, a, 26, 30, 1, '#c8c9cc');
-    if (v % 40) words(g, String(v), 19 * Math.sin(a * RAD), -19 * Math.cos(a * RAD), 7, '#c8c9cc');
-  }
-  words(g, 'TAS', 0, 34, 6.5, '#c8c9cc');
   needle(g, at(Math.max(20, Math.min(195, d.s.ias))), 60);
   hub(g);
   close(g);
@@ -275,7 +272,27 @@ function headingIndicator(g: G, d: PanelData) {
     g.beginPath(); g.moveTo(0, -56); g.lineTo(-6, -45); g.lineTo(6, -45); g.fill();
     g.fillStyle = INK;
     for (const k of [-2, -1, 1, 2]) { g.beginPath(); g.arc(k * 13, 0, 2, 0, 7); g.fill(); }
-    if (reading.flag !== 'OFF') { g.beginPath(); g.moveTo(reading.needle * 28, -27); g.lineTo(reading.needle * 28, 27); g.stroke(); }
+    if (reading.flag !== 'OFF') { g.beginPath(); g.moveTo(reading.needle * 26, -27); g.lineTo(reading.needle * 26, 27); g.stroke(); }
+    // Toward the station, or away from it.
+    if (reading.flag === 'TO' || reading.flag === 'FROM') {
+      const way = reading.flag === 'TO' ? -1 : 1;
+      g.beginPath(); g.moveTo(-18, way * 17); g.lineTo(-6, way * 17); g.lineTo(-12, way * 28); g.fill();
+    }
+    g.restore();
+    if (reading.flag === 'OFF') { g.fillStyle = '#e8322a'; g.fillRect(14, 16, 30, 14); words(g, 'NAV', 29, 23, 10, '#fff', true); }
+    words(g, d.gps ? 'GPS' : 'NAV 1', -30, 30, 9, d.gps ? '#e858e8' : '#5ce06a', true);
+    words(g, `CRS ${String(Math.round(obs) % 360).padStart(3, '0')}`, 28, 31, 9, '#5ce06a', true);
+    // Glide slope, down the right-hand side.
+    if (reading.glide != null) {
+      g.fillStyle = INK;
+      for (const k of [-2, -1, 0, 1, 2]) { g.beginPath(); g.arc(55, k * 13, k ? 1.8 : 3, 0, 7); g.fill(); }
+      const y = -reading.glide * 26;
+      g.fillStyle = '#5ce06a'; g.beginPath(); g.moveTo(48, y); g.lineTo(55, y - 5); g.lineTo(62, y); g.lineTo(55, y + 5); g.fill();
+    }
+  }
+  if (d.hsi && d.bug != null) {
+    g.save(); g.rotate((d.bug - d.gyroHeading) * RAD);
+    g.fillStyle = '#e858e8'; g.fillRect(-7, -75, 14, 6);
     g.restore();
   }
   g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -62); g.lineTo(-5, -74); g.lineTo(5, -74); g.fill();
@@ -315,7 +332,8 @@ function courseIndicator(g: G, d: PanelData, which: 0 | 1) {
     g.beginPath(); g.arc(k * 7.6, 0, 1.6, 0, 7); g.fill();
     g.beginPath(); g.arc(0, k * 6.4, 1.6, 0, 7); g.fill();
   }
-  words(g, `VOR ${which + 1}`, -19, -27, 9, '#b9bbc0');
+  const gps = which === 0 && !!d.gps;
+  words(g, gps ? 'GPS' : `VOR ${which + 1}`, -19, -27, 9, gps ? '#e858e8' : '#b9bbc0', gps);
   // TO, FROM or the red warning flag.
   g.fillStyle = '#000'; g.fillRect(8, 9, 30, 17);
   if (reading.flag === 'OFF') {
@@ -353,7 +371,7 @@ function courseIndicator(g: G, d: PanelData, which: 0 | 1) {
 
 function adf(g: G, d: PanelData) {
   face(g, DIALS.adf);
-  compassCard(g, 0);
+  compassCard(g, 0, true);
   plane(g, '#5d6066', 0.9);
   words(g, 'ADF', 0, 30, 10);
   if (d.adf !== null) arrow(g, d.adf, AMBER);

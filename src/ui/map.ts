@@ -4,10 +4,15 @@ import type { Airport } from '../scene';
 import type { Stretch } from '../nav/airways';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false, variation = 0) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
-  const xy = (p: LatLon): [number, number] => [w / 2 + (p.lon - own.lon) * 60 * cos * px, h / 2 - (p.lat - own.lat) * 60 * px];
+  // Magnetic north is up, as on the compass, the radials and the headings flown.
+  const turn = (variation * Math.PI) / 180, c = Math.cos(turn), s = Math.sin(turn);
+  const xy = (p: LatLon): [number, number] => {
+    const east = (p.lon - own.lon) * 60 * cos * px, north = (p.lat - own.lat) * 60 * px;
+    return [w / 2 + east * c - north * s, h / 2 - (east * s + north * c)];
+  };
   g.fillStyle = '#10161c'; g.fillRect(0, 0, w, h);
 
   // Victor airways lie underneath, each a radial or two joined up.
@@ -19,6 +24,12 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     written.push([x, y]);
     g.fillText(text, x, y);
   };
+  // Station names are written last, so their places are kept clear.
+  for (const n of navaids) {
+    if (n.ils || !(hasAzimuth(n) || radiusNm < 60)) continue;
+    const [x, y] = xy(n);
+    written.push([x + 6, y - 4], [x + 36, y - 4]);
+  }
   for (const { ends: [a, b] } of airways) {
     g.strokeStyle = '#3d5670'; g.beginPath(); g.moveTo(...xy(a)); g.lineTo(...xy(b)); g.stroke();
   }
@@ -122,15 +133,20 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     if (hasAzimuth(n) && radiusNm <= 40) {
       g.lineWidth = 1;
       for (let radial = 0; radial < 360; radial += 30) {
-        const a = ((radial + (n.declination ?? 0)) * Math.PI) / 180, inner = radial === 0 ? 14 : 24;
+        const a = ((radial + (n.declination ?? 0) - variation) * Math.PI) / 180, inner = radial === 0 ? 14 : 24;
         g.beginPath(); g.moveTo(x + inner * Math.sin(a), y - inner * Math.cos(a)); g.lineTo(x + 28 * Math.sin(a), y - 28 * Math.cos(a)); g.stroke();
       }
     }
     if (hasAzimuth(n) || radiusNm < 60) g.fillText(`${n.id} ${n.freq ?? ''}`, x + 6, y - 4);
   }
 
-  g.save(); g.translate(w / 2, h / 2); g.rotate((headingTrue * Math.PI) / 180);
+  g.save(); g.translate(w / 2, h / 2); g.rotate(((headingTrue - variation) * Math.PI) / 180);
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -10); g.lineTo(6, 8); g.lineTo(0, 4); g.lineTo(-6, 8); g.fill();
   g.restore();
-  g.fillStyle = '#999'; g.fillText(`${radiusNm} NM · true north up`, 6, h - 6);
+  // A scale bar, a round number of miles long, and the range.
+  const bar = [50, 20, 10, 5, 2, 1].find(n => n <= radiusNm / 2) ?? 1;
+  g.strokeStyle = g.fillStyle = '#999'; g.lineWidth = 2; g.beginPath();
+  g.moveTo(6, h - 24); g.lineTo(6, h - 20); g.lineTo(6 + bar * px, h - 20); g.lineTo(6 + bar * px, h - 24); g.stroke();
+  g.fillText(`${bar} NM`, 10 + bar * px, h - 18);
+  g.fillText(`${Math.round(radiusNm)} NM · magnetic north up`, 6, h - 6);
 }
