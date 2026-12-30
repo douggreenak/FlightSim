@@ -9,7 +9,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Aircraft:** Cessna 172 and Boeing 737 MAX 8, flown by JSBSim in the browser.
 - **Places to start:** the Fairbanks runways, Eielson, Nenana, Delta Junction, Fort Yukon and Bettles (each with its own VOR tuned), ILS approaches, in the air, and a sightseeing start off Denali, which keeps its snow all summer.
 - **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
-- **The stations themselves:** each VOR stands on the ground where the FAA surveyed it, so you can watch it pass underneath.
+- **The stations themselves:** VORs, radio beacons and the ILS localizer and glide slope antennas stand on the ground where the FAA surveyed them, so you can watch them pass underneath.
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Runway 02L has its inner marker beacon, with its lamp and tone. Back courses are not modelled.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
