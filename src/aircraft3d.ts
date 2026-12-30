@@ -57,7 +57,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const parts = new Map<string, { node: THREE.Object3D; axis: THREE.Vector3; home: THREE.Vector3 }>();
   gltf.scene.traverse(o => {
     if (o instanceof THREE.Mesh) {
-      o.material = materials[Number((o.material as THREE.Material).name)];
+      const material = materials[Number((o.material as THREE.Material).name)];
+      // Cockpits carry their soft shade in the vertex colours.
+      material.vertexColors = !!o.geometry.getAttribute('color');
+      o.material = material;
       o.castShadow = !(o.material as THREE.Material).transparent;
       o.receiveShadow = true;
     }

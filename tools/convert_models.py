@@ -7,7 +7,7 @@
 
 Moving parts become named nodes placed at their hinges. Colours and textures are
 described in the material names' companion list (public/models/<name>.json).
-Needs ImageMagick for the textures.
+Needs ImageMagick for the textures and numpy for the soft shade in the cockpits.
 """
 import json
 import math
@@ -15,7 +15,11 @@ import os
 import re
 import struct
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import occlusion  # noqa: E402
 
 FG = ".cache/fg"
 OUT = "public/models"
@@ -360,8 +364,12 @@ def write_glb(path, groups, origins, moving):
             big = len(pos) > 65535
             index = add(struct.pack(f"<{len(g['indices'])}{'I' if big else 'H'}", *g["indices"]),
                         5125 if big else 5123, "SCALAR", len(g["indices"]), 34963)
-            primitives.append({"attributes": {"POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv},
-                               "indices": index, "material": mat})
+            attributes = {"POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv}
+            if "light" in g:
+                shade = b"".join(struct.pack("<3Bx", *[round(x * 255)] * 3) for x in g["light"])
+                attributes["COLOR_0"] = add(shade, 5121, "VEC3", len(pos), 34962, normalized=True)
+                gltf["bufferViews"][-1]["byteStride"] = 4
+            primitives.append({"attributes": attributes, "indices": index, "material": mat})
         gltf["meshes"].append({"primitives": primitives})
         gltf["scenes"][0]["nodes"].append(len(gltf["nodes"]))
         gltf["nodes"].append({"name": part, "mesh": len(gltf["meshes"]) - 1, "translation": list(origin),
@@ -415,7 +423,7 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None):
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
@@ -431,10 +439,18 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
     groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials, moving)
     if cell:
         thin(groups, cell)
+    if eye:  # A cockpit: record the soft shade in it, as seen from the pilot's seat.
+        clear = {i for key, i in materials.items() if key[3]}
+        solid = [g for (part, mat), g in groups.items() if part not in ("disc", "propeller") and mat not in clear]
+        for g in solid:
+            occlusion.subdivide(g)
+        occlusion.bake(list(groups.values()), solid, eye)
     write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins, moving)
     listed = [None] * len(materials)
     for (texture, rgb, opacity, glass, decal), i in materials.items():
-        listed[i] = {"map": texture, "color": rgb, "opacity": opacity, "glass": glass, **({"decal": True} if decal else {})}
+        # Some paint is matched by eye to photographs of the real aircraft.
+        shade = None if decal or glass else (tint or {}).get(texture, None)
+        listed[i] = {"map": texture, "color": [round(a * b, 3) for a, b in zip(rgb, shade)] if shade else rgb, "opacity": opacity, "glass": glass, **({"decal": True} if decal else {})}
     json.dump(listed, open(os.path.join(OUT, f"{name}.json"), "w"), separators=(",", ":"))
     tris = sum(len(g["indices"]) // 3 for g in groups.values())
     print(f"{name}: {tris} triangles, {len(groups)} draws, {os.path.getsize(os.path.join(OUT, name + '.glb')) / 1e6:.1f} MB")
@@ -469,7 +485,7 @@ convert("c172-cockpit", [("c172p/Models/c172p.xml", NOUGHT)], replace=PAINT, wan
         drop=r"HotSpot|blocker|^Beacon|courtesy|CowlPlug|_blur|^glas$|^glas_|^left(window)|^rightwindow|ice|frost|fog|rain"
              r"|^(Comm|Nav)(Use|Stby)|^indicator\.(Use|Stby)",   # The radio figures are drawn live.
         parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast")],
-        hinges={"propeller": "spin", "disc": "spin"}, tiny=0.012)
+        hinges={"propeller": "spin", "disc": "spin"}, tiny=0.012, eye=(-0.23, 0.265, 0.13))
 
 MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
     + tuple(f"sim/multiplay/generic/float[{i}]" for i in (7, 8, 9, 11)) \
@@ -487,4 +503,7 @@ MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-
                 "controls/flight/elevator-trim", "controls/flight/flaps", "controls/flight/speedbrake-norm",
                 "controls/engines/engine[0]/throttle", "controls/engines/engine[1]/throttle")
 convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035, wanted=MAX_CONTROLS,
-        drop=r"^screen|HotSpot|light\.|flood")
+        drop=r"^screen|HotSpot|light\.|flood", eye=(-0.5, 0.345, 0.02),
+        # The flight deck of the real aircraft is a darker, bluer grey than the model's.
+        tint={None: (0.52, 0.56, 0.63), "max-Models-Cockpit-body.webp": (0.72, 0.76, 0.85),
+              "max-Models-Cockpit-texture1.webp": (0.78, 0.82, 0.9), "max-Models-Cockpit-shell-tex.webp": (0.85, 0.88, 0.95)})
