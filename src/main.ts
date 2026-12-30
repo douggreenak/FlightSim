@@ -87,6 +87,7 @@ async function main() {
     return { headingMag: wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl), altFt: s.altFt, ias: s.ias };
   });
   let loading = false;
+  let wreck: string | null = null;
   async function restart() {
     if (loading) return;
     loading = true;
@@ -106,6 +107,7 @@ async function main() {
     radios.reset();
     track = [];
     paused = false;
+    wreck = null;
     challengePanel.show(challenge);
     if (challenge) {
       challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
@@ -138,6 +140,7 @@ async function main() {
     if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
     if (e.code === 'KeyL') leveler.checked = !leveler.checked;
     if (e.code === 'KeyP') togglePause();
+    if (e.code === 'Enter' && wreck) void restart();
     if (e.code === 'KeyV') chase = !chase;
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
@@ -163,7 +166,7 @@ async function main() {
     }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!paused) {
+    if (!paused && !wreck) {
       const throttle = controls.throttle;
       updateInput(controls, dt);
       // Taking hold of a control takes it back from the autopilot.
@@ -185,11 +188,13 @@ async function main() {
         const steering = before.aglFt > 100 && (modes.nav || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
         fdm.step();
+        wreck = fdm.crash();
+        if (wreck) break;
       }
     }
     const s = fdm.state();
     const headingMag = wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl);
-    if (!paused && (sinceTrack += dt) > 2) {
+    if (!paused && !wreck && (sinceTrack += dt) > 2) {
       sinceTrack = 0;
       track.push({ lat: s.lat, lon: s.lon });
       if (track.length > 1800) track.shift();
@@ -211,12 +216,12 @@ async function main() {
       });
     } else drawPanel(panel, { s, headingMag, nav: readings });
     mcp.update();
-    radios.update(s, paused ? 0 : dt);
+    radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
-    if (challengePanel.update(s, paused ? 0 : dt)) setMap(true);
+    if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
     drawMap(map, navaids, s, s.headingTrue, track, radius, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
-    $('status').textContent = '';
+    $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

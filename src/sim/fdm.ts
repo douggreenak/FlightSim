@@ -1,5 +1,6 @@
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
+import { crashReason } from './crash';
 
 export const STEP = 1 / 120;
 
@@ -130,6 +131,15 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   /** Ground height under the aircraft, for the landing gear. */
   const setGround = (elevFt: number) => set('position/terrain-elevation-asl-ft', elevFt);
 
+  const crash = () => crashReason({
+    aglFt: get('position/h-agl-ft'),
+    vsFpm: get('velocities/h-dot-fps') * 60,
+    pitch: get('attitude/theta-deg'),
+    roll: get('attitude/phi-deg'),
+    gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
+    groundHeightFt: aircraft.groundHeightFt,
+  });
+
   const state = () => ({
     lat: get('position/lat-geod-deg'),
     lon: get('position/long-gc-deg'),
@@ -152,7 +162,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     slip: get('accelerations/Ny'),
   });
 
-  return { step: () => sdk.run(), apply, reset, setWind, setGround, state, assist };
+  return { step: () => sdk.run(), apply, reset, setWind, setGround, state, assist, crash };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;
