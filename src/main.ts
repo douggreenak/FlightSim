@@ -250,7 +250,7 @@ async function main() {
       challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
       setMap(false); // The map would give the answer away.
     // A small window has no room for the map; its button still brings it up.
-    } else setMap(!matchMedia('(max-height: 520px), (max-width: 760px)').matches);
+    } else setMap(!matchMedia('(max-height: 600px), (max-width: 760px)').matches);
     loading = false;
   }
   const setMap = (visible: boolean) => {

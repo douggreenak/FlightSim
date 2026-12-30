@@ -51,6 +51,7 @@ header select, header button { max-width: 100%; }
 .radio input[type=checkbox] { width: auto; }
 #map { width: min(300px, 35vh); height: auto; display: block; }
 #map[hidden] { display: none; }
+aside:has(#map[hidden]) :is(#zoomIn, #zoomOut, #fit) { display: none; }
 .radio summary { cursor: pointer; }
 /* In the 3D cockpit the gauges are on its own panel, so only the radios are laid over the view. */
 body.cockpit #panel { position: absolute; visibility: hidden; width: 10px; }
@@ -69,7 +70,7 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
   .radio { margin-bottom: 3px; padding: 3px 5px; }
 }
 /* Small windows and phones held sideways: keep the view. */
-@media (max-height: 520px), (max-width: 760px) {
+@media (max-height: 600px), (max-width: 760px) {
   body { font-size: 11px; }
   #top { top: 4px; left: 4px; gap: 4px; max-width: calc(100vw - 130px); }
   header { padding: 4px; gap: 4px; }
@@ -77,7 +78,6 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
   aside { top: 4px; right: 4px; padding: 4px; }
   aside button { padding: 2px 4px; }
   #map { width: min(190px, 45vh); }
-  aside:has(#map[hidden]) :is(#zoomIn, #zoomOut, #fit) { display: none; }
   body.cockpit footer { right: 4px; bottom: 16px; padding: 4px; max-height: calc(100vh - 110px); }
   .radio, #engine { width: 190px; }
   .radio input { width: 56px; }
