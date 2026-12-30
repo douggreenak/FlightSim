@@ -250,7 +250,7 @@ export function createOvercast(air: Atmosphere) {
   const material = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
     vertexShader: `
       varying vec3 vWorld;

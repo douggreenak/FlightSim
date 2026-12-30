@@ -207,7 +207,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const water = r.ends[0].id.endsWith('W'); // Float plane water lane.
           if (water) continue;
           const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}) => {
-            const material = lampLit(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, ...extra }), air);
+            const material = lampLit(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, forceSinglePass: true, ...extra }), air);
             surfaces.push({ material, colour: material.color.clone() });
             group.add(new THREE.Mesh(shape, material));
           };

@@ -9,7 +9,7 @@ import type { Atmosphere } from '../atmosphere';
 export function createShadows(air: Atmosphere) {
   const cast = () => {
     const material = new THREE.MeshBasicMaterial({
-      color: '#000', transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      color: '#000', transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       // Overlapping shadows darken the ground only once.
       stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
     });
