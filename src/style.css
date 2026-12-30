@@ -137,3 +137,7 @@ body.replaying footer, body.replaying #touch { display: none; }
   #touch .rest button { padding: 5px 7px; }
 }
 dialog a { color: #7cc4ff; }
+/* The flat panel, made smaller, stands clear above the stick and throttle. Its distances shrink with it. */
+@media (min-height: 601px) and (min-width: 761px) {
+  body:not(.cockpit):has(#touch:not([hidden])) footer { zoom: 0.75; bottom: 252px; }
+}
