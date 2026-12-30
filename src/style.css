@@ -16,6 +16,8 @@ body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display:
 #status:empty { display: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }
+/* Firefox's arrows sit over the digits of a frequency; the radios have buttons and the wheel for turning. */
+.radio input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .radio { border: 1px solid #444; border-radius: 6px; padding: 5px; margin-bottom: 5px; width: 250px; }
 .radio > div { margin-bottom: 3px; }
 .radio input { width: 68px; }
