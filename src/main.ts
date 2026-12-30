@@ -673,7 +673,8 @@ async function main() {
         const gps = route && { reading: gpsReading(route), course: wrap360(route.track - variation) };
         const c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
-        fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
+        // While the autopilot holds height, its pitch is left exactly as it commands it.
+        fdm.apply(leveler.checked && !steering ? { ...fdm.assist(c), ...((modes.alt !== null || modes.app) && { elevator: c.elevator }) } : c);
         fdm.step();
         wreck = fdm.crash();
         if (wreck) break;
