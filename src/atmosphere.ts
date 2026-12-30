@@ -12,6 +12,8 @@ export function createAtmosphere() {
     /** 0 under clear sky to 1 when overcast or inside cloud: no sun, no shadows. */
     dull: { value: 0 },
     snow: { value: 0 },
+    /** How brightly the northern lights show: only in a properly dark sky. */
+    aurora: { value: 0 },
     time: { value: 0 },
     /** The landing light: where it is, where it points and whether it is on. */
     lampPos: { value: new THREE.Vector3() },
@@ -60,7 +62,7 @@ export function createSkyDome(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform float daylight, dull;
+      uniform float daylight, dull, aurora;
       uniform float time;
       varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -89,6 +91,23 @@ export function createSkyDome(air: Atmosphere) {
           colour = mix(colour, lit, veil * 0.55);
         }
         colour = mix(colour, sunColor * 4.0, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
+        // The northern lights: folded curtains across the northern sky, with rays climbing from a
+        // sharp green lower edge into red and violet.
+        if (aurora > 0.0 && d.y > 0.0) {
+          float bearing = atan(d.x, -d.z), north = smoothstep(-0.25, 0.75, -d.z);
+          vec3 lights = vec3(0.0);
+          for (int i = 0; i < 2; i++) {
+            float k = float(i);
+            float fold = layers(vec2(bearing * 2.2 + k * 7.0, time * 0.012 + k)) - 0.5;
+            float base = 0.14 + k * 0.17 + fold * 0.34 + 0.04 * sin(bearing * 5.0 + time * 0.05);
+            float above = d.y - base;
+            float curtain = above < 0.0 ? exp(-above * above / 0.0004) : exp(-above / (0.1 - k * 0.03));
+            float rays = 0.35 + 0.9 * pow(noise(vec2(bearing * 60.0 + fold * 25.0, time * 0.22 + k * 3.0)), 2.0);
+            float clump = smoothstep(0.25, 0.7, layers(vec2(bearing * 1.3 - time * 0.008, k * 3.0)));
+            lights += mix(vec3(0.08, 0.85, 0.36), vec3(0.45, 0.12, 0.5), smoothstep(0.02, 0.26, above)) * curtain * rays * clump * (1.0 - 0.45 * k);
+          }
+          colour += lights * aurora * north * clear * smoothstep(0.0, 0.07, d.y) * 0.62;
+        }
         vec3 cell = floor(d * 420.0);
         float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         colour += vec3(step(0.9985, star) * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 2.5);

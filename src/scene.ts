@@ -7,6 +7,7 @@ import { createAirfields, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
+import { createCityLights, type StreetLights } from './terrain/citylights';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createShadows } from './terrain/shadows';
@@ -55,6 +56,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
+  const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
+  scene.add(streets.group);
   let scenery = true;
 
   const tarmac = asphalt();
@@ -67,6 +70,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     origin = { lat: at.lat, lon: at.lon };
     terrain.clear();
     buildings.clear();
+    streets.clear();
     airfields.clear();
     runways.build(origin);
     cumulus.clear();
@@ -139,6 +143,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.update(p, p.aglFt * M_PER_FT);
     runways.update(camera.position);
     buildings.update(p, scenery);
+    streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, scenery);
     renderer.render(scene, camera);
   }
@@ -159,10 +164,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   sun.shadow.normalBias = 0.02;
   scene.add(sun.target);
   // A soft light over the instruments after dark.
-  const flood = new THREE.PointLight('#ffc890', 0, 3, 1.5);
+  const flood = new THREE.PointLight('#ffd8b8', 0, 3, 1.5);
   scene.add(flood);
   let dark = 0;
-  const night = () => { flood.intensity = dark * 0.5; model.dim(dark); };
+  const night = () => { flood.intensity = dark * 0.22; model.dim(dark); };
   const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide,
     // Darken each pixel once, however many parts of the aircraft overlap there.
     stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
@@ -276,6 +281,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     const high = Math.max(0, Math.min(1, sunAt.elevation / 25));
     air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
     air.daylight.value = ground;
+    air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7));
     terrain.setSnow(snow);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
@@ -301,6 +307,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const loadBuildings = (list: Building[]) => buildings.load(list);
   const loadWater = (data: Water) => terrain.setWater(data);
   const loadAeroway = (data: Aeroway) => airfields.load(data);
+  const loadStreets = (data: StreetLights) => streets.load(data);
 
   /** How much scenery is still loading. */
   const busy = () => terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
@@ -311,5 +318,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { cost, instruments, busy, loadBuildings, loadWater, loadAeroway, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadStreets, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

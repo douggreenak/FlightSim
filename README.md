@@ -11,6 +11,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Back courses and marker beacons are not modelled.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
+- **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, and the northern lights in dark skies.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
 - **Sound:** engine, wind, stall warning and touchdown.
@@ -48,7 +49,7 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flap
 
 | Data | Source | Terms |
 |---|---|---|
-| Buildings, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
+| Buildings, roads, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
@@ -59,7 +60,7 @@ Tiles load from those servers straight to the player's browser, not through your
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
-Buildings and water are refreshed with `tools/import_buildings.py`, `tools/import_water.py` and `tools/import_aeroway.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
+Buildings and water are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py` and `tools/import_roads.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 
