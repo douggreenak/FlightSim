@@ -1,7 +1,7 @@
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
-import { bearingTrue, destination, wrap360 } from './nav/geo';
+import { bearingTrue, destination, wrap360, type LatLon } from './nav/geo';
 import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
@@ -67,11 +67,24 @@ async function main() {
     ['In the air, south of Fairbanks, 4500 ft', { lat: 64.6, lon: -147.9, headingTrue: 0, groundElevFt: fai.elevFt, altFt: 4500 }],
     ['In the air, toward Nenana, 5500 ft', { lat: 64.7, lon: -148.4, headingTrue: 240, groundElevFt: fai.elevFt, altFt: 5500 }],
   ];
-  // Eight miles out on the Fairbanks ILS, a little below the glide slope.
-  const ils = navaids.find(n => n.id === 'I-CNA');
-  if (ils) {
-    const at = destination(south, ils.ils!.course + 180, 8);
-    starts.push(['ILS approach to runway 02L, 8 miles out', { ...at, headingTrue: ils.ils!.course, groundElevFt: fai.elevFt, altFt: fai.elevFt + 2200, approach: true }]);
+  // Eight miles out on an ILS, a little below the glide slope.
+  const approaches = new Map<Start, Navaid>();
+  const approach = (name: string, id: string, threshold: LatLon, fieldElevFt: number) => {
+    const ils = navaids.find(n => n.id === id);
+    if (!ils) return;
+    const at = destination(threshold, ils.ils!.course + 180, 8);
+    const start: Start = { ...at, headingTrue: ils.ils!.course, groundElevFt: fieldElevFt, altFt: fieldElevFt + 2200, approach: true };
+    approaches.set(start, ils);
+    starts.push([name, start]);
+  };
+  approach('ILS approach to runway 02L, 8 miles out', 'I-CNA', south, fai.elevFt);
+  // The long runway at Eielson Air Force Base, landing southward.
+  const eielson = airports.find(a => a.id === 'EIL'), threshold = eielson?.runways[0]?.ends.find(e => e.id === '14');
+  const far = eielson?.runways[0]?.ends.find(e => e.id === '32');
+  if (eielson && threshold && far) {
+    const heading = bearingTrue(threshold, far);
+    starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.1), headingTrue: heading, groundElevFt: threshold.elevFt ?? eielson.elevFt }]);
+    approach('ILS approach to Eielson runway 14, 8 miles out', 'I-EIL', threshold, eielson.elevFt);
   }
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
@@ -269,7 +282,8 @@ async function main() {
     scene.setAircraft(aircraft.id);
     sizePanel();
     // Ready the radios for the approach.
-    if (start.approach && ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
+    const ils = approaches.get(start);
+    if (ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
     challengeWind(challenge?.wind);
     wind();
     scene.setOrigin(start);
