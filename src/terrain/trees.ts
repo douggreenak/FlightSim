@@ -87,11 +87,13 @@ function spray(bare: boolean) {
 export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
   // so that the wood thins out instead of stopping along the side of a tile.
-  const thinned = (material: THREE.MeshLambertMaterial, leafy = false) => {
+  const thinned = (material: THREE.MeshLambertMaterial, leafy = false, width = { value: 1 }) => {
     material.onBeforeCompile = shader => {
       shader.uniforms.reach = reach;
-      shader.vertexShader = 'uniform float reach;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      shader.uniforms.width = width;
+      shader.vertexShader = 'uniform float reach, width;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
+        transformed.xz *= width;
         vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
         float ragged = fract(sin(dot(floor(foot.xz), vec2(12.9898, 78.233))) * 43758.5453);
         transformed *= 1.0 - smoothstep(0.85, 1.0, distance(foot, cameraPosition) / reach + 0.25 * ragged);
@@ -142,7 +144,9 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
-  const solid = () => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const solid = (width?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width);
+  /** A bare birch seen from far off is a thin grey thing, not a ball. */
+  const bare = { value: 1 };
   const needles = boughs(), leaves = spray(false), twigs = spray(true);
   const cut = (map: THREE.Texture) => {
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, map, alphaTest: 0.4, side: THREE.DoubleSide });
@@ -151,7 +155,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   // Lifted a little to make up for the shade painted into the pictures and the gaps between them.
   const kinds = [
     { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
-    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
+    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
   ];
   const gold = new THREE.Color('#b8922c');
   const colour = (amount: number, autumn: number) => kinds.forEach((k, kind) => {
@@ -163,6 +167,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   const season = () => {
     colour(snow, autumn);
     kinds[1].material.map = snow > 0.75 ? twigs : leaves;
+    bare.value = snow > 0.75 ? 0.4 : 1;
   };
   season();
 
