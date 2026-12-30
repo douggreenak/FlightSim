@@ -62,3 +62,12 @@ describe('completing challenges', () => {
     expect(fix.fly!(spot, 1).done).toBe(true);
   });
 });
+
+describe('the crosswind challenge', () => {
+  it.each([0.2, 0.8])('blows square across the radial (random %f)', r => {
+    const wind = buildChallenges(navaids, () => r)[5].wind!;
+    const off = Math.abs(((wind[0] - 214.5 + 540) % 360) - 180);
+    expect(off).toBeGreaterThan(80);
+    expect(off).toBeLessThan(100);
+  });
+});

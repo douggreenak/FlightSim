@@ -211,6 +211,20 @@ async function main() {
     wind();
   }
   let lastSecret: [number, number] = [0, 0];
+  /** What the pilot had typed, kept while a challenge brings its own wind. */
+  let typedWind: [string, string] | null = null;
+  function challengeWind(value: [number, number] | undefined) {
+    if (value) {
+      typedWind ??= [windDir.value, windKts.value];
+      secretWind = lastSecret = value;
+      windDir.value = windKts.value = '';
+    } else if (typedWind) {
+      [windDir.value, windKts.value] = typedWind;
+      typedWind = null;
+      secretWind = null;
+    } else return;
+    $('surprise').textContent = secretWind ? 'Show wind' : 'Surprise wind';
+  }
   const magnetic = geomagnetism.model(new Date());
   // Line of sight is worked out twice a second for each station in use.
   const sight = new Map<string, { at: number; blocked: boolean }>();
@@ -252,6 +266,7 @@ async function main() {
     sizePanel();
     // Ready the radios for the approach.
     if (start.approach && ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
+    challengeWind(challenge?.wind);
     wind();
     scene.setOrigin(start);
     radios.reset();

@@ -12,6 +12,8 @@ export interface Challenge {
   radios: [{ freq: number; obs: number }, { freq: number; obs: number }];
   /** Hide the name and frequency of NAV 1. */
   mystery?: boolean;
+  /** A wind the pilot is not told: degrees true it blows from, and knots. */
+  wind?: [number, number];
   /** Present when the pilot types an answer. */
   answer?: { label: string; check: (text: string, now: Aircraft) => { correct: boolean; message: string } };
   /** Called every frame for flying goals. */
@@ -33,13 +35,13 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   const radio = (s: Navaid, obs = 0) => ({ freq: s.freq!, obs });
 
   /** Holding a course: needle within 2 degrees, right flag, heading roughly along it. */
-  function track(station: Navaid, course: number, flag: 'TO' | 'FROM') {
+  function track(station: Navaid, course: number, flag: 'TO' | 'FROM', beyondNm = 3) {
     let held = 0;
     return (now: Aircraft, dt: number) => {
       const r = readVor(station, now, course);
       const heading = now.headingTrue - 14.5;
       const good = r.flag === flag && Math.abs(r.needle) <= 0.2 && Math.abs(angleDiff(heading, course)) < 35 &&
-        distanceNm(station, now) > 3;
+        distanceNm(station, now) > beyondNm;
       held = good ? held + dt : 0;
       const done = held >= HOLD_SECONDS;
       return {
@@ -56,6 +58,8 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   const crossing = Math.round(radialFrom(enn, fix)) % 360;
   const pad = (n: number) => String(n).padStart(3, '0');
   let atFix = false;
+  // Square across the 200 radial, from one side or the other.
+  const across = wrap360(200 + 14.5 + (random() < 0.5 ? 90 : -90));
 
   return [
     {
@@ -113,6 +117,14 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
         atFix ||= distanceNm(now, fix) <= 1;
         return { done: atFix, message: atFix ? 'You found the fix.' : 'Watch both needles.' };
       },
+    },
+    {
+      title: '6. Hold it in a crosswind',
+      brief: 'Track the FAI 200 radial away from the station for one minute. There is a stiff wind you have not been told about: find the heading that stops the needle sliding.',
+      start: inAir(on(fai, 200, 6), 200, 5500),
+      radios: [radio(fai, 200), radio(enn)],
+      wind: [Math.round(across / 10) * 10 % 360, 22],
+      fly: track(fai, 200, 'FROM', 10),
     },
   ];
 }
