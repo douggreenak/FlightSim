@@ -1,0 +1,29 @@
+# Roadmap
+
+Each phase is a GitHub milestone. The issues under it hold the detail.
+
+| Phase | Goal | Done when |
+|---|---|---|
+| 0. Foundations | Project setup and the riskiest technical check | JSBSim runs a Cessna 172 in the browser |
+| 1. First flight | Fly a 172 around Fairbanks | A user can take off, fly and land at Fairbanks over real terrain |
+| 2. VOR training | The reason the project exists | A student can tune, identify, intercept and track VOR radials, and the math is tested |
+| 3. Public release | Good enough to hand to students | Hosted, documented and reviewed by a pilot or instructor |
+| 4. 737 MAX 8 | Second aircraft | The MAX 8 flies with its own instruments and Alaska Airlines livery |
+| Later | More navigation and teaching features | Not scheduled |
+
+## Principles
+
+- **VOR behavior comes first.** Where scenery and navigation accuracy compete, accuracy wins.
+- **Radials follow each station's published alignment** (FAA `MAG_VARN`), not current magnetic variation.
+- **Free to use.** Data and assets must allow redistribution in an open project.
+- **Runs on ordinary computers**, such as a school laptop. Performance targets are set in phase 1.
+
+## Planned technology
+
+These are starting choices, to be confirmed in phase 0.
+
+- Flight model: JSBSim compiled to WebAssembly
+- Rendering: three.js (WebGPU, with a WebGL fallback)
+- Language: TypeScript, built with Vite
+- Terrain: AWS Terrain Tiles elevation; satellite imagery source to be chosen
+- Navigation data: FAA NASR 28-day subscription
