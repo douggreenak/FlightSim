@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
+import { createModels } from './models';
 import { createFlattener } from './terrain/flatten';
 import { createTerrain } from './terrain/terrain';
 
@@ -64,7 +65,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     }
   }
 
-  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, chase: boolean) {
+  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean) {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (canvas.width !== w || canvas.height !== h) {
       renderer.setSize(w, h, false);
@@ -76,28 +77,35 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     const rad = Math.PI / 180;
     camera.position.copy(pos);
     camera.rotation.set(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
+    const attitude = new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
     if (chase) {
-      const h2 = p.headingTrue * rad;
-      camera.position.add(new THREE.Vector3(-30 * Math.sin(h2), 8, 30 * Math.cos(h2)));
+      const h2 = p.headingTrue * rad, [back, up] = model.chase;
+      camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up, back * Math.cos(h2)));
       camera.lookAt(pos);
-    } else camera.position.y += 0.7;
-    plane.position.copy(pos);
-    plane.rotation.copy(new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ'));
-    plane.visible = chase;
+    } else {
+      const [forward, up] = model.eye;
+      camera.position.add(new THREE.Vector3(0, up, -forward).applyEuler(attitude));
+    }
+    model.group.position.copy(pos);
+    model.group.rotation.copy(attitude);
+    model.group.visible = chase;
+    model.setGear(p.gearPos > 0.5);
     terrain.update(p, p.aglFt * M_PER_FT);
     renderer.render(scene, camera);
   }
 
-  // Simple stand-in for the outside view.
-  const plane = new THREE.Group();
-  const white = new THREE.MeshBasicMaterial({ color: '#eee' });
-  const box = (x: number, y: number, z: number, at: [number, number, number]) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), white);
-    m.position.set(...at);
-    plane.add(m);
-  };
-  box(1.2, 1.4, 7, [0, 0, 0.5]); box(11, 0.15, 1.5, [0, 0.8, 0]); box(3.4, 0.1, 0.9, [0, 0.2, 3.6]); box(0.1, 1.5, 1, [0, 0.9, 3.6]);
-  scene.add(plane);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#556655', 2.6));
+  const sun = new THREE.DirectionalLight('#ffffff', 1.2);
+  sun.position.set(-1, 2, 1);
+  scene.add(sun);
+  const models = createModels();
+  let model = models.c172;
+  scene.add(model.group);
+  function setAircraft(id: keyof typeof models) {
+    scene.remove(model.group);
+    model = models[id];
+    scene.add(model.group);
+  }
 
-  return { setOrigin, render, heightAt: terrain.heightAt };
+  return { setOrigin, setAircraft, render, heightAt: terrain.heightAt };
 }

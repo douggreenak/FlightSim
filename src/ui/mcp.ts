@@ -1,0 +1,50 @@
+import type { Modes } from '../sim/autopilot';
+import { wrap360 } from '../nav/geo';
+
+/** The 737 autopilot control strip: each button holds the value in the box beside it. */
+export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMag: number; altFt: number; ias: number }) {
+  box.innerHTML = `<b>Autopilot</b>
+    <span><button data-m="hdg">HDG</button> <input data-v="hdg" type="number" step="5" aria-label="Autopilot heading"></span>
+    <span><button data-m="nav">VOR (NAV 1)</button></span>
+    <span><button data-m="alt">ALT</button> <input data-v="alt" type="number" step="500" min="0" max="41000" aria-label="Autopilot altitude"></span>
+    <span><button data-m="spd">SPD</button> <input data-v="spd" type="number" step="5" min="120" max="340" aria-label="Autopilot speed"></span>`;
+  const button = (m: string) => box.querySelector<HTMLButtonElement>(`button[data-m=${m}]`)!;
+  const input = (m: string) => box.querySelector<HTMLInputElement>(`input[data-v=${m}]`)!;
+  const current = {
+    hdg: () => Math.round(now().headingMag),
+    alt: () => Math.round(now().altFt / 100) * 100,
+    spd: () => Math.round(now().ias),
+  };
+  for (const m of ['hdg', 'alt', 'spd'] as const) {
+    button(m).onclick = () => {
+      if (modes[m] === null) {
+        if (input(m).value === '') input(m).value = String(current[m]());
+        modes[m] = +input(m).value;
+        if (m === 'hdg') modes.nav = false;
+      } else modes[m] = null;
+      button(m).blur();
+    };
+    input(m).oninput = () => {
+      if (modes[m] !== null && input(m).value !== '') modes[m] = m === 'hdg' ? wrap360(+input(m).value) : +input(m).value;
+    };
+  }
+  button('nav').onclick = () => {
+    modes.nav = !modes.nav;
+    if (modes.nav) modes.hdg = null;
+    button('nav').blur();
+  };
+
+  return {
+    reset(visible: boolean) {
+      box.hidden = !visible;
+      for (const m of ['hdg', 'alt', 'spd']) input(m).value = '';
+    },
+    /** Keeps the lamps right when a mode is dropped by moving a control. */
+    update() {
+      button('hdg').ariaPressed = String(modes.hdg !== null);
+      button('nav').ariaPressed = String(modes.nav);
+      button('alt').ariaPressed = String(modes.alt !== null);
+      button('spd').ariaPressed = String(modes.spd !== null);
+    },
+  };
+}

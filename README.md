@@ -2,7 +2,11 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. Terrain and satellite imagery stream in as you fly. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** early. You can fly the Cessna 172 and a Boeing 737 MAX 8 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. Terrain and satellite imagery stream in as you fly. See [ROADMAP.md](ROADMAP.md) and the issues.
+
+## The 737 MAX 8
+
+It has a primary flight display, a navigation display with VOR course and bearing needles, gear, flaps, speedbrake and an autopilot that holds heading, altitude, speed or a VOR course. The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. The 3D model is simple and original, painted in Alaska Airlines' colours without the face on the tail.
 
 ## Run it
 
@@ -25,7 +29,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go.
+Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go.
 
 ## Map data
 

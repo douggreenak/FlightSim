@@ -1,7 +1,7 @@
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
+import { AIRCRAFT, type Aircraft } from './aircraft';
 
 export const STEP = 1 / 120;
-const FILES = ['aircraft/c172p/c172p.xml', 'engine/eng_io320.xml', 'engine/prop_75in2f.xml'];
 
 export interface Start {
   lat: number; lon: number; headingTrue: number; groundElevFt: number;
@@ -11,7 +11,12 @@ export interface Start {
 
 /** Positive means: nose down, roll right, yaw right, more throttle or flap, nose-up trim as in JSBSim. */
 export interface Controls {
-  elevator: number; aileron: number; rudder: number; throttle: number; flaps: number; trim: number; brake: number;
+  elevator: number; aileron: number; rudder: number; throttle: number; trim: number; brake: number;
+  /** 0 is up, 1 is fully down. */
+  flaps: number;
+  /** 1 is down. */
+  gear: number;
+  speedbrake: number;
 }
 
 export interface Assets {
@@ -22,14 +27,14 @@ export interface Assets {
 
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 
-export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
-  const files = await Promise.all(FILES.map(async f => [f, await readFile(f)] as const));
+export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircraft: Aircraft = AIRCRAFT.c172) {
+  const files = await Promise.all(aircraft.files.map(async f => [f, await readFile(f)] as const));
 
   async function build() {
     const sdk = await JSBSimSdk.create({ moduleUrl, wasmUrl, log: { console: false } });
     for (const [path, text] of files) sdk.writeDataFile(path, text);
     sdk.configurePaths({ rootDir: '/runtime', aircraftPath: 'aircraft', enginePath: 'engine', systemsPath: 'systems' });
-    if (!sdk.loadModel('c172p')) throw new Error('JSBSim could not load the c172p');
+    if (!sdk.loadModel(aircraft.model)) throw new Error(`JSBSim could not load the ${aircraft.name}`);
     sdk.setDt(STEP);
     return sdk;
   }
@@ -59,10 +64,15 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
     set('ic/psi-true-deg', start.headingTrue);
     set('ic/theta-deg', 0);
     set('ic/phi-deg', 0);
-    set('ic/vc-kts', air ? 100 : 0);
+    set('ic/vc-kts', air ? aircraft.air.kts : 0);
     if (air) set('ic/h-sl-ft', start.altFt!);
-    else set('ic/h-agl-ft', 4.5);
-    const c: Controls = { elevator: 0, aileron: 0, rudder: 0, throttle: air ? 0.73 : 0, flaps: 0, trim: air ? 0.19 : 0, brake: 0 };
+    else set('ic/h-agl-ft', aircraft.groundHeightFt);
+    const c: Controls = {
+      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, flaps: 0, gear: air && aircraft.retractableGear ? 0 : 1,
+      throttle: air ? aircraft.air.throttle : 0, trim: air ? aircraft.air.trim : 0,
+    };
+    // Gear starts where it is commanded, not part way through moving.
+    if (aircraft.retractableGear) set('gear/gear-pos-norm', c.gear);
     apply(c);
     set('fcs/mixture-cmd-norm', 1);
     sdk.runIc();
@@ -75,7 +85,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
     set('fcs/aileron-cmd-norm', c.aileron);
     // JSBSim's rudder command is positive to the left.
     set('fcs/rudder-cmd-norm', -c.rudder);
-    set('fcs/throttle-cmd-norm', c.throttle);
+    for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, c.throttle);
+    if (aircraft.retractableGear) set('gear/gear-cmd-norm', c.gear);
+    set('fcs/speedbrake-cmd-norm', c.speedbrake);
     set('fcs/flap-cmd-norm', c.flaps);
     set('fcs/pitch-trim-cmd-norm', c.trim);
     set('fcs/left-brake-cmd-norm', c.brake);
@@ -129,7 +141,13 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
     ias: get('velocities/vc-kts'),
     groundKts: get('velocities/vg-fps') / 1.68781,
     vsFpm: get('velocities/h-dot-fps') * 60,
-    rpm: get('propulsion/engine/propeller-rpm'),
+    rpm: aircraft.jet ? 0 : get('propulsion/engine/propeller-rpm'),
+    n1: aircraft.jet ? get('propulsion/engine[0]/n1') : 0,
+    mach: get('velocities/mach'),
+    flapsNorm: get('fcs/flap-pos-norm'),
+    gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
+    rollRate: (get('velocities/p-rad_sec') * 180) / Math.PI,
+    pitchRate: (get('velocities/q-rad_sec') * 180) / Math.PI,
     yawRate: (get('velocities/r-rad_sec') * 180) / Math.PI,
     slip: get('accelerations/Ny'),
   });

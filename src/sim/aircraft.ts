@@ -1,0 +1,28 @@
+export interface Aircraft {
+  id: 'c172' | 'b738max';
+  name: string;
+  model: string;
+  files: string[];
+  engines: number;
+  jet: boolean;
+  /** Height of the reference point above the ground when parked, in feet. */
+  groundHeightFt: number;
+  /** Level-flight settings used for air starts. */
+  air: { kts: number; throttle: number; trim: number };
+  /** Flap positions, in degrees, from up to fully down. */
+  flaps: number[];
+  retractableGear: boolean;
+}
+
+export const AIRCRAFT: Record<Aircraft['id'], Aircraft> = {
+  c172: {
+    id: 'c172', name: 'Cessna 172', model: 'c172p', engines: 1, jet: false, groundHeightFt: 4.5,
+    files: ['aircraft/c172p/c172p.xml', 'engine/eng_io320.xml', 'engine/prop_75in2f.xml'],
+    air: { kts: 100, throttle: 0.73, trim: 0.19 }, flaps: [0, 10, 20, 30], retractableGear: false,
+  },
+  b738max: {
+    id: 'b738max', name: 'Boeing 737 MAX 8', model: '737max8', engines: 2, jet: true, groundHeightFt: 3.6,
+    files: ['aircraft/737max8/737max8.xml', 'engine/LEAP1B.xml', 'engine/direct.xml'],
+    air: { kts: 250, throttle: 0.5, trim: -0.156 }, flaps: [0, 1, 2, 5, 10, 15, 25, 30, 40], retractableGear: true,
+  },
+};

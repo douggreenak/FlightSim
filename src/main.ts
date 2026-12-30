@@ -1,15 +1,19 @@
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
-import { wrap360 } from './nav/geo';
+import { bearingTrue, wrap360 } from './nav/geo';
 import { buildChallenges } from './challenges';
-import { readVor, type Navaid } from './nav/vor';
+import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
+import { AIRCRAFT, type Aircraft } from './sim/aircraft';
+import { createAutopilot } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { drawMap } from './ui/map';
 import { drawPanel } from './ui/panel';
+import { drawPanel737 } from './ui/panel737';
+import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -26,7 +30,14 @@ const readFile = async (path: string) => {
 };
 
 async function main() {
-  const [nav, apt, fdm] = await Promise.all([json('data/navaids.json'), json('data/airports.json'), createFdm({ moduleUrl, wasmUrl, readFile })]);
+  const assets = { moduleUrl, wasmUrl, readFile };
+  const [nav, apt, cessna] = await Promise.all([json('data/navaids.json'), json('data/airports.json'), createFdm(assets)]);
+  // The 737's flight model is loaded the first time it is chosen.
+  const fdms: Partial<Record<Aircraft['id'], typeof cessna>> = { c172: cessna };
+  let fdm = cessna, aircraft = AIRCRAFT.c172;
+  const aircraftSelect = $<HTMLSelectElement>('aircraft');
+  Object.values(AIRCRAFT).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
+  const autopilot = createAutopilot();
   const navaids: Navaid[] = nav.navaids, airports: Airport[] = apt.airports;
   $('cycle').textContent = nav.cycle;
   const scene = createScene($<HTMLCanvasElement>('view'), airports);
@@ -70,6 +81,11 @@ async function main() {
   let paused = false, chase = false, radius = 40;
   let track: { lat: number; lon: number }[] = [];
   const wind = () => fdm.setWind(+$<HTMLInputElement>('windDir').value, +$<HTMLInputElement>('windKts').value);
+  const magnetic = geomagnetism.model(new Date());
+  const mcp = createMcp($('mcp'), autopilot.modes, () => {
+    const s = fdm.state();
+    return { headingMag: wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl), altFt: s.altFt, ias: s.ias };
+  });
   let loading = false;
   async function restart() {
     if (loading) return;
@@ -78,7 +94,13 @@ async function main() {
     challenges = buildChallenges(navaids);
     const challenge = challengeSelect.value === '' ? null : challenges[+challengeSelect.value];
     const start = challenge?.start ?? starts[+startSelect.value][1];
+    if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
+    aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
+    fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
     controls = await fdm.reset(start);
+    autopilot.reset();
+    mcp.reset(aircraft.jet);
+    scene.setAircraft(aircraft.id);
     wind();
     scene.setOrigin(start);
     radios.reset();
@@ -102,6 +124,7 @@ async function main() {
   $('reset').onclick = restart;
   startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
+  aircraftSelect.onchange = () => { challengeSelect.value = ''; void restart(); aircraftSelect.blur(); };
   $('pause').onclick = togglePause;
   $('chase').onclick = () => (chase = !chase);
   $('windDir').onchange = $('windKts').onchange = wind;
@@ -119,15 +142,18 @@ async function main() {
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
     if (obs) radios.units[obs[0]].turn(obs[1] * (e.shiftKey ? 10 : 1));
-    if (e.code === 'BracketRight') controls.flaps = Math.min(1, controls.flaps + 1 / 3);
-    if (e.code === 'BracketLeft') controls.flaps = Math.max(0, controls.flaps - 1 / 3);
+    const flapStep = 1 / (aircraft.flaps.length - 1);
+    if (e.code === 'BracketRight') controls.flaps = Math.min(1, controls.flaps + flapStep);
+    if (e.code === 'BracketLeft') controls.flaps = Math.max(0, controls.flaps - flapStep);
+    // The gear handle is locked on the ground.
+    if (e.code === 'KeyG' && aircraft.retractableGear && fdm.state().aglFt > 15) controls.gear = 1 - controls.gear;
+    if (e.code === 'KeyN' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
   });
 
   const leveler = $<HTMLInputElement>('leveler');
   leveler.onchange = () => leveler.blur();
   const panel = $<HTMLCanvasElement>('panel').getContext('2d')!;
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
-  const magnetic = geomagnetism.model(new Date());
   let last = performance.now(), behind = 0, sinceTrack = 0;
 
   function frame(now: number) {
@@ -138,12 +164,26 @@ async function main() {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (!paused) {
+      const throttle = controls.throttle;
       updateInput(controls, dt);
+      // Taking hold of a control takes it back from the autopilot.
+      const modes = autopilot.modes;
+      if (Math.abs(controls.aileron) > 0.3) Object.assign(modes, { hdg: null, nav: false });
+      if (Math.abs(controls.elevator) > 0.3) modes.alt = null;
+      if (Math.abs(controls.throttle - throttle) > 0.005) modes.spd = null;
       const before = fdm.state();
       const ground = scene.heightAt(before);
       if (ground !== null) fdm.setGround(ground / 0.3048);
+      const variation = magnetic.point([before.lat, before.lon]).decl;
       for (behind += dt; behind >= STEP; behind -= STEP) {
-        fdm.apply(leveler.checked ? fdm.assist(controls) : controls);
+        let c = controls;
+        if (aircraft.jet) {
+          const state = fdm.state(), one = radios.tuned()[0];
+          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation),
+            { reading: readVor(one.station, state, one.obs), course: one.obs }, STEP);
+        }
+        const steering = before.aglFt > 100 && (modes.nav || modes.hdg !== null);
+        fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
         fdm.step();
       }
     }
@@ -156,12 +196,26 @@ async function main() {
     }
     const tuned = radios.tuned();
     scene.render(s, chase);
-    drawPanel(panel, { s, headingMag, nav: tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) })) });
+    const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
+    const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
+    if (aircraft.jet) {
+      drawPanel737(panel, {
+        s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
+        nav: readings.map((r, i) => {
+          const { station, mystery } = tuned[i];
+          return {
+            ...r, id: mystery || !station ? '' : station.id,
+            bearing: station && receives(station, s) ? wrap360(bearingTrue(s, station) - magnetic.point([s.lat, s.lon]).decl) : null,
+          };
+        }),
+      });
+    } else drawPanel(panel, { s, headingMag, nav: readings });
+    mcp.update();
     radios.update(s, paused ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused ? 0 : dt)) setMap(true);
     drawMap(map, navaids, s, s.headingTrue, track, radius, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${Math.round(controls.flaps * 30)}° · Trim ${controls.trim.toFixed(2)}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
     $('status').textContent = '';
     requestAnimationFrame(frame);
   }
