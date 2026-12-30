@@ -174,7 +174,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float toward = max(dot(bounce, sunDir), 0.0);
         vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
         vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), sky, clamp((0.1 + 0.55 * glance + 0.45 * low) * (0.65 + 0.6 * gusts), 0.0, 0.95));
-        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 600.0) * 1.1 * (1.0 - dull);
+        // Sharp sparkles close to; from higher up, where ripples cannot be made out, a broad soft sheen.
+        float near = smoothstep(900.0, 150.0, length(vAt - cameraPosition));
+        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), mix(90.0, 600.0, near)) * mix(0.3, 1.1, near) * (1.0 - dull);
         // Snow lies on the ice in drifts, lit like the snow on the banks.
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0)) * (0.9 + 0.2 * grain(vAt.xz / 260.0)) * warmth;
         // The wind combs it into long ridges and scours some ice bare.
