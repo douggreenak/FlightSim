@@ -20,6 +20,8 @@ import { DETAIL } from './terrain/tiles';
 import { createClearway, createFlattener } from './terrain/flatten';
 import { createShadows } from './terrain/shadows';
 import { createTerrain } from './terrain/terrain';
+import { createVorSites, stationGround } from './terrain/vorsites';
+import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
 
 const M_PER_NM = 1852, M_PER_FT = 0.3048;
@@ -31,7 +33,8 @@ export interface Airport {
 
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
-export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
+export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = []) {
+  const vors = navaids.filter(n => n.type.startsWith('VOR'));
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -59,7 +62,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const sceneryShadows = createShadows(air);
-  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows, createClearway(strips));
+  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows, (clearway => {
+    const site = stationGround(vors);
+    return (p: LatLon) => clearway(p) || site(p);
+  })(createClearway(strips)));
   scene.add(terrain.group);
 
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
@@ -76,6 +82,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(effects.group);
   const bridges = createBridges(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(bridges.group);
+  const vorSites = createVorSites(vors, local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
+  scene.add(vorSites.group);
   // Other aeroplanes, once their model has arrived.
   const pattern = createPattern(local, airports, PARKED_HEIGHT);
   scene.add(pattern.group);
@@ -106,6 +114,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     landmarks.clear();
     plumes.clear();
     bridges.clear();
+    vorSites.clear();
     effects.clear();
     airfields.clear();
     runways.build(origin);
@@ -225,6 +234,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     pattern.update(p, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
     bridges.update(p, scenery);
+    vorSites.update(p, scenery, dark > 0.3);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },

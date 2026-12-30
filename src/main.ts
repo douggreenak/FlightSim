@@ -74,7 +74,7 @@ async function main() {
   const autopilot = createAutopilot();
   const navaids: Navaid[] = nav.navaids, airports: Airport[] = apt.airports, airways = stretches(victor.legs);
   $('cycle').textContent = nav.cycle;
-  const scene = createScene($<HTMLCanvasElement>('view'), airports);
+  const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids);
 
   const fai = airports.find(a => a.id === 'FAI')!;
   const main = fai.runways.find(r => r.id === '02L/20R')!;
