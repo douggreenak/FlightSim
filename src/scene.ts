@@ -213,7 +213,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
-    plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number));
+    plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);

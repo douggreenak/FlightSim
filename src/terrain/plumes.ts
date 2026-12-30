@@ -43,18 +43,28 @@ export function createPlumes(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
 
   const group = new THREE.Group();
   const stacks = STACKS.map(stack => {
-    const puffs = Array.from({ length: PUFFS }, () => {
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, transparent: true, rotation: random() * 6 }));
-      sprite.userData = { offset: random(), sway: (random() - 0.5) * 2, lift: (random() - 0.5) * 2 };
-      return sprite;
-    });
+    // All the puffs of one plume are one mesh of flat squares turned to the camera, so they cost one draw.
+    const geometry = new THREE.BufferGeometry();
+    const position = new THREE.BufferAttribute(new Float32Array(PUFFS * 12), 3).setUsage(THREE.DynamicDrawUsage);
+    const colour = new THREE.BufferAttribute(new Float32Array(PUFFS * 16), 4).setUsage(THREE.DynamicDrawUsage);
+    const uv = new Float32Array(PUFFS * 8), index: number[] = [];
+    for (let i = 0; i < PUFFS; i++) {
+      uv.set([0, 0, 1, 0, 1, 1, 0, 1], i * 8);
+      index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    }
+    geometry.setAttribute('position', position).setAttribute('color', colour).setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    const steam = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true, depthWrite: false }));
+    steam.frustumCulled = false;
+    const puffs = Array.from({ length: PUFFS }, () => ({ offset: random(), sway: (random() - 0.5) * 2, lift: (random() - 0.5) * 2, turn: random() * 6 }));
     const chimney = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.4, stack.height, 8).translate(0, stack.height / 2, 0),
       new THREE.MeshLambertMaterial({ color: '#8d8a86' }));
-    const own = new THREE.Group().add(chimney, ...puffs);
+    const own = new THREE.Group().add(chimney, steam);
     own.visible = false;
     group.add(own);
-    return { ...stack, own, puffs, chimney, placed: false };
+    return { ...stack, own, puffs, position, colour, placed: false };
   });
+  const right = new THREE.Vector3(), up = new THREE.Vector3(), across = new THREE.Vector3(), rise = new THREE.Vector3();
   let windFrom = 270, windKts = 0, brightness = 1;
 
   return {
@@ -72,7 +82,7 @@ export function createPlumes(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       stacks.forEach(s => (s.placed = s.own.visible = false));
     },
     /** Call every frame. `cold` is how thick the steam is, 0 to 1. */
-    update(at: LatLon, show: boolean, cold: number) {
+    update(at: LatLon, show: boolean, cold: number, facing: THREE.Quaternion) {
       group.visible = show;
       if (!show) return;
       const now = performance.now() / 1000;
@@ -87,16 +97,24 @@ export function createPlumes(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
         }
         stack.own.visible = near && stack.placed;
         if (!stack.own.visible) continue;
-        for (const sprite of stack.puffs) {
-          const { offset, sway, lift } = sprite.userData as { offset: number; sway: number; lift: number };
+        right.set(1, 0, 0).applyQuaternion(facing);
+        up.set(0, 1, 0).applyQuaternion(facing);
+        const light = Math.max(0.25, brightness);
+        stack.puffs.forEach(({ offset, sway, lift, turn }, i) => {
           const share = (now / LIFE_S + offset) % 1, age = share * LIFE_S;
           const p = puffAt(age, windFrom, windKts), spread = (6 + age * 1.6) * stack.size;
-          sprite.position.set(p.x + sway * spread * 0.4, stack.height + p.y * stack.size + lift * spread * 0.25, p.z - sway * spread * 0.3);
-          sprite.scale.setScalar(spread);
+          const x = p.x + sway * spread * 0.4, y = stack.height + p.y * stack.size + lift * spread * 0.25, z = p.z - sway * spread * 0.3;
           // Thick at the mouth, thinning as it spreads.
-          sprite.material.opacity = cold * 0.75 * Math.min(1, age / 1.5) * (1 - share) ** 1.3;
-          sprite.material.color.setScalar(Math.max(0.25, brightness));
-        }
+          const alpha = cold * 0.75 * Math.min(1, age / 1.5) * (1 - share) ** 1.3;
+          const half = spread / 2, cos = Math.cos(turn) * half, sin = Math.sin(turn) * half;
+          across.copy(right).multiplyScalar(cos).addScaledVector(up, sin);
+          rise.copy(up).multiplyScalar(cos).addScaledVector(right, -sin);
+          for (const [k, a, b] of [[0, -1, -1], [1, 1, -1], [2, 1, 1], [3, -1, 1]]) {
+            stack.position.setXYZ(i * 4 + k, x + across.x * a + rise.x * b, y + across.y * a + rise.y * b, z + across.z * a + rise.z * b);
+            stack.colour.setXYZW(i * 4 + k, light, light, light, alpha);
+          }
+        });
+        stack.position.needsUpdate = stack.colour.needsUpdate = true;
       }
     },
   };
