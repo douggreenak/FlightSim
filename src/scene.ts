@@ -11,6 +11,7 @@ import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
+import { createPlumes } from './terrain/plumes';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
@@ -66,6 +67,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(traffic.group);
   const landmarks = createLandmarks(local, terrain.heightAt, sceneryShadows);
   scene.add(landmarks.group);
+  const plumes = createPlumes(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
+  scene.add(plumes.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
   let scenery = true;
@@ -90,6 +93,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     streets.clear();
     traffic.clear();
     landmarks.clear();
+    plumes.clear();
     airfields.clear();
     runways.build(origin);
     cumulus.clear();
@@ -203,6 +207,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     // Too small to see from high up.
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
+    // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
+    plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number));
     precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
     renderer.render(scene, camera);
   }
@@ -307,6 +313,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7));
     terrain.setSnow(snow);
     landmarks.setSnow(snow);
+    plumes.setBrightness(ground);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
     runways.setBrightness(ground);
@@ -385,5 +392,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+    airfields.setWind(from, kts);
+    plumes.setWind(from, kts);
+  }, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }
