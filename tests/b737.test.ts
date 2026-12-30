@@ -91,15 +91,18 @@ describe('autopilot', () => {
 
   const station = (id: string) => data.navaids.find(n => n.id === id)! as Navaid;
 
-  it.each(['I-CNA', 'I-FAI'])('flies the Fairbanks ILS %s down to 200 feet', async id => {
+  // The localizer antennas stand past the far ends of their runways, about this many miles from the threshold.
+  it.each([['I-CNA', 1.9, 439], ['I-FAI', 1.9, 439], ['I-EIL', 2.6, 534]] as const)('flies the ILS %s down to 200 feet', async (id, run, fieldFt) => {
+    fdm.setWind(0, 0);
     const ils = station(id);
     const course = ils.ils!.course;
-    // Start 8 miles short of the far-end antenna's runway, a degree and a half off the centreline.
-    const threshold = destination(ils, wrap360(course + 180), 1.9);
+    // Start 8 miles short of the runway, a degree and a half off the centreline.
+    const threshold = destination(ils, wrap360(course + 180), run);
     const at = destination(threshold, wrap360(course + 180 + 1.5), 8);
-    const c = await fdm.reset({ ...runway, ...at, headingTrue: course, altFt: 2600, approach: true });
+    const altFt = fieldFt + 2200;
+    const c = await fdm.reset({ ...runway, ...at, headingTrue: course, groundElevFt: fieldFt, altFt, approach: true });
     const ap = createAutopilot();
-    Object.assign(ap.modes, { app: true, alt: 2600, spd: 145 });
+    Object.assign(ap.modes, { app: true, alt: altFt, spd: 145 });
     for (let t = 0; t < 220 && fdm.state().aglFt > 200; t += STEP) {
       const s = fdm.state();
       const reading = readVor(ils, s, 0);
