@@ -2,7 +2,7 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. The ground is flat: terrain and imagery are not in yet. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers, DME, Morse identifiers and five VOR challenges. Terrain and satellite imagery stream in as you fly. See [ROADMAP.md](ROADMAP.md) and the issues.
 
 ## Run it
 
@@ -26,6 +26,16 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 ## Controls
 
 Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go.
+
+## Map data
+
+| Data | Source | Terms |
+|---|---|---|
+| Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
+| Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
+| Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
+
+Tiles load from those servers straight to the player's browser, not through your web host. The browser keeps them, so each is downloaded once. A new area is several megabytes.
 
 ## Updating navigation data
 

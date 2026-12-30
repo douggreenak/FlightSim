@@ -25,3 +25,5 @@ input[type=number] { width: 62px; }
 #challengeBox p { margin: 6px 0; }
 #challengeBox .close { float: right; }
 dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-radius: 8px; }
+#credits { position: fixed; right: 6px; bottom: 2px; font-size: 10px; text-shadow: 0 0 3px #000; }
+#credits a { color: inherit; }

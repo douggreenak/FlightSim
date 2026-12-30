@@ -115,6 +115,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
     return out;
   }
 
+  /** Ground height under the aircraft, for the landing gear. */
+  const setGround = (elevFt: number) => set('position/terrain-elevation-asl-ft', elevFt);
+
   const state = () => ({
     lat: get('position/lat-geod-deg'),
     lon: get('position/long-gc-deg'),
@@ -131,7 +134,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets) {
     slip: get('accelerations/Ny'),
   });
 
-  return { step: () => sdk.run(), apply, reset, setWind, state, assist };
+  return { step: () => sdk.run(), apply, reset, setWind, setGround, state, assist };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

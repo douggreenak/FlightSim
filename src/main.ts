@@ -80,7 +80,7 @@ async function main() {
     const start = challenge?.start ?? starts[+startSelect.value][1];
     controls = await fdm.reset(start);
     wind();
-    scene.setOrigin(start, start.groundElevFt);
+    scene.setOrigin(start);
     radios.reset();
     track = [];
     paused = false;
@@ -139,6 +139,9 @@ async function main() {
     last = now;
     if (!paused) {
       updateInput(controls, dt);
+      const before = fdm.state();
+      const ground = scene.heightAt(before);
+      if (ground !== null) fdm.setGround(ground / 0.3048);
       for (behind += dt; behind >= STEP; behind -= STEP) {
         fdm.apply(leveler.checked ? fdm.assist(controls) : controls);
         fdm.step();

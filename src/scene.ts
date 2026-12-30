@@ -1,73 +1,70 @@
 import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
+import { createFlattener } from './terrain/flatten';
+import { createTerrain } from './terrain/terrain';
 
 const M_PER_NM = 1852, M_PER_FT = 0.3048;
 
 export interface Airport {
   id: string; name: string; elevFt: number;
-  runways: { id: string; widthFt: number; ends: (LatLon & { id: string })[] }[];
+  runways: { id: string; widthFt: number; ends: (LatLon & { id: string; elevFt: number | null })[] }[];
 }
 
 export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9cc3e6');
-  scene.fog = new THREE.Fog('#9cc3e6', 5000, 60000);
-  const camera = new THREE.PerspectiveCamera(70, 1, 1, 100000);
-
-  // Flat ground with a 500 m grid, so speed and height can be judged. Terrain comes later.
-  const tile = document.createElement('canvas');
-  tile.width = tile.height = 128;
-  const t = tile.getContext('2d')!;
-  t.fillStyle = '#55684a'; t.fillRect(0, 0, 128, 128);
-  t.fillStyle = '#4b5d42'; t.fillRect(0, 0, 64, 64); t.fillRect(64, 64, 64, 64);
-  const texture = new THREE.CanvasTexture(tile);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  const SIZE = 200000, PERIOD = 1000;
-  texture.repeat.set(SIZE / PERIOD, SIZE / PERIOD);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshBasicMaterial({ map: texture }));
-  ground.rotation.x = -Math.PI / 2;
-  scene.add(ground);
+  scene.fog = new THREE.Fog('#9cc3e6', 6000, 75000);
+  const camera = new THREE.PerspectiveCamera(70, 1, 1, 200000);
 
   // World axes in metres: x east, y up, z south, relative to the origin.
   let origin: LatLon = { lat: 64.815, lon: -147.856 };
-  let groundFt = 439;
   const local = (p: LatLon) => {
     const d = distanceNm(origin, p) * M_PER_NM, b = (bearingTrue(origin, p) * Math.PI) / 180;
     return new THREE.Vector3(d * Math.sin(b), 0, -d * Math.cos(b));
   };
 
+  const strips = airports.flatMap(ap => ap.runways.map(r => {
+    const [a, b] = r.ends.map(e => ({ lat: e.lat, lon: e.lon, elevFt: e.elevFt ?? ap.elevFt }));
+    return { a, b, widthFt: r.widthFt };
+  }));
+  const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy());
+  scene.add(terrain.group);
+
   const runways = new THREE.Group();
   scene.add(runways);
-  const paint = new THREE.MeshBasicMaterial({ color: '#3b3d40' });
-  const stripe = new THREE.MeshBasicMaterial({ color: '#e8e8e8' });
-  function strip(a: THREE.Vector3, b: THREE.Vector3, width: number, y: number, material: THREE.Material) {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, a.distanceTo(b)).rotateX(-Math.PI / 2), material);
-    mesh.position.copy(a).lerp(b, 0.5).setY(y);
-    mesh.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
-    runways.add(mesh);
+  const paint = new THREE.MeshBasicMaterial({ color: '#3b3d40', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
+  const stripe = new THREE.MeshBasicMaterial({ color: '#e8e8e8', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8 });
+  /** A painted rectangle from a to b, following their heights. */
+  function strip(a: THREE.Vector3, b: THREE.Vector3, width: number, lift: number, material: THREE.Material) {
+    const side = new THREE.Vector3(b.z - a.z, 0, a.x - b.x).normalize().multiplyScalar(width / 2);
+    const corners = [a.clone().sub(side), a.clone().add(side), b.clone().sub(side), b.clone().add(side)];
+    corners.forEach(c => (c.y += lift));
+    const geometry = new THREE.BufferGeometry().setFromPoints(corners);
+    geometry.setIndex([0, 1, 2, 2, 1, 3]);
+    runways.add(new THREE.Mesh(geometry, material));
   }
 
-  function setOrigin(at: LatLon, elevFt: number) {
+  function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
-    groundFt = elevFt;
+    terrain.clear();
+    runways.children.forEach(m => (m as THREE.Mesh).geometry.dispose());
     runways.clear();
     for (const ap of airports) {
       if (distanceNm(origin, ap.runways[0].ends[0]) > 40) continue;
       for (const r of ap.runways) {
-        const [a, b] = r.ends.map(local);
-        strip(a, b, r.widthFt * M_PER_FT, 0.3, paint);
-        const along = b.clone().sub(a).normalize();
-        for (let d = 60; d < a.distanceTo(b) - 60; d += 60) {
-          strip(a.clone().addScaledVector(along, d), a.clone().addScaledVector(along, d + 30), 0.9, 0.5, stripe);
+        const [a, b] = r.ends.map(e => local(e).setY((e.elevFt ?? ap.elevFt) * M_PER_FT));
+        strip(a, b, r.widthFt * M_PER_FT, 0.4, paint);
+        const count = Math.floor((a.distanceTo(b) - 120) / 60);
+        for (let i = 0; i < count; i++) {
+          const from = (60 + i * 60) / a.distanceTo(b), to = from + 30 / a.distanceTo(b);
+          strip(a.clone().lerp(b, from), a.clone().lerp(b, to), 0.9, 0.6, stripe);
         }
       }
     }
   }
 
-  function render(p: LatLon & { altFt: number; pitch: number; roll: number; headingTrue: number }, chase: boolean) {
+  function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, chase: boolean) {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (canvas.width !== w || canvas.height !== h) {
       renderer.setSize(w, h, false);
@@ -75,7 +72,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       // Raise the horizon so the instrument panel does not cover it.
       camera.setViewOffset(w, h, 0, h * 0.18, w, h);
     }
-    const pos = local(p).setY(Math.max(1.5, (p.altFt - groundFt) * M_PER_FT));
+    const pos = local(p).setY(p.altFt * M_PER_FT);
     const rad = Math.PI / 180;
     camera.position.copy(pos);
     camera.rotation.set(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ');
@@ -83,11 +80,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
       const h2 = p.headingTrue * rad;
       camera.position.add(new THREE.Vector3(-30 * Math.sin(h2), 8, 30 * Math.cos(h2)));
       camera.lookAt(pos);
-    } else camera.position.y += 0.4;
+    } else camera.position.y += 0.7;
     plane.position.copy(pos);
     plane.rotation.copy(new THREE.Euler(p.pitch * rad, -p.headingTrue * rad, -p.roll * rad, 'YXZ'));
     plane.visible = chase;
-    ground.position.set(Math.round(pos.x / PERIOD) * PERIOD, 0, Math.round(pos.z / PERIOD) * PERIOD);
+    terrain.update(p, p.aglFt * M_PER_FT);
     renderer.render(scene, camera);
   }
 
@@ -102,5 +99,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   box(1.2, 1.4, 7, [0, 0, 0.5]); box(11, 0.15, 1.5, [0, 0.8, 0]); box(3.4, 0.1, 0.9, [0, 0.2, 3.6]); box(0.1, 1.5, 1, [0, 0.9, 3.6]);
   scene.add(plane);
 
-  return { setOrigin, render };
+  return { setOrigin, render, heightAt: terrain.heightAt };
 }

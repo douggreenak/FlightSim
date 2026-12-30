@@ -43,6 +43,16 @@ describe('control directions', () => {
   });
 });
 
+describe('terrain', () => {
+  it('moves the ground under the aircraft', async () => {
+    await fdm.reset(air);
+    fdm.setGround(2000);
+    expect(fly(0.1, await fdm.reset(air)).aglFt).toBeGreaterThan(0);
+    fdm.setGround(2000);
+    expect(fdm.state().aglFt).toBeCloseTo(fdm.state().altFt - 2000, -1);
+  });
+});
+
 describe('easy handling', () => {
   it('takes off and climbs without aileron or rudder input', async () => {
     const c = await fdm.reset(runway);

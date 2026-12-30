@@ -1,0 +1,56 @@
+import type { LatLon } from '../nav/geo';
+
+export interface Tile { z: number; x: number; y: number }
+
+export const MIN_ZOOM = 8;
+export const MAX_ZOOM = 15;
+/** Finest elevation used (about 33 m a pixel near Fairbanks), to limit downloads. */
+export const DEM_ZOOM = 11;
+
+/** The elevation tile used for a map tile: one covers at least 16, to limit downloads. */
+export function demTile({ z, x, y }: Tile): Tile {
+  const shift = z - Math.min(DEM_ZOOM, z - 2);
+  return { z: z - shift, x: x >> shift, y: y >> shift };
+}
+
+export const tileKey = (t: Tile) => `${t.z}/${t.x}/${t.y}`;
+
+/** Fractional Web Mercator tile coordinates. */
+export function tileXY(p: LatLon, z: number) {
+  const n = 2 ** z, r = (p.lat * Math.PI) / 180;
+  return { x: ((p.lon + 180) / 360) * n, y: ((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * n };
+}
+
+/** Position at a fraction (u east, v south) of the way across a tile. */
+export function tilePoint(t: Tile, u: number, v: number): LatLon {
+  const n = 2 ** t.z;
+  return {
+    lat: (Math.atan(Math.sinh(Math.PI * (1 - (2 * (t.y + v)) / n))) * 180) / Math.PI,
+    lon: ((t.x + u) / n) * 360 - 180,
+  };
+}
+
+export const tileWidthM = (t: Tile) => (40075016 * Math.cos((tilePoint(t, 0.5, 0.5).lat * Math.PI) / 180)) / 2 ** t.z;
+
+export const children = ({ z, x, y }: Tile): Tile[] =>
+  [0, 1].flatMap(dy => [0, 1].map(dx => ({ z: z + 1, x: x * 2 + dx, y: y * 2 + dy })));
+
+/** Coarsest tiles covering the area around a position. */
+export function rootTiles(at: LatLon): Tile[] {
+  const c = tileXY(at, MIN_ZOOM), x = Math.floor(c.x), y = Math.floor(c.y);
+  return [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => ({ z: MIN_ZOOM, x: x + dx, y: y + dy })));
+}
+
+/** Metres from the aircraft to the nearest part of a tile, including height. */
+export function tileDistanceM(t: Tile, at: LatLon, heightM: number): number {
+  const c = tileXY(at, t.z), width = tileWidthM(t);
+  const dx = Math.max(t.x - c.x, 0, c.x - t.x - 1), dy = Math.max(t.y - c.y, 0, c.y - t.y - 1);
+  return Math.hypot(dx * width, dy * width, heightM);
+}
+
+/** Whether a tile is close enough to be drawn as its four children. */
+export const wantsSplit = (t: Tile, at: LatLon, heightM: number) =>
+  t.z < MAX_ZOOM && tileDistanceM(t, at, heightM) < tileWidthM(t);
+
+/** Terrarium encoding, in metres. */
+export const decodeHeight = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768;
