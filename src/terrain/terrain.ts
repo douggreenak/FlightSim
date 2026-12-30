@@ -88,6 +88,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow) * (1.0 - alpine));
       // Northern grass is more olive than the satellite pictures make it.
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), max(snow, alpine));
+      // The strongest greens in the pictures are brighter than any forest looks from the air.
+      float vivid = smoothstep(0.1, 0.45, (rich.g - max(rich.r, rich.b)) / max(rich.g, 0.001));
+      rich = mix(rich, vec3(dot(rich, vec3(0.299, 0.587, 0.114))) * vec3(1.04, 1.0, 0.82), 0.3 * vivid * (1.0 - snow));
       // In autumn the birch, aspen and willow turn gold in stands; the black spruce stays dark.
       float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
       // Above the trees the tundra turns a quieter rust instead, and the grass everywhere warms.
