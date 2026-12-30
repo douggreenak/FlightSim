@@ -74,3 +74,21 @@ describe('gear', () => {
     expect(crashReason({ ...s, aglFt: 3000, roll: 120, vsFpm: -5000 })).toBeNull();
   });
 });
+
+describe('reverse thrust', () => {
+  it('slows the 737 sooner, and stows itself at taxi speed', async () => {
+    const roll = async (reverse: number) => {
+      const fdm = await load(AIRCRAFT.b738max);
+      const c = await fdm.reset(start);
+      // Get moving, then close the throttles and coast.
+      for (let t = 0; t < 30; t += STEP) { fdm.apply(fdm.assist({ ...c, throttle: 0.8, brake: 0 })); fdm.step(); }
+      const from = fdm.state().groundKts;
+      for (let t = 0; t < 8; t += STEP) { fdm.apply(fdm.assist({ ...c, throttle: 0, brake: 0, reverse })); fdm.step(); }
+      return { from, to: fdm.state().groundKts, pos: fdm.state().reverserPos };
+    };
+    const without = await roll(0), withIt = await roll(1);
+    expect(without.from).toBeGreaterThan(60);
+    expect(withIt.to).toBeLessThan(without.to - 5);
+    expect(withIt.pos).toBe(withIt.to > 30 ? 1 : 0);
+  });
+});

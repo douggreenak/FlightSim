@@ -1,6 +1,6 @@
 export const ACTIONS = {
   brake: 'Brakes (hold)', trimDown: 'Trim nose down (hold)', trimUp: 'Trim nose up (hold)',
-  flapsUp: 'Flaps up', flapsDown: 'Flaps down', gear: 'Landing gear', speedbrake: 'Speedbrake',
+  flapsUp: 'Flaps up', flapsDown: 'Flaps down', gear: 'Landing gear', speedbrake: 'Speedbrake', reverse: 'Reverse thrust',
   obs1Down: 'OBS 1 −', obs1Up: 'OBS 1 +', obs2Down: 'OBS 2 −', obs2Up: 'OBS 2 +', view: 'Change view', pause: 'Pause',
 } as const;
 export type Action = keyof typeof ACTIONS;

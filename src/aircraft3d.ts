@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SHARP } from './ui/panel';
 import { SCREEN_H, SCREEN_W } from './ui/panel737';
-import { rig } from './rig';
+import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -86,10 +86,20 @@ function lamps(group: THREE.Group, tip: [number, number, number], tail: [number,
     group.add(mesh);
     return mesh;
   };
-  lamp('#ff2020', [-tip[0], tip[1], tip[2]]);
-  lamp('#20ff50', tip);
+  const red = lamp('#ff2020', [-tip[0], tip[1], tip[2]]);
+  const green = lamp('#20ff50', tip);
   lamp('#ffffff', tail);
-  return lamp('#ff3018', top, size * 1.3);
+  const strobes = [-1, 1].map(side => lamp('#eef4ff', [side * tip[0], tip[1], tip[2] + size * 2.5], size * 1.6));
+  return {
+    wingtips: [[red, strobes[0]], [green, strobes[1]]],
+    /** A red beacon once a second or so, and a double white flash from each wingtip. */
+    flash(beacon: THREE.Mesh) {
+      const t = performance.now();
+      beacon.visible = t % 1200 < 120;
+      for (const s of strobes) s.visible = t % 1400 < 50 || (t % 1400 > 150 && t % 1400 < 200);
+    },
+    beacon: lamp('#ff3018', top, size * 1.3),
+  };
 }
 
 /** A live instrument face: part of a canvas shown on a flat shape in the cockpit. */
@@ -154,7 +164,7 @@ const GAUGES: [number, number, number, number][] = [
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
-  const beacon = lamps(group, [5.62, 0.53, 0.14], [0, 0.98, 6.1], [0, 1.12, 5.5], 0.045);
+  const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.98, 6.1], [0, 1.12, 5.5], 0.045);
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
   panel.colorSpace = THREE.SRGBColorSpace;
@@ -187,7 +197,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, ready: false,
     animate(m, within) {
       spin += (m.rpm / 60) * Math.PI * 2 * m.dt;
-      beacon.visible = performance.now() % 1200 < 120;
+      lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
       model.drive(cessnaValues(m), m.dt);
@@ -240,7 +250,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   body.position.y = 2.19;
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
-  const beacon = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 22.4], [0, 2.2, 0], 0.11);
+  const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 22.4], [0, 2.2, 0], 0.11);
+  // Where each tip lamp sits on a wing at rest, and how that side of the wing bends.
+  const tips = lights.wingtips.map(meshes => meshes.map(mesh => ({ mesh, home: mesh.position.clone() })));
+  let bends: Step[][] = [];
+  const bent = new THREE.Matrix4();
 
   // Flight and navigation displays for the captain, engines and a flight display to the right.
   const screens = [0, 1, 2].map(i => {
@@ -266,10 +280,15 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,
     animate(m, within) {
-      beacon.visible = performance.now() % 1200 < 120;
+      lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
-      model.drive(jetValues(m), m.dt);
+      const values = jetValues(m);
+      model.drive(values, m.dt);
+      bends.forEach((steps, side) => {
+        pose(bent, steps, values);
+        for (const { mesh, home } of tips[side]) mesh.position.copy(home).applyMatrix4(bent);
+      });
     },
     instruments(canvas, figures) {
       windows.forEach((show, i) => show(figures[i] ?? ''));
@@ -289,6 +308,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    // The aileron is carried by every bending section, so it shows how the tip moves.
+    bends = ['float[7]', 'float[8]'].map(name => {
+      const aileron = a.group.children.find(n => (n.userData.anim as Step[] | undefined)?.some(s => s.v.endsWith(name)));
+      return ((aileron?.userData.anim ?? []) as Step[]).filter(s => s.v.includes('wingflexer'));
+    });
     body.add(a.group);
     cockpit.add(b.group);
     aircraft.ready = true;

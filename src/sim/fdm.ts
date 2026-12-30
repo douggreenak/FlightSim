@@ -21,6 +21,8 @@ export interface Controls {
   /** 1 is down. */
   gear: number;
   speedbrake: number;
+  /** 737 only: 1 with the reverse thrust levers pulled. */
+  reverse: number;
   /** 1 is full rich. Piston engines only. */
   mixture: number;
 }
@@ -57,6 +59,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     holdHeading = null;
     wingBias = 0;
     lifting = false;
+    reverser = 0;
     wind.north = wind.east = 0;
     // A plain JSBSim reset keeps history from the last flight, which can throw the
     // aircraft into a spin, so each new flight gets a fresh instance.
@@ -77,7 +80,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (air) set('ic/h-sl-ft', start.altFt!);
     else set('ic/h-agl-ft', aircraft.groundHeightFt);
     const c: Controls = {
-      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, mixture: 1,
+      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, reverse: 0, mixture: 1,
       flaps: start.approach ? aircraft.approach.flaps : 0, gear: air && !start.approach && aircraft.retractableGear ? 0 : 1,
       throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : 0,
     };
@@ -91,7 +94,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     return c;
   }
 
-  let lifting = false;
+  let lifting = false, reverser = 0;
   const onGround = () => [0, 1, 2].some(i => get(`gear/unit[${i}]/WOW`) > 0);
 
   function apply(c: Controls) {
@@ -99,7 +102,16 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/aileron-cmd-norm', c.aileron);
     // JSBSim's rudder command is positive to the left.
     set('fcs/rudder-cmd-norm', -c.rudder);
-    for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, c.throttle);
+    let throttle = c.throttle;
+    if (aircraft.jet) {
+      // The sleeves only open on the ground, taking two seconds, and then the engines spool up.
+      const speed = get('velocities/vg-fps') / 1.68781;
+      const want = c.reverse && onGround() && speed > 30 ? 1 : 0;
+      reverser += clamp(want - reverser, STEP / 2);
+      for (let i = 0; i < 2; i++) set(`propulsion/engine[${i}]/reverser-angle-rad`, reverser * 2.6);
+      if (want && reverser > 0.9) throttle = Math.max(throttle, 0.6);
+    }
+    for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, throttle);
     if (aircraft.retractableGear) set('gear/gear-cmd-norm', c.gear);
     // The ground spoilers look after themselves, and take the flight spoilers up with them.
     if (aircraft.jet) lifting = groundSpoilers(lifting, onGround(), c.throttle, get('velocities/vg-fps') / 1.68781);
@@ -191,6 +203,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     speedbrakePos: aircraft.jet ? get('fcs/speedbrake-pos-norm') : 0,
     groundSpoilerPos: aircraft.jet ? get('fcs/spoiler-pos-norm') : 0,
     onGround: onGround(),
+    reverserPos: reverser,
+    /** Load factor: 1 in level flight. */
+    load: get('accelerations/Nz'),
     gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
     rollRate: (get('velocities/p-rad_sec') * 180) / Math.PI,
     pitchRate: (get('velocities/q-rad_sec') * 180) / Math.PI,

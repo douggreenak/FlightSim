@@ -21,6 +21,7 @@ import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
+import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
@@ -338,6 +339,7 @@ async function main() {
     if (e.code === 'BracketLeft') act('flapsUp');
     if (e.code === 'KeyG') act('gear');
     if (e.code === 'KeyN') act('speedbrake');
+    if (e.code === 'KeyJ') act('reverse');
   });
 
   const leveler = $<HTMLInputElement>('leveler');
@@ -350,6 +352,7 @@ async function main() {
     // The gear handle is locked on the ground.
     if (action === 'gear' && aircraft.retractableGear && fdm.state().aglFt > 15) controls.gear = 1 - controls.gear;
     if (action === 'speedbrake' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
+    if (action === 'reverse' && aircraft.jet) controls.reverse = controls.reverse ? 0 : fdm.state().onGround ? 1 : 0;
     if (action === 'obs1Down' || action === 'obs1Up') radios.units[0].turn(action === 'obs1Up' ? 1 : -1);
     if (action === 'obs2Down' || action === 'obs2Up') radios.units[1].turn(action === 'obs2Up' ? 1 : -1);
     if (action === 'view') nextView();
@@ -448,7 +451,8 @@ async function main() {
     scene.render(s, view, {
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
-      flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: 0,
+      flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
+      flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
       gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
     }, look);
@@ -497,7 +501,7 @@ async function main() {
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }

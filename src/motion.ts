@@ -9,6 +9,8 @@ export interface Motion {
   /** Speed brake and ground spoiler panels, and the speed brake lever. */
   speedbrake: number; groundSpoilers: number; speedbrakeLever: number;
   gear: number; throttle: number; mixture: number; trim: number; reverser: number;
+  /** How far the 737's wings are bent up by their load, in metres at the model's measure. */
+  flex: number;
   /** Propeller RPM, or fan speed as N1 percent. */
   rpm: number;
   /** Fuel aboard in pounds, and the local time of day in hours, for the Cessna's small gauges. */
@@ -45,6 +47,12 @@ export function cessnaValues(m: Motion): Values {
   };
 }
 
+/** Wings carry the weight once flying; on the ground they take it up as speed builds. */
+export function wingFlex(load: number, onGround: boolean, ias: number): number {
+  const carried = onGround ? Math.min(1, (ias / 140) ** 2) : 1;
+  return Math.max(-0.5, Math.min(2.5, load)) * 0.13 * carried;
+}
+
 export function jetValues(m: Motion): Values {
   const values: Values = {
     // Scaled so the surfaces reach the real aircraft's limits: about 20 degrees.
@@ -59,6 +67,7 @@ export function jetValues(m: Motion): Values {
     'controls/flight/elevator-trim': m.trim * 0.1,
     'controls/flight/flaps': m.flapLever,
     'controls/flight/speedbrake-norm': m.speedbrakeLever,
+    'sim/systems/wingflexer/z-m': m.flex,
   };
   for (let i = 0; i < 3; i++) values[`gear/gear[${i}]/position-norm`] = m.gear;
   for (let i = 0; i < 2; i++) {

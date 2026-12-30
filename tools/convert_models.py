@@ -489,7 +489,7 @@ convert("c172-cockpit", [("c172p/Models/c172p.xml", NOUGHT)], replace=PAINT, wan
 
 MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
     + tuple(f"sim/multiplay/generic/float[{i}]" for i in (7, 8, 9, 11)) \
-    + tuple(f"controls/flight/spoiler-{i}" for i in range(1, 13)) \
+    + tuple(f"controls/flight/spoiler-{i}" for i in range(1, 13)) + ("sim/systems/wingflexer/z-m",) \
     + tuple(f"gear/gear[{i}]/position-norm" for i in range(3)) \
     + tuple(f"engines/engine[{i}]/{n}" for i in range(2) for n in ("n1", "reverser-pos-norm"))
 # FlightGear keeps one model file for the whole family; its hinges suit the MAX 8 mesh too.

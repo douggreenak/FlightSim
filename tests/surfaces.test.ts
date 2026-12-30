@@ -24,7 +24,7 @@ type Node = Awaited<ReturnType<typeof model>>[number];
 
 const rest: Motion = {
   aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
-  gear: 1, throttle: 0, mixture: 1, trim: 0, reverser: 0, rpm: 0, fuelLbs: 240, clock: 14, dt: 0,
+  gear: 1, throttle: 0, mixture: 1, trim: 0, reverser: 0, rpm: 0, fuelLbs: 240, clock: 14, flex: 0, dt: 0,
 };
 
 /** The average movement of the rearmost points of the parts driven by a property, on one side. */
@@ -100,6 +100,11 @@ describe('737 spoilers', () => {
     const v = jetValues({ ...rest, speedbrake: 1 });
     for (const i of [1, 6, 7, 12]) expect(moved(nodes, panel(i), v, still).length()).toBeLessThan(0.001);
     for (const i of [2, 3, 4, 5, 8, 9, 10, 11]) expect(moved(nodes, panel(i), v, still).y).toBeGreaterThan(0.1);
+  });
+  it('bends the wingtips up under load, carrying the panels with it', () => {
+    const v = jetValues({ ...rest, flex: 0.13 });
+    for (const i of [1, 6, 7, 12]) expect(moved(nodes, panel(i), v, still).y).toBeGreaterThan(i === 6 || i === 7 ? -0.001 : 0.02);
+    expect(moved(nodes, 'sim/multiplay/generic/float[8]', v, still).y).toBeGreaterThan(0.2);
   });
   it('ignore small wheel movements', () => {
     expect(spoilerAngles({ wheel: 0.1, brake: 0, ground: 0 }).right).toEqual([0, 0, 0, 0, 0, 0]);

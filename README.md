@@ -42,7 +42,7 @@ This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and nee
 
 ## Controls
 
-Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, H hide instruments, drag to look around, C look ahead, G gear and N speedbrake (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
+Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, H hide instruments, drag to look around, C look ahead, G gear, N speedbrake and J reverse thrust (737), L easy handling, , and . for OBS 1, ; and ' for OBS 2 (Shift for 10°). Easy handling is on by default and holds your heading when you let go. A joystick's axes and buttons can be assigned, reversed and calibrated under **Help**. On a slow computer choose **Low graphics** under **Weather and settings**.
 
 ## Map data
 
