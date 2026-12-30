@@ -236,7 +236,7 @@ async function main() {
       // Begins a minute back, which covers most landings.
       replay = { at: Math.max(0, recorder.length - 60), playing: true, paused, view };
       paused = true;
-      if (view === 'cockpit' || view === 'panel') setView('outside');
+      if (view !== 'flyby') setView('outside');
     } else {
       paused = replay.paused;
       setView(replay.view);
@@ -257,7 +257,8 @@ async function main() {
   };
   replayAt.oninput = () => { if (replay) [replay.at, replay.playing] = [+replayAt.value, false]; };
   replayAt.onchange = () => replayAt.blur();
-  const nextView = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
+  // A replay is only watched from outside: the gauges record nothing.
+  const nextView = () => replay ? setView(view === 'outside' ? 'flyby' : 'outside') : setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
   let secretWind: [number, number] | null = null;
