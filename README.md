@@ -2,10 +2,37 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** planning. There is nothing to fly yet. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** early. You can fly the Cessna 172 around Fairbanks with two VOR receivers and DME. The ground is flat: terrain and imagery are not in yet. See [ROADMAP.md](ROADMAP.md) and the issues.
+
+## Run it
+
+```bash
+npm install
+npm run dev     # then open the address it prints
+npm test
+```
+
+## Put it on a web server (GoDaddy)
+
+The simulator is only static files. No server code, database or Vercel is needed.
+
+1. `npm run build`
+2. Upload **everything inside** `dist/` to `public_html/`, or to a folder such as `public_html/flightsim/`, with cPanel File Manager or FTP.
+3. `dist/.htaccess` is a hidden file and must be uploaded too. In File Manager, turn on **Show Hidden Files**.
+4. Open the site with `https://`. Browsers only allow joysticks on secure pages.
+
+This assumes Linux (cPanel) hosting. Windows hosting ignores `.htaccess` and needs a `web.config` instead.
+
+## Controls
+
+Arrows pitch and roll, Z/X rudder, R/F throttle, I/K trim, [ ] flaps, Space brakes, P pause, V view, M map, L easy handling. Easy handling is on by default and holds your heading when you let go.
+
+## Updating navigation data
+
+Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
 It is for learning and fun, not for real-world navigation.
 
 ## License
 
-GPL-2.0-or-later. Third-party data, models and libraries keep their own licenses.
+GPL-2.0-or-later. Third-party parts keep their own licenses, including JSBSim and its Cessna 172P model (`public/jsbsim/`), and the `@0x62/jsbsim-wasm` build (MIT).

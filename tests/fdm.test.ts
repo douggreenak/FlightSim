@@ -1,0 +1,60 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createFdm, STEP, type Controls, type Start } from '../src/sim/fdm';
+
+const wasm = join(dirname(createRequire(import.meta.url).resolve('@0x62/jsbsim-wasm/wasm/binary')), 'jsbsim_wasm');
+const runway: Start = { lat: 64.8032, lon: -147.885, headingTrue: 38, groundElevFt: 439 };
+const air: Start = { ...runway, altFt: 4500, headingTrue: 0 };
+const turn = (a: number, b: number) => ((a - b + 540) % 360) - 180;
+
+let fdm: Awaited<ReturnType<typeof createFdm>>;
+beforeAll(async () => {
+  fdm = await createFdm({
+    moduleUrl: pathToFileURL(`${wasm}.mjs`).href,
+    wasmUrl: `${wasm}.wasm`,
+    readFile: f => readFile(join('public/jsbsim', f), 'utf8'),
+  });
+});
+
+function fly(seconds: number, c: Controls, assisted = false) {
+  for (let t = 0; t < seconds; t += STEP) {
+    fdm.apply(assisted ? fdm.assist(c) : c);
+    fdm.step();
+  }
+  return fdm.state();
+}
+
+describe('control directions', () => {
+  it('rolls right with positive aileron', async () => {
+    const c = await fdm.reset(air);
+    expect(fly(1, { ...c, aileron: 0.5 }).roll).toBeGreaterThan(5);
+  });
+  it('yaws right with positive rudder', async () => {
+    const c = await fdm.reset(air);
+    expect(fly(1, { ...c, rudder: 0.5 }).yawRate).toBeGreaterThan(3);
+  });
+  it('pitches up with negative elevator', async () => {
+    const c = await fdm.reset(air);
+    const before = fdm.state().pitch;
+    expect(fly(1, { ...c, elevator: -0.4 }).pitch).toBeGreaterThan(before + 3);
+  });
+});
+
+describe('easy handling', () => {
+  it('takes off and climbs without aileron or rudder input', async () => {
+    const c = await fdm.reset(runway);
+    const s = fly(45, { ...c, throttle: 1 }, true);
+    expect(s.aglFt).toBeGreaterThan(100);
+    expect(Math.abs(turn(s.headingTrue, 38))).toBeLessThan(20);
+    expect(Math.abs(s.roll)).toBeLessThan(10);
+  });
+  it('holds heading and altitude roughly after an air start', async () => {
+    const c = await fdm.reset(air);
+    const s = fly(60, c, true);
+    expect(Math.abs(turn(s.headingTrue, 0))).toBeLessThan(10);
+    expect(Math.abs(s.altFt - 4500)).toBeLessThan(400);
+  });
+});

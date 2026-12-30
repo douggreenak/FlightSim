@@ -22,8 +22,9 @@ Each phase is a GitHub milestone. The issues under it hold the detail.
 
 These are starting choices, to be confirmed in phase 0.
 
-- Flight model: JSBSim compiled to WebAssembly
-- Rendering: three.js (WebGPU, with a WebGL fallback)
+- Flight model: JSBSim 1.2.4 as WebAssembly, from the `@0x62/jsbsim-wasm` package
+- Hosting: static files on an ordinary web server (GoDaddy), no Vercel or server code
+- Rendering: three.js (WebGL for now)
 - Language: TypeScript, built with Vite
 - Terrain: AWS Terrain Tiles elevation; satellite imagery source to be chosen
 - Navigation data: FAA NASR 28-day subscription

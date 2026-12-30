@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlightSim: VOR around Fairbanks</title>
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="status">Loading…</div>
+  <header>
+    <select id="start" aria-label="Start position"></select>
+    <button id="reset">Restart</button>
+    <button id="pause">Pause (P)</button>
+    <button id="chase">View (V)</button>
+    <label>Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
+      at <input id="windKts" type="number" value="0" min="0" max="60"> kt</label>
+    <label><input id="leveler" type="checkbox" checked> Easy handling (L)</label>
+    <button id="help">Help</button>
+  </header>
+  <aside>
+    <canvas id="map" width="300" height="300"></canvas>
+    <div><button id="zoomIn">+</button> <button id="zoomOut">−</button> <button id="mapToggle">Hide map (M)</button></div>
+  </aside>
+  <footer>
+    <canvas id="panel" width="640" height="344"></canvas>
+    <div><div id="radios"></div><div id="engine"></div></div>
+  </footer>
+  <dialog id="helpBox">
+    <h2>Controls</h2>
+    <p>Arrows: pitch and roll (Down pulls the nose up)<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
+      I / K or Home / End: pitch trim<br>[ / ]: flaps<br>Space or B: brakes<br>P: pause · V: view · M: map · L: easy handling (holds your heading when you let go)</p>
+    <p>A connected joystick or yoke is picked up after you move it or press a button.</p>
+    <h3>Joystick axes</h3>
+    <div id="axes"></div>
+    <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
