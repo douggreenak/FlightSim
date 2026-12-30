@@ -11,6 +11,7 @@ export interface Navaid extends LatLon {
     course: number;
     glide?: LatLon & { elevFt: number; angle: number };
     dme?: LatLon;
+    markers?: (LatLon & { type: string })[];
   };
 }
 
@@ -122,4 +123,21 @@ export function readDme(station: Navaid | undefined, pos: Position): number | nu
   if (station.ils ? readIls(station, pos).flag !== 'LOC' : nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
   if (isRestricted(parseRestrictions(station.remarks, 'DME'), radialFrom(station, pos), nm, pos.altFt)) return null;
   return Math.hypot(nm, (pos.altFt - (station.elevFt ?? 0)) / 6076.12);
+}
+
+export type Marker = 'OM' | 'MM' | 'IM';
+
+/**
+ * The marker beacon overhead, if any. Its 75 MHz beam is a narrow fan straight up,
+ * so it is heard for only a few seconds, whatever the radios are tuned to.
+ */
+export function markerOver(navaids: Navaid[], pos: Position): Marker | null {
+  for (const station of navaids) {
+    for (const marker of station.ils?.markers ?? []) {
+      const height = pos.altFt - (station.elevFt ?? 0);
+      // The fan spreads with height.
+      if (height < 3000 && distanceNm(marker, pos) * 1852 < 60 + Math.max(0, height) * 0.15) return marker.type as Marker;
+    }
+  }
+  return null;
 }

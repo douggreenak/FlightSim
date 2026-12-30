@@ -130,7 +130,7 @@ function lamps(group: THREE.Group, tip: [number, number, number], tail: [number,
 }
 
 /** A live instrument face: part of a canvas shown on a flat shape in the cockpit. */
-function face(geometry: THREE.BufferGeometry, map: THREE.Texture, at: [number, number, number]) {
+function face(geometry: THREE.BufferGeometry, map: THREE.Texture | null, at: [number, number, number]) {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, toneMapped: false }));
   mesh.position.set(...at);
   return mesh;
@@ -214,6 +214,15 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(ring);
   }
 
+  // The marker lamps on the audio panel: white over the inner marker, blue outer, amber middle.
+  const markerLamps = ([['IM', 0.049, '#ffffff'], ['OM', 0.0632, '#5aa8ff'], ['MM', 0.0785, '#ffb43a']] as const).map(([type, x, colour]) => {
+    const lamp = face(new THREE.PlaneGeometry(0.0115, 0.0075), null, [x, 0.118, -0.3478]);
+    lamp.material.color.set(colour);
+    lamp.visible = false;
+    cockpit.add(lamp);
+    return { type, lamp };
+  });
+
   // NAV/COM one and two, each in use and standby, then the ADF.
   const windows = [
     ...[0.1, 0.046].flatMap(y => [0.056, 0.0925, 0.13, 0.162].map(x => lcd(cockpit, [x, y, -0.3485], 0.031, 0.0095, '#ff7a30'))),
@@ -230,6 +239,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, ready: false,
     animate(m, within) {
       spin += (m.rpm / 60) * Math.PI * 2 * m.dt;
+      for (const { type, lamp } of markerLamps) lamp.visible = m.marker === type;
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;

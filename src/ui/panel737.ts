@@ -23,6 +23,8 @@ export interface Panel737Data {
   vor: boolean; app: boolean;
   /** Altimeter setting, inches of mercury. */
   setting: number;
+  /** The marker beacon overhead, while keyed on. */
+  marker?: 'OM' | 'MM' | 'IM' | null;
 }
 
 type G = CanvasRenderingContext2D;
@@ -237,6 +239,14 @@ export function drawPfd(g: G, d: Panel737Data) {
       shape(g, [[323, y - 8], [328, y], [323, y + 8], [318, y]], MAGENTA);
     }
     text(g, `${d.nav[0].id}/${three(d.nav[0].obs)}°`, 118, 40, 12, INK, 'left');
+  }
+  if (d.marker) {
+    // Named above the attitude display's right shoulder, flashing with the tone.
+    const colour = { OM: '#5ad8ff', MM: '#ffb43a', IM: INK }[d.marker];
+    g.strokeStyle = colour;
+    g.lineWidth = 2;
+    g.strokeRect(326, 50, 34, 22);
+    text(g, d.marker, 343, 61, 14, colour);
   }
 }
 

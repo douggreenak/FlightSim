@@ -15,7 +15,8 @@ import { createTouch } from './ui/touch';
 import { nextScale } from './resolution';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
-import { readVor, receives, type Navaid } from './nav/vor';
+import { markerOver, readVor, receives, type Navaid } from './nav/vor';
+import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
@@ -166,7 +167,7 @@ async function main() {
     try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
   });
   const readButtons = createButtonReader();
-  const look = createLook($('view'), () => view === 'outside'), sound = createSound(), callouts = createCallouts();
+  const look = createLook($('view'), () => view === 'outside'), sound = createSound(), markerSound = createMarker(), callouts = createCallouts();
   // (act is declared further down, and hoisted.)
   const touch = createTouch($('touch'), what => act(what));
   // Today's pressure, and what the altimeter and heading gyro have been set to.
@@ -551,7 +552,11 @@ async function main() {
       if (track.length > 1800) track.shift();
     }
     const tuned = radios.tuned();
+    const beacon = markerOver(navaids, s);
+    const keyed = beacon && markerKeyed(beacon, performance.now() / 1000) ? beacon : null;
+    markerSound(paused || wreck || !$<HTMLInputElement>('sounds').checked ? null : beacon);
     scene.render(s, view, {
+      marker: keyed,
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
@@ -581,7 +586,7 @@ async function main() {
       ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
     if (aircraft.jet) {
       drawPanel737(panel, {
-        adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: +setting.value || pressure,
+        marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: +setting.value || pressure,
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
@@ -614,7 +619,7 @@ async function main() {
     document.body.dataset.busy = String(scene.busy());
     if (scene.busy() === 0) uncover();
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
   }

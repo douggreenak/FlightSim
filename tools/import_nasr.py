@@ -65,6 +65,11 @@ def main(path):
     def part(name):
         return {(r["ARPT_ID"], r["RWY_END_ID"]): r for r in rows(z, name) if r["STATE_CODE"] == "AK" and r["LAT_DECIMAL"]}
     glides, dmes = part("ILS_GS.csv"), part("ILS_DME.csv")
+    markers = {}
+    for r in rows(z, "ILS_MKR.csv"):
+        if r["STATE_CODE"] == "AK" and r["LAT_DECIMAL"] and r["COMPONENT_STATUS"].startswith("OPERATIONAL"):
+            markers.setdefault((r["ARPT_ID"], r["RWY_END_ID"]), []).append(
+                {"type": r["ILS_COMP_TYPE_CODE"], "lat": float(r["LAT_DECIMAL"]), "lon": float(r["LONG_DECIMAL"])})
     for key, r in part("ILS_BASE.csv").items():
         lat, lon = float(r["LAT_DECIMAL"]), float(r["LONG_DECIMAL"])
         if not inside(lat, lon) or r["COMPONENT_STATUS"].startswith(("DECOMMISSIONED", "SHUTDOWN")):
@@ -78,6 +83,8 @@ def main(path):
         if key in dmes:
             d = dmes[key]
             ils["dme"] = {"lat": float(d["LAT_DECIMAL"]), "lon": float(d["LONG_DECIMAL"])}
+        if key in markers:
+            ils["markers"] = markers[key]
         navaids.append({
             "id": "I-" + r["ILS_LOC_ID"], "type": "ILS", "name": f"{key[0]} RWY {key[1]}", "lat": lat, "lon": lon,
             "elevFt": float(r["SITE_ELEVATION"]), "freq": float(r["LOC_FREQ"]), "channel": "", "declination": var,

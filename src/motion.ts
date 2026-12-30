@@ -3,6 +3,8 @@ import { spoilerAngles } from './sim/spoilers';
 
 /** Everything that moves on the drawn aircraft. */
 export interface Motion {
+  /** The marker beacon overhead while its signal is keyed on. */
+  marker?: 'OM' | 'MM' | 'IM' | null;
   aileron: number; elevator: number; rudder: number;
   /** Flap position, and the lever that commands it, 0 up to 1 full. */
   flaps: number; flapLever: number;
