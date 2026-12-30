@@ -8,6 +8,7 @@ import { createTreeKinds } from './trees';
 import type { Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
+import { within } from './polygons';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
@@ -147,6 +148,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     `);
   };
   const forest = createTreeKinds(shadows);
+  let paved = within([]);
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
   /** Trees for one of the closest tiles, placed relative to its centre. */
@@ -158,7 +160,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const places: THREE.Vector3[] = [];
     for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data)) {
       const p = tilePoint(t, u, v);
-      if (flatten(p, -9999) !== -9999) continue; // Keep the airfields clear.
+      if (flatten(p, -9999) !== -9999 || paved(p.lat, p.lon)) continue; // Keep the airfields clear.
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));
@@ -299,6 +301,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setWater(data: Water) {
       water.load(data);
+      nodes.forEach(dispose);
+      nodes = new Map();
+    },
+    /** Outlines of pavement, where no trees grow. */
+    setPaved(rings: [number, number][][]) {
+      paved = within(rings);
       nodes.forEach(dispose);
       nodes = new Map();
     },

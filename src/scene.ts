@@ -316,7 +316,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     });
     if (pond) airfields.setPond(pond[0]);
   };
-  const loadAeroway = (data: Aeroway) => airfields.load(data);
+  const loadAeroway = (data: Aeroway) => {
+    airfields.load(data);
+    terrain.setPaved(data.aprons.map(a => a[1]));
+  };
   const loadRoads = (data: RoadData) => {
     const roads = decodeRoads(data);
     streets.load(roads);
