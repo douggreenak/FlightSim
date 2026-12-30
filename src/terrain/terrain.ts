@@ -112,6 +112,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float close = 1.0 - smoothstep(7000.0, 14000.0, length(vAt - cameraPosition));
       // Not among buildings, where dark patches are their shadows.
       wet = max(wet, level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.012, 0.028, around)));
+      // The picture's water often reaches past the mapped shore, and would show as a dark rim.
+      vec2 texel = vec2(1.6 / 256.0, 0.0);
+      float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
+        max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
+      wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.016, 0.034, around)));
       if (wet > 0.0) {
         // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
         vec2 p = vAt.xz / 14.0;
@@ -121,7 +126,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 eye = normalize(cameraPosition - vAt);
         float glance = pow(1.0 - max(dot(n, eye), 0.0), 4.0);
         vec3 bounce = reflect(-eye, n);
-        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), 0.12 + 0.65 * glance);
+        // Gusts roughen patches of the surface, which then mirror less of the sky.
+        float gusts = grain(vAt.xz / 260.0 + time * 0.03) * 0.6 + grain(vAt.zx / 71.0) * 0.4;
+        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), (0.1 + 0.55 * glance) * (0.65 + 0.6 * gusts));
         open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 600.0) * 1.1 * (1.0 - dull);
         // Snow lies on the ice in drifts, lit like the snow on the banks.
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0)) * (0.9 + 0.2 * grain(vAt.xz / 260.0)) * warmth;
