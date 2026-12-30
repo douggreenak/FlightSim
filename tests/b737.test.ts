@@ -153,3 +153,18 @@ describe('autopilot', () => {
     expect(Math.abs(reading.needle)).toBeLessThan(0.2);
   });
 });
+
+describe('ILS start', () => {
+  it('flies level at approach speed until you do something', async () => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset({ ...runway, altFt: 2639, approach: true });
+    let lo = 2639, hi = 2639;
+    for (let i = 0; i < 12; i++) {
+      const s = fly(5, c, true);
+      lo = Math.min(lo, s.altFt); hi = Math.max(hi, s.altFt);
+    }
+    expect(hi - lo).toBeLessThan(150);
+    expect(fdm.state().ias).toBeGreaterThan(138);
+    expect(fdm.state().ias).toBeLessThan(152);
+  });
+});
