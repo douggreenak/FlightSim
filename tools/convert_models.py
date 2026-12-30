@@ -18,8 +18,11 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import occlusion  # noqa: E402
+import tail_paint  # noqa: E402
 
 FG = ".cache/fg"
 OUT = "public/models"
@@ -407,7 +410,10 @@ LIVERY = ["-stroke", "none",
           "-draw", "polygon 6606,553 6650,553 6606,584", "-draw", "polygon 6662,601 6662,621 6652,621"]
 for strip in ("8192x130+0+415", "8192x130+0+1645"):
     LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
-RETOUCH = {"max/Models/Liveries-9/ASA.png": LIVERY}
+LIVERY_FILE = "max/Models/Liveries-9/ASA.png"
+RETOUCH = {LIVERY_FILE: LIVERY,
+           # The ducts and reversers are drawn in primer yellow; seen from outside they are dark metal.
+           "max/Models/Liveries-engine/ASA.png": ["-fuzz", "3%", "-fill", "#4b4f56", "-opaque", "#c1ce85"]}
 
 
 def texture_store(limit, replace):
@@ -431,8 +437,17 @@ def texture_store(limit, replace):
                 if decal:
                     size = max(size, 2048)
                 if decal or not os.path.exists(target):
-                    subprocess.run(["convert", os.path.join(FG, source), *RETOUCH.get(source, []), "-resize", f"{size}x{size}>", "-strip",
-                                    "-define", "webp:alpha-quality=90", "-quality", "86", target], check=True)
+                    pack = ["-strip", "-define", "webp:alpha-quality=90", "-quality", "86", target]
+                    shrink = [os.path.join(FG, source), *RETOUCH.get(source, []), "-resize", f"{size}x{size}>"]
+                    if source == LIVERY_FILE:
+                        raw = subprocess.run(["convert", *shrink, "-depth", "8", "rgb:-"], capture_output=True, check=True).stdout
+                        image = np.frombuffer(raw, np.uint8).reshape(size, size, 3)
+                        mesh = []
+                        read_ac(os.path.join(FG, "max/Models/737-9.ac"), IDENTITY, (0, 0, 0), mesh)
+                        image = tail_paint.repaint(image, mesh)
+                        subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", *pack], input=image.tobytes(), check=True)
+                    else:
+                        subprocess.run(["convert", *shrink, *pack], check=True)
                 names[source] = (name, decal)
         return names[source]
 
@@ -508,12 +523,16 @@ MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
     + tuple(f"controls/flight/spoiler-{i}" for i in range(1, 13)) + ("sim/systems/wingflexer/z-m",) \
     + tuple(f"gear/gear[{i}]/position-norm" for i in range(3)) \
     + tuple(f"engines/engine[{i}]/{n}" for i in range(2) for n in ("n1", "reverser-pos-norm"))
-# FlightGear keeps one model file for the whole family; its hinges suit the MAX 8 mesh too.
+# FlightGear keeps one model file for the whole family. The 737-8 and 737-9 meshes
+# are the same shape and differ only in how paint is wrapped round the fuselage
+# and doors. The one Alaska livery was drawn for the 9's wrapping, so that mesh
+# is used: on the 8's, the tail's bands miss their continuation on the body.
 convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFACES, skip=r".",
         replace={"max/Models/737-8.png": ("max/Models/Liveries-9/ASA.png", 4096),
+                 "max/Models/737-9.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/737-10.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
-        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone", mesh="max/Models/737-8.ac")
+        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone|^(hinge|handle|socket)\.", mesh="max/Models/737-9.ac")
 
 MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-manual", "controls/flight/rudder",
                 "controls/flight/elevator-trim", "controls/flight/flaps", "controls/flight/speedbrake-norm",

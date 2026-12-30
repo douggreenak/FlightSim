@@ -151,7 +151,7 @@ export function createReflections(renderer: THREE.WebGLRenderer, air: Atmosphere
   const dome = createSkyDome(air);
   dome.material.depthTest = true;
   scene.add(dome);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4a5540' }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#5f625c' }));
   ground.position.y = -40;
   scene.add(ground);
   const generator = new THREE.PMREMGenerator(renderer);
@@ -161,7 +161,7 @@ export function createReflections(renderer: THREE.WebGLRenderer, air: Atmosphere
   return {
     /** The same texture object is refreshed, so materials need not change. */
     update(snow: number) {
-      (ground.material as THREE.MeshBasicMaterial).color.set('#4a5540').lerp(new THREE.Color('#c8ccd4'), snow).multiplyScalar(air.daylight.value);
+      (ground.material as THREE.MeshBasicMaterial).color.set('#5f625c').lerp(new THREE.Color('#c8ccd4'), snow).multiplyScalar(air.daylight.value);
       camera.update(renderer, scene);
       out = generator.fromCubemap(target.texture, out as THREE.WebGLCubeRenderTarget | null) as THREE.WebGLRenderTarget;
       return out.texture;
