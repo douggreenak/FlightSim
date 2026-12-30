@@ -13,6 +13,10 @@ export interface Aeroway {
 }
 
 const SHOW_NM = 6, CELL = 0.05;
+/** Within this many metres a parked aircraft is drawn in full. */
+const DETAIL_M = 400;
+
+interface Fleet { places: THREE.Matrix4[]; near: THREE.InstancedBufferAttribute; far: THREE.InstancedMesh; detailed: THREE.InstancedMesh[]; close: number }
 /** How far a parked aircraft's middle stands above its wheels. */
 const PARKED_HEIGHT = 1.97;
 /** Control towers at Fairbanks International, Fort Wainwright and Eielson, as placed by OpenStreetMap. */
@@ -107,6 +111,27 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   /** The airport beacon: green and white in turn. */
   const beacon = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false });
   const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
+
+  // A dozen boxes' worth of light aircraft, for those too far off to tell apart.
+  const slab = (w: number, h: number, l: number, y: number, z: number) => new THREE.BoxGeometry(w, h, l).translate(0, y, z);
+  const standIn = mergeGeometries([slab(1.05, 1.2, 5, -0.6, -0.4), slab(0.45, 0.5, 3.4, -0.45, 3.6), slab(11, 0.14, 1.5, 0.2, -0.5), slab(3.5, 0.1, 0.9, -0.4, 4.9), slab(0.1, 1.5, 1, 0.4, 4.9)]);
+  const white = new THREE.MeshLambertMaterial({ color: '#d9dcde' });
+  let sorted = 0;
+  const spot = new THREE.Vector3(), eye = new THREE.Vector3();
+  /** Puts the aircraft near this place first, to be drawn in full. */
+  function arrange(rows: Fleet) {
+    const near: THREE.Matrix4[] = [], far: THREE.Matrix4[] = [];
+    for (const m of rows.places) (spot.setFromMatrixPosition(m).distanceTo(eye) < DETAIL_M ? near : far).push(m);
+    near.forEach((m, i) => m.toArray(rows.near.array, i * 16));
+    far.forEach((m, i) => rows.far.setMatrixAt(i, m));
+    // Until the model has arrived the stand-ins serve for all.
+    rows.close = rows.detailed.length ? near.length : 0;
+    if (!rows.detailed.length) near.forEach((m, i) => rows.far.setMatrixAt(far.length + i, m));
+    rows.far.count = rows.places.length - rows.close;
+    rows.far.instanceMatrix.needsUpdate = true;
+    rows.near.needsUpdate = true;
+    for (const mesh of rows.detailed) mesh.count = rows.close;
+  }
 
   /** Parked Cessnas: each piece of the flying model, drawn once for every aircraft. */
   let pieces: Promise<THREE.Mesh[]> | undefined;
@@ -311,22 +336,44 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (!at) return undefined;
       moored.push(new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle), new THREE.Vector3(1, 1, 1)));
     }
-    const fill = (places: THREE.Matrix4[], geometry: THREE.BufferGeometry, material: THREE.Material, afloat: boolean) => {
-      const copies = new THREE.InstancedMesh(geometry, material, places.length);
-      places.forEach((m, i) => copies.setMatrixAt(i, m));
-      copies.computeBoundingSphere();
+    /** Rows of aircraft: the nearest get the whole model and a shadow, the rest a stand-in. */
+    const fleet = (places: THREE.Matrix4[], afloat: boolean) => {
+      const near = new THREE.InstancedBufferAttribute(new Float32Array(places.length * 16), 16);
+      const far = new THREE.InstancedMesh(standIn, white, places.length);
+      places.forEach((m, i) => {
+        m.toArray(near.array, i * 16);
+        far.setMatrixAt(i, m);
+      });
+      far.computeBoundingSphere();
+      far.userData.parked = true;
+      far.userData.afloat = afloat;
+      out.add(far);
+      const these: Fleet = { places, near, far, detailed: [], close: 0 };
+      (out.userData.fleets ??= [] as Fleet[]).push(these);
+      return these;
+    };
+    const fill = (rows: Fleet, geometry: THREE.BufferGeometry, material: THREE.Material, afloat: boolean) => {
+      const copies = new THREE.InstancedMesh(geometry, material, rows.places.length);
+      copies.instanceMatrix = rows.near;
+      copies.boundingSphere = rows.far.boundingSphere;
       const shadow = shadows.of(copies, PARKED_HEIGHT);
-      copies.userData.parked = shadow.userData.parked = true;
-      copies.userData.afloat = shadow.userData.afloat = afloat;
+      for (const m of [copies, shadow]) {
+        m.count = rows.close;
+        m.userData.parked = true;
+        m.userData.afloat = afloat;
+        rows.detailed.push(m);
+      }
       out.add(copies, shadow);
     };
-    if (moored.length) fill(moored, floats, aluminium, true);
-    if (parked.length || moored.length) {
+    const ashore = parked.length ? fleet(parked, false) : null, adrift = moored.length ? fleet(moored, true) : null;
+    if (adrift) fill(adrift, floats, aluminium, true);
+    if (ashore || adrift) {
       void loadPieces().then(list => {
         for (const piece of list) {
-          if (parked.length) fill(parked, piece.geometry, piece.material as THREE.Material, false);
-          if (moored.length) fill(moored, piece.geometry, piece.material as THREE.Material, true);
+          if (ashore) fill(ashore, piece.geometry, piece.material as THREE.Material, false);
+          if (adrift) fill(adrift, piece.geometry, piece.material as THREE.Material, true);
         }
+        sorted = 0;
       });
     }
     return out;
@@ -339,7 +386,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape, floats].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats, standIn].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;
@@ -409,6 +456,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       beacon.color.set(second < 1.5 ? '#40ff70' : '#ffffff');
       beacon.visible = brightness < 0.6 && second % 1.5 < 0.6;
       if (!show) return;
+      if (performance.now() - sorted > 500) {
+        sorted = performance.now();
+        eye.copy(local(at));
+        for (const site of sites.values()) for (const rows of (site.group?.userData.fleets ?? []) as Fleet[]) arrange(rows);
+      }
       // A windsock stands straight out at 15 knots and hangs in calm, never quite still.
       const t = performance.now() / 1000;
       flags.forEach((flag, i) => {
