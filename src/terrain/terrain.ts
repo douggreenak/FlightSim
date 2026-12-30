@@ -61,6 +61,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
+      // Haze in the pictures leaves dry ground bluish; water is painted separately below.
+      rich.b = min(rich.b, max(rich.r, rich.g));
       // Northern grass is more olive than the satellite pictures make it.
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), snow);
       // Snow keeps the shape of what lies under it, and slides off steep rock.

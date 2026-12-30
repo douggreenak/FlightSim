@@ -29,10 +29,12 @@ export function createTreeKinds(shadows: Shadows) {
   const spruce = graded(mergeGeometries([
     trunk(0.28, 3), bough(2.5, 3.6, 3.6, 0), bough(2.05, 3.3, 5.5, 0.3), bough(1.6, 3, 7.3, 0.55), bough(1.1, 2.9, 9.1, 0.1),
   ]), 11.5);
-  // A birch crown is a few uneven clumps.
-  const clump = (radius: number, x: number, y: number, z: number) => new THREE.IcosahedronGeometry(radius, 0).scale(1, 1.25, 1).translate(x, y, z);
+  // A birch crown is a loose cluster of small, uneven clumps.
+  const clump = (radius: number, x: number, y: number, z: number) =>
+    new THREE.IcosahedronGeometry(radius, 0).rotateX(x * 2.1 + y).rotateY(z * 3.7 + y * 1.3).scale(1, 1.2, 1).translate(x, y, z);
   const birch = graded(mergeGeometries([
-    trunk(0.22, 4).toNonIndexed(), clump(2, 0, 5.4, 0), clump(1.5, 1.2, 6.9, 0.4), clump(1.4, -1.1, 6.6, -0.6), clump(1.2, 0.1, 8.3, 0.1),
+    trunk(0.22, 4).toNonIndexed(), clump(1.6, 0, 5.3, 0), clump(1.2, 1.3, 6.2, 0.5), clump(1.15, -1.2, 6.4, -0.5), clump(1.2, 0.3, 7.2, -1),
+    clump(1.1, -0.4, 7.5, 0.9), clump(0.95, 0.5, 8.6, 0.2), clump(0.8, -1.3, 4.9, 0.8), clump(0.8, 1.1, 4.7, -0.9),
   ]), 9.5);
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2.4, 10, 4, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
@@ -40,21 +42,19 @@ export function createTreeKinds(shadows: Shadows) {
   const leaf = () => new THREE.MeshLambertMaterial({ vertexColors: true });
   const kinds = [
     { geometry: spruce, far: spruceFar, material: leaf(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66') },
-    { geometry: birch, far: birchFar, material: leaf(), summer: new THREE.Color('#6d8a3c'), winter: new THREE.Color('#8b8078') },
+    { geometry: birch, far: birchFar, material: leaf(), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#8b8078') },
   ];
   kinds.forEach(k => k.material.color.copy(k.summer));
+  kinds[1].material.alphaHash = true;
+  kinds[1].material.opacity = 0.8;
 
   return {
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
       kinds.forEach(k => k.material.color.copy(k.summer).lerp(k.winter, amount));
-      // A leafless birch crown is mostly gaps between twigs.
-      const birches = kinds[1].material, bare = amount > 0.75;
-      if (birches.alphaHash !== bare) {
-        birches.alphaHash = bare;
-        birches.opacity = bare ? 0.35 : 1;
-        birches.needsUpdate = true;
-      }
+      // Speckled gaps between the leaves; far more of them once the leaves have fallen.
+      const birches = kinds[1].material;
+      birches.opacity = amount > 0.75 ? 0.35 : 0.8;
     },
     /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
     plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
