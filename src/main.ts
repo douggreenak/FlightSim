@@ -26,6 +26,7 @@ import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
+import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
@@ -47,15 +48,15 @@ const readFile = async (path: string) => {
 
 async function main() {
   const assets = { moduleUrl, wasmUrl, readFile };
-  const [nav, apt, cessna, fixData] = await Promise.all(
-    [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json')]);
+  const [nav, apt, cessna, fixData, victor] = await Promise.all(
+    [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json'), json('data/airways.json')]);
   // The 737's flight model is loaded the first time it is chosen.
   const fdms: Partial<Record<Aircraft['id'], typeof cessna>> = { c172: cessna };
   let fdm = cessna, aircraft = AIRCRAFT.c172;
   const aircraftSelect = $<HTMLSelectElement>('aircraft');
   Object.values(AIRCRAFT).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
   const autopilot = createAutopilot();
-  const navaids: Navaid[] = nav.navaids, airports: Airport[] = apt.airports;
+  const navaids: Navaid[] = nav.navaids, airports: Airport[] = apt.airports, airways = stretches(victor.legs);
   $('cycle').textContent = nav.cycle;
   const scene = createScene($<HTMLCanvasElement>('view'), airports);
 
@@ -632,7 +633,8 @@ async function main() {
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
     if (scene.busy() === 0) uncover();
-    drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports);
+    drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
+      $<HTMLInputElement>('airways').checked ? airways : []);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);

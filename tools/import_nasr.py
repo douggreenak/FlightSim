@@ -101,7 +101,28 @@ def main(path):
         if inside(lat, lon):
             fixes[r["FIX_ID"]] = [round(lat, 5), round(lon, 5)]
     json.dump({"cycle": cycle, "fixes": fixes}, open("public/data/fixes.json", "w"), separators=(",", ":"))
-    print(f"cycle {cycle}: {len(navaids)} navaids, {len(out)} airports")
+    # Victor airways, leg by leg. Each runs along a radial of the VOR it leaves.
+    where = dict(fixes)
+    where.update({n["id"]: [round(n["lat"], 5), round(n["lon"], 5)] for n in navaids if "VOR" in n["type"]})
+    stations = ("VOR", "VORTAC", "VOR/DME")
+    chains = {}
+    for r in rows(z, "AWY_SEG_ALT.csv"):
+        if r["AWY_ID"].startswith("V") and r["STATE_CODE"] == "AK":
+            chains.setdefault((r["AWY_ID"], r["AWY_LOCATION"]), []).append(r)
+    legs = []
+    for (name, _), chain in sorted(chains.items()):
+        chain.sort(key=lambda r: int(r["POINT_SEQ"]))
+        for r, onward in zip(chain, chain[1:]):
+            a, b = r["FROM_POINT"], onward["FROM_POINT"]
+            if r["AWY_SEG_GAP_FLAG"] == "Y" or a not in where or b not in where or not r["MAG_COURSE"].strip():
+                continue
+            legs.append({"airway": name, "from": a, "to": b, "a": where[a], "b": where[b],
+                         "course": num(r["MAG_COURSE"]), "opposite": num(r["OPP_MAG_COURSE"]),
+                         "nm": num(r["MAG_COURSE_DIST"]), "mea": num(r["MIN_ENROUTE_ALT"]),
+                         "stationA": r["FROM_PT_TYPE"].strip() in stations,
+                         "stationB": onward["FROM_PT_TYPE"].strip() in stations})
+    json.dump({"cycle": cycle, "legs": legs}, open("public/data/airways.json", "w"), separators=(",", ":"))
+    print(f"cycle {cycle}: {len(navaids)} navaids, {len(out)} airports, {len(legs)} airway legs")
 
 if __name__ == "__main__":
     main(sys.argv[1])

@@ -1,13 +1,49 @@
 import { destination, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, type Navaid } from '../nav/vor';
 import type { Airport } from '../scene';
+import type { Stretch } from '../nav/airways';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = []) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = []) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
   const xy = (p: LatLon): [number, number] => [w / 2 + (p.lon - own.lon) * 60 * cos * px, h / 2 - (p.lat - own.lat) * 60 * px];
   g.fillStyle = '#10161c'; g.fillRect(0, 0, w, h);
+
+  // Victor airways lie underneath, each a radial or two joined up.
+  g.font = '10px sans-serif'; g.lineWidth = 1;
+  const written: [number, number][] = [];
+  /** Text goes only where there is not some already. */
+  const label = (text: string, x: number, y: number) => {
+    if (x < -10 || x > w || y < 10 || y > h - 16 || written.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 12)) return;
+    written.push([x, y]);
+    g.fillText(text, x, y);
+  };
+  for (const { ends: [a, b] } of airways) {
+    g.strokeStyle = '#3d5670'; g.beginPath(); g.moveTo(...xy(a)); g.lineTo(...xy(b)); g.stroke();
+  }
+  for (const { names, ends } of airways) {
+    const [[x0, y0], [x1, y1]] = ends.map(xy), length = Math.hypot(x1 - x0, y1 - y0);
+    // The radial to set on the OBS, just outside each station's compass rose.
+    ends.forEach((end, i) => {
+      if (end.radial === null || radiusNm > 40 || length < 75) return;
+      const [x, y] = i ? [x1, y1] : [x0, y0], [u, v] = i ? [x0, y0] : [x1, y1];
+      g.fillStyle = '#8fc4f0';
+      label(`${String(end.radial).padStart(3, '0')}°`, x + ((u - x) / length) * 44 - 10, y + ((v - y) / length) * 44 + 4);
+    });
+    g.fillStyle = '#6f8aa6';
+    if (radiusNm <= 80 && length > 40) label(names.join(' '), (x0 + x1) / 2 + 3, (y0 + y1) / 2 - 3);
+  }
+  // Where legs meet away from a station is a fix, marked with the chart's triangle.
+  if (radiusNm <= 20) {
+    g.strokeStyle = g.fillStyle = '#6f8aa6';
+    for (const end of airways.flatMap(s => s.ends)) {
+      if (end.station) continue;
+      const [x, y] = xy(end);
+      g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y + 3); g.lineTo(x - 4, y + 3); g.closePath(); g.stroke();
+      label(end.id, x + 6, y + 9);
+    }
+  }
 
   // Airports as their runways, drawn true to shape close in and as short strokes far out.
   g.font = '10px sans-serif'; g.strokeStyle = g.fillStyle = '#aab2bc'; g.lineCap = 'round';
