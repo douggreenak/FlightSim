@@ -2,7 +2,7 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** ready to try. It has not yet been tested with a real joystick, on a school laptop or on a live web host. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** ready to try. Checked in Chromium and Firefox with software graphics; not in Safari. It has not yet been tested with a real joystick, on a school laptop or on a live web host. See [ROADMAP.md](ROADMAP.md) and the issues.
 
 ## What is in it
 
