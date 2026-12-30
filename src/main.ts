@@ -4,6 +4,8 @@ import geomagnetism from 'geomagnetism';
 import { bearingTrue, destination, wrap360 } from './nav/geo';
 import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
+import { gpsReading } from './nav/gps';
+import { createGpsBox } from './ui/gpsBox';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
@@ -35,7 +37,8 @@ const readFile = async (path: string) => {
 
 async function main() {
   const assets = { moduleUrl, wasmUrl, readFile };
-  const [nav, apt, cessna] = await Promise.all([json('data/navaids.json'), json('data/airports.json'), createFdm(assets)]);
+  const [nav, apt, cessna, fixData] = await Promise.all(
+    [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json')]);
   // The 737's flight model is loaded the first time it is chosen.
   const fdms: Partial<Record<Aircraft['id'], typeof cessna>> = { c172: cessna };
   let fdm = cessna, aircraft = AIRCRAFT.c172;
@@ -64,6 +67,16 @@ async function main() {
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
   const radios = createRadios($('radios'), navaids);
+  // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
+  const waypoint = (id: string) => {
+    const station = navaids.find(n => n.id === id && !n.ils);
+    if (station) return station;
+    const airport = airports.find(a => a.id === id || (a as Airport & { icao?: string }).icao === id);
+    if (airport) return airport.runways[0].ends[0];
+    const fix = fixData.fixes[id] as [number, number] | undefined;
+    return fix && { lat: fix[0], lon: fix[1] };
+  };
+  const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state());
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
   let challenges = buildChallenges(navaids);
   const challengeSelect = $<HTMLSelectElement>('challenge');
@@ -155,6 +168,7 @@ async function main() {
     wreck = null;
     challengePanel.show(challenge);
     if (challenge) {
+      gpsBox.gps.clear(); // Challenges are flown on the radios.
       challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
       setMap(false); // The map would give the answer away.
     } else setMap(true);
@@ -290,9 +304,10 @@ async function main() {
         if (aircraft.jet) {
           const state = fdm.state(), one = radios.tuned()[0];
           const here = { ...state, blocked: blocked(state) };
-          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation),
-            { reading: readVor(one.station, here, one.obs),
-              course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs }, STEP);
+          const route = gpsBox.following ? gpsBox.gps.update(state) : null;
+          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), route
+            ? { reading: gpsReading(route), course: wrap360(route.track - variation) }
+            : { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs }, STEP);
         }
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
@@ -312,6 +327,11 @@ async function main() {
     const tuned = radios.tuned();
     scene.render(s, chase);
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
+    const variation = magnetic.point([s.lat, s.lon]).decl;
+    const route = gpsBox.gps.update(s);
+    gpsBox.show(route, s.groundKts, variation);
+    // With GPS following, the first indicator shows the GPS course.
+    if (route && gpsBox.following) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
     const headingTrue = s.headingTrue;
     const adf = readAdf(radios.ndb(), s, headingTrue);
@@ -323,7 +343,8 @@ async function main() {
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
-          return { ...r, id: mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
+          const gpsShown = i === 0 && route && gpsBox.following;
+          return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
         }),
       });
     } else drawPanel(panel, { s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
@@ -331,7 +352,7 @@ async function main() {
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
-    drawMap(map, navaids, s, s.headingTrue, track, radius, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
+    drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)));
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${controls.speedbrake ? ' · SPEEDBRAKE' : ''}${controls.brake ? ' · BRAKE' : ''}${paused ? ' · PAUSED' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);

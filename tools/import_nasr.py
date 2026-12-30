@@ -86,6 +86,12 @@ def main(path):
 
     json.dump({"cycle": cycle, "navaids": navaids}, open("public/data/navaids.json", "w"), separators=(",", ":"))
     json.dump({"cycle": cycle, "airports": out}, open("public/data/airports.json", "w"), separators=(",", ":"))
+    fixes = {}
+    for r in rows(z, "FIX_BASE.csv"):
+        lat, lon = float(r["LAT_DECIMAL"]), float(r["LONG_DECIMAL"])
+        if inside(lat, lon):
+            fixes[r["FIX_ID"]] = [round(lat, 5), round(lon, 5)]
+    json.dump({"cycle": cycle, "fixes": fixes}, open("public/data/fixes.json", "w"), separators=(",", ":"))
     print(f"cycle {cycle}: {len(navaids)} navaids, {len(out)} airports")
 
 if __name__ == "__main__":

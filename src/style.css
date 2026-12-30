@@ -35,3 +35,5 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
 #buttons div { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 3px; }
 dialog { max-height: 90vh; }
 header select, header button { max-width: 100%; }
+.radio input.route { width: 130px; }
+.radio form { margin: 0; }

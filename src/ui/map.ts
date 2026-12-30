@@ -2,7 +2,7 @@ import { destination, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, type Navaid } from '../nav/vor';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, tuned: { station?: Navaid; obs: number }[]) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[]) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
   const xy = (p: LatLon): [number, number] => [w / 2 + (p.lon - own.lon) * 60 * cos * px, h / 2 - (p.lat - own.lat) * 60 * px];
@@ -16,6 +16,10 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     g.beginPath(); g.moveTo(...xy(destination(station, bearing + 180, 100))); g.lineTo(...xy(station));
     g.lineTo(...xy(destination(station, bearing, 100))); g.stroke(); g.setLineDash([]);
   });
+
+  g.strokeStyle = '#f6f'; g.lineWidth = 2; g.beginPath();
+  route.forEach((p, i) => (i ? g.lineTo(...xy(p)) : g.moveTo(...xy(p))));
+  g.stroke();
 
   g.strokeStyle = '#4ad'; g.lineWidth = 2; g.beginPath();
   track.forEach((p, i) => (i ? g.lineTo(...xy(p)) : g.moveTo(...xy(p))));
