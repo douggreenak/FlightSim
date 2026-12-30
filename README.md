@@ -44,6 +44,7 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim, [ ] flap
 
 | Data | Source | Terms |
 |---|---|---|
+| Buildings | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/buildings.json` | ODbL |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
@@ -53,6 +54,8 @@ Tiles load from those servers straight to the player's browser, not through your
 ## Updating navigation data
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
+
+Buildings are refreshed with `python3 tools/import_buildings.py <overpass.json>` (the query is at the top of that script). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 

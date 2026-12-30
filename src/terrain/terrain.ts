@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { LatLon } from '../nav/geo';
-import { createElevation, imagery } from './source';
-import { children, demTile, DETAIL, type Detail, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
+import { GRID, treeSpots } from './forest';
+import { createElevation, imagery, type Dem } from './source';
+import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
 
@@ -26,6 +27,34 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor *= vec4(mix(ground.rgb, white, snow * 0.88), ground.a);
     `);
   };
+  // One spruce, shared by every tree; its foot is at the origin.
+  const spruce = new THREE.ConeGeometry(3.2, 11, 5, 1, true).translate(0, 5.5, 0);
+  const green = new THREE.Color('#38552f'), frosted = new THREE.Color('#64736a');
+  const needles = new THREE.MeshLambertMaterial({ color: green.clone() });
+  const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
+
+  /** Trees for one of the closest tiles, placed relative to its centre. */
+  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3) {
+    // The bitmap was flipped for drawing on the ground; turn it back to north up.
+    sampler.setTransform(1, 0, 0, -1, 0, GRID);
+    sampler.drawImage(image, 0, 0, GRID, GRID);
+    const places: THREE.Vector3[] = [];
+    for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data)) {
+      const p = tilePoint(t, u, v);
+      if (flatten(p, -9999) !== -9999) continue; // Keep the airfields clear.
+      const at = local(p);
+      places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));
+    }
+    if (!places.length) return null;
+    const trees = new THREE.InstancedMesh(spruce, needles, places.length);
+    const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), upright = new THREE.Quaternion();
+    places.forEach((at, i) => {
+      const k = 0.6 + ((i * 7919) % 100) / 130;
+      trees.setMatrixAt(i, matrix.compose(at, upright, size.set(k, k, k)));
+    });
+    return trees;
+  }
+
   /** Darkens the imagery at dusk and night. */
   const tint = new THREE.Color(1, 1, 1);
 
@@ -68,6 +97,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       (node.mesh.material as THREE.Material).onBeforeCompile = snowy;
       node.mesh.position.set(centre.x, 0, centre.z);
+      if (t.z === MAX_ZOOM) {
+        const trees = plant(t, dem, image, centre);
+        if (trees) node.mesh.add(trees);
+      }
       node.mesh.visible = false;
       group.add(node.mesh);
     } catch (e) {
@@ -82,6 +115,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   function dispose(node: Node) {
     if (!node.mesh) return;
     group.remove(node.mesh);
+    node.mesh.children.forEach(c => (c as THREE.InstancedMesh).dispose());
     const material = node.mesh.material as THREE.MeshBasicMaterial;
     (material.map!.image as ImageBitmap).close();
     material.map!.dispose();
@@ -113,7 +147,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
     }
     request(t, n);
-    if (n.mesh) n.mesh.visible = true;
+    if (n.mesh) {
+      n.mesh.visible = true;
+      n.mesh.children.forEach(c => (c.visible = detail.scenery));
+    }
   }
 
   return {
@@ -127,6 +164,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setSnow(value: number) {
       snow.value = value;
+      needles.color.copy(green).lerp(frosted, value);
     },
     setBrightness(value: number) {
       tint.setScalar(value);

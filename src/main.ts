@@ -67,6 +67,8 @@ async function main() {
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
+  // Scenery can arrive after the flight has started.
+  json('data/buildings.json').then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   const radios = createRadios($('radios'), navaids);
   // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
   const waypoint = (id: string) => {
@@ -410,7 +412,7 @@ async function main() {
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
-          const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && r.flag === 'LOC');
+          const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && r.reading.flag === 'LOC');
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
         }),
       });

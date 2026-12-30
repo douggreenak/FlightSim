@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest';
+import { GRID, treeSpots } from '../src/terrain/forest';
+
+/** A GRID square filled with one colour, speckled by grain levels. */
+function ground([r, g, b]: number[], grain: number) {
+  const out = new Uint8ClampedArray(GRID * GRID * 4);
+  for (let i = 0; i < GRID * GRID; i++) {
+    const k = (i + Math.floor(i / GRID)) % 2 ? grain : -grain;
+    out.set([r + k, g + k, b + k, 255], i * 4);
+  }
+  return out;
+}
+
+describe('forest', () => {
+  it('plants on dark grainy green', () => expect(treeSpots(ground([50, 85, 55], 10)).length).toBeGreaterThan(GRID * GRID * 0.9));
+  it('leaves smooth grass, pavement, water and pale ground bare', () => {
+    for (const [colour, grain] of [[[70, 100, 70], 1], [[150, 150, 155], 10], [[45, 45, 30], 10], [[120, 160, 120], 10]] as const) {
+      expect(treeSpots(ground([...colour], grain))).toHaveLength(0);
+    }
+  });
+});

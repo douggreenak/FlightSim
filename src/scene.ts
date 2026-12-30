@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
 import { visibilityInCloud, type Cloud } from './sky';
+import { createBuildings, type Building } from './terrain/buildings';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createTerrain } from './terrain/terrain';
@@ -34,6 +35,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const terrain = createTerrain(local, createFlattener(strips), renderer.capabilities.getMaxAnisotropy());
   scene.add(terrain.group);
 
+  const buildings = createBuildings(local, terrain.heightAt);
+  scene.add(buildings.group);
+  let scenery = true;
+
   const runways = new THREE.Group();
   scene.add(runways);
   const paint = new THREE.MeshBasicMaterial({ color: '#3b3d40', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
@@ -51,6 +56,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
     terrain.clear();
+    buildings.clear();
     runways.children.forEach(m => (m as THREE.Mesh).geometry.dispose());
     runways.clear();
     for (const ap of airports) {
@@ -98,6 +104,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     model.animate?.(surfaces);
     weather(pos, p.altFt);
     terrain.update(p, p.aglFt * M_PER_FT);
+    buildings.update(p, scenery);
     renderer.render(scene, camera);
   }
 
@@ -199,9 +206,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** Trades sharpness for speed on slower computers. */
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
+    scenery = DETAIL[name].scenery;
     renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   }
 
-  return { setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  const loadBuildings = (list: Building[]) => buildings.load(list);
+
+  return { loadBuildings, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }
