@@ -1,12 +1,34 @@
 import { destination, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, type Navaid } from '../nav/vor';
+import type { Airport } from '../scene';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[]) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = []) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
   const xy = (p: LatLon): [number, number] => [w / 2 + (p.lon - own.lon) * 60 * cos * px, h / 2 - (p.lat - own.lat) * 60 * px];
   g.fillStyle = '#10161c'; g.fillRect(0, 0, w, h);
+
+  // Airports as their runways, drawn true to shape close in and as short strokes far out.
+  g.font = '10px sans-serif'; g.strokeStyle = g.fillStyle = '#aab2bc'; g.lineCap = 'round';
+  for (const airport of airports) {
+    let longest = 0;
+    for (const { ends: [a, b] } of airport.runways) {
+      let [x0, y0] = xy(a), [x1, y1] = xy(b);
+      if (x0 < -20 || x0 > w + 20 || y0 < -20 || y0 > h + 20) continue;
+      const length = Math.hypot(x1 - x0, y1 - y0), grow = Math.max(1, 5 / Math.max(0.1, length));
+      [x0, x1] = [(x0 + x1) / 2 - ((x1 - x0) / 2) * grow, (x0 + x1) / 2 + ((x1 - x0) / 2) * grow];
+      [y0, y1] = [(y0 + y1) / 2 - ((y1 - y0) / 2) * grow, (y0 + y1) / 2 + ((y1 - y0) / 2) * grow];
+      g.lineWidth = 2.5; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      longest = Math.max(longest, Math.hypot((b.lon - a.lon) * 60 * cos, (b.lat - a.lat) * 60));
+    }
+    // Far out, only the fields with about 4000 feet or more are named.
+    if (longest && (radiusNm <= 20 || (radiusNm <= 60 && longest > 0.65))) {
+      const [x, y] = xy(airport.runways[0].ends[0]);
+      g.fillText(airport.id, x + 5, y + 11);
+    }
+  }
+  g.lineCap = 'butt';
 
   // Selected course line through each tuned station.
   tuned.forEach(({ station, obs }, i) => {
