@@ -91,6 +91,12 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/mixture-cmd-norm', 1);
     sdk.runIc();
     set('propulsion/set-running', -1);
+    // Turbines start at full power and take seconds to slow to the throttle's setting,
+    // so let them, then put the aircraft back where it began.
+    if (aircraft.jet) {
+      for (let t = 0; t < 10; t += STEP) sdk.run();
+      sdk.runIc();
+    }
     return c;
   }
 

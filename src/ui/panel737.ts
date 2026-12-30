@@ -8,6 +8,7 @@ import { SHARP } from './panel';
  * display, a navigation display and the engine display. Each is 448 by 344.
  */
 export const SCREEN_W = 448, SCREEN_H = 344;
+export const STANDBY_W = 220, STANDBY_H = 240;
 
 const INK = '#f0f0f0', MAGENTA = '#ff5cff', GREEN = '#35e03a', CYAN = '#30d8f0', AMBER = '#ffb400', RED = '#ff2a1a';
 const GREY = '#4a4d52', FONT = '"B612", "Roboto Condensed", "Liberation Sans Narrow", Arial, sans-serif';
@@ -376,4 +377,59 @@ export function drawPanel737(g: G, d: Panel737Data) {
     g.setTransform(SHARP, 0, 0, SHARP, i * SCREEN_W * SHARP, 0);
     g.save(); draw(g, d); g.restore();
   });
+  // The standby instrument is painted to the right of the three large displays, when there is room.
+  if (g.canvas.width >= (3 * SCREEN_W + STANDBY_W) * SHARP) {
+    g.setTransform(SHARP, 0, 0, SHARP, 3 * SCREEN_W * SHARP, 0);
+    g.save(); drawStandby(g, d); g.restore();
+  }
+}
+
+/** The small standby instrument: attitude, speed and height, for when the large displays fail. */
+function drawStandby(g: G, { s, setting }: Panel737Data) {
+  const mid = STANDBY_H / 2, cx = 106, ppd = 3.6;
+  g.save();
+  g.beginPath(); g.rect(0, 0, STANDBY_W, STANDBY_H); g.clip();
+  g.save();
+  g.translate(cx, mid); g.rotate(-s.roll * RAD); g.translate(0, s.pitch * ppd);
+  g.fillStyle = '#1f6cc4'; g.fillRect(-400, -600, 800, 600);
+  g.fillStyle = '#8c5a24'; g.fillRect(-400, 0, 800, 600);
+  line(g, -300, 0, 300, 0, INK, 1.6);
+  for (let p = -80; p <= 80; p += 5) {
+    if (!p || Math.abs(p - s.pitch) > 17) continue;
+    const half = p % 10 ? 10 : 24;
+    line(g, -half, -p * ppd, half, -p * ppd);
+    if (p % 10 === 0) text(g, String(Math.abs(p)), half + 9, -p * ppd, 10);
+  }
+  g.restore();
+  g.save(); g.translate(cx, mid);
+  for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const sin = Math.sin(a * RAD), cos = -Math.cos(a * RAD), out = a % 30 ? 90 : 95;
+    line(g, sin * 84, cos * 84, sin * out, cos * out);
+  }
+  g.rotate(-s.roll * RAD);
+  shape(g, [[0, -83], [-6, -73], [6, -73]], INK);
+  g.restore();
+  for (const side of [-1, 1]) line(g, cx + side * 46, mid, cx + side * 18, mid, '#ffd21a', 4);
+  shape(g, [[cx - 3, mid - 3], [cx + 3, mid - 3], [cx + 3, mid + 3], [cx - 3, mid + 3]], '#ffd21a');
+
+  g.fillStyle = '#000000a0';
+  g.fillRect(0, 26, 44, STANDBY_H - 52);
+  g.fillRect(STANDBY_W - 56, 26, 56, STANDBY_H - 52);
+  const ias = Math.max(30, s.ias);
+  for (let v = Math.ceil((ias - 45) / 20) * 20; v <= ias + 45; v += 20) {
+    if (v >= 40) text(g, String(v), 22, mid - (v - ias) * 2, 13);
+  }
+  for (let v = Math.ceil((s.altFt - 450) / 200) * 200; v <= s.altFt + 450; v += 200) text(g, String(v), STANDBY_W - 28, mid - (v - s.altFt) * 0.2, 11);
+  const box = (x: number, width: number, value: number) => {
+    shape(g, [[x, mid - 12], [x + width, mid - 12], [x + width, mid + 12], [x, mid + 12]], '#000', INK);
+    text(g, String(Math.round(value)), x + width / 2, mid + 1, 16);
+  };
+  box(2, 42, ias);
+  box(STANDBY_W - 58, 56, Math.round(s.altFt / 20) * 20);
+  g.fillStyle = '#000';
+  g.fillRect(0, STANDBY_H - 24, STANDBY_W, 24);
+  g.fillRect(0, 0, STANDBY_W, 22);
+  text(g, `${setting.toFixed(2)} IN`, cx, STANDBY_H - 12, 14, GREEN);
+  text(g, `.${String(Math.round(s.mach * 1000)).padStart(3, '0')}`, 24, STANDBY_H - 12, 13);
+  g.restore();
 }

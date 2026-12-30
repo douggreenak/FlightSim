@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SHARP } from './ui/panel';
-import { SCREEN_H, SCREEN_W } from './ui/panel737';
+import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
 import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -277,6 +277,17 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     return screen.material;
   });
 
+  // The standby instrument between the displays and the autopilot, sampled from beyond the last display.
+  const standbyCanvas = document.createElement('canvas');
+  standbyCanvas.width = STANDBY_W * SHARP;
+  standbyCanvas.height = STANDBY_H * SHARP;
+  const standby = new THREE.CanvasTexture(standbyCanvas);
+  standby.colorSpace = THREE.SRGBColorSpace;
+  standby.anisotropy = 8;
+  const small = face(new THREE.PlaneGeometry(0.059, 0.064), standby, [-0.01, 0.038, -0.7262]);
+  cockpit.add(small);
+  faces.push(small.material);
+
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
     .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6165], width, 0.018, '#f4f1e4'));
@@ -300,6 +311,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         s.g.drawImage(canvas, s.from, 0, SCREEN_W * SHARP, SCREEN_H * SHARP, 0, 0, SCREEN_W * SHARP, SCREEN_H * SHARP);
         s.map.needsUpdate = true;
       }
+      standbyCanvas.getContext('2d')!.drawImage(canvas, 3 * SCREEN_W * SHARP, 0, STANDBY_W * SHARP, STANDBY_H * SHARP, 0, 0, STANDBY_W * SHARP, STANDBY_H * SHARP);
+      standby.needsUpdate = true;
     },
     dim(dark) {
       for (const m of faces) m.color.setScalar(1 - 0.3 * dark);

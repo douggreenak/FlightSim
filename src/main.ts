@@ -24,7 +24,7 @@ import { createButtonReader, createButtonSettings, HELD, type Action, type Butto
 import { drawMap } from './ui/map';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { SCREEN_W, drawPanel737 } from './ui/panel737';
+import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
 
@@ -172,7 +172,7 @@ async function main() {
   function sizePanel() {
     const canvas = $<HTMLCanvasElement>('panel');
     // The 737's engine display is only needed on the screens in the 3D cockpit.
-    const width = aircraft.jet ? (view === 'cockpit' ? 3 : 2) * SCREEN_W : 800;
+    const width = aircraft.jet ? (view === 'cockpit' ? 3 * SCREEN_W + STANDBY_W : 2 * SCREEN_W) : 800;
     canvas.width = width * SHARP;
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;

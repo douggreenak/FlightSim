@@ -33,8 +33,8 @@ export function cessnaValues(m: Motion): Values {
     'sim/model/c172p/cockpit/yoke-elevator': m.elevator,
     'sim/model/c172p/cockpit/pedals-rudder': -m.rudder,
     'sim/model/c172p/cockpit/flaps-lever': m.flapLever,
-    'params/controls/throttle': m.throttle,
-    'params/controls/mixture': m.mixture,
+    'controls/engines/current-engine/throttle': m.throttle,
+    'controls/engines/current-engine/mixture': m.mixture,
     // Aviation gasoline weighs six pounds a gallon, shared between two wing tanks.
     'consumables/fuel/tank[0]/indicated-level-gal_us': m.fuelLbs / 12,
     'consumables/fuel/tank[1]/indicated-level-gal_us': m.fuelLbs / 12,

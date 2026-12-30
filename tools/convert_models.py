@@ -130,7 +130,10 @@ def animations(root, path, offset, wanted):
         kind, prop = a.findtext("type"), a.find("property")
         if prop is None or kind not in ("rotate", "translate", "spin", "knob", "slider"):
             continue
-        name = (prop.text or "").strip() or params.get(prop.get("alias", "").rsplit("/", 1)[-1], "")
+        # An alias names a place under the file's parameters, which holds the real property.
+        alias = prop.get("alias", "")
+        target = root.findtext(alias.strip("/")) if alias else None
+        name = (prop.text or "").strip() or (target or "").strip() or params.get(alias.rsplit("/", 1)[-1], "")
         name = name.lstrip("/")
         if name not in wanted:
             continue
@@ -464,7 +467,7 @@ C172_SURFACES = tuple(f"surface-positions/{n}-pos-norm" for n in ("elevator", "l
     + ("controls/flight/elevator-trim", "fdm/jsbsim/fcs/steer-pos-deg")
 C172_CONTROLS = ("sim/model/c172p/cockpit/yoke-aileron", "sim/model/c172p/cockpit/yoke-elevator",
                  "sim/model/c172p/cockpit/pedals-rudder", "sim/model/c172p/cockpit/flaps-lever",
-                 "params/controls/throttle", "params/controls/mixture",
+                 "controls/engines/current-engine/throttle", "controls/engines/current-engine/mixture",
                  "consumables/fuel/tank[0]/indicated-level-gal_us", "consumables/fuel/tank[1]/indicated-level-gal_us",
                  "engines/active-engine/indicated-oil-final-temperature-degf", "engines/active-engine/indicated-oil-pressure-psi",
                  "systems/electrical/amps", "systems/vacuum/suction-inhg", "sim/model/c172p/local-time-seconds")
