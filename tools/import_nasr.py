@@ -61,6 +61,29 @@ def main(path):
         if a["runways"]:
             out.append(a)
 
+    # ILS localizers are listed with the navaids, so radios can tune them.
+    def part(name):
+        return {(r["ARPT_ID"], r["RWY_END_ID"]): r for r in rows(z, name) if r["STATE_CODE"] == "AK" and r["LAT_DECIMAL"]}
+    glides, dmes = part("ILS_GS.csv"), part("ILS_DME.csv")
+    for key, r in part("ILS_BASE.csv").items():
+        lat, lon = float(r["LAT_DECIMAL"]), float(r["LONG_DECIMAL"])
+        if not inside(lat, lon) or r["COMPONENT_STATUS"].startswith(("DECOMMISSIONED", "SHUTDOWN")):
+            continue
+        var = float(r["MAG_VAR"]) * (-1 if r["MAG_VAR_HEMIS"] == "W" else 1)
+        ils = {"airport": key[0], "runway": key[1], "course": (float(r["APCH_BEAR"]) + var) % 360}
+        if key in glides:
+            g = glides[key]
+            ils["glide"] = {"lat": float(g["LAT_DECIMAL"]), "lon": float(g["LONG_DECIMAL"]),
+                            "elevFt": float(g["SITE_ELEVATION"]), "angle": float(g["G_S_ANGLE"])}
+        if key in dmes:
+            d = dmes[key]
+            ils["dme"] = {"lat": float(d["LAT_DECIMAL"]), "lon": float(d["LONG_DECIMAL"])}
+        navaids.append({
+            "id": "I-" + r["ILS_LOC_ID"], "type": "ILS", "name": f"{key[0]} RWY {key[1]}", "lat": lat, "lon": lon,
+            "elevFt": float(r["SITE_ELEVATION"]), "freq": float(r["LOC_FREQ"]), "channel": "", "declination": var,
+            "declinationYear": "", "class": "", "status": r["COMPONENT_STATUS"], "remarks": [], "ils": ils,
+        })
+
     json.dump({"cycle": cycle, "navaids": navaids}, open("public/data/navaids.json", "w"), separators=(",", ":"))
     json.dump({"cycle": cycle, "airports": out}, open("public/data/airports.json", "w"), separators=(",", ":"))
     print(f"cycle {cycle}: {len(navaids)} navaids, {len(out)} airports")

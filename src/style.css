@@ -7,7 +7,9 @@ footer, aside, #status { position: fixed; }
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 aside { top: 8px; right: 8px; }
 footer { bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
-#panel { width: min(640px, 58vw); height: auto; }
+#panel { max-width: min(800px, 60vw); height: auto; }
+footer { max-height: calc(100vh - 120px); }
+#radios { max-height: 345px; overflow-y: auto; }
 #status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; }
 #status:empty { display: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }

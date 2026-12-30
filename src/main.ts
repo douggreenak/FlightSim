@@ -1,8 +1,9 @@
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
-import { bearingTrue, wrap360 } from './nav/geo';
+import { bearingTrue, destination, wrap360 } from './nav/geo';
 import { buildChallenges } from './challenges';
+import { readAdf } from './nav/adf';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
@@ -53,6 +54,12 @@ async function main() {
     ['In the air, south of Fairbanks, 4500 ft', { lat: 64.6, lon: -147.9, headingTrue: 0, groundElevFt: fai.elevFt, altFt: 4500 }],
     ['In the air, toward Nenana, 5500 ft', { lat: 64.7, lon: -148.4, headingTrue: 240, groundElevFt: fai.elevFt, altFt: 5500 }],
   ];
+  // Eight miles out on the Fairbanks ILS, a little below the glide slope.
+  const ils = navaids.find(n => n.id === 'I-CNA');
+  if (ils) {
+    const at = destination(south, ils.ils!.course + 180, 8);
+    starts.push(['ILS approach to runway 02L, 8 miles out', { ...at, headingTrue: ils.ils!.course, groundElevFt: fai.elevFt, altFt: fai.elevFt + 2200, approach: true }]);
+  }
   const startSelect = $<HTMLSelectElement>('start');
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
@@ -137,6 +144,9 @@ async function main() {
     autopilot.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
+    $<HTMLCanvasElement>('panel').width = aircraft.jet ? 640 : 800;
+    // Ready the radios for the approach.
+    if (start.approach && ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
     wind();
     scene.setOrigin(start);
     radios.reset();
@@ -268,8 +278,8 @@ async function main() {
       joystickButtons(dt);
       // Taking hold of a control takes it back from the autopilot.
       const modes = autopilot.modes;
-      if (Math.abs(controls.aileron) > 0.3) Object.assign(modes, { hdg: null, nav: false });
-      if (Math.abs(controls.elevator) > 0.3) modes.alt = null;
+      if (Math.abs(controls.aileron) > 0.3) Object.assign(modes, { hdg: null, nav: false, app: false });
+      if (Math.abs(controls.elevator) > 0.3) Object.assign(modes, { alt: null, app: false });
       if (Math.abs(controls.throttle - throttle) > 0.005) modes.spd = null;
       const before = fdm.state();
       const ground = scene.heightAt(before);
@@ -281,9 +291,10 @@ async function main() {
           const state = fdm.state(), one = radios.tuned()[0];
           const here = { ...state, blocked: blocked(state) };
           c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation),
-            { reading: readVor(one.station, here, one.obs), course: one.obs }, STEP);
+            { reading: readVor(one.station, here, one.obs),
+              course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs }, STEP);
         }
-        const steering = before.aglFt > 100 && (modes.nav || modes.hdg !== null);
+        const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
         fdm.step();
         wreck = fdm.crash();
@@ -302,18 +313,20 @@ async function main() {
     scene.render(s, chase);
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
+    const headingTrue = s.headingTrue;
+    const adf = readAdf(radios.ndb(), s, headingTrue);
+    const bearingTo = (t: (typeof tuned)[number]) => t.station && !t.station.ils && receives(t.station, s)
+      ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
     if (aircraft.jet) {
       drawPanel737(panel, {
+        adf,
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
-          return {
-            ...r, id: mystery || !station ? '' : station.id,
-            bearing: station && receives(station, s) ? wrap360(bearingTrue(s, station) - magnetic.point([s.lat, s.lon]).decl) : null,
-          };
+          return { ...r, id: mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
         }),
       });
-    } else drawPanel(panel, { s, headingMag, nav: readings });
+    } else drawPanel(panel, { s, headingMag, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.

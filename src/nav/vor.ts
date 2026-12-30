@@ -4,6 +4,14 @@ export interface Navaid extends LatLon {
   id: string; type: string; name: string; elevFt: number | null; freq: number | null;
   channel: string; declination: number | null; declinationYear: string; class: string;
   status: string; remarks: string[];
+  /** Present for ILS localizers. */
+  ils?: {
+    airport: string; runway: string;
+    /** Front course, degrees true. */
+    course: number;
+    glide?: LatLon & { elevFt: number; angle: number };
+    dme?: LatLon;
+  };
 }
 
 export interface Position extends LatLon {
@@ -49,23 +57,47 @@ export function radialFrom(station: Navaid, pos: LatLon): number {
 }
 
 export const hasAzimuth = (s: Navaid) => s.type === 'VOR' || s.type === 'VORTAC' || s.type === 'VOR/DME';
-export const hasDme = (s: Navaid) => s.type === 'VORTAC' || s.type === 'VOR/DME' || s.type === 'TACAN';
+export const hasDme = (s: Navaid) => s.type === 'VORTAC' || s.type === 'VOR/DME' || s.type === 'TACAN' || !!s.ils?.dme;
 
 export interface VorReading {
-  flag: 'TO' | 'FROM' | 'OFF';
+  flag: 'TO' | 'FROM' | 'OFF' | 'LOC';
   /** -1 (full left) to +1 (full right). Positive means the course is to the right of an aircraft flying the OBS course. */
   needle: number;
   radial: number | null;
+  /** Glide slope, -1 to +1; positive means fly up. Null when there is no glide slope signal. */
+  glide?: number | null;
 }
 
 const FULL_SCALE_DEG = 10;
+const LOC_FULL_SCALE_DEG = 2.5, GLIDE_FULL_SCALE_DEG = 0.7, LOC_RANGE_NM = 18, GLIDE_RANGE_NM = 12;
 const CONE_HALF_ANGLE_DEG = 30;
 const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 
 /** Whether the station's signal, including its Morse identifier, can be heard. */
-export const receives = (s: Navaid, pos: Position) => hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s);
+export const receives = (s: Navaid, pos: Position) => (s.ils ? readIls(s, pos).flag === 'LOC'
+  : hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s));
+
+/** Localizer and glide slope. Only the front course is modelled. */
+export function readIls(station: Navaid, pos: Position): VorReading {
+  const ils = station.ils!;
+  const nm = distanceNm(station, pos);
+  // Seen from the antenna at the far end, an aircraft on approach is on the reciprocal of the course.
+  const error = angleDiff(bearingTrue(station, pos), ils.course + 180);
+  if (nm > LOC_RANGE_NM || Math.abs(error) > 35 || pos.blocked?.(station)) return OFF;
+  let glide: number | null = null;
+  if (ils.glide) {
+    const out = distanceNm(ils.glide, pos);
+    const angle = Math.atan2((pos.altFt - ils.glide.elevFt) / 6076.12, out) * 180 / Math.PI;
+    const azimuth = angleDiff(bearingTrue(ils.glide, pos), ils.course + 180);
+    if (out <= GLIDE_RANGE_NM && Math.abs(azimuth) <= 8 && angle > ils.glide.angle * 0.3 && angle < ils.glide.angle * 1.9) {
+      glide = Math.max(-1, Math.min(1, (ils.glide.angle - angle) / GLIDE_FULL_SCALE_DEG));
+    }
+  }
+  return { flag: 'LOC', needle: Math.max(-1, Math.min(1, error / LOC_FULL_SCALE_DEG)), radial: null, glide };
+}
 
 export function readVor(station: Navaid | undefined, pos: Position, obs: number): VorReading {
+  if (station?.ils) return readIls(station, pos);
   if (!station || !hasAzimuth(station)) return OFF;
   const nm = distanceNm(station, pos);
   if (nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return OFF;
@@ -86,8 +118,8 @@ export function readVor(station: Navaid | undefined, pos: Position, obs: number)
 /** Slant-range DME distance, or null when there is no usable signal. */
 export function readDme(station: Navaid | undefined, pos: Position): number | null {
   if (!station || !hasDme(station)) return null;
-  const nm = distanceNm(station, pos);
-  if (nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
+  const nm = distanceNm(station.ils?.dme ?? station, pos);
+  if (station.ils ? readIls(station, pos).flag !== 'LOC' : nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
   if (isRestricted(parseRestrictions(station.remarks, 'DME'), radialFrom(station, pos), nm, pos.altFt)) return null;
   return Math.hypot(nm, (pos.altFt - (station.elevFt ?? 0)) / 6076.12);
 }

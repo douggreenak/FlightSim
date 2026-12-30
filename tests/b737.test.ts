@@ -88,6 +88,26 @@ describe('autopilot', () => {
     expect(Math.abs(s.ias - 250)).toBeLessThan(10);
   });
 
+  it('flies the Fairbanks ILS down to 200 feet', async () => {
+    const ils = data.navaids.find(n => n.id === 'I-CNA')! as Navaid;
+    const course = ils.ils!.course;
+    const at = destination({ lat: 64.8032, lon: -147.885 }, course + 180 + 1.5, 8);
+    const c = await fdm.reset({ ...runway, ...at, headingTrue: course, altFt: 2600, approach: true });
+    const ap = createAutopilot();
+    Object.assign(ap.modes, { app: true, alt: 2600, spd: 145 });
+    for (let t = 0; t < 200 && fdm.state().aglFt > 200; t += STEP) {
+      const s = fdm.state();
+      const reading = readVor(ils, s, 0);
+      fdm.apply(ap.fly(c, s, wrap360(s.headingTrue - VAR), { reading, course: wrap360(course - VAR) }, STEP));
+      fdm.step();
+    }
+    const s = fdm.state(), reading = readVor(ils, s, 0);
+    expect(s.aglFt).toBeLessThanOrEqual(200);
+    expect(Math.abs(reading.needle)).toBeLessThan(0.3);
+    expect(Math.abs(reading.glide!)).toBeLessThan(0.5);
+    expect(fdm.crash()).toBeNull();
+  });
+
   it('intercepts a VOR radial and tracks it in a crosswind', async () => {
     const fai = data.navaids.find(n => n.id === 'FAI')! as Navaid;
     // South of the 270 radial, flying outbound with a north-westerly offset.

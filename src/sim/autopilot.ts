@@ -7,6 +7,8 @@ export interface Modes {
   hdg: number | null;
   /** Track the NAV 1 course. Takes priority over heading once a signal is received. */
   nav: boolean;
+  /** Follow an ILS localizer and glide slope tuned on NAV 1. */
+  app: boolean;
   alt: number | null;
   spd: number | null;
 }
@@ -17,11 +19,13 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 /** Heading, VOR, altitude and speed holds for the 737. */
 export function createAutopilot() {
-  const modes: Modes = { hdg: null, nav: false, alt: null, spd: null };
+  const modes: Modes = { hdg: null, nav: false, app: false, alt: null, spd: null };
+  let captured = false;
   let pitchBias: number | null = null, drift = 0, heading: number | null = null, power: number | null = null;
 
   function reset() {
-    Object.assign(modes, { hdg: null, nav: false, alt: null, spd: null });
+    Object.assign(modes, { hdg: null, nav: false, app: false, alt: null, spd: null });
+    captured = false;
     pitchBias = heading = power = null;
     drift = 0;
   }
@@ -31,21 +35,30 @@ export function createAutopilot() {
     const out = { ...c };
     const airborne = s.aglFt > 100;
 
-    if (airborne && (modes.nav || modes.hdg !== null)) {
+    const ils = modes.app && nav.reading.flag === 'LOC';
+    const lateral = modes.nav || ils;
+    if (airborne && (lateral || modes.hdg !== null)) {
       let target = modes.hdg ?? heading ?? headingMag;
-      if (modes.nav && nav.reading.flag !== 'OFF') {
+      if (lateral && nav.reading.flag !== 'OFF') {
         const { needle } = nav.reading;
         // Learn the wind correction only when close to the course.
         if (Math.abs(needle) < 0.3) drift = clamp(drift + needle * 1.5 * dt, -20, 20);
-        heading = wrap360(nav.course + clamp(needle * 60, -45, 45) + drift);
+        // A localizer is four times as sensitive as a VOR radial.
+        heading = wrap360(nav.course + clamp(needle * (ils ? 30 : 60), ils ? -30 : -45, ils ? 30 : 45) + drift);
         target = heading;
-      } else if (modes.nav && heading !== null) target = heading; // Over the station: hold on.
+      } else if (lateral && heading !== null) target = heading; // Over the station: hold on.
       const bank = clamp(angleDiff(target, headingMag) * 1.5, -25, 25);
       out.aileron = clamp(0.04 * (bank - s.roll) - 0.02 * s.rollRate, -0.6, 0.6);
     }
 
-    if (airborne && modes.alt !== null) {
-      const vs = clamp((modes.alt - s.altFt) * 6, -1800, 2000);
+    // The glide slope is picked up as the aircraft meets it, then replaces altitude hold.
+    const glide = ils ? nav.reading.glide ?? null : null;
+    captured = modes.app && (captured || (glide !== null && Math.abs(glide) < 0.3));
+    if (captured) modes.alt = null;
+    if (airborne && (modes.alt !== null || (captured && glide !== null))) {
+      const vs = captured && glide !== null
+        ? clamp(-s.groundKts * 5.3 + glide * 900, -1400, 200)
+        : clamp((modes.alt! - s.altFt) * 6, -1800, 2000);
       const error = vs - s.vsFpm;
       pitchBias = clamp((pitchBias ?? s.pitch) + error * 0.0006 * dt, -8, 15);
       const pitch = clamp(pitchBias + error * 0.002, -8, 15);

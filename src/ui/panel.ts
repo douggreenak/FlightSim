@@ -20,6 +20,13 @@ function needle(g: CanvasRenderingContext2D, angleDeg: number, length: number, w
   g.restore();
 }
 
+function pointer(g: CanvasRenderingContext2D, angleDeg: number, color: string) {
+  g.save(); g.rotate((angleDeg * Math.PI) / 180);
+  g.strokeStyle = color; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, 46); g.lineTo(0, -46); g.moveTo(-8, -34); g.lineTo(0, -46); g.lineTo(8, -34); g.stroke();
+  g.restore();
+}
+
 function scale(g: CanvasRenderingContext2D, marks: [number, string][]) {
   g.fillStyle = INK; g.font = '12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const [angle, text] of marks) {
@@ -43,6 +50,9 @@ function compassCard(g: CanvasRenderingContext2D, heading: number) {
 export interface PanelData {
   s: FlightState; headingMag: number;
   nav: { reading: VorReading; obs: number }[];
+  /** ADF bearing relative to the nose, and magnetic bearing to the NAV 2 station. */
+  adf: number | null; vorBearing: number | null;
+  hsi: boolean;
 }
 
 export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
@@ -86,8 +96,18 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
   g.fillStyle = INK; g.beginPath(); g.arc(Math.max(-23, Math.min(23, -s.slip * 120)), 27, 6, 0, 7); g.fill();
   g.restore();
 
-  dial(g, 240, 240, 'HDG');
+  dial(g, 240, 240, d.hsi ? 'HSI' : 'HDG');
   compassCard(g, d.headingMag);
+  if (d.hsi) {
+    const { obs, reading } = d.nav[0];
+    g.save(); g.rotate(((obs - d.headingMag) * Math.PI) / 180);
+    g.strokeStyle = '#6f6'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, -48); g.lineTo(0, -28); g.moveTo(-6, -38); g.lineTo(0, -48); g.lineTo(6, -38); g.moveTo(0, 28); g.lineTo(0, 46); g.stroke();
+    if (reading.flag !== 'OFF') {
+      g.beginPath(); g.moveTo(reading.needle * 30, -24); g.lineTo(reading.needle * 30, 24); g.stroke();
+    }
+    g.restore();
+  }
   g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -30); g.stroke();
   g.fillStyle = INK; g.font = '14px sans-serif';
   g.fillText(String(Math.round(d.headingMag) % 360).padStart(3, '0') + '°', 0, 8);
@@ -106,11 +126,27 @@ export function drawPanel(g: CanvasRenderingContext2D, d: PanelData) {
     for (let k = -5; k <= 5; k++) { g.beginPath(); g.arc(k * 8, 0, k ? 1.5 : 4, 0, 7); g.fill(); }
     g.strokeStyle = '#fff'; g.lineWidth = 3;
     g.beginPath(); g.moveTo(n.reading.needle * 40, -38); g.lineTo(n.reading.needle * 40, 34); g.stroke();
+    // Glide slope needle, shown only on an ILS.
+    if (n.reading.glide != null) {
+      g.beginPath(); g.moveTo(-38, -n.reading.glide * 34); g.lineTo(34, -n.reading.glide * 34); g.stroke();
+    }
     g.font = 'bold 13px sans-serif';
     g.fillStyle = n.reading.flag === 'OFF' ? '#f55' : '#7f7';
     g.fillText(n.reading.flag, 26, 20);
     g.restore();
   });
+
+  dial(g, 720, 80, 'ADF');
+  compassCard(g, 0);
+  if (d.adf !== null) pointer(g, d.adf, '#fc0');
+  g.restore();
+
+  dial(g, 720, 240, 'RMI');
+  compassCard(g, d.headingMag);
+  g.strokeStyle = '#fc0'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -74); g.lineTo(0, -62); g.stroke();
+  if (d.vorBearing !== null) pointer(g, d.vorBearing - d.headingMag, '#5ee');
+  if (d.adf !== null) pointer(g, d.adf, '#fc0');
+  g.restore();
 
   g.fillStyle = INK; g.font = '13px sans-serif'; g.textAlign = 'left';
   g.fillText(`RPM ${Math.round(s.rpm)}`, 8, 336);

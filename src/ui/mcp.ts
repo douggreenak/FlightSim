@@ -5,7 +5,7 @@ import { wrap360 } from '../nav/geo';
 export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMag: number; altFt: number; ias: number }) {
   box.innerHTML = `<b>Autopilot</b>
     <span><button data-m="hdg">HDG</button> <input data-v="hdg" type="number" step="5" aria-label="Autopilot heading"></span>
-    <span><button data-m="nav">VOR (NAV 1)</button></span>
+    <span><button data-m="nav">VOR (NAV 1)</button> <button data-m="app">APP</button></span>
     <span><button data-m="alt">ALT</button> <input data-v="alt" type="number" step="500" min="0" max="41000" aria-label="Autopilot altitude"></span>
     <span><button data-m="spd">SPD</button> <input data-v="spd" type="number" step="5" min="120" max="340" aria-label="Autopilot speed"></span>`;
   const button = (m: string) => box.querySelector<HTMLButtonElement>(`button[data-m=${m}]`)!;
@@ -33,6 +33,11 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
     if (modes.nav) modes.hdg = null;
     button('nav').blur();
   };
+  button('app').onclick = () => {
+    // Heading stays on until the localizer is received.
+    modes.app = !modes.app;
+    button('app').blur();
+  };
 
   return {
     reset(visible: boolean) {
@@ -43,6 +48,7 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
     update() {
       button('hdg').ariaPressed = String(modes.hdg !== null);
       button('nav').ariaPressed = String(modes.nav);
+      button('app').ariaPressed = String(modes.app);
       button('alt').ariaPressed = String(modes.alt !== null);
       button('spd').ariaPressed = String(modes.spd !== null);
     },

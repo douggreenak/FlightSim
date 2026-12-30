@@ -8,6 +8,8 @@ export interface Start {
   lat: number; lon: number; headingTrue: number; groundElevFt: number;
   /** Omit to start on the ground. */
   altFt?: number;
+  /** Start configured for landing. */
+  approach?: boolean;
 }
 
 /** Positive means: nose down, roll right, yaw right, more throttle or flap, nose-up trim as in JSBSim. */
@@ -66,15 +68,18 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('ic/psi-true-deg', start.headingTrue);
     set('ic/theta-deg', 0);
     set('ic/phi-deg', 0);
-    set('ic/vc-kts', air ? aircraft.air.kts : 0);
+    const trimmed = start.approach ? aircraft.approach : aircraft.air;
+    set('ic/vc-kts', air ? trimmed.kts : 0);
     if (air) set('ic/h-sl-ft', start.altFt!);
     else set('ic/h-agl-ft', aircraft.groundHeightFt);
     const c: Controls = {
-      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, flaps: 0, gear: air && aircraft.retractableGear ? 0 : 1,
-      throttle: air ? aircraft.air.throttle : 0, trim: air ? aircraft.air.trim : 0,
+      elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0,
+      flaps: start.approach ? aircraft.approach.flaps : 0, gear: air && !start.approach && aircraft.retractableGear ? 0 : 1,
+      throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : 0,
     };
     // Gear starts where it is commanded, not part way through moving.
     if (aircraft.retractableGear) set('gear/gear-pos-norm', c.gear);
+    if (start.approach) set('fcs/flap-pos-norm', c.flaps);
     apply(c);
     set('fcs/mixture-cmd-norm', 1);
     sdk.runIc();

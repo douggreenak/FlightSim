@@ -23,6 +23,16 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
 
   g.font = '11px sans-serif';
   for (const n of navaids) {
+    if (n.ils) {
+      // A feather pointing back down the approach.
+      if (radiusNm <= 20) {
+        const end = (deg: number) => xy(destination(n, n.ils!.course + 180 + deg, 10));
+        g.strokeStyle = '#d96'; g.lineWidth = 1; g.beginPath(); g.moveTo(...xy(n));
+        g.lineTo(...end(-2.5)); g.lineTo(...end(0)); g.lineTo(...xy(n)); g.lineTo(...end(2.5)); g.lineTo(...end(0)); g.stroke();
+        g.fillStyle = '#d96'; const [lx, ly] = end(0); g.fillText(`${n.id} ${n.freq}`, lx + 4, ly + 4);
+      }
+      continue;
+    }
     const [x, y] = xy(n);
     g.strokeStyle = g.fillStyle = hasAzimuth(n) ? '#6e6' : '#888';
     g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 4, 0, 7); g.stroke();

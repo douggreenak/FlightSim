@@ -2,6 +2,7 @@ import { wrap360 } from '../nav/geo';
 import { morseText } from '../nav/morse';
 import { readDme, receives, type Navaid, type Position } from '../nav/vor';
 import { createIdent } from './audio';
+import { hearsNdb, isNdb } from '../nav/adf';
 
 export interface Radio { freq: number; standby: number; obs: number; mystery: boolean }
 
@@ -55,14 +56,35 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
     box.querySelectorAll<HTMLButtonElement>('button[data-d]').forEach(b => (b.onclick = () => unit.turn(Number(b.dataset.d))));
     unit.ident.onclick = () => {
       listening = listening === i ? null : i;
+      adf.listen = false;
+      adfIdent.setAttribute('aria-pressed', 'false');
       units.forEach((u, k) => u.ident.setAttribute('aria-pressed', String(k === listening)));
     };
     unit.show();
     return unit;
   });
 
+  // The ADF receiver, tuned in kilohertz.
+  const adf = { freq: 257, listen: false };
+  const adfBox = document.createElement('div');
+  adfBox.className = 'radio';
+  adfBox.innerHTML = `<b>ADF</b> <input aria-label="ADF frequency" type="number" step="1" min="190" max="535" value="${adf.freq}">
+    <button class="ident" aria-pressed="false">Ident</button> <span></span>`;
+  container.append(adfBox);
+  const adfIdent = adfBox.querySelector('button')!;
+  const ndb = () => navaids.find(n => isNdb(n) && n.freq === adf.freq);
+  adfBox.querySelector('input')!.oninput = e => (adf.freq = +(e.target as HTMLInputElement).value);
+  adfIdent.onclick = () => {
+    adf.listen = !adf.listen;
+    listening = null;
+    units.forEach(u => u.ident.setAttribute('aria-pressed', 'false'));
+    adfIdent.setAttribute('aria-pressed', String(adf.listen));
+    adfIdent.blur();
+  };
+
   return {
     units,
+    ndb,
     tuned: () => units.map(u => ({ station: station(u.radio.freq), obs: u.radio.obs, mystery: u.radio.mystery })),
     set(index: number, values: Partial<Radio>) {
       Object.assign(units[index].radio, { mystery: false }, values);
@@ -97,11 +119,16 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
         const key = u.radio.mystery ? '' : s?.id ?? '';
         if (key !== u.shown) {
           u.shown = key;
-          u.summary.textContent = s ? `${s.id} ${s.name} ${morseText(s.id)}` : '';
-          u.notes.textContent = s ? [`Aligned to ${s.declination}° (${s.declinationYear}).`, ...s.remarks].join(' · ') : '';
+          u.summary.textContent = s ? `${s.id} ${s.name} ${morseText(s.id.replace('-', ''))}` : '';
+          u.notes.textContent = !s ? '' : s.ils
+            ? `Localizer front course ${Math.round((s.ils.course - (s.declination ?? 0) + 360) % 360)}°${s.ils.glide ? `, ${s.ils.glide.angle}° glide slope` : ''}.`
+            : [`Aligned to ${s.declination}° (${s.declinationYear}).`, ...s.remarks].join(' · ');
         }
-        if (listening === i && s && receives(s, pos)) ident = s.id;
+        if (listening === i && s && receives(s, pos)) ident = s.id.replace('-', '');
       });
+      const beacon = ndb();
+      adfBox.querySelector('span')!.textContent = beacon ? beacon.id : 'no station';
+      if (adf.listen && beacon && hearsNdb(beacon, pos)) ident = beacon.id;
       identAudio(ident);
     },
   };

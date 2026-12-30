@@ -7,6 +7,8 @@ const INK = '#e8e8e8', MAGENTA = '#f6f', GREEN = '#6f6', CYAN = '#5ee';
 export interface Panel737Data {
   s: FlightState; headingMag: number; flapsDeg: number; bug: number | null; altBug: number | null; spdBug: number | null;
   nav: { reading: VorReading; obs: number; id: string; bearing: number | null }[];
+  /** ADF bearing relative to the nose. */
+  adf: number | null;
 }
 
 /** A scrolling vertical scale with the current value boxed in the middle. */
@@ -79,9 +81,11 @@ function navigationDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
     if (one.reading.flag !== 'OFF') {
       g.strokeStyle = GREEN; g.lineWidth = 4;
       g.beginPath(); g.moveTo(one.reading.needle * 44, -48); g.lineTo(one.reading.needle * 44, 48); g.stroke();
-      g.fillStyle = INK;
-      const y = one.reading.flag === 'TO' ? -30 : 30, tip = one.reading.flag === 'TO' ? -12 : 12;
-      g.beginPath(); g.moveTo(-9, y); g.lineTo(9, y); g.lineTo(0, y + tip); g.fill();
+      if (one.reading.flag !== 'LOC') {
+        g.fillStyle = INK;
+        const y = one.reading.flag === 'TO' ? -30 : 30, tip = one.reading.flag === 'TO' ? -12 : 12;
+        g.beginPath(); g.moveTo(-9, y); g.lineTo(9, y); g.lineTo(0, y + tip); g.fill();
+      }
     }
   });
   // RMI: needle pointing to the NAV 2 station.
@@ -92,6 +96,13 @@ function navigationDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
       g.moveTo(-7, -r + 16); g.lineTo(0, -r + 6); g.lineTo(7, -r + 16); g.stroke();
     });
   }
+  if (d.adf !== null) {
+    g.save(); g.rotate((d.adf * Math.PI) / 180);
+    g.strokeStyle = '#fc0'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, r - 40); g.lineTo(0, r - 62); g.moveTo(0, -r + 62); g.lineTo(0, -r + 40);
+    g.moveTo(-6, -r + 50); g.lineTo(0, -r + 40); g.lineTo(6, -r + 50); g.stroke();
+    g.restore();
+  }
   g.fillStyle = '#fc0'; g.beginPath(); g.moveTo(0, -9); g.lineTo(6, 8); g.lineTo(-6, 8); g.fill();
   g.restore();
 
@@ -100,7 +111,7 @@ function navigationDisplay(g: CanvasRenderingContext2D, d: Panel737Data) {
   g.fillText(String(Math.round(wrap360(d.headingMag)) % 360).padStart(3, '0') + '°', cx, 18);
   g.font = '12px sans-serif';
   g.textAlign = 'left'; g.fillStyle = GREEN;
-  g.fillText(`VOR1 ${one.id}`, 340, 18); g.fillText(`CRS ${String(Math.round(one.obs)).padStart(3, '0')}`, 340, 34);
+  g.fillText(`${one.reading.flag === 'LOC' ? 'ILS' : 'VOR1'} ${one.id}`, 340, 18); g.fillText(`CRS ${String(Math.round(one.obs)).padStart(3, '0')}`, 340, 34);
   g.fillText(one.reading.flag, 340, 50);
   g.textAlign = 'right'; g.fillStyle = CYAN; g.fillText(`VOR2 ${two.id}`, 634, 18);
 }
@@ -112,6 +123,13 @@ export function drawPanel737(g: CanvasRenderingContext2D, d: Panel737Data) {
   primaryDisplay(g, d);
   navigationDisplay(g, d);
   const { s } = d;
+  const glide = d.nav[0].reading.glide;
+  if (glide != null) {
+    // Glide slope scale beside the attitude display.
+    g.strokeStyle = INK; g.lineWidth = 1;
+    for (const k of [-2, -1, 1, 2]) { g.beginPath(); g.arc(244, 150 + k * 25, 3, 0, 7); g.stroke(); }
+    g.fillStyle = MAGENTA; g.beginPath(); g.moveTo(244, 143 - glide * 50); g.lineTo(250, 150 - glide * 50); g.lineTo(244, 157 - glide * 50); g.lineTo(238, 150 - glide * 50); g.fill();
+  }
   g.textAlign = 'left'; g.font = 'bold 13px sans-serif';
   g.fillStyle = INK; g.fillText(`N1 ${s.n1.toFixed(0)}%`, 8, 320);
   g.fillText(`FLAPS ${d.flapsDeg}`, 110, 320);
