@@ -8,6 +8,7 @@ import { asphalt, createAirports } from './terrain/airport';
 import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCityLights } from './terrain/citylights';
+import { createTraffic } from './terrain/traffic';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
@@ -59,6 +60,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(buildings.group);
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(streets.group);
+  const traffic = createTraffic(local, terrain.heightAt);
+  scene.add(traffic.group);
   let scenery = true;
 
   const tarmac = asphalt();
@@ -72,6 +75,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.clear();
     buildings.clear();
     streets.clear();
+    traffic.clear();
     airfields.clear();
     runways.build(origin);
     cumulus.clear();
@@ -147,6 +151,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     buildings.update(p, scenery);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
+    // Too small to see from high up.
+    traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     renderer.render(scene, camera);
   }
 
@@ -303,6 +309,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   const loadRoads = (data: RoadData) => {
     const roads = decodeRoads(data);
     streets.load(roads);
+    traffic.load(roads);
     terrain.setRoads(roads);
   };
 
