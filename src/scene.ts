@@ -315,11 +315,18 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   }
 
   /** Trades sharpness for speed on slower computers. */
+  let fullRatio = 1, scale = 1;
+  /** Draws at this share of full resolution. */
+  function setScale(value: number) {
+    scale = value;
+    renderer.setPixelRatio(fullRatio * scale);
+  }
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
     scenery = DETAIL[name].scenery;
     sceneryShadows.enabled = sun.castShadow = name !== 'low';
-    renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
+    fullRatio = name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
+    setScale(scale);
   }
 
   /** Where a point in the cockpit shows on screen, in CSS pixels. */
@@ -371,5 +378,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

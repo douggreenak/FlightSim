@@ -12,6 +12,7 @@ import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
+import { nextScale } from './resolution';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
@@ -435,7 +436,7 @@ async function main() {
 
   const panel = $<HTMLCanvasElement>('panel').getContext('2d')!;
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
-  let last = performance.now(), behind = 0, sinceTrack = 0, frames = 0, since = last, fps = 0;
+  let last = performance.now(), behind = 0, sinceTrack = 0, frames = 0, since = last, fps = 0, scale = 1, steady = 0;
 
   // The knobs and windows of the two cockpits, worked with the mouse.
   const signed = (v: number) => String(Math.round(v) % 360).padStart(3, '0');
@@ -495,6 +496,15 @@ async function main() {
       fps = Math.round((frames * 1000) / (now - since));
       frames = 0;
       since = now;
+      // Judged only in steady flight, a few seconds after anything changes.
+      steady = paused || document.hidden || scene.busy() > 0 ? 0 : steady + 1;
+      if (steady >= 4) {
+        const next = nextScale(scale, fps);
+        if (next !== scale) {
+          scene.setScale((scale = next));
+          steady = 1;
+        }
+      }
     }
     // Buttons still work while paused, so that pause can be released.
     if (paused || wreck) joystickButtons(0);
