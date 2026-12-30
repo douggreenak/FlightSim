@@ -9,6 +9,7 @@ import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
+import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
@@ -63,6 +64,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(streets.group);
   const traffic = createTraffic(local, terrain.heightAt);
   scene.add(traffic.group);
+  const landmarks = createLandmarks(local, terrain.heightAt, sceneryShadows);
+  scene.add(landmarks.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
   let scenery = true;
@@ -86,6 +89,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     buildings.clear();
     streets.clear();
     traffic.clear();
+    landmarks.clear();
     airfields.clear();
     runways.build(origin);
     cumulus.clear();
@@ -198,6 +202,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
+    landmarks.update(p, scenery && p.aglFt < 6000);
     precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
     renderer.render(scene, camera);
   }
@@ -304,6 +309,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
     runways.setBrightness(ground);
+    landmarks.setBrightness(ground);
     airfields.setBrightness(ground);
     hemisphere.intensity = 1.7 * Math.max(ground, 0.25);
     sun.intensity = sunAt.elevation > 0 ? 2.3 * ground : 0;
@@ -378,5 +384,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: airfields.setWind, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

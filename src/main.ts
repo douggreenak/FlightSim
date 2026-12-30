@@ -86,6 +86,7 @@ async function main() {
   json('data/buildings.json').then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
   json('data/roads.json').then(scene.loadRoads).catch(e => console.warn('No roads', e));
+  json('data/landmarks.json').then(scene.loadLandmarks).catch(e => console.warn('No railway or pipeline', e));
   json('data/water.json').then(scene.loadWater).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);
   // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
