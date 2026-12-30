@@ -1,9 +1,9 @@
 import type { Modes } from '../sim/autopilot';
 import { wrap360 } from '../nav/geo';
 
-/** The 737 autopilot control strip: each button holds the value in the box beside it. */
+/** The autopilot controls, for the 737 or the Cessna's KAP 140: each button holds the value in the box beside it. */
 export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMag: number; altFt: number; ias: number }) {
-  box.innerHTML = `<b>Autopilot</b>
+  box.innerHTML = `<b></b>
     <span><button data-m="hdg">HDG</button> <input data-v="hdg" type="number" step="5" aria-label="Autopilot heading"></span>
     <span><button data-m="nav">VOR (NAV 1)</button> <button data-m="app">APP</button></span>
     <span><button data-m="alt">ALT</button> <input data-v="alt" type="number" step="500" min="0" max="41000" aria-label="Autopilot altitude"></span>
@@ -49,8 +49,11 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
       input(m).dispatchEvent(new Event('input'));
     },
     press: (m: 'hdg' | 'nav' | 'app' | 'alt' | 'spd') => button(m).click(),
-    reset(visible: boolean) {
-      box.hidden = !visible;
+    reset(jet: boolean) {
+      box.hidden = false;
+      box.querySelector('b')!.textContent = jet ? 'Autopilot' : 'KAP 140 autopilot';
+      // The Cessna's flies no throttle.
+      input('spd').parentElement!.hidden = !jet;
       for (const m of ['hdg', 'alt', 'spd']) input(m).value = '';
     },
     /** Keeps the lamps right when a mode is dropped by moving a control. */

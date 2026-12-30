@@ -233,7 +233,7 @@ async function main() {
     pressure = Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
     setting.value = pressure.toFixed(2);
     $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
-    autopilot.reset();
+    autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
@@ -432,12 +432,15 @@ async function main() {
   ];
   const cessnaDials = [course(0, [-0.042, 0.101, -0.382], 0.042), course(1, [-0.042, -0.002, -0.382], 0.042), altimeter,
     ...receiver(0, 0.1), ...receiver(1, 0.046)];
-  const held = (m: 'hdg' | 'alt' | 'spd', x: number, name: string, step: number, unit: string): Dial => ({
-    at: [x, 0.181, -0.6165], radius: 0.035,
+  const hold = (m: 'hdg' | 'alt' | 'spd', at: [number, number, number], name: string, step: number, unit: string, radius = 0.035): Dial => ({
+    at, radius,
     tip: () => `${name} ${mcp.selected(m) ?? '—'}${unit} · scroll to set, click to ${autopilot.modes[m] === null ? 'hold' : 'let go'}`,
     turn: (notch, big) => mcp.turn(m, notch * step * (big ? 10 : 1)),
     press: () => mcp.press(m),
   });
+  const held = (m: 'hdg' | 'alt' | 'spd', x: number, name: string, step: number, unit: string) => hold(m, [x, 0.181, -0.6165], name, step, unit);
+  // The KAP 140's altitude, and the heading from the gyro's bug.
+  cessnaDials.push(hold('alt', [0.108, -0.0915, -0.3485], 'Autopilot altitude', 100, ' ft', 0.03), hold('hdg', [-0.222, -0.001, -0.382], 'Autopilot heading', 1, '°', 0.042));
   const jetDials = [course(0, [-0.243, 0.181, -0.6165], 0.03), held('spd', -0.153, 'Speed', 1, ' kt'), held('hdg', -0.059, 'Heading', 1, '°'),
     held('alt', 0.037, 'Altitude', 100, ' ft'), course(1, [0.249, 0.181, -0.6165], 0.03), {
       at: [0.381, -0.07, -0.705] as [number, number, number], radius: 0.035,
@@ -476,15 +479,12 @@ async function main() {
       if (ground !== null) fdm.setGround(ground / 0.3048);
       const variation = magnetic.point([before.lat, before.lon]).decl;
       for (behind += dt; behind >= STEP; behind -= STEP) {
-        let c = controls;
-        if (aircraft.jet) {
-          const state = fdm.state(), one = radios.tuned()[0];
-          const here = { ...state, blocked: blocked(state) };
-          const route = gpsBox.following ? gpsBox.gps.update(state) : null;
-          const nav1 = { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs };
-          const gps = route && { reading: gpsReading(route), course: wrap360(route.track - variation) };
-          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
-        }
+        const state = fdm.state(), one = radios.tuned()[0];
+        const here = { ...state, blocked: blocked(state) };
+        const route = gpsBox.following ? gpsBox.gps.update(state) : null;
+        const nav1 = { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs };
+        const gps = route && { reading: gpsReading(route), course: wrap360(route.track - variation) };
+        const c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
         fdm.step();
@@ -556,7 +556,9 @@ async function main() {
       // Tower and ground on the communication radios, which are only for show.
       // Then the DME, a transponder squawking visual flight, and the time of day chosen.
       : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
-        lit.dme, '1200  ALT', `${$<HTMLSelectElement>('hour').value.padStart(2, '0')}:10`]);
+        lit.dme, '1200  ALT', `${$<HTMLSelectElement>('hour').value.padStart(2, '0')}:10`,
+        [ap.app ? 'APR' : ap.nav ? 'NAV' : ap.hdg !== null ? 'HDG' : ap.alt !== null ? 'ROL' : '',
+          ap.alt !== null ? `ALT ${ap.alt}` : ''].join('  ').trim()]);
     mcp.update();
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.

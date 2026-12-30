@@ -59,6 +59,7 @@ body.cockpit footer { left: auto; right: 8px; transform: none; }
 /* With no flat panel beneath it, the autopilot sits above the radios as a compact grid. */
 body.cockpit #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250px; justify-content: space-between; white-space: nowrap; }
 body.cockpit #mcp[hidden] { display: none; }
+#mcp [hidden] { display: none; }
 body.cockpit footer { flex-direction: column; }
 /* Keep the radios clear of the map, which shrinks on short screens such as laptops. */
 body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overflow-y: auto; }

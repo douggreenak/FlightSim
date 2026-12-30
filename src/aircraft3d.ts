@@ -195,6 +195,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     lcd(cockpit, [0.144, -0.048, -0.3532], 0.062, 0.0105, '#ff7a30'),
     lcd(cockpit, [0.137, -0.136, -0.348], 0.086, 0.0095, '#ff7a30'),
     lcd(cockpit, [-0.388, 0.087, -0.3672], 0.032, 0.0095, '#b8e6a0'),
+    // The autopilot's window, listing what it is doing.
+    lcd(cockpit, [0.108, -0.0915, -0.3485], 0.092, 0.017, '#ff7a30'),
   ];
 
   const aircraft: Aircraft3D = {
