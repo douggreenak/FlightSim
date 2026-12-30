@@ -93,13 +93,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   let sized = '';
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number }, covered = 0) {
+    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}`;
+    const lens = view === 'outside' ? 1 : look.lens ?? 1;
+    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}:${lens}`;
     if (size !== sized) {
       sized = size;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      camera.fov = 70 * lens;
       // With the flat instrument panel showing, raise the horizon above it.
       // In the cockpit, centre the view in what the radios at the side leave clear.
       if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, 0, w, h);
@@ -120,7 +122,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     model.cockpit.quaternion.copy(turned);
     if (view === 'outside') {
       // Dragging the view swings the camera round the aircraft.
-      const h2 = p.headingTrue * rad + look.yaw, [back, up] = model.chase;
+      const h2 = p.headingTrue * rad + look.yaw, far = look.distance ?? 1, [back, up] = model.chase.map(v => v * far);
       camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
       camera.lookAt(pos);
     } else {

@@ -164,7 +164,7 @@ async function main() {
     try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
   });
   const readButtons = createButtonReader();
-  const look = createLook($('view')), sound = createSound(), callouts = createCallouts();
+  const look = createLook($('view'), () => view === 'outside'), sound = createSound(), callouts = createCallouts();
   // (act is declared further down, and hoisted.)
   const touch = createTouch($('touch'), what => act(what));
   // Today's pressure, and what the altimeter and heading gyro have been set to.
