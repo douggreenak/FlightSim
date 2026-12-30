@@ -152,7 +152,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
 
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number }, covered = 0) {
+    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; aim?: number[] }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
     // The fly-by camera zooms in as the aircraft draws away.
     const lens = view === 'outside' ? 1 : view === 'flyby'
@@ -192,8 +192,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     } else if (view === 'outside') {
       // Dragging the view swings the camera round the aircraft.
       const h2 = p.headingTrue * rad + look.yaw, far = look.distance ?? 1, [back, up] = model.chase.map(v => v * far);
-      camera.position.add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
-      camera.lookAt(pos);
+      const target = look.aim ? pos.clone().add(new THREE.Vector3(...(look.aim as [number, number, number])).applyQuaternion(turned)) : pos;
+      camera.position.copy(target).add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
+      camera.lookAt(target);
     } else {
       const eye = inside ? new THREE.Vector3(...model.eye) : new THREE.Vector3(0, model.eye[1] + 0.4, -1.5);
       camera.position.add(eye.applyQuaternion(turned));

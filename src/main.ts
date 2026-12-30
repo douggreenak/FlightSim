@@ -517,6 +517,8 @@ async function main() {
   if (link.bare) document.body.classList.add('bare');
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
   if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;
+  if (link.zoom !== null) look.distance = link.zoom;
+  if (link.aim?.length === 3) Object.assign(look, { aim: link.aim });
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));
   // Keep Space for the brakes rather than re-pressing the last clicked button.

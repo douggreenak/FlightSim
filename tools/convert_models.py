@@ -397,6 +397,19 @@ def lettering(path):
     return len(words) == 2 and words[0].lower() == "false" and float(words[1]) < 0.35
 
 
+# The Alaska artwork has a black blot on the lettering of each side, painted over
+# here with the strokes that run beneath it, and cabin windows of a flat pale
+# grey, darkened here to look like glass.
+LIVERY = ["-stroke", "none",
+          "-fill", "white", "-draw", "rectangle 1511,1788 1566,1854", "-draw", "rectangle 6606,553 6662,621",
+          "-fill", "#00385f",
+          "-draw", "polygon 1511,1788 1566,1788 1566,1830 1563,1830 1532,1853 1511,1853",
+          "-draw", "polygon 6606,553 6650,553 6606,584", "-draw", "polygon 6662,601 6662,621 6652,621"]
+for strip in ("8192x130+0+415", "8192x130+0+1645"):
+    LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
+RETOUCH = {"max/Models/Liveries-9/ASA.png": LIVERY}
+
+
 def texture_store(limit, replace):
     """Copies each texture used, shrunk to at most `limit` pixels and packed as WebP.
 
@@ -418,7 +431,7 @@ def texture_store(limit, replace):
                 if decal:
                     size = max(size, 2048)
                 if decal or not os.path.exists(target):
-                    subprocess.run(["convert", os.path.join(FG, source), "-resize", f"{size}x{size}>", "-strip",
+                    subprocess.run(["convert", os.path.join(FG, source), *RETOUCH.get(source, []), "-resize", f"{size}x{size}>", "-strip",
                                     "-define", "webp:alpha-quality=90", "-quality", "86", target], check=True)
                 names[source] = (name, decal)
         return names[source]

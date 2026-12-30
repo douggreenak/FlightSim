@@ -28,24 +28,26 @@ function texture(name: string) {
 }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
-async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number }) {
+async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
   ]);
   const materials = list.map(info => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
-    const see = info.glass || info.opacity < 1 || !!info.decal;
+    // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
+    const solid = info.glass && !!paint.solidGlass;
+    const see = !solid && (info.glass || info.opacity < 1 || !!info.decal);
     const m = new THREE.MeshStandardMaterial({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
       map: info.map ? texture(info.map) : null,
       envMap,
       envMapIntensity: info.glass ? 1 : paint.env,
       roughness: info.glass ? 0.05 : paint.roughness,
-      metalness: info.glass ? 0.6 : 0.05,
+      metalness: info.glass ? (solid ? 0.35 : 0.6) : 0.05,
       side: THREE.DoubleSide,
       transparent: see,
-      opacity: info.glass ? 0.16 : info.opacity,
+      opacity: solid ? 1 : info.glass ? 0.16 : info.opacity,
       depthWrite: !see,
       polygonOffset: !!info.decal,
       polygonOffsetFactor: -2,
@@ -374,7 +376,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   };
 
   void Promise.all([
-    load('max', envMap, { roughness: 0.25, env: 0.9 }),
+    load('max', envMap, { roughness: 0.25, env: 0.9, solidGlass: true }),
     load('max-cockpit', envMap, { roughness: 0.7, env: 0.4 }),
   ]).then(([a, b]) => {
     outside = a;
