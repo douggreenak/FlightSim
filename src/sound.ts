@@ -76,3 +76,13 @@ export function createSound() {
     else if (n.aglFt < 2) airborne = false;
   };
 }
+
+/** Speaks a warning in the browser's own voice, where it has one. */
+export function say(words: string) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel(); // A newer height matters more than the one before.
+  const line = new SpeechSynthesisUtterance(words);
+  line.lang = 'en-US';
+  line.rate = 1.15;
+  speechSynthesis.speak(line);
+}

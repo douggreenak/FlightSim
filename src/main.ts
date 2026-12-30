@@ -10,7 +10,8 @@ import { createGpsBox } from './ui/gpsBox';
 import { createLook } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
-import { createSound } from './sound';
+import { createSound, say } from './sound';
+import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport, type View } from './scene';
@@ -155,7 +156,7 @@ async function main() {
     try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
   });
   const readButtons = createButtonReader();
-  const look = createLook($('view')), sound = createSound();
+  const look = createLook($('view')), sound = createSound(), callouts = createCallouts();
   // Today's pressure, and what the altimeter and heading gyro have been set to.
   let pressure = 29.92, gyroError = 0;
   const setting = $<HTMLInputElement>('setting');
@@ -233,6 +234,7 @@ async function main() {
     setting.value = pressure.toFixed(2);
     $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
     autopilot.reset();
+    callouts.reset();
     mcp.reset(aircraft.jet);
     scene.setAircraft(aircraft.id);
     sizePanel();
@@ -517,6 +519,10 @@ async function main() {
       stalling: s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
       quiet: paused || !!wreck || !$<HTMLInputElement>('sounds').checked,
     });
+    if (aircraft.jet && !paused && !wreck) {
+      const word = callouts.update(s, dt);
+      if (word && $<HTMLInputElement>('sounds').checked) say(word);
+    }
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
     const variation = magnetic.point([s.lat, s.lon]).decl;
     const route = gpsBox.gps.update(s);
