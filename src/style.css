@@ -80,6 +80,8 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
 }
 /* Throttle, flaps, trim and brakes stay in sight however far the radios are scrolled. */
 body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padding: 3px 0; }
+/* What is scrolled to stops clear of that status line. */
+body.cockpit footer { scroll-padding-bottom: 90px; }
 /* Narrower windows: a slimmer column, so that the panel's own radios show beside it. */
 @media (max-width: 1150px) {
   .radio, #engine { width: 212px; }

@@ -13,7 +13,7 @@ export interface Start {
   approach?: boolean;
 }
 
-/** Positive means: nose down, roll right, yaw right, more throttle or flap, nose-up trim as in JSBSim. */
+/** Positive means: nose down (elevator and trim alike), roll right, yaw right, more throttle or flap, as in JSBSim. */
 export interface Controls {
   elevator: number; aileron: number; rudder: number; throttle: number; trim: number; brake: number;
   /** 0 is up, 1 is fully down. */

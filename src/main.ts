@@ -545,9 +545,10 @@ async function main() {
   leveler.onchange = () => leveler.blur();
   /** One-shot actions, from either the keyboard or a joystick button. */
   function act(action: Action) {
-    const flapStep = 1 / (aircraft.flaps.length - 1);
-    if (action === 'flapsDown') controls.flaps = Math.min(1, controls.flaps + flapStep);
-    if (action === 'flapsUp') controls.flaps = Math.max(0, controls.flaps - flapStep);
+    // Counted in notches, so that no rounding builds up.
+    const notches = aircraft.flaps.length - 1, notch = Math.round(controls.flaps * notches);
+    if (action === 'flapsDown') controls.flaps = Math.min(notches, notch + 1) / notches;
+    if (action === 'flapsUp') controls.flaps = Math.max(0, notch - 1) / notches;
     // The gear handle is locked on the ground.
     if (action === 'gear' && aircraft.retractableGear && fdm.state().aglFt > 15) controls.gear = 1 - controls.gear;
     if (action === 'speedbrake' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
@@ -561,11 +562,13 @@ async function main() {
     const pad = navigator.getGamepads?.().find(p => p);
     if (!pad) return;
     const pressed = pad.buttons.map(b => b.pressed);
-    if (buttonSettings.capture(pressed)) return;
+    // A press that assigns a button must not also do what the button now does.
+    if (buttonSettings.capture(pressed)) return void readButtons({}, pressed);
     const active = readButtons(buttons, pressed);
     if (active.has('brake')) controls.brake = 1;
-    if (active.has('trimUp')) controls.trim = Math.min(1, controls.trim + 0.15 * dt);
-    if (active.has('trimDown')) controls.trim = Math.max(-1, controls.trim - 0.15 * dt);
+    // (Positive trim is nose down, as positive elevator is.)
+    if (active.has('trimUp')) controls.trim = Math.max(-1, controls.trim - 0.15 * dt);
+    if (active.has('trimDown')) controls.trim = Math.min(1, controls.trim + 0.15 * dt);
     for (const a of active) if (!HELD.includes(a)) act(a);
   }
 
@@ -630,6 +633,38 @@ async function main() {
       tip: () => `Landing gear ${controls.gear ? 'down' : 'up'} · click to ${controls.gear ? 'raise' : 'lower'}`,
       press: () => act('gear'),
     }];
+  // The levers and wheels on the pedestal or under the panel.
+  const clamped = (v: number, lo = 0) => Math.max(lo, Math.min(1, Math.round(v * 100) / 100));
+  const percent = (v: number) => `${Math.round(v * 100)}%`;
+  const thrust = (at: [number, number, number], radius: number): Dial => ({
+    at, radius,
+    tip: () => `Throttle ${percent(controls.throttle)} · scroll to move (Shift: more)`,
+    turn: (step, big) => {
+      controls.throttle = clamped(controls.throttle + step * (big ? 0.25 : 0.05));
+      autopilot.modes.spd = null;
+    },
+  });
+  const flapLever = (at: [number, number, number], radius: number): Dial => ({
+    at, radius,
+    tip: () => `Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · scroll down to lower, up to raise`,
+    turn: step => act(step < 0 ? 'flapsDown' : 'flapsUp'),
+  });
+  const trimWheel = (at: [number, number, number], radius: number): Dial => ({
+    at, radius,
+    tip: () => `Pitch trim ${controls.trim.toFixed(2)} · scroll up for nose down, down for nose up`,
+    turn: (step, big) => (controls.trim = clamped(controls.trim + step * (big ? 0.05 : 0.01), -1)),
+  });
+  cessnaDials.push(thrust([0, -0.2, -0.255], 0.03), flapLever([0.179, -0.187, -0.31], 0.028), trimWheel([-0.042, -0.41, -0.385], 0.05), {
+    at: [0.092, -0.2, -0.255], radius: 0.03,
+    tip: () => `Mixture ${percent(controls.mixture)} · scroll to move (Shift: more)`,
+    turn: (step, big) => (controls.mixture = clamped(controls.mixture + step * (big ? 0.25 : 0.05))),
+  });
+  jetDials.push(thrust([-0.012, -0.17, -0.27], 0.055), flapLever([0.09, -0.155, -0.43], 0.045), trimWheel([-0.148, -0.3, -0.41], 0.06),
+    trimWheel([0.135, -0.3, -0.41], 0.06), {
+      at: [-0.103, -0.145, -0.5], radius: 0.045,
+      tip: () => `Speedbrake ${controls.speedbrake ? 'out' : 'in'} · click to ${controls.speedbrake ? 'stow' : 'raise'}`,
+      press: () => act('speedbrake'),
+    });
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? jetDials : cessnaDials), scene.project);
 
   function frame(now: number) {
@@ -800,6 +835,10 @@ async function main() {
     document.body.dataset.flight = [s.ias, s.aglFt, s.headingTrue, s.pitch, s.roll, s.onGround].map(v => Math.round(Number(v))).join(' ');
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
+    // And lets them check what every control does (tools/controls.mjs).
+    document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
+      brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
+      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, pitch: s.pitch, roll: s.roll, wreck, gyroError, radius, look, replay });
     if (scene.busy() === 0) uncover();
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;

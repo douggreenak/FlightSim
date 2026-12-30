@@ -52,7 +52,7 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
     const what = button.dataset.do!;
     // The brakes and the trim work for as long as they are held.
     const hold = what === 'brake' ? (on: boolean) => (braking = on)
-      : what === 'trimUp' || what === 'trimDown' ? (on: boolean) => (trimming = on ? (what === 'trimUp' ? 1 : -1) : 0) : null;
+      : what === 'trimUp' || what === 'trimDown' ? (on: boolean) => (trimming = on ? (what === 'trimUp' ? -1 : 1) : 0) : null;
     if (hold) {
       button.addEventListener('pointerdown', () => hold(true));
       for (const end of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(end, () => hold(false));
