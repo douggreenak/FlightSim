@@ -555,6 +555,7 @@ async function main() {
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
     // Lets scripts wait for the scenery before taking a picture.
+    document.body.dataset.flight = [s.ias, s.aglFt, s.headingTrue, s.pitch, s.roll, s.onGround].map(v => Math.round(Number(v))).join(' ');
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
     if (scene.busy() === 0) uncover();

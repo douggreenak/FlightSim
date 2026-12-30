@@ -80,3 +80,20 @@ describe('easy handling', () => {
     expect(Math.abs(s.altFt - 4500)).toBeLessThan(400);
   });
 });
+
+describe('a hands-off takeoff climb', () => {
+  it('settles near the best climb speed', async () => {
+    const c = await fdm.reset(runway);
+    fly(25, { ...c, throttle: 1 }, true);
+    fly(1, { ...c, throttle: 1, elevator: -0.25 }, true);
+    fly(40, { ...c, throttle: 1 }, true);
+    for (let i = 0; i < 20; i++) {
+      const s = fly(1, { ...c, throttle: 1 }, true);
+      expect(s.ias).toBeGreaterThan(65);
+      expect(s.ias).toBeLessThan(105);
+      expect(s.pitch).toBeGreaterThan(0);
+      expect(s.pitch).toBeLessThan(22);
+    }
+    expect(fdm.state().aglFt).toBeGreaterThan(500);
+  });
+});

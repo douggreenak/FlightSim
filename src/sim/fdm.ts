@@ -82,7 +82,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     const c: Controls = {
       elevator: 0, aileron: 0, rudder: 0, brake: 0, speedbrake: 0, reverse: 0, mixture: 1,
       flaps: start.approach ? aircraft.approach.flaps : 0, gear: air && !start.approach && aircraft.retractableGear ? 0 : 1,
-      throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : 0,
+      throttle: air ? trimmed.throttle : 0, trim: air ? trimmed.trim : aircraft.takeoffTrim,
     };
     // Gear starts where it is commanded, not part way through moving.
     if (aircraft.retractableGear) set('gear/gear-pos-norm', c.gear);
@@ -153,12 +153,14 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   let wingBias = 0;
   /**
    * Easy handling: when you let go it holds your heading, in the air with aileron
-   * and on the ground with rudder, against propeller torque.
+   * and on the ground with rudder, against propeller torque. In the Cessna it
+   * also steadies the nose, so that it does not porpoise.
    */
   function assist(c: Controls): Controls {
     const airborne = get('position/h-agl-ft') > 8;
     const out = { ...c };
     const heading = get('attitude/psi-deg');
+    if (airborne && !aircraft.jet && c.elevator === 0) out.elevator = clamp(1.5 * get('velocities/q-rad_sec'), 0.25);
     if (airborne ? c.aileron !== 0 : c.rudder !== 0) {
       holdHeading = null;
       return out;
