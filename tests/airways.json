@@ -1,0 +1,498 @@
+[
+{
+"airway": "J111",
+"station": "MCG",
+"to": "WINOR",
+"lat": 62.49174166,
+"lon": -154.01668333,
+"course": 102.4
+},
+{
+"airway": "J115",
+"station": "TED",
+"to": "BGQ",
+"lat": 61.5694325,
+"lon": -149.96715905,
+"course": 341.52
+},
+{
+"airway": "J115",
+"station": "BGQ",
+"to": "CAWIN",
+"lat": 63.28089444,
+"lon": -148.98821111,
+"course": 355.42
+},
+{
+"airway": "J117",
+"station": "MCG",
+"to": "GAL",
+"lat": 64.73812777,
+"lon": -156.77713611,
+"course": 325.46
+},
+{
+"airway": "J117",
+"station": "GAL",
+"to": "OTZ",
+"lat": 66.88568202,
+"lon": -162.53993741,
+"course": 302.86
+},
+{
+"airway": "J120",
+"station": "MCG",
+"to": "FAI",
+"lat": 64.80007047,
+"lon": -148.01197588,
+"course": 38.73
+},
+{
+"airway": "J120",
+"station": "FAI",
+"to": "FYU",
+"lat": 66.57425377,
+"lon": -145.27665708,
+"course": 10.19
+},
+{
+"airway": "J122",
+"station": "FAI",
+"to": "GAL",
+"lat": 64.73812777,
+"lon": -156.77713611,
+"course": 252.02
+},
+{
+"airway": "J122",
+"station": "GAL",
+"to": "OME",
+"lat": 64.48510891,
+"lon": -165.25317372,
+"course": 257.86
+},
+{
+"airway": "J124",
+"station": "BGQ",
+"to": "GKN",
+"lat": 62.15375305,
+"lon": -145.44736494,
+"course": 53.71
+},
+{
+"airway": "J124",
+"station": "GKN",
+"to": "ORT",
+"lat": 62.94719941,
+"lon": -141.91260808,
+"course": 45.51
+},
+{
+"airway": "J133",
+"station": "TED",
+"to": "GAL",
+"lat": 64.73812777,
+"lon": -156.77713611,
+"course": 303.99
+},
+{
+"airway": "J139",
+"station": "BTT",
+"to": "SCC",
+"lat": 70.19919838,
+"lon": -148.41615955,
+"course": 357.67
+},
+{
+"airway": "J160",
+"station": "FAI",
+"to": "AYKID",
+"lat": 65.84931666,
+"lon": -147.27628888,
+"course": 355.0
+},
+{
+"airway": "J160",
+"station": "FYU",
+"to": "ADREW",
+"lat": 69.169675,
+"lon": -141.00253611,
+"course": 9.87
+},
+{
+"airway": "J167",
+"station": "GKN",
+"to": "DONEL",
+"lat": 63.67285277,
+"lon": -145.66678611,
+"course": 339.34
+},
+{
+"airway": "J167",
+"station": "BIG",
+"to": "FYU",
+"lat": 66.57425377,
+"lon": -145.27665708,
+"course": 340.9
+},
+{
+"airway": "J167",
+"station": "FYU",
+"to": "POTAT",
+"lat": 67.93197222,
+"lon": -141.00272222,
+"course": 28.66
+},
+{
+"airway": "J502",
+"station": "FAI",
+"to": "HRDNG",
+"lat": 64.30122777,
+"lon": -146.20041666,
+"course": 100.8
+},
+{
+"airway": "J507",
+"station": "FYU",
+"to": "ORT",
+"lat": 62.94719941,
+"lon": -141.91260808,
+"course": 136.87
+},
+{
+"airway": "J507",
+"station": "ORT",
+"to": "CFXBV",
+"lat": 61.65862222,
+"lon": -141.00163333,
+"course": 144.38
+},
+{
+"airway": "J511",
+"station": "TED",
+"to": "GKN",
+"lat": 62.15375305,
+"lon": -145.44736494,
+"course": 45.35
+},
+{
+"airway": "V301",
+"station": "FAI",
+"to": "FIBEX",
+"lat": 64.99547777,
+"lon": -147.53197777,
+"course": 25.0
+},
+{
+"airway": "V302",
+"station": "FAI",
+"to": "EVVOJ",
+"lat": 65.05561388,
+"lon": -147.83836111,
+"course": 355.0
+},
+{
+"airway": "V319",
+"station": "TED",
+"to": "YONEK",
+"lat": 61.17304722,
+"lon": -151.23563888,
+"course": 253.04
+},
+{
+"airway": "V319",
+"station": "SQA",
+"to": "ACRAN",
+"lat": 61.07238333,
+"lon": -156.49089166,
+"course": 248.76
+},
+{
+"airway": "V388",
+"station": "TED",
+"to": "NAPTO",
+"lat": 60.78819722,
+"lon": -150.36451944,
+"course": 189.54
+},
+{
+"airway": "V436",
+"station": "TED",
+"to": "HEVEB",
+"lat": 61.54839722,
+"lon": -150.33532777,
+"course": 316.83
+},
+{
+"airway": "V436",
+"station": "TKA",
+"to": "EGRAM",
+"lat": 62.78793888,
+"lon": -149.89884166,
+"course": 351.94
+},
+{
+"airway": "V438",
+"station": "TED",
+"to": "BGQ",
+"lat": 61.5694325,
+"lon": -149.96715905,
+"course": 341.52
+},
+{
+"airway": "V438",
+"station": "BGQ",
+"to": "SURES",
+"lat": 62.27188333,
+"lon": -149.57920833,
+"course": 355.42
+},
+{
+"airway": "V438",
+"station": "FAI",
+"to": "CHATA",
+"lat": 65.22509444,
+"lon": -147.39678333,
+"course": 10.19
+},
+{
+"airway": "V438",
+"station": "FYU",
+"to": "LECIB",
+"lat": 66.74959166,
+"lon": -145.40606666,
+"course": 323.74
+},
+{
+"airway": "V440",
+"station": "MCG",
+"to": "IRUCU",
+"lat": 62.90766666,
+"lon": -155.45595,
+"course": 102.4
+},
+{
+"airway": "V440",
+"station": "TED",
+"to": "HOPER",
+"lat": 61.00280833,
+"lon": -149.73961111,
+"course": 129.0
+},
+{
+"airway": "V444",
+"station": "BTT",
+"to": "HORAG",
+"lat": 66.74360833,
+"lon": -151.23917222,
+"course": 123.95
+},
+{
+"airway": "V444",
+"station": "FAI",
+"to": "KRNKL",
+"lat": 64.66756111,
+"lon": -147.61296111,
+"course": 106.67
+},
+{
+"airway": "V444",
+"station": "BIG",
+"to": "MEYLE",
+"lat": 63.87840277,
+"lon": -145.22833333,
+"course": 97.15
+},
+{
+"airway": "V444",
+"station": "ORT",
+"to": "JITOT",
+"lat": 62.76255,
+"lon": -141.54626388,
+"course": 120.64
+},
+{
+"airway": "V445",
+"station": "FAI",
+"to": "WILTS",
+"lat": 64.98066944,
+"lon": -148.58132222,
+"course": 286.0
+},
+{
+"airway": "V452",
+"station": "GAL",
+"to": "ZOMBY",
+"lat": 64.74145,
+"lon": -155.99958333,
+"course": 77.08
+},
+{
+"airway": "V456",
+"station": "TED",
+"to": "BGQ",
+"lat": 61.5694325,
+"lon": -149.96715905,
+"course": 341.52
+},
+{
+"airway": "V456",
+"station": "BGQ",
+"to": "MATTA",
+"lat": 61.64744166,
+"lon": -149.43344166,
+"course": 53.71
+},
+{
+"airway": "V456",
+"station": "GKN",
+"to": "HOVUK",
+"lat": 62.26671666,
+"lon": -144.97589166,
+"course": 45.51
+},
+{
+"airway": "V477",
+"station": "GAL",
+"to": "NIVUE",
+"lat": 65.21753333,
+"lon": -156.57640833,
+"course": 357.97
+},
+{
+"airway": "V477",
+"station": "HSL",
+"to": "ATAGO",
+"lat": 65.97525277,
+"lon": -157.38930833,
+"course": 283.92
+},
+{
+"airway": "V480",
+"station": "MCG",
+"to": "KICEB",
+"lat": 63.07510555,
+"lon": -155.17838611,
+"course": 38.57
+},
+{
+"airway": "V480",
+"station": "ENN",
+"to": "FAI",
+"lat": 64.80007047,
+"lon": -148.01197588,
+"course": 43.69
+},
+{
+"airway": "V481",
+"station": "GKN",
+"to": "DOZEY",
+"lat": 62.40115,
+"lon": -145.48418888,
+"course": 339.34
+},
+{
+"airway": "V481",
+"station": "BIG",
+"to": "HUTIL",
+"lat": 64.28613888,
+"lon": -145.67293888,
+"course": 340.9
+},
+{
+"airway": "V488",
+"station": "GAL",
+"to": "KUHZE",
+"lat": 64.827325,
+"lon": -156.03163055,
+"course": 62.0
+},
+{
+"airway": "V488",
+"station": "TAL",
+"to": "SATUE",
+"lat": 65.14119166,
+"lon": -151.71141388,
+"course": 81.18
+},
+{
+"airway": "V491",
+"station": "BGQ",
+"to": "URTOW",
+"lat": 62.06695277,
+"lon": -150.06090555,
+"course": 335.96
+},
+{
+"airway": "V498",
+"station": "MCG",
+"to": "POCYI",
+"lat": 63.17506666,
+"lon": -155.74928888,
+"course": 325.46
+},
+{
+"airway": "V498",
+"station": "GAL",
+"to": "EBIKY",
+"lat": 64.95766944,
+"lon": -157.29981944,
+"course": 302.86
+},
+{
+"airway": "V504",
+"station": "ENN",
+"to": "RAMPA",
+"lat": 65.36534166,
+"lon": -149.84475555,
+"course": 316.49
+},
+{
+"airway": "V510",
+"station": "MCG",
+"to": "IRUCU",
+"lat": 62.90766666,
+"lon": -155.45595,
+"course": 102.4
+},
+{
+"airway": "V515",
+"station": "GKN",
+"to": "MERIE",
+"lat": 62.72312777,
+"lon": -145.208525,
+"course": 354.0
+},
+{
+"airway": "V531",
+"station": "FAI",
+"to": "MINTO",
+"lat": 64.87301388,
+"lon": -148.71843333,
+"course": 262.95
+},
+{
+"airway": "V531",
+"station": "TAL",
+"to": "DEYKI",
+"lat": 65.24085555,
+"lon": -152.62745277,
+"course": 269.85
+},
+{
+"airway": "V531",
+"station": "HSL",
+"to": "ATAGO",
+"lat": 65.97525277,
+"lon": -157.38930833,
+"course": 283.92
+},
+{
+"airway": "V531",
+"station": "WLK",
+"to": "OTZ",
+"lat": 66.88568202,
+"lon": -162.53993741,
+"course": 271.03
+}
+]
