@@ -26,7 +26,7 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     const [[x0, y0], [x1, y1]] = ends.map(xy), length = Math.hypot(x1 - x0, y1 - y0);
     // The radial to set on the OBS, just outside each station's compass rose.
     ends.forEach((end, i) => {
-      if (end.radial === null || radiusNm > 40 || length < 75) return;
+      if (end.radial === null || radiusNm > 40 || length < 45) return;
       const [x, y] = i ? [x1, y1] : [x0, y0], [u, v] = i ? [x0, y0] : [x1, y1];
       g.fillStyle = '#8fc4f0';
       label(`${String(end.radial).padStart(3, '0')}°`, x + ((u - x) / length) * 44 - 10, y + ((v - y) / length) * 44 + 4);

@@ -58,6 +58,9 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   const crossing = Math.round(radialFrom(enn, fix)) % 360;
   const pad = (n: number) => String(n).padStart(3, '0');
   let atFix = false;
+  // Airway V444 leaves Fairbanks on the 107 radial; IMARE is the second intersection along it.
+  const imare = on(fai, 106.67, 23.65);
+  let joined = false, arrived = false;
   // Square across the 200 radial, from one side or the other.
   const across = wrap360(200 + 14.5 + (random() < 0.5 ? 90 : -90));
 
@@ -125,6 +128,25 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
       radios: [radio(fai, 200), radio(enn)],
       wind: [Math.round(across / 10) * 10 % 360, 22],
       fly: track(fai, 200, 'FROM', 10),
+    },
+    {
+      title: '7. Fly the airway',
+      brief: 'Follow airway V444 from Fairbanks out to IMARE, its second triangle to the south-east. Open the map (M) to see which radial it runs along, set that on NAV 1, join it near the station and stay within half a scale of it all the way.',
+      start: inAir(on(fai, 250, 7), 70, 5500),
+      radios: [radio(fai), radio(enn)],
+      fly: now => {
+        const r = readVor(fai, now, 107);
+        const onIt = r.flag === 'FROM' && Math.abs(r.needle) <= 0.5;
+        // It has to be followed from near the start, not reached across country.
+        joined = onIt && (joined || distanceNm(fai, now) <= 12);
+        arrived ||= joined && distanceNm(now, imare) <= 1.5;
+        return {
+          done: arrived,
+          message: arrived ? 'That is IMARE. You flew the airway.'
+            : joined ? `On V444, ${distanceNm(now, imare).toFixed(0)} miles to IMARE.`
+            : 'Not on the airway yet. Join it within 12 miles of Fairbanks.',
+        };
+      },
     },
   ];
 }

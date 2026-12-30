@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import airways from '../public/data/airways.json';
 import data from '../public/data/navaids.json';
 import { buildChallenges, type Aircraft, type Challenge } from '../src/challenges';
 import { destination, distanceNm, wrap360 } from '../src/nav/geo';
@@ -53,6 +54,17 @@ describe('completing challenges', () => {
       expect(challenge.fly!(now, 2).done).toBe(true);
     });
 
+  it('counts the airway only when it has been followed', () => {
+    const fai = navaids.find(n => n.id === 'FAI')!;
+    const leg = airways.legs.find(l => l.airway === 'V444' && l.to === 'IMARE')!;
+    const imare = { lat: leg.b[0], lon: leg.b[1] };
+    const along = (nm: number): Aircraft => ({ ...destination(fai, 106.67 + fai.declination!, nm), altFt: 5500, headingTrue: 121 });
+    expect(distanceNm(along(23.65), imare)).toBeLessThan(0.5);
+    const flown = buildChallenges(navaids, () => 0)[6];
+    expect(flown.fly!(along(23.65), 1).done).toBe(false); // Cutting straight there does not count.
+    for (let nm = 5; nm < 23; nm++) flown.fly!(along(nm), 1);
+    expect(flown.fly!({ ...along(23.65), ...imare }, 1).done).toBe(true);
+  });
   it('completes at the fix, which both radios point to', () => {
     const [a, b] = fix.radios;
     const s = station(a.freq);

@@ -29,7 +29,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, the northern lights in dark skies, and the moon where it really is, in its right phase, for today's date in the month and hour chosen.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night. The military runways are there too, with fighters and tankers at Eielson and helicopters at Fort Wainwright.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
-- **Practice:** six VOR challenges (the last in a crosswind you are not told), hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
+- **Practice:** seven VOR challenges (including a crosswind you are not told and a real airway to follow), hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
 
 ## The 737 MAX 8
