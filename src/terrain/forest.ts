@@ -17,8 +17,13 @@ export function treeSpots(rgba: Uint8ClampedArray): [number, number][] {
       const grain = [[1, 0], [-1, 0], [0, 1], [0, -1]].reduce((sum, [dx, dy]) => sum + Math.abs(luma(x + dx, y + dy) - light), 0) / 4;
       if (grain < 4) continue;
       // Shift each tree within its square so no rows show; the same every time.
-      const jitter = (n: number) => (Math.abs(Math.sin((x * 127.1 + y * 311.7 + n) * 43758.5453)) % 1);
-      spots.push([(x + jitter(1)) / GRID, (y + jitter(2)) / GRID]);
+      const jitter = (n: number) => {
+        let k = Math.imul(x * 374761393 + y * 668265263 + n * 362437, 1274126177);
+        k = Math.imul(k ^ (k >>> 15), 2246822519);
+        return ((k ^ (k >>> 13)) >>> 0) / 4294967296;
+      };
+      const within = (v: number) => Math.max(0, Math.min(0.999, v));
+      spots.push([within((x + jitter(1) * 1.8 - 0.4) / GRID), within((y + jitter(2) * 1.8 - 0.4) / GRID)]);
     }
   }
   return spots;

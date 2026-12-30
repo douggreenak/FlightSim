@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { createAtmosphere, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createModels } from './models';
+import { createCumulus } from './clouds';
 import { createAirports } from './terrain/airport';
 import { visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
 import { createTerrain } from './terrain/terrain';
+import type { Water } from './terrain/water';
 
 const M_PER_NM = 1852, M_PER_FT = 0.3048;
 
@@ -52,6 +54,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.clear();
     buildings.clear();
     runways.build(origin);
+    cumulus.clear();
   }
 
   let sized = '';
@@ -141,6 +144,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }));
   deck.visible = false;
   scene.add(deck);
+  const cumulus = createCumulus();
+  scene.add(cumulus.group);
   let cloud: Cloud | null = null, clearSm = 50, daylight = 1;
 
   /** Paints soft blobs that repeat without seams; more cover leaves less sky between. */
@@ -176,7 +181,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   function setClouds(value: Cloud | null) {
     cloud = value;
-    if (value) paintDeck(value.cover);
+    if (value && value.cover >= 0.9) paintDeck(value.cover);
+    cumulus.set(value && value.cover < 0.9 ? value.cover : 0);
   }
 
   let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0;
@@ -194,8 +200,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
     fog.color.copy(air.horizon.value);
     (scene.background as THREE.Color).copy(fog.color);
-    deck.visible = !!cloud && thick < 1;
-    if (!cloud) return;
+    // Broken cloud is drawn as separate heaps, overcast as a sheet.
+    cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT, daylight);
+    deck.visible = !!cloud && cloud.cover >= 0.9 && thick < 1;
+    if (!cloud || cloud.cover < 0.9) return;
     const base = cloud.baseFt * M_PER_FT, top = cloud.topFt * M_PER_FT, material = deck.material as THREE.MeshBasicMaterial;
     const height = altFt * M_PER_FT > (base + top) / 2 && cloud.cover >= 0.9 ? top : base;
     deck.position.set(at.x, height, at.z);
@@ -235,6 +243,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   }
 
   const loadBuildings = (list: Building[]) => buildings.load(list);
+  const loadWater = (data: Water) => terrain.setWater(data);
 
-  return { loadBuildings, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  return { loadBuildings, loadWater, setQuality, setClouds, setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

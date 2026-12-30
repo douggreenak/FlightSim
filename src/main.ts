@@ -69,6 +69,7 @@ async function main() {
 
   // Scenery can arrive after the flight has started.
   json('data/buildings.json').then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
+  json('data/water.json').then(scene.loadWater).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);
   // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
   const waypoint = (id: string) => {

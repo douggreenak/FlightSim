@@ -53,9 +53,9 @@ export const wantsSplit = (t: Tile, at: LatLon, heightM: number, detail = DETAIL
   t.z < detail.maxZoom && tileDistanceM(t, at, heightM) < tileWidthM(t) * detail.reach;
 
 export const DETAIL = {
-  low: { maxZoom: 13, reach: 0.7, pixelRatio: 0.75, scenery: false },
-  normal: { maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1, scenery: true },
-  high: { maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, scenery: true },
+  low: { maxZoom: 13, reach: 0.7, pixelRatio: 0.75, scenery: false, sharp: false },
+  normal: { maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1, scenery: true, sharp: true },
+  high: { maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, scenery: true, sharp: true },
 };
 export type Detail = typeof DETAIL.normal;
 

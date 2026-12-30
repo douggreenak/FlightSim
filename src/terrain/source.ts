@@ -1,5 +1,5 @@
 import type { LatLon } from '../nav/geo';
-import { decodeHeight, DEM_ZOOM, tileKey, tileXY, type Tile } from './tiles';
+import { children, decodeHeight, DEM_ZOOM, tileKey, tileXY, type Tile } from './tiles';
 
 // USGS is sharp close up but has no tiles at zoom 9 to 11 in interior Alaska, so
 // distant ground comes from Sentinel-2 cloudless 2016 (CC BY 4.0; later years are not).
@@ -32,7 +32,24 @@ async function download(url: string): Promise<Blob> {
   }
 }
 
-export const imagery = async (t: Tile) => createImageBitmap(await download(IMAGERY(t)), { imageOrientation: 'flipY' });
+const flipped = async (t: Tile) => createImageBitmap(await download(IMAGERY(t)), { imageOrientation: 'flipY' });
+
+/** The picture of a tile. A sharp one is made from the four tiles below it, twice as fine. */
+export async function imagery(t: Tile, sharp = false): Promise<ImageBitmap> {
+  if (!sharp) return flipped(t);
+  try {
+    const parts = await Promise.all(children(t).map(flipped));
+    const canvas = new OffscreenCanvas(512, 512), g = canvas.getContext('2d')!;
+    // Each part is already upside down, so the northern pair goes at the bottom.
+    parts.forEach((part, i) => {
+      g.drawImage(part, (i % 2) * 256, i < 2 ? 256 : 0);
+      part.close();
+    });
+    return canvas.transferToImageBitmap();
+  } catch {
+    return flipped(t); // Some places have nothing finer.
+  }
+}
 
 export interface Dem { tile: Tile; heights: Float32Array }
 

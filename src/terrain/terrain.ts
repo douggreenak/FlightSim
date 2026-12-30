@@ -3,6 +3,7 @@ import type { Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
 import { GRID, treeSpots } from './forest';
 import { createTreeKinds } from './trees';
+import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
 
@@ -14,20 +15,24 @@ interface Node { mesh?: THREE.Mesh; loading?: boolean; failed?: number; used: nu
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere) {
   const group = new THREE.Group();
   const elevation = createElevation();
+  const water = createWater();
+  const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  dry.needsUpdate = true;
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
   let detail: Detail = DETAIL.normal;
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air);
+  const dress = (mask: THREE.Texture) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, { waterMask: { value: mask } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, daylight, dull;
-      uniform vec3 sunDir, sunColor;
+      uniform float snow, daylight, dull, time;
+      uniform vec3 sunDir, sunColor, horizon, zenith;
+      uniform sampler2D waterMask;
       varying vec3 vSlope, vAt;
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
       float grain(vec2 p) {
@@ -48,15 +53,33 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       float shade = 1.0 + (facing - level) * 1.3 * (1.0 - dull);
-      vec3 warmth = mix(vec3(1.0), sunColor, 0.6 * (1.0 - dull));
-      diffuseColor *= vec4(rich * clamp(shade, 0.45, 1.6) * warmth, ground.a);
+      vec3 warmth = mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull));
+      vec3 land = rich * clamp(shade, 0.45, 1.6) * warmth;
+      float wet = smoothstep(0.35, 0.65, texture2D(waterMask, vMapUv).r);
+      if (wet > 0.0) {
+        // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
+        vec2 p = vAt.xz / 14.0;
+        vec2 ripple = vec2(grain(p + time * 0.6) - grain(p * 1.7 - time * 0.5), grain(p.yx + time * 0.4) - grain(p * 2.3 + time * 0.7));
+        float calm = smoothstep(2000.0, 200.0, length(vAt - cameraPosition));
+        vec3 n = normalize(vec3(ripple.x * 0.12 * calm, 1.0, ripple.y * 0.12 * calm));
+        vec3 eye = normalize(cameraPosition - vAt);
+        float glance = pow(1.0 - max(dot(n, eye), 0.0), 4.0);
+        vec3 bounce = reflect(-eye, n);
+        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), mix(horizon, zenith, max(bounce.y, 0.0)), 0.12 + 0.8 * glance);
+        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), 250.0) * 2.5 * (1.0 - dull);
+        vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0));
+        // The tint applied to the ground at dusk is already in the sky colours.
+        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
+      }
+      diffuseColor *= vec4(land, ground.a);
     `);
   };
   const forest = createTreeKinds();
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
   /** Trees for one of the closest tiles, placed relative to its centre. */
-  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3) {
+  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3, mask: OffscreenCanvas | null) {
+    const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
     // The bitmap was flipped for drawing on the ground; turn it back to north up.
     sampler.setTransform(1, 0, 0, -1, 0, GRID);
     sampler.drawImage(image, 0, 0, GRID, GRID);
@@ -64,6 +87,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data)) {
       const p = tilePoint(t, u, v);
       if (flatten(p, -9999) !== -9999) continue; // Keep the airfields clear.
+      if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       places.push(new THREE.Vector3(at.x - centre.x, elevation.sample(dem, p), at.z - centre.z));
     }
@@ -78,7 +102,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     node.loading = true;
     pending++;
     try {
-      const [dem, image] = await Promise.all([elevation.load(demTile(t)), imagery(t)]);
+      const [dem, image] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM)]);
       if (owner !== nodes) return; // The world moved while loading.
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
@@ -116,10 +140,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
-      (node.mesh.material as THREE.Material).onBeforeCompile = dress;
+      const outline = t.z >= 10 ? water.mask(t) : null;
+      const wet = outline ? new THREE.CanvasTexture(outline) : null;
+      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry);
+      node.mesh.userData.wet = wet;
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
-        const trees = plant(t, dem, image, centre);
+        const trees = plant(t, dem, image, centre, outline);
         if (trees.length) node.mesh.add(...trees);
       }
       node.mesh.visible = false;
@@ -142,6 +169,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     material.map!.dispose();
     material.dispose();
     node.mesh.geometry.dispose();
+    (node.mesh.userData.wet as THREE.Texture | null)?.dispose();
   }
 
   function node(t: Tile) {
@@ -182,6 +210,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setDetail(value: Detail) {
       detail = value;
+    },
+    /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
+    setWater(data: Water) {
+      water.load(data);
+      nodes.forEach(dispose);
+      nodes = new Map();
     },
     setSnow(value: number) {
       air.snow.value = value;
