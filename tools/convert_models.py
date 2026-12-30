@@ -454,7 +454,7 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None):
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
@@ -466,6 +466,11 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
     if small:  # Seen only from a distance: leave out anything little.
         objects = [o for o in objects if max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3)) >= small]
+    for o in objects:  # Faces moved to another spot of their texture: {part: (from, to)}.
+        for old, new in [remap[o["name"]]] if remap and o["name"] in remap else []:
+            for _, _, refs in o["surfaces"]:
+                if all(abs(r[1] - old[0]) < 0.002 and abs(r[2] - old[1]) < 0.002 for r in refs):
+                    refs[:] = [(r[0], *new) for r in refs]
     materials, moving = {}, {}
     groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials, moving)
     if cell:
@@ -532,7 +537,9 @@ convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFAC
                  "max/Models/737-9.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/737-10.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
-        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone|^(hinge|handle|socket)\.", mesh="max/Models/737-9.ac")
+        drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone|^(hinge|handle|socket)\.", mesh="max/Models/737-9.ac",
+        # The wall behind the rudder is dark grey, a black slit once the rudder swings: paint it the fin's blue.
+        remap={"v-stab": ((0.486, 0.054), (0.043, 0.623))})
 
 MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-manual", "controls/flight/rudder",
                 "controls/flight/elevator-trim", "controls/flight/flaps", "controls/flight/speedbrake-norm",
