@@ -75,6 +75,7 @@ async function main() {
   const approaches = new Map<Start, Navaid>();
   // The station to have tuned when starting away from Fairbanks.
   const localStation = new Map<Start, Navaid>();
+  let tunedForStart: number | null = null;
   const approach = (name: string, id: string, threshold: LatLon, fieldElevFt: number) => {
     const ils = navaids.find(n => n.id === id);
     if (!ils) return;
@@ -338,8 +339,11 @@ async function main() {
     sizePanel();
     // Ready the radios for the approach.
     const ils = approaches.get(start);
-    if (ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
     const near = localStation.get(start);
+    // A station tuned for the last start goes back to Fairbanks, unless you have since dialled your own.
+    if (!ils && !near && tunedForStart !== null && radios.tuned()[0].station?.freq === tunedForStart) radios.set(0, { freq: 108.6, obs: 0 });
+    tunedForStart = ils?.freq ?? near?.freq ?? null;
+    if (ils) radios.set(0, { freq: ils.freq!, obs: wrap360(Math.round(ils.ils!.course - ils.declination!)) });
     if (near) radios.set(0, { freq: near.freq!, obs: 0 });
     challengeWind(challenge?.wind);
     wind();
