@@ -94,7 +94,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     renderer.render(scene, camera);
   }
 
-  scene.add(new THREE.HemisphereLight('#ffffff', '#556655', 2.6));
+  const hemisphere = new THREE.HemisphereLight('#ffffff', '#556655', 2.6);
+  scene.add(hemisphere);
   const sun = new THREE.DirectionalLight('#ffffff', 1.2);
   sun.position.set(-1, 2, 1);
   scene.add(sun);
@@ -107,5 +108,21 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     scene.add(model.group);
   }
 
-  return { setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  /** Sky colour, ground brightness and how far you can see in statute miles. */
+  function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number) {
+    const colour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
+    scene.background = colour;
+    const fog = scene.fog as THREE.Fog, far = visibilitySm * 1609;
+    fog.color.copy(colour);
+    fog.near = Math.min(6000, far * 0.1);
+    fog.far = Math.min(75000, far);
+    terrain.setBrightness(ground);
+    // Runway paint stays readable at night, as if lit.
+    paint.color.set('#3b3d40').multiplyScalar(Math.max(ground, 0.3));
+    stripe.color.set('#e8e8e8').multiplyScalar(Math.max(ground, 0.8));
+    hemisphere.intensity = 2.6 * Math.max(ground, 0.25);
+    sun.intensity = 1.2 * ground;
+  }
+
+  return { setConditions, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

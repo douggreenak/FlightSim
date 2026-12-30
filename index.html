@@ -20,6 +20,12 @@
     <label>Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
       at <input id="windKts" type="number" value="0" min="0" max="60"> kt</label>
     <label><input id="leveler" type="checkbox" checked> Easy handling (L)</label>
+    <select id="month" aria-label="Month"></select>
+    <select id="hour" aria-label="Time of day"></select>
+    <select id="visibility" aria-label="Visibility">
+      <option value="50">Clear</option><option value="10">Visibility 10 mi</option><option value="3">Visibility 3 mi</option><option value="1">Visibility 1 mi</option>
+    </select>
+    <button id="surprise" title="Sets a wind you are not told">Surprise wind</button>
     <button id="help">Help</button>
   </header>
   <section id="challengeBox" hidden></section>
@@ -36,10 +42,12 @@
   <dialog id="helpBox">
     <h2>Controls</h2>
     <p>Arrows: pitch and roll (Down pulls the nose up)<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
-      I / K or Home / End: pitch trim<br>[ / ]: flaps<br>Space or B: brakes<br>737 only: G: landing gear · N: speedbrake<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · V: view · M: map · L: easy handling (holds your heading when you let go)</p>
+      I / K or Home / End: pitch trim<br>[ / ]: flaps<br>Space or B: brakes<br>737 only: G: landing gear · N: speedbrake<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view · M: map · L: easy handling (holds your heading when you let go)</p>
     <p>A connected joystick or yoke is picked up after you move it or press a button.</p>
     <h3>Joystick axes</h3>
     <div id="axes"></div>
+    <h3>Joystick buttons</h3>
+    <div id="buttons"></div>
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
     <form method="dialog"><button>Close</button></form>
   </dialog>

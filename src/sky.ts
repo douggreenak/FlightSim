@@ -1,0 +1,40 @@
+const rad = Math.PI / 180;
+
+/** Sun height above the horizon in degrees, good to about a degree. */
+export function sunElevation(date: Date, lat: number, lon: number): number {
+  const day = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
+  const declination = -23.44 * Math.cos(rad * (360 / 365) * (day + 10));
+  const solarHours = date.getUTCHours() + date.getUTCMinutes() / 60 + lon / 15;
+  const hourAngle = (solarHours - 12) * 15;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(declination * rad) +
+    Math.cos(lat * rad) * Math.cos(declination * rad) * Math.cos(hourAngle * rad)) / rad;
+}
+
+/** Fairbanks clock time, using Alaska standard or daylight time as US rules give it. */
+export function alaskaDate(month: number, hour: number, year = new Date().getFullYear()): Date {
+  const daylight = month > 3 && month < 11; // Close enough for lighting.
+  return new Date(Date.UTC(year, month - 1, 15, hour + (daylight ? 8 : 9)));
+}
+
+export interface Light { sky: [number, number, number]; ground: number }
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Sky colour and ground brightness for a sun elevation: day, twilight or night. */
+export function lightFor(elevation: number): Light {
+  const stops: [number, Light][] = [
+    [-12, { sky: [8, 12, 26], ground: 0.07 }],
+    [-4, { sky: [52, 70, 112], ground: 0.3 }],
+    [1, { sky: [196, 150, 130], ground: 0.55 }],
+    [10, { sky: [156, 195, 230], ground: 1 }],
+  ];
+  if (elevation <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [to, b] = stops[i], [from, a] = stops[i - 1];
+    if (elevation <= to) {
+      const t = (elevation - from) / (to - from);
+      return { sky: [0, 1, 2].map(k => Math.round(mix(a.sky[k], b.sky[k], t))) as Light['sky'], ground: mix(a.ground, b.ground, t) };
+    }
+  }
+  return stops[stops.length - 1][1];
+}

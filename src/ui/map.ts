@@ -26,6 +26,14 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     const [x, y] = xy(n);
     g.strokeStyle = g.fillStyle = hasAzimuth(n) ? '#6e6' : '#888';
     g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 4, 0, 7); g.stroke();
+    // Compass rose, turned to the station's own north.
+    if (hasAzimuth(n) && radiusNm <= 40) {
+      g.lineWidth = 1;
+      for (let radial = 0; radial < 360; radial += 30) {
+        const a = ((radial + (n.declination ?? 0)) * Math.PI) / 180, inner = radial === 0 ? 14 : 24;
+        g.beginPath(); g.moveTo(x + inner * Math.sin(a), y - inner * Math.cos(a)); g.lineTo(x + 28 * Math.sin(a), y - 28 * Math.cos(a)); g.stroke();
+      }
+    }
     if (hasAzimuth(n) || radiusNm < 60) g.fillText(`${n.id} ${n.freq ?? ''}`, x + 6, y - 4);
   }
 

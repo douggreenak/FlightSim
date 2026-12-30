@@ -8,6 +8,10 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 
 It has a primary flight display, a navigation display with VOR course and bearing needles, gear, flaps, speedbrake and an autopilot that holds heading, altitude, speed or a VOR course. The flight model is JSBSim's generic 737 adjusted to approximate MAX 8 size, weight and thrust, so treat its handling as a likeness. The 3D model is simple and original, painted in Alaska Airlines' colours without the face on the tail.
 
+## Conditions
+
+Choose the month, local time and visibility to practise in winter twilight or in murk. **Surprise wind** sets a wind you are not told, so you have to find the correction from the needle. Mountains block VOR, DME and identifier signals, as they do in real interior Alaska. Double-click the map to move the aircraft.
+
 ## Run it
 
 ```bash

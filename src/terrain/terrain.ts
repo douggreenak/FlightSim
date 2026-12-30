@@ -13,6 +13,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const elevation = createElevation();
   let nodes = new Map<string, Node>();
   let frame = 0, pending = 0;
+  /** Darkens the imagery at dusk and night. */
+  const tint = new THREE.Color(1, 1, 1);
 
   async function build(t: Tile, node: Node) {
     const owner = nodes;
@@ -50,7 +52,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       texture.anisotropy = anisotropy;
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
-      node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }));
+      node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       node.mesh.position.set(centre.x, 0, centre.z);
       node.mesh.visible = false;
       group.add(node.mesh);
@@ -105,6 +107,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h);
+    },
+    setBrightness(value: number) {
+      tint.setScalar(value);
+      for (const n of nodes.values()) (n.mesh?.material as THREE.MeshBasicMaterial | undefined)?.color.copy(tint);
     },
     /** Coarser heights (about 260 m a pixel) for long radio paths, to limit downloads. */
     farHeightAt: (p: LatLon) => elevation.heightAt(p, 8),

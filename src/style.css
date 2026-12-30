@@ -30,3 +30,6 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
 #mcp { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; display: flex; gap: 12px; background: #1b1e22e6; border-radius: 8px; padding: 6px 10px; align-items: center; }
 #mcp[hidden] { display: none; }
 #mcp button[aria-pressed=true] { background: #2e6b3a; }
+#buttons div { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 3px; }
+dialog { max-height: 90vh; }
+header select, header button { max-width: 100%; }

@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { alaskaDate, lightFor, sunElevation } from '../src/sky';
+
+const at = (month: number, hour: number) => sunElevation(alaskaDate(month, hour, 2026), 64.8, -147.85);
+
+describe('sun over Fairbanks', () => {
+  it('barely rises at noon in December', () => expect(at(12, 12)).toBeGreaterThan(0));
+  it('stays low in December', () => expect(at(12, 12)).toBeLessThan(5));
+  it('is high at noon in June', () => expect(at(6, 13)).toBeGreaterThan(45));
+  it('is only just down at midnight in June', () => expect(at(6, 1)).toBeGreaterThan(-6));
+  it('is well down at midnight in December', () => expect(at(12, 0)).toBeLessThan(-30));
+});
+
+describe('lighting', () => {
+  it('runs from night to day', () => {
+    expect(lightFor(-30).ground).toBeLessThan(0.1);
+    expect(lightFor(30).ground).toBe(1);
+    expect(lightFor(-4).ground).toBeCloseTo(0.3);
+  });
+});

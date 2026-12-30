@@ -53,6 +53,18 @@ describe('terrain', () => {
   });
 });
 
+describe('wind', () => {
+  it('builds up gently and then drifts the aircraft', async () => {
+    const c = await fdm.reset(air);
+    fdm.setWind(270, 30);
+    const early = fly(1, c, true);
+    expect(early.lon - air.lon).toBeLessThan(0.0002);
+    const later = fly(30, c, true);
+    expect(later.lon - air.lon).toBeGreaterThan(0.005);
+    expect(Math.abs(later.roll)).toBeLessThan(20);
+  });
+});
+
 describe('easy handling', () => {
   it('takes off and climbs without aileron or rudder input', async () => {
     const c = await fdm.reset(runway);

@@ -6,11 +6,13 @@ import { buildChallenges } from './challenges';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
+import { alaskaDate, lightFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
+import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
 import { drawPanel } from './ui/panel';
 import { drawPanel737 } from './ui/panel737';
@@ -79,9 +81,30 @@ async function main() {
   }
 
   let controls: Controls;
+  const buttons: ButtonMap = (() => {
+    try { return JSON.parse(localStorage.getItem('buttons') ?? '{}'); } catch { return {}; }
+  })();
+  const buttonSettings = createButtonSettings($('buttons'), buttons, () => {
+    try { localStorage.setItem('buttons', JSON.stringify(buttons)); } catch { /* storage disabled */ }
+  });
+  const readButtons = createButtonReader();
   let paused = false, chase = false, radius = 40;
   let track: { lat: number; lon: number }[] = [];
-  const wind = () => fdm.setWind(+$<HTMLInputElement>('windDir').value, +$<HTMLInputElement>('windKts').value);
+  // A surprise wind stays in force, unseen, until you show it or type your own.
+  let secretWind: [number, number] | null = null;
+  const windDir = $<HTMLInputElement>('windDir'), windKts = $<HTMLInputElement>('windKts');
+  const wind = () => fdm.setWind(...(secretWind ?? [+windDir.value, +windKts.value] as [number, number]));
+  function surprise() {
+    secretWind = secretWind ? null : [Math.floor(Math.random() * 36) * 10, 10 + Math.floor(Math.random() * 21)];
+    if (!secretWind) [windDir.value, windKts.value] = lastSecret.map(String);
+    else {
+      lastSecret = secretWind;
+      windDir.value = windKts.value = '';
+    }
+    $('surprise').textContent = secretWind ? 'Show wind' : 'Surprise wind';
+    wind();
+  }
+  let lastSecret: [number, number] = [0, 0];
   const magnetic = geomagnetism.model(new Date());
   // Line of sight is worked out twice a second for each station in use.
   const sight = new Map<string, { at: number; blocked: boolean }>();
@@ -99,13 +122,13 @@ async function main() {
   });
   let loading = false;
   let wreck: string | null = null;
-  async function restart() {
+  async function restart(from?: Start) {
     if (loading) return;
     loading = true;
     // A new set each time, so progress and random picks start over.
     challenges = buildChallenges(navaids);
     const challenge = challengeSelect.value === '' ? null : challenges[+challengeSelect.value];
-    const start = challenge?.start ?? starts[+startSelect.value][1];
+    const start = from ?? challenge?.start ?? starts[+startSelect.value][1];
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
@@ -135,13 +158,35 @@ async function main() {
 
   const toggleMap = () => setMap(!!$('map').hidden);
   const togglePause = () => (paused = !paused);
-  $('reset').onclick = restart;
+  $('reset').onclick = () => void restart();
   startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
   aircraftSelect.onchange = () => { challengeSelect.value = ''; void restart(); aircraftSelect.blur(); };
   $('pause').onclick = togglePause;
   $('chase').onclick = () => (chase = !chase);
-  $('windDir').onchange = $('windKts').onchange = wind;
+  windDir.onchange = windKts.onchange = () => {
+    secretWind = null;
+    $('surprise').textContent = 'Surprise wind';
+    wind();
+  };
+  $('surprise').onclick = surprise;
+
+  const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility');
+  'January February March April May June July August September October November December'.split(' ')
+    .forEach((name, i) => month.add(new Option(name, String(i + 1))));
+  for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
+  // A bright summer afternoon to begin with.
+  month.value = '6';
+  hour.value = '14';
+  function conditions() {
+    const sun = sunElevation(alaskaDate(+month.value, +hour.value), 64.815, -147.856);
+    scene.setConditions(lightFor(sun), +visibility.value);
+  }
+  month.onchange = hour.onchange = visibility.onchange = () => {
+    conditions();
+    (document.activeElement as HTMLElement)?.blur();
+  };
+  conditions();
   $('help').onclick = () => $<HTMLDialogElement>('helpBox').showModal();
   $('mapToggle').onclick = toggleMap;
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
@@ -157,16 +202,53 @@ async function main() {
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
     if (obs) radios.units[obs[0]].turn(obs[1] * (e.shiftKey ? 10 : 1));
-    const flapStep = 1 / (aircraft.flaps.length - 1);
-    if (e.code === 'BracketRight') controls.flaps = Math.min(1, controls.flaps + flapStep);
-    if (e.code === 'BracketLeft') controls.flaps = Math.max(0, controls.flaps - flapStep);
-    // The gear handle is locked on the ground.
-    if (e.code === 'KeyG' && aircraft.retractableGear && fdm.state().aglFt > 15) controls.gear = 1 - controls.gear;
-    if (e.code === 'KeyN' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
+    if (e.code === 'BracketRight') act('flapsDown');
+    if (e.code === 'BracketLeft') act('flapsUp');
+    if (e.code === 'KeyG') act('gear');
+    if (e.code === 'KeyN') act('speedbrake');
   });
 
   const leveler = $<HTMLInputElement>('leveler');
   leveler.onchange = () => leveler.blur();
+  /** One-shot actions, from either the keyboard or a joystick button. */
+  function act(action: Action) {
+    const flapStep = 1 / (aircraft.flaps.length - 1);
+    if (action === 'flapsDown') controls.flaps = Math.min(1, controls.flaps + flapStep);
+    if (action === 'flapsUp') controls.flaps = Math.max(0, controls.flaps - flapStep);
+    // The gear handle is locked on the ground.
+    if (action === 'gear' && aircraft.retractableGear && fdm.state().aglFt > 15) controls.gear = 1 - controls.gear;
+    if (action === 'speedbrake' && aircraft.jet) controls.speedbrake = controls.speedbrake ? 0 : 1;
+    if (action === 'obs1Down' || action === 'obs1Up') radios.units[0].turn(action === 'obs1Up' ? 1 : -1);
+    if (action === 'obs2Down' || action === 'obs2Up') radios.units[1].turn(action === 'obs2Up' ? 1 : -1);
+    if (action === 'view') chase = !chase;
+    if (action === 'pause') togglePause();
+  }
+  function joystickButtons(dt: number) {
+    const pad = navigator.getGamepads?.().find(p => p);
+    if (!pad) return;
+    const pressed = pad.buttons.map(b => b.pressed);
+    if (buttonSettings.capture(pressed)) return;
+    const active = readButtons(buttons, pressed);
+    if (active.has('brake')) controls.brake = 1;
+    if (active.has('trimUp')) controls.trim = Math.min(1, controls.trim + 0.15 * dt);
+    if (active.has('trimDown')) controls.trim = Math.max(-1, controls.trim - 0.15 * dt);
+    for (const a of active) if (!HELD.includes(a)) act(a);
+  }
+
+  // Double-click the map to carry on from somewhere else.
+  $<HTMLCanvasElement>('map').ondblclick = async e => {
+    if (loading) return;
+    const canvas = e.target as HTMLCanvasElement, box = canvas.getBoundingClientRect();
+    const here = fdm.state(), px = canvas.width / 2 / radius;
+    const x = ((e.clientX - box.left) / box.width) * canvas.width - canvas.width / 2;
+    const y = ((e.clientY - box.top) / box.height) * canvas.height - canvas.height / 2;
+    const at = { lat: here.lat - y / px / 60, lon: here.lon + x / px / 60 / Math.cos((here.lat * Math.PI) / 180) };
+    const ground = scene.farHeightAt(at);
+    const altFt = Math.max(here.altFt, (ground ?? 1500) / 0.3048 + 2000);
+    challengeSelect.value = '';
+    await restart({ ...at, headingTrue: here.headingTrue, groundElevFt: (ground ?? 135) / 0.3048, altFt });
+  };
+
   const panel = $<HTMLCanvasElement>('panel').getContext('2d')!;
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
   let last = performance.now(), behind = 0, sinceTrack = 0;
@@ -178,9 +260,12 @@ async function main() {
     }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    // Buttons still work while paused, so that pause can be released.
+    if (paused || wreck) joystickButtons(0);
     if (!paused && !wreck) {
       const throttle = controls.throttle;
       updateInput(controls, dt);
+      joystickButtons(dt);
       // Taking hold of a control takes it back from the autopilot.
       const modes = autopilot.modes;
       if (Math.abs(controls.aileron) > 0.3) Object.assign(modes, { hdg: null, nav: false });

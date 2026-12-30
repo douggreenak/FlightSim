@@ -51,6 +51,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     const air = start.altFt !== undefined;
     holdHeading = null;
     wingBias = 0;
+    wind.north = wind.east = 0;
     // A plain JSBSim reset keeps history from the last flight, which can throw the
     // aircraft into a spin, so each new flight gets a fresh instance.
     if (used) {
@@ -95,11 +96,23 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/right-brake-cmd-norm', c.brake);
   }
 
-  /** Wind given as the true direction it blows from. */
+  const WIND_RATE_FPS = 5; // Per second: a sudden gust would throw the aircraft about.
+  const wind = { north: 0, east: 0, toNorth: 0, toEast: 0 };
+  const ease = (from: number, to: number) => from + clamp(to - from, WIND_RATE_FPS * STEP);
+
+  /** Wind given as the true direction it blows from. It builds up over a few seconds. */
   function setWind(fromDeg: number, kts: number) {
     const r = (fromDeg * Math.PI) / 180, fps = kts * 1.68781;
-    set('atmosphere/wind-north-fps', -fps * Math.cos(r));
-    set('atmosphere/wind-east-fps', -fps * Math.sin(r));
+    wind.toNorth = -fps * Math.cos(r);
+    wind.toEast = -fps * Math.sin(r);
+  }
+
+  function step() {
+    wind.north = ease(wind.north, wind.toNorth);
+    wind.east = ease(wind.east, wind.toEast);
+    set('atmosphere/wind-north-fps', wind.north);
+    set('atmosphere/wind-east-fps', wind.east);
+    return sdk.run();
   }
 
   let holdHeading: number | null = null;
@@ -162,7 +175,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     slip: get('accelerations/Ny'),
   });
 
-  return { step: () => sdk.run(), apply, reset, setWind, setGround, state, assist, crash };
+  return { step, apply, reset, setWind, setGround, state, assist, crash };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;
