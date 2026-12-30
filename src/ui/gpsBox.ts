@@ -5,11 +5,13 @@ import type { LatLon } from '../nav/geo';
 /** Flight plan entry and readout under the radios. */
 export function createGpsBox(container: HTMLElement, find: (id: string) => LatLon | undefined, here: () => LatLon) {
   const gps = createGps();
-  const box = document.createElement('div');
+  // Folded away until wanted, so the radios fit beside the instruments.
+  const box = document.createElement('details');
   box.className = 'radio';
-  box.innerHTML = `<form><b>GPS</b> <input class="route" aria-label="GPS route" placeholder="ENN or FAI ENN" autocomplete="off"> <button>Go</button> <button type="button" class="clear">✕</button></form>
+  box.innerHTML = `<summary><b>GPS</b></summary><form><input class="route" aria-label="GPS route" placeholder="ENN or FAI ENN" autocomplete="off"> <button>Go</button> <button type="button" class="clear">✕</button></form>
     <div class="out"></div><label><input type="checkbox"> Needle and autopilot follow GPS</label>`;
   container.append(box);
+  box.ontoggle = () => box.scrollIntoView({ block: 'nearest' });
   const q = <T extends HTMLElement>(s: string) => box.querySelector(s) as T;
   const input = q<HTMLInputElement>('.route'), out = q('.out'), follow = q<HTMLInputElement>('input[type=checkbox]');
   let message = '';

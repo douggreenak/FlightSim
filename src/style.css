@@ -41,3 +41,4 @@ header select, header button { max-width: 100%; }
 #settings > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; max-width: 560px; }
 .radio input[type=checkbox] { width: auto; }
 #map { width: min(300px, 35vh); height: auto; display: block; }
+.radio summary { cursor: pointer; }

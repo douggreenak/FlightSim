@@ -12,7 +12,7 @@ import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport } from './scene';
 import { alaskaDate, lightFor, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
-import { createAutopilot } from './sim/autopilot';
+import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { createInput, loadMapping, type Mapping } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
@@ -367,9 +367,9 @@ async function main() {
           const state = fdm.state(), one = radios.tuned()[0];
           const here = { ...state, blocked: blocked(state) };
           const route = gpsBox.following ? gpsBox.gps.update(state) : null;
-          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), route
-            ? { reading: gpsReading(route), course: wrap360(route.track - variation) }
-            : { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs }, STEP);
+          const nav1 = { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs };
+          const gps = route && { reading: gpsReading(route), course: wrap360(route.track - variation) };
+          c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
         }
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         fdm.apply(leveler.checked && !steering ? fdm.assist(c) : c);
@@ -398,7 +398,7 @@ async function main() {
     const route = gpsBox.gps.update(s);
     gpsBox.show(route, s.groundKts, variation);
     // With GPS following, the first indicator shows the GPS course.
-    if (route && gpsBox.following) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
+    if (route && gpsBox.following && !(autopilot.modes.app && readings[0].reading.flag === 'LOC')) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
     const headingTrue = s.headingTrue;
     const adf = readAdf(radios.ndb(), s, headingTrue);
@@ -410,7 +410,7 @@ async function main() {
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
-          const gpsShown = i === 0 && route && gpsBox.following;
+          const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && r.flag === 'LOC');
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]) };
         }),
       });

@@ -5,9 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import data from '../public/data/navaids.json';
 import { angleDiff, destination, wrap360 } from '../src/nav/geo';
+import { createGps, gpsReading } from '../src/nav/gps';
 import { readVor, type Navaid } from '../src/nav/vor';
 import { AIRCRAFT } from '../src/sim/aircraft';
-import { createAutopilot } from '../src/sim/autopilot';
+import { createAutopilot, navSource } from '../src/sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from '../src/sim/fdm';
 
 const wasm = join(dirname(createRequire(import.meta.url).resolve('@0x62/jsbsim-wasm/wasm/binary')), 'jsbsim_wasm');
@@ -88,14 +89,18 @@ describe('autopilot', () => {
     expect(Math.abs(s.ias - 250)).toBeLessThan(10);
   });
 
-  it('flies the Fairbanks ILS down to 200 feet', async () => {
-    const ils = data.navaids.find(n => n.id === 'I-CNA')! as Navaid;
+  const station = (id: string) => data.navaids.find(n => n.id === id)! as Navaid;
+
+  it.each(['I-CNA', 'I-FAI'])('flies the Fairbanks ILS %s down to 200 feet', async id => {
+    const ils = station(id);
     const course = ils.ils!.course;
-    const at = destination({ lat: 64.8032, lon: -147.885 }, course + 180 + 1.5, 8);
+    // Start 8 miles short of the far-end antenna's runway, a degree and a half off the centreline.
+    const threshold = destination(ils, wrap360(course + 180), 1.9);
+    const at = destination(threshold, wrap360(course + 180 + 1.5), 8);
     const c = await fdm.reset({ ...runway, ...at, headingTrue: course, altFt: 2600, approach: true });
     const ap = createAutopilot();
     Object.assign(ap.modes, { app: true, alt: 2600, spd: 145 });
-    for (let t = 0; t < 200 && fdm.state().aglFt > 200; t += STEP) {
+    for (let t = 0; t < 220 && fdm.state().aglFt > 200; t += STEP) {
       const s = fdm.state();
       const reading = readVor(ils, s, 0);
       fdm.apply(ap.fly(c, s, wrap360(s.headingTrue - VAR), { reading, course: wrap360(course - VAR) }, STEP));
@@ -106,6 +111,35 @@ describe('autopilot', () => {
     expect(Math.abs(reading.needle)).toBeLessThan(0.3);
     expect(Math.abs(reading.glide!)).toBeLessThan(0.5);
     expect(fdm.crash()).toBeNull();
+  });
+
+  it('follows a GPS route round a corner in a crosswind', async () => {
+    const from = { lat: 64.6, lon: -148.4 };
+    const corner = destination(from, 90, 12), end = destination(corner, 30, 20);
+    const c = await fdm.reset({ ...air, ...from, headingTrue: 90 });
+    fdm.setWind(0, 25);
+    const gps = createGps();
+    gps.load([{ id: 'A', ...from }, { id: 'B', ...corner }, { id: 'C', ...end }], from);
+    const ap = createAutopilot();
+    Object.assign(ap.modes, { nav: true, alt: 8000, spd: 250 });
+    let last = gps.update(fdm.state())!;
+    for (let t = 0; t < 270; t += STEP) {
+      const s = fdm.state();
+      last = gps.update(s)!;
+      const route = { reading: gpsReading(last), course: wrap360(last.track - VAR) };
+      fdm.apply(ap.fly(c, s, wrap360(s.headingTrue - VAR), route, STEP));
+      fdm.step();
+    }
+    expect(last.to).toBe('C');
+    expect(Math.abs(last.xtkNm)).toBeLessThan(0.3);
+  });
+
+  it('leaves the GPS course for the localizer only in APP mode', () => {
+    const loc = { reading: { flag: 'LOC' as const, needle: 0, radial: null }, course: 8 };
+    const gps = { reading: { flag: 'TO' as const, needle: 0, radial: null }, course: 90 };
+    expect(navSource(false, loc, gps)).toBe(gps);
+    expect(navSource(true, loc, gps)).toBe(loc);
+    expect(navSource(true, gps, null)).toBe(gps);
   });
 
   it('intercepts a VOR radial and tracks it in a crosswind', async () => {

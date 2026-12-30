@@ -15,6 +15,11 @@ export interface Modes {
 
 export interface NavInput { reading: VorReading; course: number }
 
+/** What the autopilot steers by: the GPS course if followed, until APP picks up the localizer. */
+export function navSource(app: boolean, nav1: NavInput, gps: NavInput | null): NavInput {
+  return gps && !(app && nav1.reading.flag === 'LOC') ? gps : nav1;
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Heading, VOR, altitude and speed holds for the 737. */
