@@ -1,10 +1,10 @@
 import { destination, wrap360, type LatLon } from '../nav/geo';
-import { hasAzimuth, type Navaid } from '../nav/vor';
+import { hasAzimuth, radialFrom, type Navaid } from '../nav/vor';
 import type { Airport } from '../scene';
 import type { Stretch } from '../nav/airways';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = []) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
   const xy = (p: LatLon): [number, number] => [w / 2 + (p.lon - own.lon) * 60 * cos * px, h / 2 - (p.lat - own.lat) * 60 * px];
@@ -74,6 +74,26 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     g.beginPath(); g.moveTo(...xy(destination(station, bearing + 180, 100))); g.lineTo(...xy(station));
     g.lineTo(...xy(destination(station, bearing, 100))); g.stroke(); g.setLineDash([]);
   });
+
+  // For learning: how the first receiver sees the aircraft.
+  const first = tuned[0]?.station;
+  if (explain && first && hasAzimuth(first)) {
+    const course = wrap360(tuned[0].obs + (first.declination ?? 0));
+    // Square across the course lies the line where TO changes to FROM.
+    g.strokeStyle = '#fc08'; g.lineWidth = 1; g.setLineDash([2, 3]);
+    g.beginPath(); g.moveTo(...xy(destination(first, course + 90, 100))); g.lineTo(...xy(destination(first, course - 90, 100))); g.stroke();
+    g.setLineDash([]);
+    g.font = 'bold 13px sans-serif'; g.fillStyle = '#fc0';
+    for (const [word, way] of [['FROM', course], ['TO', course + 180]] as const) {
+      const [x, y] = xy(destination(first, wrap360(way), radiusNm * 0.55));
+      g.fillText(word, x - g.measureText(word).width / 2, y);
+    }
+    // The radial the aircraft is on, whichever way it points.
+    const [x, y] = xy(first), [ox, oy] = xy(own);
+    g.strokeStyle = g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x, y); g.lineTo(ox, oy); g.stroke();
+    const radial = String(Math.round(radialFrom(first, own)) % 360).padStart(3, '0');
+    g.fillText(`R-${radial}`, (x + ox) / 2 + 5, (y + oy) / 2 - 4);
+  }
 
   g.strokeStyle = '#f6f'; g.lineWidth = 2; g.beginPath();
   route.forEach((p, i) => (i ? g.lineTo(...xy(p)) : g.moveTo(...xy(p))));

@@ -677,7 +677,9 @@ async function main() {
     document.body.dataset.busy = String(scene.busy());
     if (scene.busy() === 0) uncover();
     drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
-      $<HTMLInputElement>('airways').checked ? airways : []);
+      $<HTMLInputElement>('airways').checked ? airways : [],
+      // Not in a challenge, where it would give the answers away.
+      $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : '';
     requestAnimationFrame(frame);
