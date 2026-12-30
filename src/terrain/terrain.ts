@@ -187,7 +187,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     node.loading = true;
     pending++;
     try {
-      const [dem, image] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM)]);
+      const [dem, { image, sentinel }] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM)]);
       if (owner !== nodes) return; // The world moved while loading.
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
@@ -227,7 +227,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, t.z <= 11, t.z === MAX_ZOOM);
+      (node.mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM);
       node.mesh.userData.wet = wet;
       node.mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {

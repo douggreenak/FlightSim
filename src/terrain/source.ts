@@ -3,14 +3,19 @@ import { children, decodeHeight, DEM_ZOOM, tileKey, tileXY, type Tile } from './
 
 // USGS is sharp close up but has no tiles at zoom 9 to 11 in interior Alaska, so
 // distant ground comes from Sentinel-2 cloudless 2016 (CC BY 4.0; later years are not).
-const IMAGERY = (t: Tile) => t.z >= 12
-  ? `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${t.z}/${t.y}/${t.x}`
-  : `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${t.z}/${t.y}/${t.x}.jpg`;
+const USGS = (t: Tile) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${t.z}/${t.y}/${t.x}`;
+const SENTINEL = (t: Tile) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${t.z}/${t.y}/${t.x}.jpg`;
 const ELEVATION = (t: Tile) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${tileKey(t)}.png`;
 
 const MAX_ACTIVE = 8;
 let active = 0;
 const waiting: (() => void)[] = [];
+
+class Missing extends Error {
+  constructor(readonly status: number, url: string) {
+    super(`${status} for ${url}`);
+  }
+}
 
 /** Fetches a tile once and keeps it in the browser for later visits. */
 async function download(url: string): Promise<Blob> {
@@ -22,7 +27,7 @@ async function download(url: string): Promise<Blob> {
   else active++;
   try {
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`${res.status} for ${url}`);
+    if (!res.ok) throw new Missing(res.status, url);
     void cache?.put(url, res.clone()).catch(() => { /* storage full */ });
     return await res.blob();
   } finally {
@@ -32,22 +37,44 @@ async function download(url: string): Promise<Blob> {
   }
 }
 
-const flipped = async (t: Tile) => createImageBitmap(await download(IMAGERY(t)), { imageOrientation: 'flipY' });
+const bitmap = async (url: string) => createImageBitmap(await download(url), { imageOrientation: 'flipY' });
+
+/** Tiles USGS has no picture of, so they are not asked for again. */
+const absent = new Set<string>();
+async function usgs(t: Tile): Promise<ImageBitmap> {
+  if (absent.has(tileKey(t))) throw new Missing(404, USGS(t));
+  try {
+    return await bitmap(USGS(t));
+  } catch (e) {
+    if (e instanceof Missing && e.status === 404) absent.add(tileKey(t));
+    throw e;
+  }
+}
+
+export interface Picture {
+  image: ImageBitmap;
+  /** It came from the Sentinel satellite, whose pictures are darker. */
+  sentinel: boolean;
+}
 
 /** The picture of a tile. A sharp one is made from the four tiles below it, twice as fine. */
-export async function imagery(t: Tile, sharp = false): Promise<ImageBitmap> {
-  if (!sharp) return flipped(t);
+export async function imagery(t: Tile, sharp = false): Promise<Picture> {
+  if (t.z < 12) return { image: await bitmap(SENTINEL(t)), sentinel: true };
   try {
-    const parts = await Promise.all(children(t).map(flipped));
+    if (!sharp) return { image: await usgs(t), sentinel: false };
+    const parts = await Promise.all(children(t).map(usgs));
     const canvas = new OffscreenCanvas(512, 512), g = canvas.getContext('2d')!;
     // Each part is already upside down, so the northern pair goes at the bottom.
     parts.forEach((part, i) => {
       g.drawImage(part, (i % 2) * 256, i < 2 ? 256 : 0);
       part.close();
     });
-    return canvas.transferToImageBitmap();
-  } catch {
-    return flipped(t); // Some places have nothing finer.
+    return { image: canvas.transferToImageBitmap(), sentinel: false };
+  } catch (e) {
+    if (sharp) return imagery(t); // Some places have nothing finer.
+    // Parts of the interior have no close-up pictures at all.
+    if (e instanceof Missing && e.status === 404) return { image: await bitmap(SENTINEL(t)), sentinel: true };
+    throw e;
   }
 }
 
