@@ -20,6 +20,9 @@ export function createAtmosphere() {
     cloudArea: { value: new THREE.Vector3(0, 0, 1) },
     cloudBase: { value: 0 },
     cloudShade: { value: 0 },
+    /** Toward the moon, and how much of its face is lit. */
+    moonDir: { value: new THREE.Vector3(0, -1, 0) },
+    moonLit: { value: 0 },
     /** The landing light: where it is, where it points and whether it is on. */
     lampPos: { value: new THREE.Vector3() },
     lampDir: { value: new THREE.Vector3(0, 0, -1) },
@@ -68,6 +71,8 @@ export function createSkyDome(air: Atmosphere) {
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform float daylight, dull, aurora;
+      uniform vec3 moonDir;
+      uniform float moonLit;
       uniform float time;
       varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -96,6 +101,19 @@ export function createSkyDome(air: Atmosphere) {
           colour = mix(colour, lit, veil * 0.55);
         }
         colour = mix(colour, sunColor * 4.0, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
+        // The moon: a ball lit by the sun, so that it shows the right phase. A touch larger than life.
+        float to = dot(d, moonDir);
+        if (to > 0.9999 - 0.00003 && moonDir.y > -0.02) {
+          vec3 across = (d - moonDir * to) / 0.0105;
+          float r = dot(across, across);
+          if (r < 1.0) {
+            vec3 face = across - moonDir * sqrt(1.0 - r);
+            float light = smoothstep(-0.08, 0.15, dot(face, sunDir));
+            float seas = 0.8 + 0.2 * smoothstep(0.35, 0.65, layers(across.xy * 2.3 + across.z * 1.7 + 4.0));
+            colour = mix(colour, vec3(0.93, 0.92, 0.86) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.55, daylight));
+          }
+        }
+        colour += vec3(0.55, 0.6, 0.72) * pow(max(to, 0.0), 1500.0) * 0.12 * moonLit * clear * (1.0 - daylight) * step(0.0, moonDir.y);
         // The northern lights: folded curtains across the northern sky, with rays climbing from a
         // sharp green lower edge into red and violet.
         if (aurora > 0.0 && d.y > 0.0) {

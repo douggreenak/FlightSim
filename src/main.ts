@@ -15,7 +15,7 @@ import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { readVor, receives, type Navaid } from './nav/vor';
 import { createScene, type Airport, type View } from './scene';
-import { sunAzimuth, alaskaDate, lightFor, snowFor, sunElevation } from './sky';
+import { sunAzimuth, alaskaDate, lightFor, moonAt, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
@@ -301,7 +301,8 @@ async function main() {
     const when = alaskaDate(+month.value, +hour.value);
     const sun = sunElevation(when, 64.815, -147.856);
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
-      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) });
+      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856));
+    // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     // Cover, base and top in feet above sea level.
     const [cover, baseFt, topFt] = clouds.value.split(' ').map(Number);
     scene.setClouds(cover ? { cover, baseFt, topFt } : null);

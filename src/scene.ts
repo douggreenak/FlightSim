@@ -5,7 +5,7 @@ import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports } from './terrain/airport';
-import { visibilityInCloud, type Cloud } from './sky';
+import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCityLights } from './terrain/citylights';
 import { decodeRoads, type RoadData } from './terrain/roads';
@@ -231,7 +231,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
   function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number,
-    sunAt: { elevation: number; azimuth: number }) {
+    sunAt: { elevation: number; azimuth: number }, moon: Moon) {
+    const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
+    air.moonDir.value.copy(towards((moon.azimuth * Math.PI) / 180, (moon.elevation * Math.PI) / 180));
+    air.moonLit.value = moon.lit;
+    // A high bright moon on snow is light enough to see the country by.
+    if (sunAt.elevation < -6) ground += 0.09 * moon.lit * Math.max(0, Math.min(1, moon.elevation / 30)) * (0.4 + 0.6 * snow);
     skyColour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
     clearSm = visibilitySm;
     daylight = ground;

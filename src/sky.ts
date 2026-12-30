@@ -60,3 +60,28 @@ export function sunAzimuth(date: Date, lat: number, lon: number): number {
   const az = Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat * rad) - Math.tan(declination) * Math.cos(lat * rad));
   return (az / rad + 180 + 360) % 360;
 }
+
+export interface Moon {
+  /** Degrees above the horizon. */
+  elevation: number;
+  /** Compass direction, degrees true. */
+  azimuth: number;
+  /** How much of the face is lit, 0 new to 1 full. */
+  lit: number;
+}
+
+/** Where the moon is, good to about a degree (the main terms of its orbit). */
+export function moonAt(date: Date, lat: number, lon: number): Moon {
+  const d = date.getTime() / 86400000 - 10957.5; // Days from noon on 1 January 2000.
+  const anomaly = (134.963 + 13.064993 * d) * rad;
+  const longitude = (218.316 + 13.176396 * d) * rad + 6.289 * rad * Math.sin(anomaly);
+  const latitude = 5.128 * rad * Math.sin((93.272 + 13.22935 * d) * rad);
+  const tilt = 23.439 * rad;
+  const ascension = Math.atan2(Math.sin(longitude) * Math.cos(tilt) - Math.tan(latitude) * Math.sin(tilt), Math.cos(longitude));
+  const declination = Math.asin(Math.sin(latitude) * Math.cos(tilt) + Math.cos(latitude) * Math.sin(tilt) * Math.sin(longitude));
+  const hourAngle = (280.46061837 + 360.98564736629 * d + lon) * rad - ascension;
+  const elevation = Math.asin(Math.sin(lat * rad) * Math.sin(declination) + Math.cos(lat * rad) * Math.cos(declination) * Math.cos(hourAngle)) / rad;
+  const azimuth = (Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat * rad) - Math.tan(declination) * Math.cos(lat * rad)) / rad + 540) % 360;
+  const sun = (280.459 + 0.98564736 * d) * rad + 1.915 * rad * Math.sin((357.529 + 0.98560028 * d) * rad);
+  return { elevation, azimuth, lit: (1 - Math.cos(longitude - sun) * Math.cos(latitude)) / 2 };
+}

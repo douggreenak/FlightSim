@@ -1,7 +1,7 @@
 import { sunAzimuth } from '../src/sky';
 import { snowFor, visibilityInCloud } from '../src/sky';
 import { describe, expect, it } from 'vitest';
-import { alaskaDate, lightFor, sunElevation } from '../src/sky';
+import { alaskaDate, lightFor, moonAt, sunElevation } from '../src/sky';
 
 const at = (month: number, hour: number) => sunElevation(alaskaDate(month, hour, 2026), 64.8, -147.85);
 
@@ -39,5 +39,19 @@ describe('sun direction', () => {
     expect(Math.abs(az(21) - 180)).toBeLessThan(5);
     expect(Math.abs(az(15) - 90)).toBeLessThan(12);
     expect(Math.abs(az(27) - 270)).toBeLessThan(12);
+  });
+});
+
+describe('the moon', () => {
+  const fairbanks = (date: number) => moonAt(new Date(date), 64.815, -147.856);
+  it('is full and new on the right days', () => {
+    // Full moon 3 January 2026 10:03 UTC; new moon 18 January 2026 19:52 UTC.
+    expect(fairbanks(Date.UTC(2026, 0, 3, 10)).lit).toBeGreaterThan(0.99);
+    expect(fairbanks(Date.UTC(2026, 0, 18, 20)).lit).toBeLessThan(0.01);
+  });
+  it('rides high in the south at midnight when full in winter', () => {
+    const moon = fairbanks(Date.UTC(2026, 0, 3, 10));
+    expect(moon.elevation).toBeGreaterThan(40);
+    expect(Math.abs(moon.azimuth - 180)).toBeLessThan(25);
   });
 });
