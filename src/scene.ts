@@ -9,6 +9,7 @@ import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
+import { createPrecipitation } from './precip';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createFlattener } from './terrain/flatten';
@@ -62,6 +63,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(streets.group);
   const traffic = createTraffic(local, terrain.heightAt);
   scene.add(traffic.group);
+  const precipitation = createPrecipitation();
+  scene.add(precipitation.object);
   let scenery = true;
 
   const tarmac = asphalt();
@@ -153,6 +156,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
+    precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
     renderer.render(scene, camera);
   }
 

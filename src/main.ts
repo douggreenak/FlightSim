@@ -304,8 +304,8 @@ async function main() {
       { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856));
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     // Cover, base and top in feet above sea level.
-    const [cover, baseFt, topFt] = clouds.value.split(' ').map(Number);
-    scene.setClouds(cover ? { cover, baseFt, topFt } : null);
+    const [cover, baseFt, topFt, falling] = clouds.value.split(' ').map(Number);
+    scene.setClouds(cover ? { cover, baseFt, topFt, falling: !!falling } : null);
   }
   month.onchange = hour.onchange = visibility.onchange = clouds.onchange = () => {
     conditions();

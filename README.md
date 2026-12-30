@@ -12,7 +12,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers and lakes that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
-- **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below.
+- **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you.
 - **Autopilot:** the 737 holds heading, VOR course, altitude and speed and flies the ILS; the Cessna has the same less the speed, as on its KAP 140.
 - **Sound:** engines, wind, stall warning and touchdown; the 737 calls its heights on landing and warns of sink rate, bank angle and gear still up.

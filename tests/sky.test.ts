@@ -55,3 +55,12 @@ describe('the moon', () => {
     expect(Math.abs(moon.azimuth - 180)).toBeLessThan(25);
   });
 });
+
+describe('snow and rain', () => {
+  const cloud = { cover: 1, baseFt: 1800, topFt: 6000, falling: true };
+  it('cuts the view below the tops and not above', () => {
+    expect(visibilityInCloud(cloud, 1000, 50)).toBe(5);
+    expect(visibilityInCloud(cloud, 1000, 3)).toBe(3);
+    expect(visibilityInCloud(cloud, 7000, 50)).toBe(50);
+  });
+});
