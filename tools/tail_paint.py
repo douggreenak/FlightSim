@@ -31,6 +31,22 @@ WINDOW_UP, BLIND, ROUND = (0.685, 1.06), 0.86, 0.07
 UPPER, LOWER = (70, 80, 94), (38, 45, 56)
 
 
+# The artwork's colours, and what they are in sunlit photographs of the aircraft:
+# the blues are deeper, and the belly is a light grey.
+MATCHED = [(NAVY, (8, 44, 84)), ((1, 64, 107), (8, 44, 84)), (MID, (38, 112, 178)), (LIGHT, (110, 190, 232)),
+           (GREEN, (178, 210, 105)), ((160, 170, 180), (196, 201, 207))]
+
+
+def recolour(image):
+    """Shifts each of the artwork's colours to its match, soft edges and all."""
+    source = image.astype(np.float32)
+    out = source.copy()
+    for old, new in MATCHED:
+        far = np.sqrt(((source - old) ** 2).sum(axis=2))
+        out += np.clip(1 - (far - 12) / 30, 0, 1)[..., None] * (np.array(new, np.float32) - old)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def repaint(image, objects):
     """`image` is height x width x 3; `objects` are the mesh's, as read from the .ac file."""
     h, w = image.shape[:2]

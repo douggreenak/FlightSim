@@ -11,22 +11,45 @@ LAMPLIGHT = (255, 216, 160)
 LOGO_LOW, LOGO_HIGH = 1.1, 0.55  # How brightly the fin is lit at its root and tip.
 
 
+def windows(image):
+    """Each cabin window in turn, as (where it is, which of those texels are glass)."""
+    h = image.shape[0]
+    for top, bottom in ROWS:
+        rows = slice(int(top * h), int(bottom * h))
+        glass = np.minimum.reduce([np.abs(image[rows].astype(int) - tone).max(axis=2) for tone in GLASS]) < 9
+        columns = np.flatnonzero(glass.any(axis=0))
+        for window in np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1):
+            if len(window) >= 4:
+                span = slice(window[0], window[-1] + 1)
+                yield (rows, span), glass[:, span]
+
+
+def shades(image):
+    """By day some blinds are part or fully down, showing pale in the window."""
+    out = image.copy()
+    chance = np.random.default_rng(8)
+    for where, glass in windows(image):
+        if chance.random() > 0.3:
+            continue
+        lines = np.flatnonzero(glass.any(axis=1))
+        if not len(lines):
+            continue
+        down = lines[0] + int(np.ceil(len(lines) * chance.choice((0.45, 0.65, 1.0))))
+        blind = glass.copy()
+        blind[down:] = False
+        out[where][blind] = (168, 164, 154)
+    return out
+
+
 def glow(image, objects):
     """`image` is the finished paint, height x width x 3; `objects` are the mesh's."""
     h, w = image.shape[:2]
     out = np.zeros((h, w, 3), np.float32)
     chance = np.random.default_rng(737)
-    for top, bottom in ROWS:
-        rows = slice(int(top * h), int(bottom * h))
-        glass = np.minimum.reduce([np.abs(image[rows].astype(int) - tone).max(axis=2) for tone in GLASS]) < 9
-        columns = np.flatnonzero(glass.any(axis=0))
-        # One window at a time: some shades are down, and not all are lit alike.
-        for window in np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1):
-            if len(window) < 4:
-                continue
-            level = 0.12 if chance.random() < 0.15 else chance.uniform(0.7, 1.0)
-            span = slice(window[0], window[-1] + 1)
-            out[rows, span][glass[:, span]] = np.array(LAMPLIGHT, np.float32) * level
+    # Some shades are down, and not all windows are lit alike.
+    for where, glass in windows(image):
+        level = 0.12 if chance.random() < 0.15 else chance.uniform(0.7, 1.0)
+        out[where][glass] = np.array(LAMPLIGHT, np.float32) * level
     for o in objects:
         if o["name"] not in ("v-stab", "rudder"):
             continue

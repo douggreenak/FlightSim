@@ -260,7 +260,7 @@ def thin(groups, cell):
         del groups[key]
 
 
-def build(objects, parts, hinges, textures, materials, moving):
+def build(objects, parts, hinges, textures, materials, moving, finish=()):
     """Groups triangles by moving part and material, with smoothed normals."""
     groups = {}
     for o in objects:
@@ -277,10 +277,11 @@ def build(objects, parts, hinges, textures, materials, moving):
             for r in refs:
                 around.setdefault(r[0], []).append(i)
         limit = math.cos(math.radians(o["crease"]))
+        coat = next((c for pattern, c in finish if re.search(pattern, o["name"])), None)
         for i, (flags, (rgb, trans), refs, normal) in enumerate(faces):
             texture, decal = textures(o["texture"]) if o["texture"] else (None, False)
             glass = trans > 0.01 or bool(re.search(r"glas|window|windshield", o["name"], re.I))
-            key = (texture, (1, 1, 1) if texture else rgb, round(1 - trans, 2), glass, decal)
+            key = (texture, (1, 1, 1) if texture else rgb, round(1 - trans, 2), glass, decal, coat)
             mat = materials.setdefault(key, len(materials))
             corners = []
             for index, u, v in refs:
@@ -413,12 +414,33 @@ LIVERY = ["-stroke", "none",
 for strip in ("8192x130+0+415", "8192x130+0+1645"):
     # (A close match only: the grey stripe that crosses the rows is nearly the pale tone.)
     LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fuzz", "2%", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
-# The nose gear doors name the aircraft a MAX 9; only the ship number is left.
-LIVERY += ["-fill", "srgb(160,170,180)", "-draw", "rectangle 810,2478 932,2515", "-draw", "rectangle 745,2527 857,2564"]
+# The artwork is of a MAX 9, N926AK. It is relettered as N823AK, a real MAX 8:
+# the registrations, the nose gear doors (white on the real aircraft), and the
+# small figures at the nose. Sizes and places are in the artwork's own pixels.
+FONT = "/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf"  # A free Helvetica.
+INK = "#00416a"  # One of the artwork's blues, so that it is recoloured with the rest.
+
+
+def words(text, x, y, size, turn=0):
+    return ["-fill", INK, "-font", FONT, "-pointsize", str(size), "-annotate", f"{turn}x{turn}+{x}+{y}", text]
+
+
+LIVERY += ["-fill", "white", "-draw", "rectangle 2160,292 2545,385", "-draw", "rectangle 5625,1520 6015,1618",
+           *words("N823AK", 2174, 373, 90), *words("N823AK", 5642, 1606, 90),
+           "-fill", "white", "-draw", "rectangle 632,2452 934,2590",
+           *words("ETOPS", 694, 2476, 20), *words("823-MAX8", 690, 2516, 47),
+           *words("ETOPS", 934, 2566, 20, 180), *words("823-MAX8", 938, 2526, 47, 180),
+           "-fill", "white", "-draw", "rectangle 438,2462 482,2580", *words("MAX8", 474, 2573, 40, 270),
+           "-fill", "white", "-draw", "rectangle 576,1165 615,1243", *words("823", 583, 1174, 42, 90)]
+# The aft doors are outlined in white, drawn last over the blue (in 4096 pixels).
+AFT_DOORS = ["-fill", "none", "-stroke", "#f4f6f8", "-strokewidth", "4",
+             "-draw", "roundrectangle 700,149 768,314 13,13", "-draw", "roundrectangle 3320,765 3387,931 13,13",
+             "-strokewidth", "2", "-draw", "circle 730,211 737,211", "-draw", "circle 3356,828 3363,828"]
 LIVERY_FILE = "max/Models/Liveries-9/ASA.png"
+ENGINE_FILE = "max/Models/Liveries-engine/ASA.png"
 RETOUCH = {LIVERY_FILE: LIVERY,
            # The ducts and reversers are drawn in primer yellow; seen from outside they are dark metal.
-           "max/Models/Liveries-engine/ASA.png": ["-fuzz", "3%", "-fill", "#4b4f56", "-opaque", "#c1ce85"]}
+           ENGINE_FILE: ["-fuzz", "3%", "-fill", "#4b4f56", "-opaque", "#c1ce85"]}
 
 
 def texture_store(limit, replace):
@@ -449,11 +471,19 @@ def texture_store(limit, replace):
                         image = np.frombuffer(raw, np.uint8).reshape(size, size, 3)
                         mesh = []
                         read_ac(os.path.join(FG, "max/Models/737-9.ac"), IDENTITY, (0, 0, 0), mesh)
-                        image = tail_paint.repaint(image, mesh)
+                        image = tail_paint.recolour(tail_paint.repaint(image, mesh))
+                        image = np.frombuffer(subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", *AFT_DOORS, "-depth", "8", "rgb:-"],
+                                                             input=image.tobytes(), capture_output=True, check=True).stdout, np.uint8).reshape(size, size, 3)
                         subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", "-resize", "2048x2048", "-strip",
                                         "-quality", "86", os.path.join(OUT, "tex", "max-glow.webp")],
                                        input=night_glow.glow(image, mesh).tobytes(), check=True)
+                        image = night_glow.shades(image)
                         subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgb:-", *pack], input=image.tobytes(), check=True)
+                    elif source == ENGINE_FILE:
+                        raw = subprocess.run(["convert", *shrink, "-background", "none", "-depth", "8", "rgba:-"], capture_output=True, check=True).stdout
+                        image = np.frombuffer(raw, np.uint8).reshape(size, size, 4).copy()
+                        image[..., :3] = tail_paint.recolour(image[..., :3])
+                        subprocess.run(["convert", "-size", f"{size}x{size}", "-depth", "8", "rgba:-", *pack], input=image.tobytes(), check=True)
                     else:
                         subprocess.run(["convert", *shrink, *pack], check=True)
                 names[source] = (name, decal)
@@ -462,7 +492,7 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None, reshape=None):
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None, reshape=None, finish=()):
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
@@ -482,7 +512,7 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
                 if all(abs(r[1] - old[0]) < 0.002 and abs(r[2] - old[1]) < 0.002 for r in refs):
                     refs[:] = [(r[0], *new) for r in refs]
     materials, moving = {}, {}
-    groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials, moving)
+    groups, origins = build(objects, parts, hinges or {}, texture_store(limit, replace or {}), materials, moving, finish)
     if cell:
         thin(groups, cell)
     if eye:  # A cockpit: record the soft shade in it, as seen from the pilot's seat.
@@ -493,10 +523,13 @@ def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop
         occlusion.bake(list(groups.values()), solid, eye)
     write_glb(os.path.join(OUT, f"{name}.glb"), groups, origins, moving)
     listed = [None] * len(materials)
-    for (texture, rgb, opacity, glass, decal), i in materials.items():
+    for (texture, rgb, opacity, glass, decal, coat), i in materials.items():
         # Some paint is matched by eye to photographs of the real aircraft.
         shade = None if decal or glass else (tint or {}).get(texture, None)
         listed[i] = {"map": texture, "color": [round(a * b, 3) for a, b in zip(rgb, shade)] if shade else rgb, "opacity": opacity, "glass": glass, **({"decal": True} if decal else {})}
+        if coat:  # (tint over the artwork or in place of white, metalness, roughness[, seen from outside only])
+            paint, metal, rough, *one_side = coat
+            listed[i].update(color=list(paint), metal=metal, rough=rough, **({"oneSide": True} if one_side else {}))
     json.dump(listed, open(os.path.join(OUT, f"{name}.json"), "w"), separators=(",", ":"))
     tris = sum(len(g["indices"]) // 3 for g in groups.values())
     print(f"{name}: {tris} triangles, {len(groups)} draws, {os.path.getsize(os.path.join(OUT, name + '.glb')) / 1e6:.1f} MB")
@@ -542,6 +575,19 @@ MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
 # are the same shape and differ only in how paint is wrapped round the fuselage
 # and doors. The one Alaska livery was drawn for the 9's wrapping, so that mesh
 # is used: on the 8's, the tail's bands miss their continuation on the body.
+# The real aircraft's wings and tailplanes are grey, not white, with bare metal
+# leading edges; the intake lips are polished and the windscreen is dark glass.
+GREY = ((0.52, 0.55, 0.59), 0.25, 0.38)
+MAX_FINISH = [
+    (r"^windshield$", ((0.13, 0.16, 0.2), 0.55, 0.04)),
+    (r"^n[12]\.opening$", ((0.96, 0.97, 0.98), 0.6, 0.26)),
+    (r"^(slat\.[LR]|wing\.chrome)", ((0.74, 0.76, 0.79), 0.85, 0.24)),
+    (r"^wing\.[UB]", ((0.66, 0.69, 0.73), 0.2, 0.4)),  # Over pale grey artwork.
+    (r"^(spoiler|cover)\.", ((0.66, 0.69, 0.73), 0.2, 0.4)),
+    (r"^(flap|aileron|elevators|h-stab)", GREY),
+    (r"^nlg\.door", ((1, 1, 1), 0.05, 0.25, True)),  # Or the far door's lettering shows, mirrored.
+    (r"^static-ports", ((0.72, 0.74, 0.77), 0.7, 0.3)),  # Little metal plates, not white patches.
+]
 convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFACES, skip=r".",
         replace={"max/Models/737-8.png": ("max/Models/Liveries-9/ASA.png", 4096),
                  "max/Models/737-9.png": ("max/Models/Liveries-9/ASA.png", 4096),
@@ -549,7 +595,7 @@ convert("max", [("max/Models/737-9.xml", NOUGHT)], limit=1024, wanted=MAX_SURFAC
                  "max/Models/CFM-LEAP.png": ("max/Models/Liveries-engine/ASA.png", 2048)},
         drop=r"^lightning|^light\.|^lights\.|HotSpot|^cone|^(hinge|handle|socket)\.", mesh="max/Models/737-9.ac",
         # The wall behind the rudder is dark grey, a black slit once the rudder swings: paint it the fin's blue.
-        reshape=shorten,
+        reshape=shorten, finish=MAX_FINISH,
         remap={"v-stab": ((0.486, 0.054), (0.043, 0.623))})
 
 MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-manual", "controls/flight/rudder",

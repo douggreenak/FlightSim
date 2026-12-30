@@ -518,6 +518,7 @@ async function main() {
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
   if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;
   if (link.zoom !== null) look.distance = link.zoom;
+  if (link.lens !== null) Object.assign(look, { tele: link.lens });
   if (link.aim?.length === 3) Object.assign(look, { aim: link.aim });
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));

@@ -9,7 +9,7 @@ export type AircraftId = 'c172' | 'b738max';
 
 export type { Motion };
 
-interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean; decal?: boolean }
+interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean; decal?: boolean; metal?: number; rough?: number; oneSide?: boolean }
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
 const textures = new Map<string, THREE.Texture>();
@@ -44,9 +44,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       map: info.map ? texture(info.map) : null,
       envMap,
       envMapIntensity: info.glass ? 1 : paint.env,
-      roughness: info.glass ? 0.05 : paint.roughness,
-      metalness: info.glass ? (solid ? 0.35 : 0.6) : 0.05,
-      side: THREE.DoubleSide,
+      roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),
+      metalness: info.metal ?? (info.glass ? (solid ? 0.35 : 0.6) : 0.05),
+      side: info.oneSide ? THREE.FrontSide : THREE.DoubleSide,
       transparent: see,
       opacity: solid ? 1 : info.glass ? 0.16 : info.opacity,
       depthWrite: !see,
@@ -316,6 +316,13 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let darkness = 0;
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
+  // The dome over the Wi-Fi aerial, on the roof behind the wing: the model lacks it.
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: '#e9ecef', roughness: 0.3, envMap, envMapIntensity: 0.9 }));
+  dome.scale.set(0.62, 0.34, 1.45);
+  dome.position.set(0, 2.28, 5.7);
+  dome.castShadow = dome.receiveShadow = true;
+  body.add(dome);
   const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 21.28], [0, 2.2, 0], 0.075);
   // Where each tip lamp sits on a wing at rest, and how that side of the wing bends.
   const tips = lights.wingtips.map(meshes => meshes.map(mesh => ({ mesh, home: mesh.position.clone() })));

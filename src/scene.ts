@@ -152,10 +152,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
 
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; aim?: number[] }, covered = 0) {
+    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[] }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
     // The fly-by camera zooms in as the aircraft draws away.
-    const lens = view === 'outside' ? 1 : view === 'flyby'
+    // Outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
+    const lens = view === 'outside' ? look.tele ?? 1 : view === 'flyby'
       ? (look.lens ?? 1) * Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))) / 70
       : look.lens ?? 1;
     const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}:${lens}`;

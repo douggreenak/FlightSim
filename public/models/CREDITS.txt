@@ -24,3 +24,5 @@ beside this file.
 
 Aircraft names, logos and airline colours are trademarks of their owners. This
 project is not connected with or endorsed by any of them.
+
+The 737 is relettered as N823AK, its paint colours and the finish of its wings, tail, windscreen and intake lips are matched to photographs, and window blinds are added (tools/convert_models.py, tools/tail_paint.py, tools/night_glow.py). Relettering uses the URW Nimbus Sans Bold font.
