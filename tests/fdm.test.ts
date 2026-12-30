@@ -97,3 +97,20 @@ describe('a hands-off takeoff climb', () => {
     expect(fdm.state().aglFt).toBeGreaterThan(500);
   });
 });
+
+describe('waiting on the runway', () => {
+  it('idles with the parking brake set until power is added', async () => {
+    const c = await fdm.reset(runway);
+    const s = fly(20, c);
+    expect(s.rpm).toBeLessThan(900);
+    expect(s.groundKts).toBeLessThan(0.5);
+    expect(s.parked).toBe(true);
+    expect(fly(15, { ...c, throttle: 1 }).groundKts).toBeGreaterThan(20);
+    expect(fdm.state().parked).toBe(false);
+  });
+  it('lets go when the brakes are tapped', async () => {
+    const c = await fdm.reset(runway);
+    fly(0.5, { ...c, brake: 1 });
+    expect(fly(30, c).parked).toBe(false);
+  });
+});

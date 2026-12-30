@@ -69,6 +69,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       old.destroy();
     }
     used = true;
+    parked = tapped = false;
     set('ic/lat-geod-deg', start.lat);
     set('ic/long-gc-deg', start.lon);
     set('ic/terrain-elevation-ft', start.groundElevFt);
@@ -91,14 +92,18 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/mixture-cmd-norm', 1);
     sdk.runIc();
     set('propulsion/set-running', -1);
-    // Turbines start at full power and take seconds to slow to the throttle's setting,
+    // Engines start at full power and take seconds to slow to the throttle's setting,
     // so let them, then put the aircraft back where it began.
-    if (aircraft.jet) {
+    if (aircraft.jet || !air) {
       for (let t = 0; t < 10; t += STEP) sdk.run();
       sdk.runIc();
     }
+    parked = !air;
     return c;
   }
+
+  /** The parking brake holds a new flight on the ground until power is added or the brakes are tapped. */
+  let parked = false, tapped = false;
 
   let lifting = false, reverser = 0;
   const onGround = () => [0, 1, 2].some(i => get(`gear/unit[${i}]/WOW`) > 0);
@@ -126,8 +131,12 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (!aircraft.jet) set('fcs/mixture-cmd-norm', c.mixture);
     set('fcs/flap-cmd-norm', c.flaps);
     set('fcs/pitch-trim-cmd-norm', c.trim);
-    set('fcs/left-brake-cmd-norm', c.brake);
-    set('fcs/right-brake-cmd-norm', c.brake);
+    if (c.brake > 0.5) tapped = true;
+    else if (tapped || c.throttle > 0.12) parked = false;
+    if (!parked) tapped = false;
+    const brake = parked ? 1 : c.brake;
+    set('fcs/left-brake-cmd-norm', brake);
+    set('fcs/right-brake-cmd-norm', brake);
   }
 
   const WIND_RATE_FPS = 5; // Per second: a sudden gust would throw the aircraft about.
@@ -211,6 +220,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     speedbrakePos: aircraft.jet ? get('fcs/speedbrake-pos-norm') : 0,
     groundSpoilerPos: aircraft.jet ? get('fcs/spoiler-pos-norm') : 0,
     onGround: onGround(),
+    parked,
     reverserPos: reverser,
     /** Load factor: 1 in level flight. */
     load: get('accelerations/Nz'),
