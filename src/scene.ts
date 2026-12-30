@@ -73,11 +73,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     }
   }
 
+  let sized = '';
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; gearPos: number }, chase: boolean,
     surfaces: { aileron: number; elevator: number; rudder: number; flaps: number }) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    const ratio = renderer.getPixelRatio();
-    if (canvas.width !== Math.floor(w * ratio) || canvas.height !== Math.floor(h * ratio)) {
+    const size = `${w}x${h}@${renderer.getPixelRatio()}`;
+    if (size !== sized) {
+      sized = size;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       // Raise the horizon so the instrument panel does not cover it.
@@ -208,7 +210,6 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.setDetail(DETAIL[name]);
     scenery = DETAIL[name].scenery;
     renderer.setPixelRatio(name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio));
-    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   }
 
   const loadBuildings = (list: Building[]) => buildings.load(list);

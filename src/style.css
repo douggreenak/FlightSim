@@ -7,7 +7,7 @@ footer, aside, #status { position: fixed; }
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 aside { top: 8px; right: 8px; }
 footer { bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
-#panel { max-width: min(800px, 60vw); height: auto; }
+#panel { align-self: flex-end; max-width: min(800px, 60vw); height: auto; }
 footer { max-height: calc(100vh - 120px); }
 #radios { max-height: 345px; overflow-y: auto; }
 #status { top: 40%; left: 50%; transform: translateX(-50%); font-size: 16px; }
