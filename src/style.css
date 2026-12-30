@@ -42,7 +42,9 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
 #mcp[hidden] { display: none; }
 #mcp button[aria-pressed=true] { background: #2e6b3a; }
 #buttons div { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 3px; }
-dialog { max-height: 90vh; }
+dialog { max-height: 90vh; max-width: min(640px, 92vw); }
+.diagram { display: block; width: 100%; max-width: 360px; margin: 8px auto; }
+#helpBox li { margin-bottom: 4px; }
 header select, header button { max-width: 100%; }
 .radio input.route { width: 130px; }
 .radio form { margin: 0; }
@@ -104,3 +106,4 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
   #touch .rest { max-width: 150px; }
   #touch .rest button { padding: 5px 7px; }
 }
+dialog a { color: #7cc4ff; }

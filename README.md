@@ -17,6 +17,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Phones and tablets:** an on-screen stick, throttle, rudder and buttons.
 - **Windsocks:** by each runway, swinging and lifting with the surface wind.
 - **Seasons:** snow from November to March, gold birch and tundra in September.
+- **Learning the VOR:** a short guide with a diagram under Help, linked from each challenge.
 - **Autopilot:** the 737 holds heading, VOR course, altitude and speed and flies the ILS; the Cessna has the same less the speed, as on its KAP 140.
 - **Sound:** engines, wind, stall warning and touchdown; the 737 calls its heights on landing and warns of sink rate, bank angle and gear still up. The wheels rumble on the runway, the flap and gear motors run while they move, and the 737's stall warning is a stick shaker.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, the northern lights in dark skies, and the moon where it really is, in its right phase, for today's date in the month and hour chosen.

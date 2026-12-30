@@ -104,7 +104,14 @@ async function main() {
   const challengePanel = createChallengePanel($('challengeBox'), () => {
     challengeSelect.value = '';
     void restart();
-  });
+  }, () => vorHelp());
+  /** Help, opened at the guide to the VOR. */
+  function vorHelp() {
+    const box = $<HTMLDialogElement>('helpBox');
+    if (!box.open) box.showModal();
+    $('vorHelp').scrollIntoView();
+  }
+  $('toVorHelp').onclick = vorHelp;
 
   const mapping = loadMapping();
   const updateInput = createInput(mapping);
@@ -318,7 +325,10 @@ async function main() {
     (document.activeElement as HTMLElement)?.blur();
   };
   conditions();
-  $('help').onclick = () => $<HTMLDialogElement>('helpBox').showModal();
+  $('help').onclick = () => {
+    $<HTMLDialogElement>('helpBox').showModal();
+    $('helpBox').scrollTop = 0;
+  };
   addEventListener('keydown', e => {
     // Hide the instruments to look at the view.
     if (e.code === 'KeyH' && !(e.target instanceof HTMLInputElement)) document.querySelector('footer')!.toggleAttribute('hidden');

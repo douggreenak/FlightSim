@@ -1,8 +1,8 @@
 import type { Aircraft, Challenge } from '../challenges';
 
 /** Shows the current challenge, takes typed answers and reports progress. */
-export function createChallengePanel(box: HTMLElement, onClose: () => void) {
-  box.innerHTML = `<button class="close" aria-label="Leave challenge">✕</button><b></b><p class="brief"></p>
+export function createChallengePanel(box: HTMLElement, onClose: () => void, onHow: () => void) {
+  box.innerHTML = `<button class="close" aria-label="Leave challenge">✕</button><b></b><p class="brief"></p><button type="button" class="how">How does a VOR work?</button>
     <form><label><span></span> <input size="6" autocomplete="off"></label> <button>Check</button></form><p class="result" role="status"></p>`;
   const q = <T extends HTMLElement>(s: string) => box.querySelector(s) as T;
   const form = q<HTMLFormElement>('form'), input = q<HTMLInputElement>('input'), result = q('.result');
@@ -19,6 +19,7 @@ export function createChallengePanel(box: HTMLElement, onClose: () => void) {
     input.blur();
   };
   q('.close').onclick = onClose;
+  q('.how').onclick = onHow;
 
   return {
     show(challenge: Challenge | null) {
