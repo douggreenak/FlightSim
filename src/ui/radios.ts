@@ -1,4 +1,4 @@
-import { wrap360 } from '../nav/geo';
+import { distanceNm, wrap360 } from '../nav/geo';
 import { morseText } from '../nav/morse';
 import { readDme, receives, type Navaid, type Position } from '../nav/vor';
 import { createIdent } from './audio';
@@ -11,11 +11,18 @@ export function dmeFigures({ id, nm, kts }: { id: string; nm: number; kts: numbe
   return `${nm.toFixed(1)}  ${kts === null ? '---' : Math.round(kts)}  ${minutes ?? '--'}`;
 }
 
+/** The station a frequency picks up: frequencies are shared far apart, so the nearest one. */
+export function stationOn(navaids: Navaid[], freq: number, at: { lat: number; lon: number } | null): Navaid | undefined {
+  const far = (n: Navaid) => (at ? distanceNm(at, n) : 0);
+  return navaids.filter(n => n.freq !== null && Math.abs(n.freq - freq) < 0.001 && !n.type.startsWith('NDB')).sort((a, b) => far(a) - far(b))[0];
+}
+
 export interface Radio { freq: number; standby: number; obs: number; mystery: boolean }
 
 /** The two NAV receivers: tuning, OBS, identifier audio and DME. */
 export function createRadios(container: HTMLElement, navaids: Navaid[]) {
-  const station = (freq: number) => navaids.find(n => n.freq !== null && Math.abs(n.freq - freq) < 0.001 && !n.type.startsWith('NDB'));
+  let here: Position | null = null;
+  const station = (freq: number) => stationOn(navaids, freq, here);
   const identAudio = createIdent();
   let listening: number | null = null;
 
@@ -39,6 +46,8 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
       /** Distance history for DME groundspeed. */
       sample: { nm: 0, seconds: 0, kts: null as number | null, id: '' },
       shown: '',
+      /** The station whose identifier has been listened to. */
+      heard: '',
       show() {
         freq.value = radio.freq.toFixed(2);
         standby.value = radio.standby.toFixed(2);
@@ -119,6 +128,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
     },
     /** dt is simulated time, so DME groundspeed stays right and pauses with the sim. */
     update(pos: Position, dt: number) {
+      here = pos;
       let ident = '';
       units.forEach((u, i) => {
         const s = station(u.radio.freq);
@@ -139,11 +149,14 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
         u.dme.textContent = text;
 
         u.details.hidden = u.radio.mystery || !s;
-        const key = u.radio.mystery ? '' : s?.id ?? '';
+        // As in an aircraft, a frequency is only a number until its identifier has been heard.
+        if (listening === i && s && receives(s, pos)) u.heard = s.id;
+        const known = !!s && u.heard === s.id;
+        const key = u.radio.mystery ? '' : `${s?.id ?? ''} ${known}`;
         if (key !== u.shown) {
           u.shown = key;
-          u.summary.textContent = s ? `${s.id} ${s.name} ${morseText(s.id.replace('-', ''))}` : '';
-          u.notes.textContent = !s ? '' : s.ils
+          u.summary.textContent = !s ? '' : known ? `${s.id} ${s.name} ${morseText(s.id.replace('-', ''))}` : 'Press Ident to identify';
+          u.notes.textContent = !s || !known ? '' : s.ils
             ? `Localizer front course ${Math.round((s.ils.course - (s.declination ?? 0) + 360) % 360)}°${s.ils.glide ? `, ${s.ils.glide.angle}° glide slope` : ''}.`
             : [`Aligned to ${s.declination}° (${s.declinationYear}).`, ...s.remarks].join(' · ');
         }

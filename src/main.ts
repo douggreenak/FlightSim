@@ -24,7 +24,7 @@ import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { takeOver } from './sim/swap';
-import { createInput, loadMapping, type Mapping } from './ui/input';
+import { createInput, loadMapping, type Mapping, typing } from './ui/input';
 import { createChallengePanel } from './ui/challengePanel';
 import { createButtonReader, createButtonSettings, HELD, type Action, type ButtonMap } from './ui/buttons';
 import { drawMap } from './ui/map';
@@ -159,8 +159,7 @@ async function main() {
   }, () => vorHelp());
   /** Help, opened at the guide to the VOR. */
   function vorHelp() {
-    const box = $<HTMLDialogElement>('helpBox');
-    if (!box.open) box.showModal();
+    openHelp();
     $('vorHelp').scrollIntoView();
   }
   $('toVorHelp').onclick = vorHelp;
@@ -406,7 +405,7 @@ async function main() {
     challengePanel.show(challenge);
     if (challenge) {
       gpsBox.gps.clear(); // Challenges are flown on the radios.
-      challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
+      challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.mystery && i === 1 ? challenge.radios[1].freq : challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
       setMap(false); // The map would give the answer away.
     // A small window has no room for the map; its button still brings it up.
     } else setMap(!matchMedia('(max-height: 600px), (max-width: 760px)').matches);
@@ -540,13 +539,22 @@ async function main() {
     }
     button.disabled = false;
   };
+  /** The flight waits while the help is read, and goes on afterwards if it was going. */
+  function openHelp() {
+    const box = $<HTMLDialogElement>('helpBox');
+    if (box.open) return;
+    const was = paused;
+    paused = true;
+    box.addEventListener('close', () => (paused = was), { once: true });
+    box.showModal();
+  }
   $('help').onclick = () => {
-    $<HTMLDialogElement>('helpBox').showModal();
+    openHelp();
     $('helpBox').scrollTop = 0;
   };
   addEventListener('keydown', e => {
     // Hide the instruments to look at the view.
-    if (e.code === 'KeyH' && !(e.target instanceof HTMLInputElement)) document.querySelector('footer')!.toggleAttribute('hidden');
+    if (e.code === 'KeyH' && !typing(e)) document.querySelector('footer')!.toggleAttribute('hidden');
   });
   $('mapToggle').onclick = toggleMap;
   // Widen the map until the whole flight so far fits, to look back over it.
@@ -578,7 +586,7 @@ async function main() {
   // Keep Space for the brakes rather than re-pressing the last clicked button.
   document.querySelectorAll('button').forEach(b => b.addEventListener('mouseup', () => b.blur()));
   addEventListener('keydown', e => {
-    if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
+    if (typing(e)) return;
     if (e.code === 'KeyL') leveler.click();
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
@@ -659,13 +667,13 @@ async function main() {
   const receiver = (i: number, y: number): Dial[] => [
     {
       at: [0.162, y, -0.3485], radius: 0.017,
-      tip: () => `NAV ${i + 1} standby ${radios.units[i].radio.standby.toFixed(2)} · scroll to tune (Shift: MHz), click to swap`,
+      tip: () => (radios.units[i].radio.mystery ? `NAV ${i + 1} is hidden in this challenge` : `NAV ${i + 1} standby ${radios.units[i].radio.standby.toFixed(2)} · scroll to tune (Shift: MHz), click to swap`),
       turn: (step, big) => radios.units[i].tune(step, big),
       press: () => radios.units[i].swap(),
     },
     {
       at: [0.13, y, -0.3485], radius: 0.017,
-      tip: () => `NAV ${i + 1} in use ${radios.units[i].radio.freq.toFixed(2)} · click to swap with standby`,
+      tip: () => (radios.units[i].radio.mystery ? `NAV ${i + 1} is hidden in this challenge` : `NAV ${i + 1} in use ${radios.units[i].radio.freq.toFixed(2)} · click to swap with standby`),
       press: () => radios.units[i].swap(),
     },
   ];

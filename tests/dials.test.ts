@@ -17,3 +17,10 @@ describe('cockpit dials', () => {
     expect(dialAt(dials, project, 300, 0)).toBeNull();
   });
 });
+
+it('picks the nearest of two stations sharing a frequency', async () => {
+  const { stationOn } = await import('../src/ui/radios');
+  const data = (await import('../public/data/navaids.json')).default.navaids as import('../src/nav/vor').Navaid[];
+  expect(stationOn(data, 110.3, { lat: 64.8, lon: -147.86 })?.id).toBe('I-FAI');
+  expect(stationOn(data, 110.3, { lat: 61.2, lon: -149.8 })?.id).toBe('I-EDF');
+});

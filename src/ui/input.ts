@@ -22,10 +22,13 @@ export function loadMapping(): Mapping {
 const clamp = (v: number, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
 const DEADZONE = 0.04;
 
+/** Keys meant for a box being typed in, or for an open dialog, are not for flying. */
+export const typing = (e: Event) => (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox')
+  || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || !!document.querySelector('dialog[open]');
+
 export function createInput(mapping: Mapping) {
   const held = new Set<string>();
   const last: Partial<Record<keyof Mapping, number>> = {};
-  const typing = (e: Event) => (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') || e.target instanceof HTMLSelectElement;
   addEventListener('keydown', e => {
     if (typing(e)) return;
     if (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === ' ') e.preventDefault();
