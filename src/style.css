@@ -110,6 +110,12 @@ body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padd
   body.cockpit #mcp { max-width: none; }
   body.cockpit:has(#touch:not([hidden])) footer { bottom: 186px; }
 }
+#replayBar { position: fixed; z-index: 4; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; width: min(640px, 94vw); background: #1b1e22e6; border-radius: 8px; padding: 8px; }
+#replayBar[hidden] { display: none; }
+#replayAt { flex: 1; min-width: 60px; }
+#replayTime { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Watching, not flying: the controls get out of the way of the bar. */
+body.replaying footer, body.replaying #touch { display: none; }
 /* Flying with fingers. */
 #touch { position: fixed; left: 10px; bottom: 38px; display: flex; gap: 10px; align-items: flex-end; touch-action: none; user-select: none; -webkit-user-select: none; }
 #touch[hidden], body.bare #touch, #touch [hidden] { display: none; }

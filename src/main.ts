@@ -28,6 +28,7 @@ import { createButtonReader, createButtonSettings, HELD, type Action, type Butto
 import { drawMap } from './ui/map';
 import { fetchWeather } from './weather';
 import { landingReport } from './sim/touchdown';
+import { createRecorder } from './replay';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
@@ -210,6 +211,37 @@ async function main() {
     canvas.style.width = `${width}px`;
   }
   const VIEWS: View[] = ['cockpit', 'panel', 'outside', 'flyby'];
+  // The flight as it was, for watching again.
+  const recorder = createRecorder<{ p: Parameters<typeof scene.render>[0]; m: Omit<Parameters<typeof scene.render>[2], 'dt' | 'marker'> }>();
+  let replay: { at: number; playing: boolean; paused: boolean; view: View } | null = null;
+  const replayAt = $<HTMLInputElement>('replayAt'), replayPlay = $<HTMLButtonElement>('replayPlay');
+  function toggleReplay() {
+    if (!replay) {
+      if (recorder.length < 2 || loading) return;
+      // Begins a minute back, which covers most landings.
+      replay = { at: Math.max(0, recorder.length - 60), playing: true, paused, view };
+      paused = true;
+      if (view === 'cockpit' || view === 'panel') setView('outside');
+    } else {
+      paused = replay.paused;
+      setView(replay.view);
+      replay = null;
+    }
+    document.body.classList.toggle('replaying', !!replay);
+    $('replayBar').hidden = !replay;
+    replayAt.max = String(recorder.length);
+  }
+  $('replayToggle').onclick = () => { toggleReplay(); $('replayToggle').blur(); };
+  $('replayEnd').onclick = toggleReplay;
+  replayPlay.onclick = () => {
+    if (!replay) return;
+    replay.playing = !replay.playing;
+    // Play from the start again once it has run out.
+    if (replay.playing && replay.at >= recorder.length) replay.at = 0;
+    replayPlay.blur();
+  };
+  replayAt.oninput = () => { if (replay) [replay.at, replay.playing] = [+replayAt.value, false]; };
+  replayAt.onchange = () => replayAt.blur();
   const nextView = () => setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
@@ -295,6 +327,8 @@ async function main() {
     wind();
     scene.setOrigin(start);
     radios.reset();
+    if (replay) toggleReplay();
+    recorder.clear();
     track = [];
     paused = false;
     wreck = null;
@@ -327,7 +361,8 @@ async function main() {
   setTimeout(uncover, 20000);
 
   const toggleMap = () => setMap(!!$('map').hidden);
-  const togglePause = () => (paused = !paused);
+  // In a replay the pause key stops and starts the playing instead.
+  const togglePause = () => (replay ? replayPlay.click() : void (paused = !paused));
   $('reset').onclick = () => void restart();
   startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
@@ -447,6 +482,7 @@ async function main() {
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
     if (e.code === 'KeyV') nextView();
+    if (e.code === 'KeyY') toggleReplay();
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
     if (obs) radios.units[obs[0]].turn(obs[1] * (e.shiftKey ? 10 : 1));
@@ -628,19 +664,40 @@ async function main() {
     const beacon = markerOver(navaids, s);
     const keyed = beacon && markerKeyed(beacon, performance.now() / 1000) ? beacon : null;
     markerSound(paused || wreck || !$<HTMLInputElement>('sounds').checked ? null : beacon);
-    scene.render(s, view, {
-      marker: keyed,
+    const motion = {
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
       flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
-      gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, dt: paused || wreck ? 0 : dt, ...link.pose,
-    }, look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
+      gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm,
+    };
+    if (!paused && !wreck) {
+      recorder.add(dt, () => ({
+        p: { lat: s.lat, lon: s.lon, altFt: s.altFt, aglFt: s.aglFt, pitch: s.pitch, roll: s.roll, headingTrue: s.headingTrue, onGround: s.onGround, groundKts: s.groundKts, reverserPos: s.reverserPos },
+        m: motion,
+      }));
+    }
+    let played = 0;
+    if (replay?.playing) {
+      played = dt * +$<HTMLSelectElement>('replaySpeed').value;
+      replay.at = Math.min(recorder.length, replay.at + played);
+      if (replay.at >= recorder.length) replay.playing = false;
+    }
+    const shown = replay ? recorder.at(replay.at) : null;
+    if (replay) {
+      replayAt.value = String(replay.at);
+      replayPlay.textContent = replay.playing ? 'Pause' : 'Play';
+      const back = Math.round(recorder.length - replay.at);
+      $('replayTime').textContent = `${Math.floor(back / 60)}:${String(back % 60).padStart(2, '0')} ago`;
+    }
+    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: shown ? played : paused || wreck ? 0 : dt, ...link.pose },
+      look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({
-      jet: aircraft.jet, rpm: aircraft.jet ? s.n1 : s.rpm, kts: s.ias, aglFt: s.aglFt, flaps: s.flapsNorm, gear: s.gearPos, onGround: s.onGround,
-      stalling: s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
-      quiet: paused || !!wreck || !$<HTMLInputElement>('sounds').checked,
+      jet: aircraft.jet, rpm: shown?.m.rpm ?? (aircraft.jet ? s.n1 : s.rpm), kts: shown?.p.groundKts ?? s.ias, aglFt: shown?.p.aglFt ?? s.aglFt,
+      flaps: shown?.m.flaps ?? s.flapsNorm, gear: shown?.m.gear ?? s.gearPos, onGround: shown?.p.onGround ?? s.onGround,
+      stalling: !replay && s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
+      quiet: (replay ? !replay.playing : paused || !!wreck) || !$<HTMLInputElement>('sounds').checked,
     });
     if (aircraft.jet && !paused && !wreck) {
       const word = callouts.update(s, dt);
@@ -691,12 +748,15 @@ async function main() {
     document.body.dataset.cost = scene.cost();
     document.body.dataset.busy = String(scene.busy());
     if (scene.busy() === 0) uncover();
-    drawMap(map, navaids, s, s.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
+    // In a replay the map follows the aircraft being watched.
+    const watched = replay ? recorder.at(replay.at)?.p ?? s : s;
+    drawMap(map, navaids, watched, watched.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
       $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
+    if (replay) $('status').textContent = '';
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
