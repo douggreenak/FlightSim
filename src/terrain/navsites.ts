@@ -95,14 +95,14 @@ export function createNavSites(navaids: Navaid[], local: (p: LatLon) => THREE.Ve
   const group = new THREE.Group();
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   const models = new Map<string, THREE.BufferGeometry>();
-  // The red light on the mast, which shows after dark.
-  const lamp = new THREE.MeshBasicMaterial({ color: '#ff2a1a' });
-  const bulb = new THREE.SphereGeometry(0.6, 8, 6);
+  // The red light on the mast, which shows after dark: a point the same size however far off.
+  const lamp = new THREE.PointsMaterial({ color: '#ff2a1a', size: 4, sizeAttenuation: false });
+  const bulb = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
   const sites = sitesOf(navaids).map(site => {
     if (!models.has(site.kind)) models.set(site.kind, model(site.kind));
     const own = new THREE.Group().add(new THREE.Mesh(models.get(site.kind)!, material));
     own.rotation.y = (-site.turn * Math.PI) / 180;
-    const light = new THREE.Mesh(bulb, lamp);
+    const light = new THREE.Points(bulb, lamp);
     light.position.y = site.lampM ?? 0;
     own.add(light);
     own.visible = false;
