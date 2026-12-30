@@ -13,6 +13,7 @@ import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
 import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
+import { createBridges } from './terrain/bridges';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createClearway, createFlattener } from './terrain/flatten';
@@ -72,6 +73,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
   scene.add(plumes.group);
   const effects = createEffects();
   scene.add(effects.group);
+  const bridges = createBridges(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
+  scene.add(bridges.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
   let scenery = true;
@@ -97,6 +100,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     traffic.clear();
     landmarks.clear();
     plumes.clear();
+    bridges.clear();
     effects.clear();
     airfields.clear();
     runways.build(origin);
@@ -212,6 +216,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     setLampGlare(dark);
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     landmarks.update(p, scenery && p.aglFt < 6000);
+    bridges.update(p, scenery);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
@@ -321,6 +326,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[]) {
     terrain.setSnow(snow);
     landmarks.setSnow(snow);
     plumes.setBrightness(ground);
+    bridges.setBrightness(ground);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
     runways.setBrightness(ground);

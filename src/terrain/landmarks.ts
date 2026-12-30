@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deckHeight, onBridge } from './bridges';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
@@ -205,7 +206,8 @@ export function createLandmarks(local: (p: LatLon) => THREE.Vector3, heightAt: (
 
   /** Null while the ground under it is still loading. */
   function place(p: LatLon, lift: number): THREE.Vector3 | null {
-    const h = heightAt(p);
+    // Over the two big rivers the line runs on its bridge's deck.
+    const h = onBridge(p) ? deckHeight(p, heightAt) : heightAt(p);
     return h === null ? null : local(p).setY(h + lift);
   }
 
