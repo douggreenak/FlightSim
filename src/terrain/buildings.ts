@@ -19,13 +19,14 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   walls.onBeforeCompile = shader => {
     shader.uniforms.night = night;
     shader.uniforms.snowed = snowed;
-    shader.vertexShader = 'varying vec3 vMetres;\nvarying vec3 vSide;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = 'varying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
-      vMetres = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      vMetres = position * vSize;
       vSide = normal;
       vLot = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291);
     `);
-    shader.fragmentShader = 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide;\nvarying float vLot;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         float along = abs(vSide.x) > 0.5 ? vMetres.z : vMetres.x;
@@ -34,13 +35,38 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         // Fade the pattern out where it would only shimmer.
         float fine = 1.0 - smoothstep(0.25, 0.8, max(fwidth(cell.x), fwidth(cell.y)));
         float pane = step(abs(vSide.y), 0.5) * step(0.3, f.x) * step(f.x, 0.72) * step(0.32, f.y) * step(f.y, 0.78) * step(0.0, cell.y);
-        float lit = step(0.62, fract(sin(dot(floor(cell) + vLot * 97.0, vec2(12.9898, 78.233))) * 43758.5453));
-        diffuseColor.rgb *= 1.0 - 0.6 * pane * fine - 0.08 * (1.0 - fine) * step(abs(vSide.y), 0.5);
+        float lit = step(0.62, fract(sin(dot(floor(cell) + floor(vLot * 64.0 + 0.5) * 1.5, vec2(12.9898, 78.233))) * 43758.5453));
+        // Large low buildings are sheds and warehouses: ribbed metal, a few doors and no rows of windows.
+        float shed = step(900.0, vSize.x * vSize.z) * step(vSize.y, 9.5);
+        pane *= 1.0 - shed;
+        float wall = step(abs(vSide.y), 0.5);
+        float ribs = 1.0 - smoothstep(0.2, 0.7, fwidth(along / 0.9));
+        diffuseColor.rgb *= 1.0 - shed * wall * ribs * 0.12 * step(0.5, fract(along / 0.9));
+        vec2 bay = vec2(fract(along / 14.0 + vLot), vMetres.y / min(vSize.y, 4.5));
+        float door = shed * wall * step(0.3, bay.x) * step(bay.x, 0.62) * step(bay.y, 0.9);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, door);
+        diffuseColor.rgb *= 1.0 - 0.6 * pane * fine - 0.08 * (1.0 - fine) * wall;
         // Shade gathers where walls meet the ground.
         diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 4.0, vMetres.y);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
         vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(roof, vec3(0.75, 0.78, 0.82), snowed), step(0.5, vSide.y));
+        // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
+        vec2 q = vMetres.xz;
+        float grit = fract(sin(dot(floor(q * 1.5), vec2(127.1, 311.7))) * 43758.5453);
+        roof *= 1.0 + (grit - 0.5) * 0.25 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 1.5)));
+        float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
+        vec2 plot = floor(q / 7.0), in_ = fract(q / 7.0) * 7.0;
+        float there = step(0.72, fract(sin(dot(plot + floor(vLot * 64.0 + 0.5) * 0.7, vec2(41.3, 289.1))) * 43758.5453))
+          * step(300.0, vSize.x * vSize.z) * step(2.0, edge);
+        float unit = there * step(2.0, in_.x) * step(in_.x, 4.6) * step(2.2, in_.y) * step(in_.y, 4.2);
+        float shadowed = there * step(2.7, in_.x) * step(in_.x, 5.4) * step(2.9, in_.y) * step(in_.y, 5.0) * (1.0 - unit);
+        roof = mix(roof, roof * 0.55, shadowed);
+        roof = mix(roof, vec3(0.5, 0.52, 0.53), unit);
+        float rim = 1.0 - step(0.45, edge);
+        roof = mix(roof, diffuseColor.rgb * 1.15, rim);
+        roof *= 1.0 - 0.25 * step(0.45, edge) * (1.0 - smoothstep(0.45, 1.6, edge));
+        vec3 white = mix(vec3(0.75, 0.78, 0.82), roof, 0.15);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(roof, white, snowed), step(0.5, vSide.y));
       `)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
