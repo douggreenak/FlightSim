@@ -49,3 +49,18 @@ export function createClearway(strips: Strip[]) {
     return false;
   };
 }
+
+/** Whether a spot is on a runway or its shoulders. */
+export function createRunwayCheck(strips: Strip[]) {
+  return function on(p: LatLon): boolean {
+    return strips.some(({ a, b, widthFt }) => {
+      if (Math.abs(p.lat - a.lat) > 0.06 || Math.abs(p.lon - a.lon) > 0.15) return false;
+      const k = M_PER_DEG * Math.cos((a.lat * Math.PI) / 180);
+      const bx = (b.lon - a.lon) * k, by = (b.lat - a.lat) * M_PER_DEG, length = Math.hypot(bx, by);
+      const px = (p.lon - a.lon) * k, py = (p.lat - a.lat) * M_PER_DEG;
+      const along = (px * bx + py * by) / length, beside = Math.abs(px * by - py * bx) / length;
+      // The overrun at each end is paved or gravel as well.
+      return along > -70 && along < length + 70 && beside < (widthFt * 0.3048) / 2 + 4;
+    });
+  };
+}

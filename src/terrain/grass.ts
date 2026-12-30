@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+import type { LatLon } from '../nav/geo';
+
+/** Tufts stand this far apart, out to this far from the camera. */
+const SPACING_M = 0.7, RADIUS_M = 45, MOVE_M = 8;
+const M_PER_DEG = 111320;
+
+export interface Ground {
+  /** The aerial picture's colour there (0–255), or null on water, roads, buildings and pavement. */
+  coverAt(p: LatLon): [number, number, number] | null;
+  heightAt(p: LatLon): number | null;
+}
+
+/** How well grass grows on ground of this colour, 0 to 1: greenish, neither black forest nor pale gravel. */
+export function grassiness(r: number, g: number, b: number): number {
+  const light = 0.299 * r + 0.587 * g + 0.114 * b;
+  // Shade in these pictures is nearly teal; pale ground has to be clearly greener, or it is gravel.
+  if (light < 15 || light > 165 || g < b * (light > 100 ? 1.1 : 0.94) || g < r * 0.95) return 0;
+  return Math.min(1, (light - 15) / 12, (165 - light) / 40);
+}
+
+/** A number from 0 to 1 that stays the same for the same square of ground. */
+function hash(i: number, j: number, k: number) {
+  const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** A handful of blades leaning apart, darker at the root; one unit tall, foot at the origin. */
+function tuft() {
+  const position: number[] = [], colour: number[] = [];
+  for (let k = 0; k < 7; k++) {
+    const a = k * 2.4, out = 0.3 + 0.9 * hash(k, 1, 0), tall = 0.55 + 0.45 * hash(k, 2, 0);
+    const x = Math.cos(a) * out * 0.5, z = Math.sin(a) * out * 0.5, lean = 0.45;
+    const wx = -Math.sin(a) * 0.13, wz = Math.cos(a) * 0.13;
+    position.push(x - wx, 0, z - wz, x + wx, 0, z + wz, x * (1 + lean), tall, z * (1 + lean));
+    colour.push(0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 1.8, 1.8, 1.55);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+  return g;
+}
+
+/** Grass standing up round the camera when it is near the ground. */
+export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground) {
+  const max = Math.ceil((Math.PI * RADIUS_M ** 2) / SPACING_M ** 2);
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.reach = { value: RADIUS_M - MOVE_M };
+    shader.vertexShader = 'uniform float reach;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      // Sinks away toward the edge, so that there is no line where it stops.
+      vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      transformed.y *= 1.0 - smoothstep(0.6, 1.0, length(foot.xz - cameraPosition.xz) / reach);
+    `);
+  };
+  const mesh = new THREE.InstancedMesh(tuft(), material, max);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  mesh.visible = false;
+  // Made now, so that the material is compiled with a colour for each tuft.
+  mesh.setColorAt(0, new THREE.Color());
+  const built = new THREE.Vector3(Infinity, 0, 0);
+  let when = 0;
+
+  /** p is where the aircraft is, and `at` the same place in the world. */
+  function build(p: LatLon, at: THREE.Vector3, eye: THREE.Vector3) {
+    const east = M_PER_DEG * Math.cos((p.lat * Math.PI) / 180);
+    const place = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const size = new THREE.Vector3(), spot = new THREE.Vector3(), colour = new THREE.Color();
+    const cells = Math.floor(RADIUS_M / SPACING_M);
+    const ci = Math.round(eye.x / SPACING_M), cj = Math.round(eye.z / SPACING_M);
+    let n = 0;
+    for (let j = cj - cells; j <= cj + cells; j++) {
+      for (let i = ci - cells; i <= ci + cells; i++) {
+        const x = (i + hash(i, j, 1)) * SPACING_M, z = (j + hash(i, j, 2)) * SPACING_M;
+        if ((x - eye.x) ** 2 + (z - eye.z) ** 2 > RADIUS_M ** 2 || n >= max) continue;
+        const where = { lat: p.lat - (z - at.z) / M_PER_DEG, lon: p.lon + (x - at.x) / east };
+        const rgb = ground.coverAt(where);
+        if (!rgb || hash(i, j, 3) > grassiness(...rgb)) continue;
+        const height = ground.heightAt(where);
+        if (height === null) continue;
+        const tall = 0.2 + 0.3 * hash(i, j, 4) ** 2;
+        place.compose(spot.set(x, height - 0.02, z), turn.setFromAxisAngle(up, hash(i, j, 5) * 6.283), size.set(0.5, tall, 0.5));
+        mesh.setMatrixAt(n, place);
+        // As the ground under it is painted, a little greener or more like straw from tuft to tuft.
+        const straw = hash(i, j, 6) ** 3;
+        colour.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+        colour.r *= 1.35 + 0.7 * straw;
+        colour.g *= 1.3 + 0.3 * straw;
+        colour.b *= 0.82;
+        mesh.setColorAt(n++, colour);
+      }
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor!.needsUpdate = true;
+    built.copy(eye);
+  }
+
+  return {
+    object: mesh,
+    clear() {
+      mesh.count = 0;
+      built.x = Infinity;
+    },
+    update(p: LatLon, eye: THREE.Vector3, show: boolean, tint: number) {
+      const floor = show ? ground.heightAt(p) : null;
+      mesh.visible = floor !== null && eye.y - floor < 25;
+      if (!mesh.visible) return;
+      material.color.setScalar(tint);
+      // Again after moving on, and now and then as sharper pictures and elevation arrive.
+      const now = performance.now();
+      if (Math.hypot(eye.x - built.x, eye.z - built.z) > MOVE_M || now - when > (mesh.count ? 6000 : 1000)) {
+        when = now;
+        build(p, local(p), eye);
+      }
+    },
+  };
+}

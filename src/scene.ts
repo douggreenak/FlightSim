@@ -17,7 +17,8 @@ import { createPattern } from './terrain/pattern';
 import { createBridges } from './terrain/bridges';
 import { decodeRoads, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
-import { createClearway, createFlattener } from './terrain/flatten';
+import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
+import { createGrass } from './terrain/grass';
 import { createShadows } from './terrain/shadows';
 import { createTerrain } from './terrain/terrain';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
@@ -69,6 +70,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   })(createClearway(strips)));
   scene.add(terrain.group);
 
+  // Grass stands up round the camera, except on the runways.
+  const grass = createGrass(local, {
+    heightAt: p => terrain.heightAt(p),
+    coverAt: p => (onRunway(p) ? null : terrain.coverAt(p)),
+  });
+  scene.add(grass.object);
+  const onRunway = createRunwayCheck(strips);
+  let snowLying = 0;
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
@@ -112,6 +121,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
     terrain.clear();
+    grass.clear();
     buildings.clear();
     streets.clear();
     traffic.clear();
@@ -230,6 +240,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     }
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT);
+    grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
     buildings.update(p, scenery);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
@@ -348,6 +359,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.daylight.value = ground;
     air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7));
     terrain.setSnow(snow);
+    snowLying = snow;
     landmarks.setSnow(snow);
     plumes.setBrightness(ground);
     bridges.setBrightness(ground);

@@ -9,7 +9,7 @@ import type { Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
 import { within } from './polygons';
-import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, wantsSplit, type Tile } from './tiles';
+import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
 const NEAR_TREES_M = 600;
@@ -73,6 +73,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
+      // Underfoot: clumps and single blades, each left out where it is too small for the screen
+      // to draw, or it would sparkle.
+      vec2 step1 = vAt.xz / 1.3, step2 = vAt.zx / 0.27;
+      float tussock = (grain(step1) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step1))));
+      float blade = (grain(step2) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step2))));
+      float green = smoothstep(-0.01, 0.015, ground.g - max(ground.r, ground.b));
+      rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8);
+      // Dry straw among the green.
+      rich *= mix(vec3(1.0), vec3(1.14, 1.05, 0.82), smoothstep(0.05, 0.4, tussock) * green * (1.0 - snow));
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
       // and none of the lowland colour corrections belong on it.
       float alpine = smoothstep(1400.0, 1900.0, vAt.y) * smoothstep(0.16, 0.4, ground.b);
@@ -205,6 +214,31 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   let paved = within([]);
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
+  /** A finer copy of a closest tile's picture, and its map outlines, for the grass to ask about. */
+  const COVER = 128;
+  const looker = new OffscreenCanvas(COVER, COVER).getContext('2d', { willReadFrequently: true })!;
+  function cover(image: ImageBitmap, mask: OffscreenCanvas | null) {
+    looker.setTransform(1, 0, 0, -1, 0, COVER);
+    looker.drawImage(image, 0, 0, COVER, COVER);
+    return {
+      picture: looker.getImageData(0, 0, COVER, COVER).data,
+      mapped: mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height) ?? null,
+    };
+  }
+  /** The picture's colour on open ground there; null on water, roads, buildings and pavement. */
+  function coverAt(p: LatLon): [number, number, number] | null {
+    const { x, y } = tileXY(p, MAX_ZOOM);
+    const found = nodes.get(tileKey({ z: MAX_ZOOM, x: Math.floor(x), y: Math.floor(y) }))?.mesh?.userData.cover as ReturnType<typeof cover> | undefined;
+    if (!found || paved(p.lat, p.lon)) return null;
+    const u = x % 1, v = y % 1, { picture, mapped } = found;
+    if (mapped) {
+      const m = (Math.floor(v * mapped.height) * mapped.width + Math.floor(u * mapped.width)) * 4;
+      if (mapped.data[m] > 60 || mapped.data[m + 1] > 60 || mapped.data[m + 2] > 60) return null;
+    }
+    const i = (Math.floor(v * COVER) * COVER + Math.floor(u * COVER)) * 4;
+    return [picture[i], picture[i + 1], picture[i + 2]];
+  }
+
   /** Trees for one of the closest tiles, placed relative to its centre. */
   function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3, mask: OffscreenCanvas | null) {
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
@@ -276,6 +310,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       mesh.userData.wet = wet;
       mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) {
+        mesh.userData.cover = cover(image, outline);
         const trees = plant(t, dem, image, centre, outline);
         if (trees.length) mesh.add(...trees);
       }
@@ -339,6 +374,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 
   return {
     group,
+    coverAt,
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h);
