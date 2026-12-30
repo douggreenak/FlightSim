@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
+import { frosted } from './airport';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -76,6 +77,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const materials = {
     paved: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
     loose: paint(new THREE.Color(2.5, 2.25, 1.85), tarmac),
+    apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
     line: paint('#c9a21e'),
   };
   const lamp = new THREE.PointsMaterial({ color: '#4070ff', size: 3, sizeAttenuation: false });
@@ -191,7 +193,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       return h === null ? null : local({ lat: p[0], lon: p[1] }).setY(h + lift);
     };
     const out = new THREE.Group();
-    const shapes = { paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
+    const shapes = { paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] }, apron: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
     const lamps: THREE.Vector3[] = [];
     const push = (kind: keyof typeof shapes, v: THREE.Vector3) => {
       const s = shapes[kind];
@@ -228,7 +230,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const ring = densify(path);
       ring.pop(); // The last point repeats the first.
       const flat = ring.map(p => new THREE.Vector2(...metres(path[0], p)));
-      const kind = loose ? 'loose' : 'paved';
+      const kind = loose ? 'loose' : 'apron';
       const corner = new Map<string, number>();
       /** A vertex at this many metres from the first point, resting on the ground. */
       const rest = (p: THREE.Vector2) => {
@@ -301,7 +303,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       parked.push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
     }
 
-    for (const kind of ['paved', 'loose', 'line'] as const) {
+    for (const kind of ['paved', 'apron', 'loose', 'line'] as const) {
       const s = shapes[kind];
       if (s.i.length) out.add(mesh(s.p, s.uv, s.i, materials[kind]));
     }
@@ -395,8 +397,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     flags.length = 0; // Every site is built again after this.
   }
 
+  let snow = 0;
   const shade = () => {
-    lit.forEach(({ material, colour }) => material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2)));
+    lit.forEach(({ material, colour }) => {
+      material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
+      // Frost and packed snow pale the pavement.
+      if (material.map === tarmac) material.color.multiply(frosted(snow));
+    });
+    // The ramps are floodlit after dark.
+    if (brightness < 0.5) materials.apron.color.lerp(new THREE.Color(0.6, 0.52, 0.4).multiply(frosted(snow * 0.5)), 1 - brightness * 2);
     lamp.visible = brightness < 0.6;
   };
   shade();
@@ -407,6 +416,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     clear,
     setBrightness(value: number) {
       brightness = value;
+      shade();
+    },
+    setSnow(value: number) {
+      snow = value;
       shade();
     },
     load(data: Aeroway) {

@@ -151,13 +151,16 @@ function patches(point: Place, lift: number) {
 }
 
 /** Runways with markings, edge and approach lighting, and a PAPI at each end of the long ones. */
+/** How much snow lightens pavement, and cools its colour. */
+export const frosted = (snow: number) => new THREE.Color(1 + 1.3 * snow, 1 + 1.45 * snow, 1 + 1.75 * snow);
+
 export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Airport[], tarmac: THREE.Texture, air: Atmosphere) {
   const group = new THREE.Group();
   const lamp = glow();
   const painted = paintwork();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
-  let brightness = 1;
+  let brightness = 1, snow = 0;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
   const lampMaterial = new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
   const papiMaterial = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
@@ -185,7 +188,11 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   }
 
   function shadeSurfaces() {
-    surfaces.forEach(({ material, colour }) => material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2)));
+    surfaces.forEach(({ material, colour }) => {
+      material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
+      // Frost and packed snow pale the pavement, though not the paint.
+      if (material.map === tarmac) material.color.multiply(frosted(snow));
+    });
     lampMaterial.size = brightness < 0.5 ? 7 : 4;
     lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
   }
@@ -277,6 +284,10 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
         }
       }
+      shadeSurfaces();
+    },
+    setSnow(value: number) {
+      snow = value;
       shadeSurfaces();
     },
     setBrightness(value: number) {
