@@ -14,9 +14,8 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below.
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter.
-- **Airports:** taxiways, aprons with parked aircraft, windsocks, and the three control towers with their flashing beacons.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, and the northern lights in dark skies.
-- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them.
+- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
 - **Sound:** engine, wind, stall warning and touchdown.
 - **Practice:** five VOR challenges, hidden surprise wind, moving map with compass roses and your track, double-click to move.
