@@ -806,7 +806,7 @@ async function main() {
       $<HTMLInputElement>('explain').checked && !challengeSelect.value);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
-    const hint = !flown && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
+    const hint = !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
     if (hint) {
       $('status').textContent = aircraft.jet
         ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'press ] three times for flaps 5, hold R for full power, and pull back with the Down arrow'} at 140 knots.`
@@ -814,7 +814,7 @@ async function main() {
     }
     const lost = unreachable();
     if (lost.length) cutOff ||= now;
-    const warn = !!cutOff && now - cutOff < 30_000 && !wreck && now >= landed.until;
+    const warn = lost.length > 0 && now - cutOff < 30_000 && !wreck && now >= landed.until;
     if (warn) $('status').textContent = `Some scenery cannot be loaded: this network may be blocking ${lost.join(' and ')}. The instruments and radios still work.`;
     $('status').classList.toggle('hint', hint || warn);
     if (replay) $('status').textContent = '';
