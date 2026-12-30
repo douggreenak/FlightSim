@@ -13,14 +13,15 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
     <input class="throttle" type="range" min="0" max="100" value="0" aria-label="Throttle">
     <div class="rest">
       <input class="rudder" type="range" min="-100" max="100" value="0" aria-label="Rudder">
-      <button data-do="brake">Brake</button> <button data-do="flapsUp">Flaps ▲</button> <button data-do="flapsDown">Flaps ▼</button>
-      <button data-do="gear" data-jet>Gear</button> <button data-do="view">View</button>
+      <button data-do="brake">Brake</button> <button data-do="view">View</button> <button data-do="gear" data-jet>Gear</button>
+      <button data-do="flapsUp">Flaps ▲</button> <button data-do="flapsDown">Flaps ▼</button>
+      <button data-do="trimDown">Trim down</button> <button data-do="trimUp">Trim up</button>
       <button data-do="speedbrake" data-jet>Spoilers</button> <button data-do="reverse" data-jet>Reverse</button>
     </div>`;
   const stick = box.querySelector<HTMLElement>('.stick')!, knob = stick.querySelector('i')!;
   const throttle = box.querySelector<HTMLInputElement>('.throttle')!, rudder = box.querySelector<HTMLInputElement>('.rudder')!;
   let held: { id: number; x: number; y: number } | null = null;
-  let braking = false, moved: number | null = null, steering = false;
+  let braking = false, trimming = 0, moved: number | null = null, steering = false;
 
   const move = (e: PointerEvent) => {
     if (held?.id !== e.pointerId) return;
@@ -49,9 +50,12 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
   };
   for (const button of box.querySelectorAll('button')) {
     const what = button.dataset.do!;
-    if (what === 'brake') {
-      button.addEventListener('pointerdown', () => (braking = true));
-      for (const end of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(end, () => (braking = false));
+    // The brakes and the trim work for as long as they are held.
+    const hold = what === 'brake' ? (on: boolean) => (braking = on)
+      : what === 'trimUp' || what === 'trimDown' ? (on: boolean) => (trimming = on ? (what === 'trimUp' ? 1 : -1) : 0) : null;
+    if (hold) {
+      button.addEventListener('pointerdown', () => hold(true));
+      for (const end of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(end, () => hold(false));
     } else button.onclick = () => act(what as 'view');
   }
 
@@ -62,7 +66,7 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
 
   return {
     /** Call after the keys have been read, so that a finger overrides them. */
-    apply(c: Controls) {
+    apply(c: Controls, dt: number) {
       if (box.hidden) return;
       // Pulling the stick toward you raises the nose; JSBSim's elevator is negative for that.
       if (held) {
@@ -77,6 +81,7 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
       else throttle.value = String(Math.round(c.throttle * 100));
       moved = null;
       if (braking) c.brake = 1;
+      c.trim = Math.max(-1, Math.min(1, c.trim + trimming * 0.15 * dt));
     },
     /** The gear, spoiler and reverser buttons are the jet's alone. */
     setAircraft(jet: boolean) {

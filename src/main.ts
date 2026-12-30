@@ -657,7 +657,7 @@ async function main() {
     if (!paused && !wreck) {
       const throttle = controls.throttle;
       updateInput(controls, dt);
-      touch.apply(controls);
+      touch.apply(controls, dt);
       joystickButtons(dt);
       // Taking hold of a control takes it back from the autopilot.
       const modes = autopilot.modes;
