@@ -258,7 +258,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, setWind, setGround, state, assist, crash };
+  return { step, apply, reset, setWind, setGround, state, assist, crash, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

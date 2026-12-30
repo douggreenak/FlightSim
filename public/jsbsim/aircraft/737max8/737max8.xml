@@ -5,8 +5,9 @@
     xsi:noNamespaceSchemaLocation="http://jsbsim.sourceforge.net/JSBSim.xsd">
 
     <!-- Derived from JSBSim 1.2.4's generic 737 for FlightSim. Dimensions, weights and
-         thrust are approximate MAX 8 figures; the aerodynamic coefficients are unchanged,
-         so handling is only an approximation of the real aircraft. -->
+         thrust are approximate MAX 8 figures. A payload is carried, and flap lift, cruise drag
+         and fuel burn were tuned to published performance (tests/performance.test.ts);
+         handling is still only an approximation of the real aircraft. -->
     <fileheader>
         <author> Dave Culp </author>
         <author> Aeromatic </author>
@@ -68,6 +69,15 @@
             <y>   0 </y>
             <z> -40 </z>
         </location>
+        <!-- About 150 passengers and their bags: a typical loaded flight of some 148,000 lb. -->
+        <pointmass name="Payload">
+            <weight unit="LBS"> 28000 </weight>
+            <location unit="IN">
+                <x> 639 </x>
+                <y>   0 </y>
+                <z> -20 </z>
+            </location>
+        </pointmass>
     </mass_balance>
 
     <ground_reactions>
@@ -527,7 +537,7 @@
                           <tableData>
                              -1.57	1.5000
                              -0.26	0.0420
-                              0.00	0.0210
+                              0.00	0.0190
                               0.26	0.0420
                               1.57	1.5000
                           </tableData>
@@ -542,7 +552,7 @@
                     <property>metrics/Sw-sqft</property>
                     <property>aero/cl-squared</property>
                     <property>aero/function/kCDge</property>
-                    <value>0.043</value>
+                    <value>0.041</value>
                 </product>
             </function>
 
@@ -676,7 +686,7 @@
                     <property>aero/function/kCLge</property>
                     <property>aero/function/kCLsb</property>
                     <property>aero/function/kCLsp</property>
-                    <value>0.9</value>
+                    <value>1.25</value>
                 </product>
             </function>
 
