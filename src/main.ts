@@ -786,7 +786,12 @@ async function main() {
 
 main().catch(e => {
   console.error(e);
-  $('status').textContent = `The simulator could not start: ${e.message}`;
+  const words = `The simulator could not start: ${String(e.message).replace(/\.+$/, '')}`;
+  // Still behind the loading screen, the message has to go on it.
+  const note = document.getElementById('loadingNote');
+  if (!note) return void ($('status').textContent = words);
+  note.textContent = `${words}. Try reloading the page. It needs a recent browser with WebGL, and every file of the site uploaded.`;
+  document.querySelector('#loading .bar')?.remove();
 });
 
 // Opening the GPS or a station's notes low in the column brings what opened into sight.

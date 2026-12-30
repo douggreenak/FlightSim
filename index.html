@@ -10,6 +10,13 @@
 <body>
   <canvas id="view"></canvas>
   <div id="loading"><h1>Interior Alaska</h1><p id="loadingNote">Loading the flight model…</p><div class="bar"></div></div>
+  <script>
+    // Should the simulator's own script never arrive, say so instead of waiting for ever.
+    setTimeout(function () {
+      var note = document.getElementById('loadingNote');
+      if (note && note.textContent === 'Loading the flight model…') note.textContent += ' This is taking a long time: reload the page, or check that every file was uploaded.';
+    }, 45000);
+  </script>
   <div id="status"></div>
   <div id="replayBar" hidden>
     <button id="replayPlay">Pause</button>
