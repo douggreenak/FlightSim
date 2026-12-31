@@ -34,12 +34,17 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     }
     for (const [up, down] of [['KeyR', 'KeyF'], ['PageUp', 'PageDown']]) {
       const was = (await state()).throttle;
-      s = await key(up, 1000);
+      // Wait on the state, not the clock: drawn in software the simulator runs in slow motion and the throttle moves with it.
+      await t.keyDown(up);
+      s = await until(x => x.throttle > was + 0.25, 4000);
+      await t.keyUp(up);
       check(`${up} adds power`, s.throttle > was + 0.2, [was, s.throttle]);
       const high = s.throttle;
-      s = await key(down, 3000);
+      await t.keyDown(down);
+      s = await until(x => x.throttle < high - 0.2, 6000);
       check(`${down} takes it off`, s.throttle < high - 0.2, [high, s.throttle]);
-      await until(x => x.throttle === 0, 100);
+      await until(x => x.throttle === 0, 6000);
+      await t.keyUp(down);
     }
     for (const [up, down] of [['KeyI', 'KeyK'], ['Home', 'End']]) {
       const was = (await state()).trim;
