@@ -25,11 +25,25 @@ function glow() {
   return new THREE.CanvasTexture(c);
 }
 
-/** Lamps keep their size close by and shrink to pin-points far off, so rows of them stay rows. */
+/** How far lamps carry through the haze, in metres: the scene's visibility, set each frame. */
+export const lampReach = { value: 60000 };
+
+/** How much of a lamp's light survives `far` metres of haze when visibility is `reach`: a smooth fall, never a cliff. */
+export const lampHaze = (far: number, reach: number) => Math.exp(-((far / Math.max(reach, 1)) ** 2) * 3);
+
+/**
+ * Lamps keep their size close by and shrink to pin-points far off, so rows of them stay rows.
+ * They also dim smoothly with distance as the visibility says, as the town lights do.
+ */
 export function dwindle<T extends THREE.PointsMaterial>(material: T, within = 700, least = 0.3): T {
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>',
-      `#include <fog_vertex>\n gl_PointSize *= clamp(${within.toFixed(1)} / -mvPosition.z, ${least.toFixed(2)}, 1.0);`);
+    shader.uniforms.reach = lampReach;
+    shader.vertexShader = 'uniform float reach;\nvarying float vHaze;\n' + shader.vertexShader.replace('#include <fog_vertex>',
+      `#include <fog_vertex>
+ gl_PointSize *= clamp(${within.toFixed(1)} / -mvPosition.z, ${least.toFixed(2)}, 1.0);
+ vHaze = exp(-pow(length(mvPosition.xyz) / max(reach, 1.0), 2.0) * 3.0);`);
+    shader.fragmentShader = 'varying float vHaze;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n diffuseColor.a *= vHaze;');
   };
   material.customProgramCacheKey = () => `dwindle ${within} ${least}`;
   return material;
@@ -109,6 +123,18 @@ function tiled(c: HTMLCanvasElement) {
   return t;
 }
 
+const weathering = new Map<number, { chips: Float32Array; grime: Float32Array }>();
+
+/** The chips and grime that wear every runway marking alike: the lines and the numbers share them. */
+function wear(size: number, i: number) {
+  let fields = weathering.get(size);
+  if (!fields) weathering.set(size, fields = { chips: noiseField(size, 96, 41), grime: noiseField(size, 8, 57) });
+  return paintFade(fields.chips[i], fields.grime[i]);
+}
+
+/** How much of the paint's brightness is left where the noise says it has chipped or gone grimy. */
+export const paintFade = (chip: number, grime: number) => (chip < 0.3 ? 0.55 : 1) * (1 - Math.max(0, grime - 0.45) * 0.45);
+
 /** Runway paint: chalky, grimy and chipped, repeating every 12 m. */
 function paintwork() {
   const size = 256;
@@ -116,20 +142,20 @@ function paintwork() {
   c.width = c.height = size;
   const g = c.getContext('2d')!;
   const image = g.createImageData(size, size);
-  const chips = noiseField(size, 96, 41), grime = noiseField(size, 8, 57);
   const [r, green, b] = [1, 3, 5].map(i => parseInt(PAINT.slice(i, i + 2), 16));
   for (let i = 0; i < size * size; i++) {
-    const worn = (chips[i] < 0.3 ? 0.55 : 1) * (1 - Math.max(0, grime[i] - 0.45) * 0.45);
+    const worn = wear(size, i);
     image.data.set([r * worn, green * worn, b * worn, 255], i * 4);
   }
   g.putImageData(image, 0, 0);
   return tiled(c);
 }
 
-/** A runway number or side letter, filling the canvas. */
+/** A runway number or side letter, filling the canvas, worn like the lines beside it. */
 function lettering(text: string) {
+  const size = 512;
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 512;
+  c.width = c.height = size;
   const g = c.getContext('2d')!;
   g.fillStyle = PAINT;
   g.font = 'bold 500px "Arial Narrow", sans-serif';
@@ -139,7 +165,24 @@ function lettering(text: string) {
   g.translate(256, 0);
   g.scale(Math.min(1.6, 500 / m.width), 512 / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent));
   g.fillText(text, 0, m.actualBoundingBoxAscent);
-  const t = new THREE.CanvasTexture(c);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // Soften the razor edge a touch, as rubber and weather do to real paint.
+  const soft = document.createElement('canvas');
+  soft.width = soft.height = size;
+  const s = soft.getContext('2d')!;
+  s.filter = 'blur(1.2px)';
+  s.drawImage(c, 0, 0);
+  const image = s.getImageData(0, 0, size, size);
+  for (let i = 0; i < size * size; i++) {
+    const worn = wear(size, i);
+    image.data[i * 4] *= worn;
+    image.data[i * 4 + 1] *= worn;
+    image.data[i * 4 + 2] *= worn;
+    // Where the paint has chipped through, the pavement shows.
+    image.data[i * 4 + 3] *= worn < 0.6 ? 0.7 : 1;
+  }
+  s.putImageData(image, 0, 0);
+  const t = new THREE.CanvasTexture(soft);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 16;
   return t;

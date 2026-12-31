@@ -4,7 +4,7 @@ import { createAtmosphere, createReflections, createSkyDome } from './atmosphere
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
-import { asphalt, createAirports } from './terrain/airport';
+import { asphalt, createAirports, lampReach } from './terrain/airport';
 import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
@@ -252,6 +252,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     runways.update(camera.position);
     buildings.update(p, scenery);
     fieldFai.update(p, scenery);
+    lampReach.value = Math.min((scene.fog as THREE.Fog).far, 60000);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
