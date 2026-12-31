@@ -121,6 +121,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);
       // Near the great summits some of the pictures have a brown cast; all but the dark rock there is snow.
       rich = mix(rich, white, 0.85 * smoothstep(2600.0, 3500.0, vAt.y) * smoothstep(0.14, 0.32, light));
+      // Glaciers further down come out brown or teal; anything that bright up there is ice.
+      rich = mix(rich, white * 0.9, 0.75 * smoothstep(1500.0, 2200.0, vAt.y) * smoothstep(0.2, 0.4, light));
       // Forest still reads dark through snow, out past where the trees are planted one by one.
       float woods = (1.0 - smoothstep(0.03, 0.13, light)) * (1.0 - steep);
       // A dot for each tree, its size and place its own, blurring into an even shade far away.

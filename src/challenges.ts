@@ -66,7 +66,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   return [
     {
       title: '1. Which station is that?',
-      brief: 'NAV 1 is tuned to a station you cannot see. Press Ident, listen to the Morse code and type the three letters.',
+      brief: 'Flown in the Cessna. NAV 1 is tuned to a station you cannot see. Press Ident, listen to the Morse code and type the three letters.',
       start: inAir({ lat: 64.6, lon: -147.6 }, 270, 8000),
       // NAV 2 must not be tuned to the answer.
       radios: [radio(mystery), radio(mystery === fai ? enn : fai)],

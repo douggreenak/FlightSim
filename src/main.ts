@@ -211,6 +211,7 @@ async function main() {
   function setView(next: View) {
     view = next;
     document.body.classList.toggle('cockpit', view === 'cockpit');
+    document.body.classList.toggle('outside', view === 'outside' || view === 'flyby');
     sizePanel();
   }
   /** The gauge drawing grows a tachometer only when the 3D cockpit is using it. */

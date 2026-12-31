@@ -20,7 +20,7 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   const written: [number, number][] = [];
   /** Text goes only where there is not some already. */
   const label = (text: string, x: number, y: number) => {
-    if (x < -10 || x > w || y < 10 || y > h - 16 || written.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 12)) return;
+    if (x < -10 || x > w || y < 10 || y > h - 34 || (x > w - 70 && y > h - 80) || written.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 12)) return;
     written.push([x, y]);
     g.fillText(text, x, y);
   };
