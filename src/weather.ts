@@ -27,6 +27,8 @@ export interface LiveWeather {
   tempC: number | null;
   /** One of the visibility choices: 50 (clear), 10, 3 or 1 statute miles. */
   visibility: 50 | 10 | 3 | 1;
+  /** Wildfire smoke or ice fog where the report says so; otherwise the usual air, with haze following the visibility. */
+  air: 'auto' | 'smoke' | 'fog';
   /** Cover, base and top in feet above sea level, and whether snow or rain is falling; null for a clear sky. */
   cloud: { value: string; label: string } | null;
   /** The altimeter setting in inches of mercury, when the report has a pressure. */
@@ -62,6 +64,8 @@ export function readWeather(o: Observation): LiveWeather {
       label: `${falling ? 'Snow or rain, ' : ''}${word.toLowerCase()} at ${agl.toLocaleString('en-US')} ft`,
     };
   }
+  const words = [...(o.presentWeather ?? []).map(w => w.weather ?? ''), o.textDescription ?? ''].join(' ').toLowerCase();
+  const air: LiveWeather['air'] = /smoke/.test(words) ? 'smoke' : /freezing[ _]fog|ice[ _](crystals|fog)|\bfog\b/.test(words) ? 'fog' : 'auto';
   const temperature = o.temperature?.value;
   const summary = [
     o.textDescription,
@@ -73,6 +77,7 @@ export function readWeather(o: Observation): LiveWeather {
     gustKts,
     tempC: typeof temperature === 'number' ? temperature : null,
     visibility: miles >= 9.5 ? 50 : miles >= 4.5 ? 10 : miles >= 1.9 ? 3 : 1,
+    air,
     cloud,
     inHg: o.barometricPressure?.value ? altimeter(o.barometricPressure.value) : null,
     summary,

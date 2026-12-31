@@ -27,6 +27,7 @@ Questions waiting on the owner: the name of the simulator (#232).
 |---|---|
 | `src/main.ts` | Start positions, the frame loop, settings, and wiring of everything else |
 | `src/scene.ts` | three.js scene; owns the terrain and scenery layers |
+| `src/atmos.ts`, `skyLut.ts`, `aerial.ts`, `skyBake.ts` | Physical sky: air presets and CPU physics; Hillaire lookup tables baked on the GPU; the rewritten three.js fog chunks (aerial perspective) and the Material.onBeforeCompile hook that feeds them (import `aerial.ts` first); the high-cloud and aurora picture redrawn now and then |
 | `src/aircraft3d.ts` | Aircraft models, moving surfaces, cockpits, parked jets |
 | `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes |
 | `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking |

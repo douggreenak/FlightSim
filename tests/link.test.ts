@@ -11,4 +11,9 @@ describe('links to a place', () => {
     expect(readLink('').start).toBeNull();
     expect(readLink('?lat=abc&lon=2').start).toBeNull();
   });
+
+  it('reads the kind of air', () => {
+    expect(readLink('?air=smoke').air).toBe('smoke');
+    expect(readLink('?month=1').air).toBeNull();
+  });
 });

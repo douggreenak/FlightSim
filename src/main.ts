@@ -1,3 +1,4 @@
+import './aerial';
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
@@ -22,6 +23,7 @@ import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } fr
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { regionKind, regionsWanted } from './terrain/regions';
+import { AIR_KINDS, type AirKind } from './atmos';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation, veilFor } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
@@ -310,6 +312,7 @@ async function main() {
   const windDir = $<HTMLInputElement>('windDir'), windKts = $<HTMLInputElement>('windKts');
   const aloftDir = $<HTMLInputElement>('aloftDir'), aloftKts = $<HTMLInputElement>('aloftKts');
   const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility'), clouds = $<HTMLSelectElement>('clouds');
+  const airKind = $<HTMLSelectElement>('airKind');
   'January February March April May June July August September October November December'.split(' ')
     .forEach((name, i) => month.add(new Option(name, String(i + 1))));
   for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
@@ -318,6 +321,7 @@ async function main() {
   hour.value = String(link.hour ?? 14);
   if (link.clouds !== null) clouds.selectedIndex = link.clouds;
   if (link.visibility !== null) visibility.value = String(link.visibility);
+  if (link.air && AIR_KINDS.includes(link.air as AirKind)) airKind.value = link.air;
   function wind() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
@@ -544,14 +548,14 @@ async function main() {
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
       { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
-      veilFor(+month.value, new Date().getDate()));
+      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, +hour.value) });
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     scene.setAutumn(autumnFor(+month.value));
     // Cover, base and top in feet above sea level.
     const [cover, baseFt, topFt, falling] = clouds.value.split(' ').map(Number);
     scene.setClouds(cover ? { cover, baseFt, topFt, falling: !!falling } : null);
   }
-  month.onchange = hour.onchange = visibility.onchange = clouds.onchange = () => {
+  month.onchange = hour.onchange = visibility.onchange = clouds.onchange = airKind.onchange = () => {
     // Choosing another time leaves today's weather behind.
     if (document.activeElement === month || document.activeElement === hour) live = null;
     conditions();
@@ -580,6 +584,7 @@ async function main() {
       const part = (type: string) => String(Number(alaska.find(p => p.type === type)!.value));
       [month.value, hour.value] = [part('month'), part('hour')];
       visibility.value = String(now.visibility);
+      airKind.value = now.air;
       clouds.querySelector('[data-live]')?.remove();
       if (now.cloud) {
         const option = new Option(`Live: ${now.cloud.label}`, now.cloud.value, true, true);

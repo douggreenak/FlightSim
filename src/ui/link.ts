@@ -17,7 +17,7 @@ export function readLink(search: string) {
   };
   return {
     start,
-    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'),
+    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'), air: q.get('air'),
     view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'),
     /** For close looks outside: how far off the camera is (1 is usual), how long its lens is (under 1 is longer), and the part aimed at, aim=right,up,aft in metres. */

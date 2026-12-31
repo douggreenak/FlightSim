@@ -54,6 +54,9 @@
     <select id="visibility" aria-label="Visibility">
       <option value="50">Clear</option><option value="20">Visibility 20 mi</option><option value="10">Visibility 10 mi</option><option value="6">Visibility 6 mi</option><option value="2">Visibility 2 mi</option><option value="3">Visibility 3 mi</option><option value="1">Visibility 1 mi</option>
     </select>
+    <select id="airKind" aria-label="Air">
+      <option value="auto">Usual air</option><option value="smoke">Wildfire smoke</option><option value="fog">Ice fog</option><option value="inversion">Haze under an inversion</option>
+    </select>
     <select id="clouds" aria-label="Cloud">
       <option value="0">No cloud</option><option value="0.2 5000 6200">A few clouds at 5,000 ft</option><option value="0.4 4000 5000">Scattered at 4,000 ft</option>
       <option value="0.7 4500 6500">Broken at 4,500 ft</option><option value="1 8000 10000">High overcast at 8,000 ft</option>
@@ -138,7 +141,7 @@
     <h3>Credits</h3>
     <p><small>Aircraft models and cockpits from FlightGear add-ons, GPL-2.0: the Cessna 172P by the <a href="https://github.com/c172p-team/c172p" target="_blank" rel="noopener">c172p team</a>; the 737 MAX by Israel Emmanuel (naviat), SP-NTX, Captain Jake, Semir Gebran (CaptB), Marsdolphin and <a href="https://github.com/REXO-77/737-MAX" target="_blank" rel="noopener">others</a>, from an original by omri_ha_muglob. <a href="models/CREDITS.txt" target="_blank">Details and licence</a>. Flight model: JSBSim.</small></p>
     <p><small>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (buildings, roads, water, railway, pipeline). Imagery: USDA, USGS The National Map; <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (contains modified Copernicus Sentinel data 2016 &amp; 2017). Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain tiles</a>.</small></p>
-    <p><small>Live weather, when you ask for it: US National Weather Service.</small></p>
+    <p><small>Live weather, when you ask for it: US National Weather Service. Sky: the scattering model of Hillaire (2020), "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", with new code and no third-party sky library.</small></p>
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
     <form method="dialog"><button>Close</button></form>
   </dialog>

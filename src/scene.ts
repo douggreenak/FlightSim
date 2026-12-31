@@ -1,4 +1,9 @@
+import './aerial';
 import * as THREE from 'three';
+import { AERIAL } from './aerial';
+import { airFor, type AirKind, type AirState } from './atmos';
+import { createSkyLut, hazeShare } from './skyLut';
+import { createSkyBake } from './skyBake';
 import { createAircraft, setLampGlare, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
@@ -60,6 +65,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     return { a, b, widthFt: r.widthFt };
   }));
   const air = createAtmosphere();
+  // The baked sky and aerial perspective: where the card cannot make them, the gradient sky and linear fog stay.
+  const bake = createSkyBake(renderer, air);
+  const lut = createSkyLut(renderer, air);
+  let airState: AirState = airFor(50), cameraAltM = 134;
   const dome = createSkyDome(air);
   scene.add(dome);
   const reflections = createReflections(renderer, air);
@@ -252,6 +261,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.lampPos.value.copy(pos);
     air.lampDir.value.set(0, -0.09, -1).normalize().applyQuaternion(turned);
     air.time.value = (performance.now() / 1000) % 1000;
+    bake.update(air.time.value);
     // The aircraft's shadow falls away from the sun.
     // Above an overcast, it falls on the cloud tops instead.
     const ground = terrain.heightAt(p), sunUp = air.sunDir.value.y;
@@ -340,8 +350,25 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1));
     const under = !!cloud && cloud.cover >= 0.9 && altFt < cloud.topFt;
     air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
-    air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
-    air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
+    cameraAltM = at.y;
+    lut.update(cameraAltM);
+    const sky = lut.supported ? lut.colours() : null;
+    if (sky) {
+      // The physical sky: haze is already in its colours, so only cloud and murk grey it.
+      const murk = Math.max(thick, under ? 1 : 0);
+      air.skyDull.value = murk;
+      air.horizon.value.copy(sky.horizon).lerp(grey, under ? Math.max(thick, 0.8) : thick);
+      air.zenith.value.copy(sky.zenith).lerp(air.horizon.value, under ? Math.max(thick, 0.85) : thick);
+      // Ice fog, inversion haze and the murk inside cloud, which the baked table does not hold.
+      const layer = airState.layer, inCloud = visible < clearSm ? 3.912 / (visible * 1609) - 3.912 / (clearSm * 1609) : 0;
+      AERIAL.aerLayer.value.set(layer?.k ?? 0, layer?.tailM ?? 100, layer?.topM ?? 0, Math.max(0, inCloud));
+      const warm = layer?.warmth ?? 1;
+      AERIAL.aerTint.value.copy(air.horizon.value).multiply(new THREE.Color(1, 0.6 + 0.4 * warm, 0.3 + 0.7 * warm));
+    } else {
+      air.skyDull.value = air.dull.value;
+      air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
+      air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
+    }
     // In cloud or under an overcast there is no direct sun: the aircraft is lit evenly and more dimly, not as in open sun.
     const dull = air.dull.value;
     sun.intensity = lighting.sun * sunlight(dull);
@@ -364,7 +391,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
   function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number,
-    sunAt: { elevation: number; azimuth: number }, moon: Moon, veil: { seed: [number, number]; cover: number } = { seed: [0, 0], cover: 0.6 }) {
+    sunAt: { elevation: number; azimuth: number }, moon: Moon, veil: { seed: [number, number]; cover: number } = { seed: [0, 0], cover: 0.6 },
+    weatherAir: { kind: AirKind; tempC: number } = { kind: 'auto', tempC: 10 }) {
     air.veilSeed.value.set(veil.seed[0], veil.seed[1]);
     air.veilCover.value = veil.cover;
     const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
@@ -376,11 +404,24 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     clearSm = visibilitySm;
     daylight = ground;
     visibilityDull = visibilitySm >= 10 ? 0 : visibilitySm >= 3 ? 0.4 : 0.8;
+    // The physical air: haze, smoke and ice fog from the visibility, the kind of weather and the cold.
+    airState = airFor(visibilitySm, weatherAir.kind, weatherAir.tempC);
+    if (weatherAir.kind === 'smoke') visibilityDull = Math.max(visibilityDull, 0.5);
+    if (airState.layer) visibilityDull = Math.max(visibilityDull, 0.4);
+    lut.setAir(airState, snow);
+    lut.setSun(sunAt.elevation);
+    lut.update(cameraAltM);
+    const baked = lut.supported ? lut.colours() : null;
+    bake.refresh();
     const el = (sunAt.elevation * Math.PI) / 180, az = (sunAt.azimuth * Math.PI) / 180;
     air.sunDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
     // Orange when low, nearly white when high.
     const high = Math.max(0, Math.min(1, sunAt.elevation / 25));
-    air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
+    if (baked) {
+      // Physical: the sun's light less what the air takes out of each colour, so smoke turns it red.
+      air.sunColor.value.copy(baked.sun);
+      air.sunDisc.value = 0.25 + 0.75 * hazeShare(sunAt.elevation, cameraAltM, airState.params);
+    } else air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
     air.daylight.value = ground;
     // Far above any weather, so cloud hides it, and a soft show rather than a solid one.
     air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7)) * (1 - (cloud?.cover ?? 0)) * 0.7;
@@ -425,6 +466,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       sun.shadow.map = null;
       sun.shadow.mapSize.set(size, size);
     }
+    // The Low tier keeps the cheap linear fog; the sky itself is baked and costs less than the gradient's cloud noise did.
+    lut.setAerial(name !== 'low');
     fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
     setScale(scale);
   }

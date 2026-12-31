@@ -334,7 +334,7 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     check('Show wind shows it', (await value('#windKts')) !== '' && (await text('#surprise')) === 'Surprise wind');
     await enter('#aloftDir', 200);
     await enter('#aloftKts', 30);
-    for (const [box, v] of [['#month', 1], ['#hour', 23], ['#visibility', 3], ['#clouds', '1 1800 6000 1'], ['#quality', 'high'], ['#quality', 'normal'], ['#quality', 'medium'], ['#quality', 'auto'], ['#quality', 'low']]) {
+    for (const [box, v] of [['#month', 1], ['#hour', 23], ['#visibility', 3], ['#airKind', 'smoke'], ['#airKind', 'fog'], ['#airKind', 'inversion'], ['#airKind', 'auto'], ['#clouds', '1 1800 6000 1'], ['#quality', 'high'], ['#quality', 'normal'], ['#quality', 'medium'], ['#quality', 'auto'], ['#quality', 'low']]) {
       await enter(box, v);
       await sleep(700);
       check(`${box} takes ${v}`, (await value(box)) === String(v) && !(await state()).wreck);

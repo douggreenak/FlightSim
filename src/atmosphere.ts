@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { SKY_LOOKUP } from './skyLut';
+import { BAKE_LOOKUP } from './skyBake';
 
 /** Colours and sun used by the sky, the ground shading and the water. */
 export function createAtmosphere() {
@@ -31,6 +33,17 @@ export function createAtmosphere() {
     lampPos: { value: new THREE.Vector3() },
     lampDir: { value: new THREE.Vector3(0, 0, -1) },
     lamp: { value: 0 },
+    /** The baked physical sky (skyLut.ts): on once it exists, the exposure that shows it, the horizon dip of the camera's height, and the table. */
+    lutOn: { value: 0 },
+    exposure: { value: 1 },
+    skyBeta: { value: 0.01 },
+    skyView: { value: null as THREE.Texture | null },
+    /** The high cloud and the aurora, drawn now and then into a small picture (skyBake.ts). */
+    skyBake: { value: null as THREE.Texture | null },
+    /** How much cloud or murk hides the sky, 0 to 1 (haze is already in the physical sky). */
+    skyDull: { value: 0 },
+    /** How bright the sun's disc is, less in smoke. */
+    sunDisc: { value: 1 },
   };
 }
 
@@ -59,27 +72,30 @@ export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere):
   return material;
 }
 
-/** A dome that follows the camera: graded blue, the sun and its glow, and stars at night. */
+/** A dome that follows the camera: the physical sky from its baked table (or a graded blue where there is none), the sun and its glow, and stars at night. */
 export function createSkyDome(air: Atmosphere) {
   const material = new THREE.ShaderMaterial({
     uniforms: air,
     side: THREE.BackSide,
     depthWrite: false,
-    depthTest: false,
+    // Drawn after the ground, on the far plane: the pixels the ground covers are never shaded.
+    depthTest: true,
     vertexShader: `
       varying vec3 vDir;
       void main() {
         vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww;
       }`,
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform float daylight, dull, aurora;
+      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc;
       uniform vec3 moonDir;
       uniform float moonLit;
-      uniform float time, veilCover;
-      uniform vec2 veilSeed;
+      uniform float time;
+      uniform vec3 aerTint;
       varying vec3 vDir;
+      ${SKY_LOOKUP}
+      ${BAKE_LOOKUP}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -87,37 +103,46 @@ export function createSkyDome(air: Atmosphere) {
       }
       float layers(vec2 p) {
         float v = 0.0, a = 0.5;
-        for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.52; }
+        for (int i = 0; i < 4; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.52; }
         return v;
       }
       void main() {
         vec3 d = normalize(vDir);
         float up = clamp(d.y, 0.0, 1.0);
-        vec3 colour = mix(horizon, zenith, pow(up, 0.55));
         float near = max(dot(d, sunDir), 0.0);
-        float clear = 1.0 - dull;
-        colour += sunColor * clear * (pow(near, 8.0) * 0.12 + pow(near, 200.0) * 0.5);
-        // Thin high cloud, drawn out by the wind: broad patches with a clear sky between them, in two
-        // sets of streaks that lie at different angles. The pattern changes with the date.
-        if (d.y > 0.0) {
-          vec2 p = d.xz / (d.y + 0.12) + veilSeed;
-          float drift = time * 0.002;
-          float patchy = layers(p * 0.32 + vec2(drift * 0.5, 3.0));
-          float edge = 0.66 - 0.3 * veilCover;
-          float where = smoothstep(edge, edge + 0.2, patchy);
-          float long1 = layers(p * vec2(0.8, 2.6) + vec2(layers(p * 1.7) * 1.4, drift));
-          vec2 r = mat2(0.62, 0.78, -0.78, 0.62) * p;
-          float long2 = layers(r * vec2(1.5, 4.2) + vec2(layers(r * 2.3 + 9.0) * 1.1, drift * 1.4 + 5.0));
-          float streak = mix(long1, long2, 0.4 * where);
-          float veil = smoothstep(0.5, 0.85, streak) * mix(0.35, 1.0, where) * where * smoothstep(0.02, 0.22, d.y) * clear;
-          vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
-          colour = mix(colour, lit, veil * 0.6);
+        vec3 colour;
+        float clear;
+        if (lutOn > 0.5) {
+          // The physical sky. Where the sun is far below the horizon the table is dark, and a faint blue takes over.
+          clear = 1.0 - skyDull;
+          float lit = smoothstep(-0.30, -0.18, sunDir.y);
+          colour = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
+          // Under cloud or inside it the sky is the grey of the murk.
+          colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull);
+          // Ice fog or haze trapped near the ground, seen from inside it or from above.
+          float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + d.y * 60000.0, 60000.0);
+          if (od > 0.0) colour = mix(aerTint * (1.0 + 0.9 * pow(near, 8.0)), colour, exp(-od));
+        } else {
+          clear = 1.0 - dull;
+          colour = mix(horizon, zenith, pow(up, 0.55));
+          colour += sunColor * clear * (pow(near, 8.0) * 0.12 + pow(near, 200.0) * 0.5);
+          // A low sun warms the sky around it, most near the horizon.
+          float low = (1.0 - smoothstep(0.0, 0.45, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
+          colour += sunColor * clear * pow(near, 3.0) * low * 0.32 * (1.0 - 0.55 * up);
         }
-        // A low sun warms the sky around it, most near the horizon.
-        float low = (1.0 - smoothstep(0.0, 0.45, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
-        colour += sunColor * clear * pow(near, 3.0) * low * 0.32 * (1.0 - 0.55 * up);
+        if (d.y > 0.0) {
+          vec4 baked = bakedSky(d);
+          // Thin high cloud, lit by the sun and the sky.
+          vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
+          colour = mix(colour, lit, baked.a * clear * 0.6);
+          // The northern lights, over the northern sky.
+          if (aurora > 0.0) {
+            float north = smoothstep(-0.25, 0.75, -d.z);
+            colour += baked.rgb * (1.0 / 0.7) * aurora * north * clear * smoothstep(0.0, 0.07, d.y) * 0.62;
+          }
+        }
         // Kept a warm yellow-orange when low, rather than blown out to white.
-        colour = mix(colour, sunColor * 2.3, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
+        colour = mix(colour, sunColor * 2.3 * sunDisc, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
         // The moon: a ball lit by the sun, so that it shows the right phase. A touch larger than life.
         float to = dot(d, moonDir);
         if (to > 0.9999 - 0.00003 && moonDir.y > -0.02) {
@@ -131,34 +156,19 @@ export function createSkyDome(air: Atmosphere) {
           }
         }
         colour += vec3(0.55, 0.6, 0.72) * pow(max(to, 0.0), 1500.0) * 0.12 * moonLit * clear * (1.0 - daylight) * step(0.0, moonDir.y);
-        // The northern lights: folded curtains across the northern sky, with rays climbing from a
-        // sharp green lower edge into red and violet.
-        if (aurora > 0.0 && d.y > 0.0) {
-          float bearing = atan(d.x, -d.z), north = smoothstep(-0.25, 0.75, -d.z);
-          vec3 lights = vec3(0.0);
-          for (int i = 0; i < 2; i++) {
-            float k = float(i);
-            float fold = layers(vec2(bearing * 2.2 + k * 7.0, time * 0.012 + k)) - 0.5;
-            float base = 0.14 + k * 0.17 + fold * 0.34 + 0.04 * sin(bearing * 5.0 + time * 0.05);
-            float above = d.y - base;
-            float curtain = above < 0.0 ? exp(-above * above / 0.0004) : exp(-above / (0.1 - k * 0.03));
-            float rays = 0.35 + 0.9 * pow(noise(vec2(bearing * 60.0 + fold * 25.0, time * 0.22 + k * 3.0)), 2.0);
-            float clump = smoothstep(0.25, 0.7, layers(vec2(bearing * 1.3 - time * 0.008, k * 3.0)));
-            lights += mix(vec3(0.08, 0.85, 0.36), vec3(0.45, 0.12, 0.5), smoothstep(0.02, 0.26, above)) * curtain * rays * clump * (1.0 - 0.45 * k);
-          }
-          colour += lights * aurora * north * clear * smoothstep(0.0, 0.07, d.y) * 0.62;
+        if (d.y > 0.0) {
+          vec3 cell = floor(d * 420.0);
+          float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          // Round points, not the squares of the grid they are drawn from.
+          float round = smoothstep(0.55, 0.15, length(fract(d * 420.0) - 0.5));
+          colour += vec3(step(0.998, star) * round * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 5.0);
         }
-        vec3 cell = floor(d * 420.0);
-        float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        // Round points, not the squares of the grid they are drawn from.
-        float round = smoothstep(0.55, 0.15, length(fract(d * 420.0) - 0.5));
-        colour += vec3(step(0.998, star) * round * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 5.0);
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
       }`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), material);
-  dome.renderOrder = -10;
+  dome.renderOrder = 1000;
   dome.frustumCulled = false;
   return dome;
 }

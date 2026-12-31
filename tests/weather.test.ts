@@ -33,4 +33,12 @@ describe('live weather', () => {
     const w = readWeather({ timestamp: calm.timestamp });
     expect(w).toMatchObject({ wind: [0, 0], visibility: 50, cloud: null, inHg: null });
   });
+
+  it('picks out smoke and ice fog from the report', () => {
+    expect(readWeather(calm).air).toBe('auto');
+    expect(readWeather({ ...calm, presentWeather: [{ weather: 'smoke' }] }).air).toBe('smoke');
+    expect(readWeather({ ...calm, presentWeather: [{ weather: 'freezing_fog' }] }).air).toBe('fog');
+    expect(readWeather({ ...calm, presentWeather: [], textDescription: 'Fog/Mist' }).air).toBe('fog');
+    expect(readWeather({ ...calm, presentWeather: [{ weather: 'snow' }] }).air).toBe('auto');
+  });
 });

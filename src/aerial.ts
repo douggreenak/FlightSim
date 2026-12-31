@@ -1,0 +1,172 @@
+/**
+ * Aerial perspective for every fogged material, replacing three.js's one-colour linear fog.
+ *
+ * Importing this module (first, before any material is made) does two things, once:
+ *  1. It rewrites the four fog chunks of three.js, so that MeshBasic, Lambert, Standard, Points and the like
+ *     take the distant scene through a baked table of in-scattered light and transmittance (skyLut.ts),
+ *     plus an exponential-height layer for ice fog and inversion haze, plus the thick murk inside cloud.
+ *  2. It lets every material receive the table's uniforms, whatever its own onBeforeCompile does: the
+ *     Material.onBeforeCompile property gets a wrapper that adds them after the material's own function.
+ *     (The program cache key is the function's source, as before, so nothing changes there.)
+ *
+ * With `aerMode` 0 the fog is the old linear fog, exactly: that is the fallback for the Low tier and for
+ * computers that cannot draw into floating-point textures.
+ */
+import * as THREE from 'three';
+import { AERIAL_KM, AERIAL_SLICES } from './atmos';
+
+/** The uniforms every fogged material shares. */
+export const AERIAL = {
+  /** 0: old linear fog; 1: baked aerial perspective. */
+  aerMode: { value: 0 },
+  aerAtlas: { value: null as THREE.Texture | null },
+  /** x: unused, y: exposure of the baked light. */
+  aerCam: { value: new THREE.Vector4(0, 1, 0, 0) },
+  /** Ground layer: extinction per metre, e-folding depth above its top, its top (metres above sea level), and a constant extinction per metre (cloud). */
+  aerLayer: { value: new THREE.Vector4(0, 100, 0, 0) },
+  aerSun: { value: new THREE.Vector3(0, 1, 0) },
+  /** Colour of the light the layer or cloud scatters, linear. */
+  aerTint: { value: new THREE.Color(0.6, 0.65, 0.7) },
+};
+
+/** The layer's optical depth between heights h0 and h1 (metres) a `len` apart; layerDepth() in atmos.ts is the same function. */
+export const LAYER_GLSL = /* glsl */ `
+  float aerLayerDepth(float h0, float h1, float len) {
+    float k0 = aerLayer.x, tail = max(aerLayer.y, 1.0), top = aerLayer.z;
+    if (k0 <= 0.0) return 0.0;
+    float lo = min(h0, h1), hi = max(h0, h1), dh = hi - lo;
+    float below = dh < 1e-3 ? (lo <= top ? 1.0 : 0.0) : clamp((top - lo) / dh, 0.0, 1.0);
+    float above = 1.0 - below, part = 0.0;
+    if (above > 0.0) {
+      float a = max(lo, top) - top, b = max(hi, top) - top;
+      part = b - a < 1e-3 ? above * exp(-a / tail) : above * tail * (exp(-a / tail) - exp(-b / tail)) / (b - a);
+    }
+    return k0 * len * (below + part);
+  }
+`;
+
+const PARS_FRAGMENT = /* glsl */ `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vAerial;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear;
+    uniform float fogFar;
+  #endif
+  uniform float aerMode;
+  uniform sampler2D aerAtlas;
+  uniform vec4 aerCam;
+  uniform vec4 aerLayer;
+  uniform vec3 aerSun;
+  uniform vec3 aerTint;
+  ${LAYER_GLSL}
+  // Light only: compresses highlights a little, as the tone mapping did, without touching the darks.
+  vec3 aerSoft(vec3 c) {
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak < 0.76) return c;
+    float d = 0.24, np = 1.0 - d * d / (peak + d - 0.76);
+    return c * (np / peak);
+  }
+  vec3 aerialApply(vec3 col) {
+    if (aerMode < 0.5) {
+      #ifdef FOG_EXP2
+        float f = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+      #else
+        float f = smoothstep(fogNear, fogFar, vFogDepth);
+      #endif
+      return mix(col, fogColor, f);
+    }
+    float dist = length(vAerial);
+    if (dist < 2.0) return col;
+    vec3 dir = vAerial / dist;
+    float km = dist * 0.001, w = sqrt(min(km, ${AERIAL_KM.toFixed(1)}) / ${AERIAL_KM.toFixed(1)}) * ${AERIAL_SLICES.toFixed(1)};
+    vec2 sh = aerSun.xz;
+    float sl = length(sh), hl = length(dir.xz);
+    sh = sl > 1e-4 ? sh / sl : vec2(1.0, 0.0);
+    float cosPhi = hl > 1e-4 ? dot(dir.xz / hl, sh) : 1.0;
+    float vphi = acos(clamp(cosPhi, -1.0, 1.0)) * 0.3183099;
+    float xi = 0.5 + (0.5 + 0.5 * sign(dir.y) * sqrt(abs(dir.y))) * 31.0;
+    float yS = (0.5 + vphi * 31.0) / 64.0;
+    float i0 = floor(w), f = w - i0;
+    vec3 S, T;
+    if (w < 1.0) {
+      float x = xi / ${(AERIAL_SLICES * 32).toFixed(1)};
+      S = texture2D(aerAtlas, vec2(x, yS)).rgb * w;
+      T = mix(vec3(1.0), texture2D(aerAtlas, vec2(x, yS + 0.5)).rgb, w);
+    } else {
+      float a = min(i0, ${AERIAL_SLICES.toFixed(1)}) - 1.0, b = min(i0 + 1.0, ${AERIAL_SLICES.toFixed(1)}) - 1.0;
+      float xa = (a * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)}, xb = (b * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
+      S = mix(texture2D(aerAtlas, vec2(xa, yS)).rgb, texture2D(aerAtlas, vec2(xb, yS)).rgb, f);
+      T = mix(texture2D(aerAtlas, vec2(xa, yS + 0.5)).rgb, texture2D(aerAtlas, vec2(xb, yS + 0.5)).rgb, f);
+    }
+    S *= aerCam.y;
+    // Ice fog, inversion haze and cloud, in metres.
+    float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * dist;
+    if (od > 0.0) {
+      float tl = exp(-od);
+      vec3 tint = aerTint * (1.0 + 0.9 * pow(max(dot(dir, aerSun), 0.0), 8.0));
+      S = S * tl + T * tint * (1.0 - tl);
+      T *= tl;
+    }
+    vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2)) * T + S;
+    return pow(aerSoft(lin), vec3(0.4545));
+  }
+#endif
+`;
+
+let installed = false;
+
+/** Installs the chunks and the hook; harmless to call more than once. */
+export function installAerial() {
+  if (installed) return;
+  installed = true;
+  const chunks = THREE.ShaderChunk as Record<string, string>;
+  chunks.fog_pars_vertex = `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying vec3 vAerial;
+#endif
+`;
+  chunks.fog_vertex = `
+#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  // The offset from the camera in world axes (the view matrix is a rotation, so its transpose undoes it).
+  vAerial = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;
+#endif
+`;
+  chunks.fog_pars_fragment = PARS_FRAGMENT;
+  chunks.fog_fragment = `
+#ifdef USE_FOG
+  gl_FragColor.rgb = aerialApply(gl_FragColor.rgb);
+#endif
+`;
+  type Compile = (this: THREE.Material, shader: THREE.WebGLProgramParametersWithUniforms, renderer: THREE.WebGLRenderer) => void;
+  const proto = THREE.Material.prototype as unknown as { onBeforeCompile: Compile };
+  const noop = proto.onBeforeCompile;
+  const own = new WeakMap<object, Compile>();
+  const wrapped = new WeakMap<Compile, Compile>();
+  const wrap = (fn: Compile): Compile => {
+    let w = wrapped.get(fn);
+    if (!w) {
+      w = function (this: THREE.Material, shader, renderer) {
+        fn.call(this, shader, renderer);
+        Object.assign(shader.uniforms, AERIAL);
+      };
+      // The program cache is keyed on the function's source.
+      w.toString = () => fn.toString();
+      wrapped.set(fn, w);
+    }
+    return w;
+  };
+  const plain = wrap(noop);
+  Object.defineProperty(THREE.Material.prototype, 'onBeforeCompile', {
+    configurable: true,
+    get(this: object) { return own.get(this) ?? plain; },
+    set(this: object, fn: Compile | null | undefined) { if (typeof fn === 'function') own.set(this, wrap(fn)); else own.delete(this); },
+  });
+}
+
+installAerial();

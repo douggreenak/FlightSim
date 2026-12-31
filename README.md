@@ -14,6 +14,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **737 navigation display:** a moving map (heading up, with the route, stations, airports, the course set on receiver 1 and the wind) or the centred VOR rose. Scroll or click the foot of the display in the cockpit to change the range or mode; on the flat panel, click its lower left for the mode and lower right for the range.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
+- **Sky and air:** a physically based sky (Rayleigh and Mie scattering and ozone, with multiple scattering, after Hillaire 2020) baked on the graphics card into small lookup tables, so that sunsets, the all-night glow of a June midnight and low winter sun get their colours from the air, and distant ground fades through the same table (aerial perspective) instead of a flat fog. The haze follows the visibility, and the Air box adds Alaska's own: wildfire smoke that reddens the sun, ice fog hugging the ground in hard cold, and haze trapped under a temperature inversion with a sharp top. Where a computer cannot draw to floating-point textures, and for the linear fog on Low graphics, the old gradient sky and fog remain.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
 - **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you. Gravel roads and tracks are painted as gravel (pale, speckled), and parking lots are paved or gravel ground with parked cars standing in them.
@@ -79,6 +80,8 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
+
+The sky needs no data files: its scattering coefficients are the published values for Earth's atmosphere (Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", 2020, the method as described in the paper; the code is original, and no third-party sky library is used).
 
 Tiles load from those servers straight to the player's browser, not through your web host. The browser keeps them, so each is downloaded once. A new area is several megabytes.
 
