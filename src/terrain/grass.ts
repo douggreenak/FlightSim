@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { LatLon } from '../nav/geo';
 
 /** Tufts stand this far apart, out to this far from the camera. */
-const SPACING_M = 0.7, RADIUS_M = 45, MOVE_M = 8;
+const SPACING_M = 0.7, RADIUS_M = 56, MOVE_M = 8;
 const M_PER_DEG = 111320;
 
 export interface Ground {
@@ -18,6 +18,30 @@ export function grassiness(r: number, g: number, b: number): number {
   if (light < 15 || light > 165 || g < b * (light > 100 ? 1.1 : 0.94) || g < r * 0.95) return 0;
   return Math.min(1, (light - 15) / 12, (165 - light) / 40);
 }
+
+/** The map outlines of a tile as pixels: red marks water. */
+export interface Outlines { data: ArrayLike<number>; width: number; height: number }
+
+/** How far from mapped water the ground is drawn as water too, in texels of a 256-pixel mask (see the terrain shader). */
+export const SHORE_TEXELS = 3;
+
+/**
+ * Whether there is mapped water at a place on a tile (u east, v south, each 0 to 1) or within a few
+ * texels of it, in the four directions. The ground shader paints that margin as water where the
+ * picture is dark, so no grass may stand in it.
+ */
+export function nearWater(mapped: Outlines, u: number, v: number, texels = SHORE_TEXELS): boolean {
+  const reach = (texels * mapped.width) / 256;
+  const x = Math.floor(u * mapped.width), y = Math.floor(v * mapped.height);
+  const red = (px: number, py: number) =>
+    mapped.data[(Math.max(0, Math.min(mapped.height - 1, Math.round(py))) * mapped.width + Math.max(0, Math.min(mapped.width - 1, Math.round(px)))) * 4] > 60;
+  return red(x, y) || red(x + reach, y) || red(x - reach, y) || red(x, y + reach) || red(x, y - reach);
+}
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 /** A number from 0 to 1 that stays the same for the same square of ground. */
 function hash(i: number, j: number, k: number) {
@@ -51,7 +75,7 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
       #include <begin_vertex>
       // Sinks away toward the edge, so that there is no line where it stops.
       vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-      transformed.y *= 1.0 - smoothstep(0.6, 1.0, length(foot.xz - cameraPosition.xz) / reach);
+      transformed.y *= 1.0 - smoothstep(0.45, 1.0, length(foot.xz - cameraPosition.xz) / reach);
     `);
   };
   const mesh = new THREE.InstancedMesh(tuft(), material, max);
@@ -76,6 +100,9 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
         const x = (i + hash(i, j, 1)) * SPACING_M, z = (j + hash(i, j, 2)) * SPACING_M;
         if ((x - eye.x) ** 2 + (z - eye.z) ** 2 > RADIUS_M ** 2 || n >= max) continue;
         const where = { lat: p.lat - (z - at.z) / M_PER_DEG, lon: p.lon + (x - at.x) / east };
+        // Thinner toward the edge, so that the grass runs out into the ground picture instead of stopping at a line.
+        const fade = smoothstep(0.4, 1, Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2) / (RADIUS_M - MOVE_M));
+        if (hash(i, j, 7) < fade * 0.9) continue;
         const rgb = ground.coverAt(where);
         if (!rgb || hash(i, j, 3) > grassiness(...rgb)) continue;
         const height = ground.heightAt(where);
@@ -86,9 +113,11 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
         // As the ground under it is painted, a little greener or more like straw from tuft to tuft.
         const straw = hash(i, j, 6) ** 3;
         colour.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
-        colour.r *= 1.35 + 0.7 * straw;
-        colour.g *= 1.3 + 0.3 * straw;
-        colour.b *= 0.82;
+        // and toward the edge more like the picture itself.
+        const blend = 1 - 0.4 * fade;
+        colour.r *= (1.35 + 0.7 * straw) * blend;
+        colour.g *= (1.3 + 0.3 * straw) * blend;
+        colour.b *= 0.82 * blend;
         mesh.setColorAt(n++, colour);
       }
     }

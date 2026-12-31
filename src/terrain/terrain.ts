@@ -8,6 +8,7 @@ import { noiseTexture } from './noise';
 import { relief } from './relief';
 import type { Shadows } from './shadows';
 import { createTreeKinds } from './trees';
+import { nearWater } from './grass';
 import type { Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
@@ -142,9 +143,30 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 gold = mix(vec3(1.75, 1.3, 0.42), vec3(1.85, 1.0, 0.36), grain(vAt.xz / 57.0));
       vec3 turned = light * mix(gold, vec3(1.5, 1.0, 0.62), tundra);
       rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (1.0 - built) * stand * noon * (1.0 - 0.3 * tundra));
+      // The picture is laid on the ground from straight above, so on a steep face it is stretched into
+      // streaks. There, keep only its average colour and draw rock from noise projected side-on.
+      vec3 face = normalize(vSlope);
+      // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
+      float flat0 = mix(face.y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
+      float cliff = smoothstep(0.9, 0.55, flat0);
+      if (cliff > 0.0) {
+        vec3 average = texture2D(map, vMapUv, 3.0).rgb;
+        float mean = dot(average, vec3(0.299, 0.587, 0.114));
+        vec3 sides = pow(abs(face), vec3(4.0));
+        sides /= sides.x + sides.y + sides.z + 0.0001;
+        vec2 xy = vec2(vAt.x, vAt.y * 1.6), zy = vec2(vAt.z, vAt.y * 1.6);
+        // Strata and boulders, as the three sizes of noise on the flat ground; the finest fades with distance.
+        float rockNear = 1.0 - smoothstep(300.0, 2500.0, far);
+        float crags = sides.z * (texture2D(detailMap, xy / 53.0).r * 0.55 + texture2D(detailMap, xy / 11.0).r * 0.3 * rockNear + texture2D(detailMap, xy / 2.7).r * 0.15 * rockNear)
+          + sides.x * (texture2D(detailMap, zy / 53.0).r * 0.55 + texture2D(detailMap, zy / 11.0).r * 0.3 * rockNear + texture2D(detailMap, zy / 2.7).r * 0.15 * rockNear)
+          + sides.y * (texture2D(detailMap, vAt.xz / 41.0).r * 0.7 + texture2D(detailMap, vAt.xz / 9.0).r * 0.3 * rockNear);
+        vec3 stone = mix(average, vec3(mean) * vec3(1.12, 1.0, 0.9), 0.4) * 1.15 + vec3(0.012);
+        stone *= 0.45 + 1.1 * crags;
+        rich = mix(rich, stone, cliff * 0.92);
+      }
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
-      float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
+      float steep = 1.0 - smoothstep(0.62, 0.82, face.y);
       // Spring and autumn leave it in drifts, with bare ground between.
       float drifts = grain(vAt.xz / 170.0) * 0.65 + grain(vAt.zx / 43.0) * 0.35;
       float lying = mix(smoothstep(0.82 - snow, 1.18 - snow, drifts), 1.0, step(0.99, snow)) * step(0.001, snow);
@@ -182,6 +204,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + crowns * (dotted * 0.3 + lit * 0.3 - 0.3) * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
       // Spruce stays nearly black-green against it.
       rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
+      // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
+      // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
+      float canopy = (1.0 - smoothstep(0.03, 0.2, light)) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
+      rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * (0.7 + 0.6 * clump);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
@@ -309,6 +335,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (mapped.data[m] > 60 || mapped.data[m + 1] > 60 || mapped.data[m + 2] > 60) return null;
     }
     const i = (Math.floor(v * COVER) * COVER + Math.floor(u * COVER)) * 4;
+    // The shader paints the margin along mapped water as water where the picture is dark.
+    if (mapped && 0.299 * picture[i] + 0.587 * picture[i + 1] + 0.114 * picture[i + 2] < 60 && nearWater(mapped, u, v)) return null;
     return [picture[i], picture[i + 1], picture[i + 2]];
   }
 
