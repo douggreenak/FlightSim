@@ -144,7 +144,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     cumulus.clear();
   }
 
-  let sized = '';
+  let sized = '', lensed = 0;
   // The fly-by camera stands beside the path ahead, watches the aircraft pass, then moves on.
   let stand: THREE.Vector3 | null = null, reachM = 0;
   const lastPos = new THREE.Vector3();
@@ -177,11 +177,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // Outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
     const lens = view === 'outside' ? look.tele ?? 1 : view === 'flyby'
       ? (look.lens ?? 1) * Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))) / 70
-      : look.lens ?? 1;
-    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}:${lens}`;
-    if (size !== sized) {
+      : (look.lens ?? 1) * (view === 'cockpit' ? model.lens : 1);
+    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}`;
+    // Easing in on a display changes the lens every frame: that must not resize the canvas each time.
+    if (size !== sized || lens !== lensed) {
+      if (size !== sized) renderer.setSize(w, h, false);
       sized = size;
-      renderer.setSize(w, h, false);
+      lensed = lens;
       camera.aspect = w / h;
       // On a tall screen, such as a phone held upright, see more up and down to keep some width.
       camera.fov = Math.max(70, Math.min(100, (Math.atan(0.6 / camera.aspect) * 360) / Math.PI)) * lens;
@@ -232,7 +234,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     }
     sun.target.position.copy(pos);
     sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(pos);
-    flood.position.copy(pos).add(new THREE.Vector3(model.eye[0], model.eye[1] + 0.15, model.eye[2] - 0.2).applyQuaternion(turned));
+    floods.forEach((lamp, i) => {
+      const at = model.lamps[i];
+      if (at) lamp.position.copy(pos).add(new THREE.Vector3(...at.at).applyQuaternion(turned));
+    });
     // The landing light comes on after dark, low down.
     air.lamp.value = p.aglFt < 1500 ? dark : 0;
     air.lampPos.value.copy(pos);
@@ -280,10 +285,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   sun.shadow.normalBias = 0.02;
   scene.add(sun.target);
   // A soft light over the instruments after dark.
-  const flood = new THREE.PointLight('#ffd8b8', 0, 3, 1.5);
-  scene.add(flood);
+  const floods = [0, 1].map(() => new THREE.PointLight('#ffd8b8', 0, 3, 1.5));
+  scene.add(...floods);
   let dark = 0;
-  const night = () => { flood.intensity = dark * 0.5; model.dim(dark); };
+  const night = () => { floods.forEach((lamp, i) => (lamp.intensity = dark * (model.lamps[i]?.power ?? 0))); model.dim(dark); };
   const shadow = createAircraftShadow(air);
   scene.add(shadow.root);
   shadow.use(model.group, model.wheels);
@@ -293,6 +298,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model = aircraftFor(id);
     shadow.use(model.group, model.wheels);
     scene.add(model.group, model.cockpit);
+    night();
   }
 
   // Overcast is a sheet at the base or top, whichever faces the aircraft; broken cloud is separate heaps.
@@ -442,5 +448,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);
-  }, setOrigin, setAircraft, render, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  }, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
 }

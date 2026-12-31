@@ -35,6 +35,8 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
   let gain = HANDLING[type], trimBias = 0;
   const modes: Modes = { hdg: null, nav: false, app: false, alt: null, spd: null };
   let captured = false;
+  /** What the autopilot is steering for, in degrees of bank and pitch: the flight director's bars. */
+  const command: { roll: number | null; pitch: number | null } = { roll: null, pitch: null };
   let pitchBias: number | null = null, drift = 0, heading: number | null = null, power: number | null = null;
 
   function reset(next?: keyof typeof HANDLING) {
@@ -44,12 +46,14 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
     captured = false;
     pitchBias = heading = power = null;
     drift = 0;
+    command.roll = command.pitch = null;
   }
 
   /** Returns the controls to fly with. Call once per physics step. */
   function fly(c: Controls, s: FlightState, headingMag: number, nav: NavInput, dt: number): Controls {
     const out = { ...c };
     const airborne = s.aglFt > 100;
+    command.roll = command.pitch = null;
 
     const ils = modes.app && isFrontLoc(nav.reading);
     const lateral = modes.nav || ils;
@@ -64,6 +68,7 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
         target = heading;
       } else if (lateral && heading !== null) target = heading; // Over the station: hold on.
       const bank = clamp(angleDiff(target, headingMag) * 1.5, -gain.bank, gain.bank);
+      command.roll = bank;
       // A propeller's torque needs a little aileron held against it, learnt as it goes.
       trimBias = clamp(trimBias + gain.level * (bank - s.roll) * dt, -0.15, 0.15);
       out.aileron = clamp(trimBias + gain.aileron * (bank - s.roll) - gain.damp * s.rollRate, -gain.aileronMax, gain.aileronMax);
@@ -80,6 +85,7 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
       const error = vs - s.vsFpm;
       pitchBias = clamp((pitchBias ?? s.pitch) + error * gain.learn * dt, -8, gain.noseUp);
       const pitch = clamp(pitchBias + error * gain.lead, -8, gain.noseUp);
+      command.pitch = pitch;
       out.elevator = clamp(-gain.elevator * (pitch - s.pitch) + gain.pitchDamp * s.pitchRate, -0.7, 0.7);
       c.trim = out.trim = clamp(c.trim + out.elevator * gain.trim * dt, -gain.trimMax, gain.trimMax);
     } else pitchBias = null;
@@ -94,5 +100,5 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
     return out;
   }
 
-  return { modes, fly, reset };
+  return { modes, command, fly, reset };
 }

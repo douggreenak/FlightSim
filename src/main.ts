@@ -8,7 +8,7 @@ import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
 import { roughness, usualTempC } from './sim/air';
 import { createGpsBox } from './ui/gpsBox';
-import { createLook } from './ui/look';
+import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { createSound, say } from './sound';
@@ -649,7 +649,7 @@ async function main() {
     if (action === 'obs2Down' || action === 'obs2Up') radios.units[1].turn(action === 'obs2Up' ? 1 : -1);
     if (action === 'view') nextView();
     if (action === 'pause') togglePause();
-    if (action === 'lookAhead') Object.assign(look, { yaw: 0, pitch: 0, distance: 1, lens: 1 });
+    if (action === 'lookAhead') centred(look);
     if (action === 'map') toggleMap();
     if (action === 'replay') toggleReplay();
     if (action === 'easy') leveler.click();
@@ -765,7 +765,16 @@ async function main() {
       tip: () => `Speedbrake ${controls.speedbrake ? 'out' : 'in'} · click to ${controls.speedbrake ? 'stow' : 'raise'}`,
       press: () => act('speedbrake'),
     });
-  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? jetDials : cessnaDials), scene.project);
+  // Clicking a display looks closely at it; clicking it again goes back to the view as it was.
+  const screens = (): Dial[] => scene.cockpit().displays.map(({ name, at }) => ({
+    at, radius: 0.1,
+    tip: () => `${name} · click to ${look.focus === name ? 'go back' : 'look closely'}`,
+    press: () => {
+      const m = scene.cockpit();
+      focusOn(look, name, facing(m.eye, at, m.down, 0.34 / m.lens));
+    },
+  }));
+  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens()] : cessnaDials), scene.project);
 
   function frame(now: number) {
     if (loading) {
@@ -774,6 +783,7 @@ async function main() {
     }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    glide(look, dt);
     // Frames drawn each second, to judge whether a computer needs lower graphics.
     frames++;
     if (now - since >= 1000) {
@@ -915,7 +925,7 @@ async function main() {
         // Ram heating on top of the day's temperature, which falls two degrees each thousand feet up to the stratosphere.
         tat: (fieldTempC - 0.00198 * (Math.min(s.altFt, 36089) - 439) + 273.15) * (1 + 0.2 * s.mach ** 2) - 273.15,
         marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,
-        s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
+        s, headingMag, flapsDeg, command: autopilot.command, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
           const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(r.reading));

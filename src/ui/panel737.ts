@@ -2,6 +2,7 @@ import { angleDiff, wrap360 } from '../nav/geo';
 import { isFrontLoc, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
 import { engineFigures, messages, wobble } from './engineDisplay';
+import { flightDirector, vSpeeds } from '../sim/vspeeds';
 import { SHARP } from './panel';
 import { maxSpeed, stallSpeed, turnLoad } from '../sim/speeds';
 
@@ -33,6 +34,8 @@ export interface Panel737Data {
   marker?: 'OM' | 'MM' | 'IM' | null;
   /** Seconds, for the drift in the engine figures. */
   t?: number;
+  /** What the autopilot is steering for, in degrees of bank and pitch: the flight director bars follow it. */
+  command?: { roll: number | null; pitch: number | null };
 }
 
 type G = CanvasRenderingContext2D;
@@ -119,6 +122,16 @@ function attitude(g: G, d: Panel737Data) {
   shape(g, [[-9 + slip, -R + 14], [9 + slip, -R + 14], [9 + slip, -R + 18], [-9 + slip, -R + 18]], null, INK);
   g.restore();
 
+  // Flight director: the bars show where to put the aeroplane symbol, as long as something is being steered for.
+  const bars = d.command && flightDirector(d.command, s.roll, s.pitch);
+  if (bars) {
+    g.save(); frame(); g.clip(); g.translate(x, y);
+    // Full travel is ten degrees of bank or eight of pitch.
+    if (bars.roll !== null) { const dx = Math.max(-60, Math.min(60, bars.roll * 6)); line(g, dx, -66, dx, 66, MAGENTA, 3.5); }
+    if (bars.pitch !== null) { const dy = Math.max(-50, Math.min(50, -bars.pitch * 6.5)); line(g, -80, dy, 80, dy, MAGENTA, 3.5); }
+    g.restore();
+  }
+
   // The aeroplane symbol: black wings edged in white.
   g.save(); g.translate(x, y);
   for (const side of [-1, 1]) {
@@ -133,7 +146,7 @@ let trend = { at: 0, ias: 0, rate: 0 };
 
 function tapes(g: G, d: Panel737Data) {
   const { s } = d, mid = ADI.y, top = 44, bottom = 252;
-  const tape = (x: number, width: number) => { g.fillStyle = GREY; g.fillRect(x, top, width, bottom - top); g.save(); g.beginPath(); g.rect(x - 14, top, width + 28, bottom - top); g.clip(); };
+  const tape = (x: number, width: number) => { g.fillStyle = GREY; g.fillRect(x, top, width, bottom - top); g.save(); g.beginPath(); g.rect(x - 14, top, width + 38, bottom - top); g.clip(); };
 
   tape(52, 58);
   const ias = Math.max(45, s.ias);
@@ -156,20 +169,17 @@ function tapes(g: G, d: Panel737Data) {
       g.fillRect(110, mid - (v + 4 - ias) * 2, 7, 8.5);
     }
   }
-  if (s.aglFt > 20) {
-    const y = mid - (manoeuvre - ias) * 2;
-    line(g, 110, y, 124, y, AMBER, 2);
-  }
-  // Reference speeds: the take-off speeds for a typical 148,000 lb load, scaled to the actual weight,
-  // and on approach 1.3 times the stall speed with the flaps as they are.
-  const weightScale = Math.sqrt(s.weightLbs / 148000);
+  // Reference speeds from the weight: rotate and climb-out on the take-off roll, the approach speed once
+  // the landing flaps are down, and in between the slowest speed to fly with each flap setting.
+  const ref = vSpeeds(s.weightLbs);
   const marks: [number, string][] = s.onGround && s.ias < 160 && d.flapsDeg > 0 && d.flapsDeg <= 15
-    ? [[138 * weightScale, 'V1'], [145 * weightScale, 'VR'], [155 * weightScale, 'V2']].map(([v, n]) => [Math.round(v as number), n] as [number, string])
-    : !s.onGround && d.flapsDeg >= 30 ? [[Math.round(1.3 * stallSpeed(s.weightLbs, s.flapsNorm)), 'REF']] : [];
-  for (const [v, name] of marks) {
-    const y = mid - (v - ias) * 2;
+    ? [[ref.v1, 'V1'], [ref.vr, 'VR'], [ref.v2, 'V2']]
+    : !s.onGround && d.flapsDeg >= 30 ? [[d.flapsDeg >= 40 ? ref.vref40 : ref.vref30, 'REF']]
+    : !s.onGround ? ref.manoeuvre : [];
+  for (const [at, name] of marks) {
+    const y = mid - (at - ias) * 2;
     line(g, 104, y, 112, y, GREEN, 2);
-    text(g, name, 123, y, 11, GREEN);
+    text(g, name, 114, y, 11, GREEN, 'left');
   }
   // Where the speed will be ten seconds from now.
   const now = performance.now(), dt = (now - trend.at) / 1000;

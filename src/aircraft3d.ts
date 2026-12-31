@@ -61,12 +61,15 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Gives plain materials, by number, a cloth or carpet grain. */
   grain?: number[];
   /** Materials of cabin lining and walls, given a fine woven grain. */
-  lined?: number[] }) {
+  lined?: number[];
+  /** Panels that are backlit after dark: the texture, and the one that shows how they look lit (or true for itself). */
+  lit?: Record<string, string | true> }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
   ]);
   const glows: THREE.MeshStandardMaterial[] = [];
+  const lit: THREE.MeshStandardMaterial[] = [];
   const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
@@ -131,6 +134,14 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       m.emissiveIntensity = 0;
       glows.push(m);
     }
+    // Panel lettering and switches lit from behind: seen after dark by their own glow, not the flood lamps.
+    const backlight = info.map && paint.lit?.[info.map];
+    if (backlight) {
+      m.emissive.set('#ffe2c0');
+      m.emissiveMap = backlight === true ? m.map : texture(backlight);
+      m.emissiveIntensity = 0;
+      lit.push(m);
+    }
     return m;
   });
   const parts = new Map<string, { node: THREE.Object3D; axis: THREE.Vector3; home: THREE.Vector3 }>();
@@ -164,7 +175,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     m.envMapIntensity = reflect[i] * (1 - 0.85 * dark);
     if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
   });
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, materials, list };
+  /** Backlit panels come up as it gets dark. */
+  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; };
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, backlit, materials, list };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -309,6 +322,12 @@ export interface Aircraft3D {
   down: number;
   /** Where the tyres touch the ground, as the aircraft stands: for the shadow's contact spots. */
   wheels: [number, number, number][];
+  /** How wide the cockpit view is to begin with, as a share of the usual: the 737's displays are small. */
+  lens: number;
+  /** Displays that can be clicked to look closely at, where each is in the cockpit. */
+  displays: { name: string; at: [number, number, number] }[];
+  /** Lamps that light the cockpit after dark: where, and how bright at full dark. */
+  lamps: { at: [number, number, number]; power: number }[];
   animate(m: Motion, inside: boolean): void;
   /**
    * Call after the instrument canvas has been redrawn. `figures` fill the lit
@@ -405,8 +424,9 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ];
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, ready: false,
+    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, lens: 1, displays: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
+    lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
       spin += (m.rpm / 60) * Math.PI * 2 * m.dt;
       for (const { type, lamp } of markerLamps) lamp.visible = m.marker === type;
@@ -705,6 +725,28 @@ function pilot(x: number, head: boolean) {
   return group;
 }
 
+/** The 737's panels that glow after dark: those with an 'on' picture use it, and the rest light up as they are. */
+const BACKLIT: Record<string, string | true> = (() => {
+  const co = 'max-Models-Cockpit-', ov = `${co}Overhead-`;
+  const own = ['pedestal-aft', 'throttle-quad', 'fwd-pedestal-panel', 'mcp-base', 'MCP-buttons', 'EFIS-base', 'EFIS-button', 'MCWS', 'fuel-ind', 'trim',
+    'Overhead-fuel-guage', 'Overhead-cabin-climb-guage', 'Overhead-bleed-guage', 'Overhead-cabin-alt-guage', 'Overhead-air-cond-guage', 'Overhead-pass-oxy-guage',
+    'Overhead-fwd-overhead-lettering', 'Overhead-aft-overhead-lettering'];
+  return {
+    [`${co}forwardpanel-state-off.webp`]: `${co}forwardpanel-state-on.webp`,
+    [`${co}forwardpanel-state-on.webp`]: true,
+    [`${ov}forwardpanel-state-off.webp`]: `${ov}forwardpanel-state-on.webp`,
+    [`${ov}forwardpanel-state-on.webp`]: true,
+    [`${ov}overhead-off-state.webp`]: `${ov}overhead-state-on2.webp`,
+    [`${ov}aft-overhead-state-off.webp`]: `${ov}aft-overhead-state-on.webp`,
+    ...Object.fromEntries(own.map(n => [`${co}${n}.webp`, true as const])),
+  };
+})();
+
+/** The four large displays of the 737's panel, captain's flight display first. */
+const DISPLAYS = ([
+  ['Captain\'s flight display', -0.567, 0], ['Navigation display', -0.227, 1], ['Engine display', 0.208, 2], ['First officer\'s flight display', 0.548, 0],
+] as const).map(([name, x, which]) => ({ name, which, at: [x, -0.069, -0.732] as [number, number, number] }));
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
@@ -741,7 +783,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     return { from: i * SCREEN_W * SHARP, g: canvas.getContext('2d')!, map };
   });
   const glass = new THREE.PlaneGeometry(0.29, 0.222);
-  const faces = ([[-0.567, 0], [-0.227, 1], [0.208, 2], [0.548, 0]] as const).map(([x, which]) => {
+  const faces = (DISPLAYS.map(({ at, which }) => [at[0], which] as const)).map(([x, which]) => {
     const screen = face(glass, screens[which].map, [x, -0.069, -0.732]);
     cockpit.add(screen);
     return screen.material;
@@ -793,8 +835,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,
+    group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, lens: 0.85, ready: false,
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
+    displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
+    // One over the panel, and one low over the pedestal, where the throttles and trim wheels are.
+    lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }],
     animate(m, within) {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
@@ -826,6 +871,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       shine();
       outside?.darken(dark);
       inside?.darken(dark);
+      inside?.backlit(dark);
     },
   };
 
@@ -834,7 +880,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, lined: [16, 20], trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, lined: [16, 20], lit: BACKLIT, trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -849,6 +895,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     });
     shine();
     for (const model of [a, b]) model.darken(darkness);
+    b.backlit(darkness);
     body.add(a.group);
     cockpit.add(b.group);
     // Sit the radio windows and display screens on the pedestal top, wherever the model has it.
