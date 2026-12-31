@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import buildings from '../public/data/buildings.json';
 import anchorage from '../public/data/buildings-anc.json';
 import water from '../public/data/water.json';
+import { distanceNm } from '../src/nav/geo';
+import { REGIONS, regionsWanted } from '../src/terrain/regions';
+import { paintOrder, ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
 import { ROAD_WIDTH_M } from '../src/terrain/roads';
 import { within } from '../src/terrain/polygons';
 
@@ -46,7 +49,7 @@ describe('Anchorage', () => {
   it('keeps every region file small, in the six-field format, within its own radius, and the whole under 12 MB', async () => {
     const { readFileSync, statSync } = await import('node:fs');
     let bytes = statSync('public/data/buildings.json').size;
-    for (const r of REGIONS) {
+    for (const r of REGIONS.filter(r => r.kind === 'buildings')) {
       bytes += statSync('public/' + r.file).size;
       const list = JSON.parse(readFileSync('public/' + r.file, 'utf8')) as number[][];
       expect(list.length, r.file).toBeGreaterThan(50);
@@ -70,6 +73,12 @@ describe('Anchorage', () => {
   });
   it('is fetched only when the aircraft comes near, and only once', () => {
     const none = new Set<string>();
+    const roads = ['data/roads-more.json'];
+    expect(regionsWanted({ lat: 64.82, lon: -147.86 }, none)).toEqual(['data/roads-more.json', 'data/roads-fai.json']);
+    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, none)).toEqual(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']);
+    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, new Set(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']))).toEqual([]);
+    expect(regionsWanted({ lat: 61.58, lon: -149.45 }, new Set(['data/buildings-anc.json', ...roads, 'data/roads-anc.json']))).toEqual(['data/buildings-matsu.json']);
+    expect(regionsWanted({ lat: 63.73, lon: -148.96 }, new Set(roads))).toEqual(['data/buildings-healy.json']);
   });
 });
 
