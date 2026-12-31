@@ -19,7 +19,7 @@ import { isBlocked } from './nav/sight';
 import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
-import { regionsWanted } from './terrain/regions';
+import { regionKind, regionsWanted } from './terrain/regions';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation, veilFor } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
@@ -944,10 +944,12 @@ async function main() {
       const back = Math.round(recorder.length - replay.at);
       $('replayTime').textContent = `${Math.floor(back / 60)}:${String(back % 60).padStart(2, '0')} ago`;
     }
-    // Cities beyond Fairbanks bring their buildings as the aircraft nears them.
+    // Cities beyond Fairbanks bring their buildings, and each city its service roads and parking lots, as the aircraft nears them; tracks and gravel lanes come once flying.
     for (const file of regionsWanted(shown?.p ?? s, regionsLoaded)) {
       regionsLoaded.add(file);
-      void scene.expect(json(file).then(scene.loadBuildings).catch(e => console.warn('No buildings', file, e)));
+      const kind = regionKind(file);
+      const arrive = kind === 'roads' ? (d: number[][]) => scene.loadRoads(d, true) : kind === 'city' ? scene.loadCity : scene.loadBuildings;
+      void scene.expect(json(file).then(arrive as (d: unknown) => void).catch(e => console.warn('No scenery', file, e)));
     }
     scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: shown ? played : paused || wreck ? 0 : dt, ...link.pose },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);

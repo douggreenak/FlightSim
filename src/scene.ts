@@ -18,7 +18,7 @@ import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { createPattern } from './terrain/pattern';
 import { createBridges } from './terrain/bridges';
-import { decodeRoads, type RoadData } from './terrain/roads';
+import { decodeLots, decodeRoads, type Lot, type Road, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
 import { createGrass } from './terrain/grass';
@@ -462,11 +462,22 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.load(data);
     terrain.setPaved(data.aprons.map(a => a[1]));
   };
-  const loadRoads = (data: RoadData) => {
-    const roads = decodeRoads(data);
-    streets.load(roads);
-    traffic.load(roads);
-    terrain.setRoads(roads);
+  // Roads come in several files (the main ones, then tracks and unclassified roads, then a city's service roads and parking lots); each adds to the rest.
+  let roadList: Road[] = [], lotList: Lot[] = [];
+  const loadRoads = (data: RoadData, extra = false) => {
+    const fresh = decodeRoads(data);
+    // Only the main file has the roads that are lit.
+    if (!extra) streets.load(fresh);
+    roadList = roadList.concat(fresh);
+    traffic.load(roadList);
+    terrain.setRoads(roadList);
+  };
+  /** A city's file: its service roads and parking lots. */
+  const loadCity = (data: { roads: RoadData; lots: number[][] }) => {
+    lotList = lotList.concat(decodeLots(data.lots));
+    traffic.loadLots(lotList);
+    terrain.setLots(lotList);
+    loadRoads(data.roads, true);
   };
 
   /** How much scenery is still loading. */
@@ -484,7 +495,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
-  }, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

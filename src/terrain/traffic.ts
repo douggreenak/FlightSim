@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceNm, type LatLon } from '../nav/geo';
-import { ROAD_WIDTH_M, type Road } from './roads';
+import { roadWidth, TRACK, type Lot, type Road } from './roads';
+import { parkedCars } from './parking';
 import type { Shadows } from './shadows';
 
-/** Cars per kilometre by road rank. */
-const PER_KM = [9, 8, 7, 6, 4, 2];
+/** Cars per kilometre by road rank: none on a track, and fewer on gravel. */
+const PER_KM = [9, 8, 7, 6, 4, 2, 1.5, 0, 1];
 const MOST = 700, REACH_NM = 2.5, RENEW_NM = 0.6;
+/** Parked cars: how many at most, how far from the aircraft their lots count, and how much of a lot is full. */
+const MOST_PARKED = 1600, PARKED_NM = 1.2, FULL = 0.55, FULL_GRAVEL = 0.3;
 
 export interface Path { points: THREE.Vector3[]; at: number[]; length: number }
 
@@ -76,9 +79,21 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
     shade.frustumCulled = false;
     group.add(shade);
   }
-  group.add(cars, lights);
+  // The parked cars are one more draw of the same body.
+  const parked = new THREE.InstancedMesh(body, paint, MOST_PARKED);
+  parked.frustumCulled = false;
+  parked.count = 0;
+  for (let i = 0; i < MOST_PARKED; i++) parked.setColorAt(i, colours[(i * 3 + (i >> 3)) % colours.length]);
+  const parkedShade = shadows?.of(parked);
+  if (parkedShade) {
+    parkedShade.frustumCulled = false;
+    group.add(parkedShade);
+  }
+  group.add(cars, lights, parked);
 
   let roads: Road[] = [];
+  let lots: Lot[] = [];
+  let parkedAround: LatLon | null = null, parkedAt = 0, incomplete = false;
   let driving: { path: Path; s: number; direction: number; lane: number; speed: number }[] = [];
   let around: LatLon | null = null;
   let last = 0;
@@ -92,6 +107,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       .sort((a, b) => distanceNm(at, a.points[0]) - distanceNm(at, b.points[0])); // Nearest first.
     for (const road of near) {
       if (driving.length >= MOST) break;
+      if (road.rank === TRACK || !PER_KM[road.rank]) continue;
       const points: THREE.Vector3[] = [];
       for (const p of road.points) {
         const h = heightAt(p);
@@ -102,12 +118,47 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         points.push(local(p).setY(h + 0.15));
       }
       const line = path(points);
-      const wanted = (line.length / 1000) * PER_KM[road.rank];
+      const wanted = (line.length / 1000) * PER_KM[road.rank] * (road.unpaved ? 0.5 : 1);
       for (let k = Math.floor(wanted + random()); k > 0 && driving.length < MOST; k--) {
         const direction = random() < 0.5 ? 1 : -1;
-        driving.push({ path: line, s: random() * line.length, direction, lane: ROAD_WIDTH_M[road.rank] * 0.22, speed: (road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) });
+        driving.push({ path: line, s: random() * line.length, direction, lane: roadWidth(road.rank, road.unpaved) * 0.22, speed: (road.unpaved ? 8 : road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) });
       }
     }
+  }
+
+  /** Fills the lots near the aircraft with parked cars. */
+  function park(at: LatLon) {
+    let n = 0;
+    incomplete = false;
+    parkedAt = performance.now();
+    const near = lots.filter(l => Math.abs(l.ring[0].lat - at.lat) < 0.03 && distanceNm(at, l.ring[0]) < PARKED_NM)
+      .sort((a, b) => distanceNm(at, a.ring[0]) - distanceNm(at, b.ring[0]));
+    for (const lot of near) {
+      if (n >= MOST_PARKED) break;
+      const corners = lot.ring.map(p => local(p));
+      // The ground at each corner of the lot; a car stands at the height of the corners weighted by nearness.
+      const ground = lot.ring.map(p => heightAt(p));
+      if (ground.includes(null)) {
+        incomplete = true; // The ground is still loading: this lot is tried again in a moment.
+        continue;
+      }
+      const ring = corners.map(v => [v.x, v.z] as [number, number]);
+      for (const slot of parkedCars(ring, lot.unpaved ? FULL_GRAVEL : FULL, MOST_PARKED - n)) {
+        let sum = 0, weights = 0;
+        ring.forEach(([x, z], i) => {
+          const w = 1 / (1 + (x - slot.x) ** 2 + (z - slot.z) ** 2);
+          sum += ground[i]! * w;
+          weights += w;
+        });
+        position.set(slot.x, sum / weights + 0.15, slot.z);
+        heading.set(Math.cos(slot.angle), 0, Math.sin(slot.angle));
+        turn.setFromUnitVectors(forward, heading);
+        parked.setMatrixAt(n++, matrix.compose(position, turn, one));
+      }
+    }
+    parked.count = n;
+    if (parkedShade) parkedShade.count = n;
+    parked.instanceMatrix.needsUpdate = true;
   }
 
   const position = new THREE.Vector3(), heading = new THREE.Vector3(), turn = new THREE.Quaternion(), matrix = new THREE.Matrix4();
@@ -119,8 +170,15 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       roads = data;
       around = null;
     },
+    loadLots(data: Lot[]) {
+      lots = data;
+      parkedAround = null;
+    },
     clear() {
       around = null;
+      parkedAround = null;
+      parked.count = 0;
+      if (parkedShade) parkedShade.count = 0;
       driving = [];
       cars.count = 0;
       if (shade) shade.count = 0;
@@ -135,6 +193,10 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       if (!around || distanceNm(around, at) > RENEW_NM) {
         around = { lat: at.lat, lon: at.lon };
         populate(at);
+      }
+      if (!parkedAround || distanceNm(parkedAround, at) > RENEW_NM / 2 || (incomplete && now - parkedAt > 2000)) {
+        parkedAround = { lat: at.lat, lon: at.lon };
+        park(at);
       }
       const spot = lamps.getAttribute('position') as THREE.BufferAttribute;
       driving.forEach((car, i) => {

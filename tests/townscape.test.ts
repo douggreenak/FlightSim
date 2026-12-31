@@ -3,7 +3,7 @@ import buildings from '../public/data/buildings.json';
 import anchorage from '../public/data/buildings-anc.json';
 import water from '../public/data/water.json';
 import { regionsWanted } from '../src/terrain/regions';
-import { ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
+import { paintOrder, ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
 import { ROAD_WIDTH_M } from '../src/terrain/roads';
 import { within } from '../src/terrain/polygons';
 
@@ -39,9 +39,9 @@ describe('Anchorage', () => {
   });
   it('is fetched only when the aircraft comes near, and only once', () => {
     const none = new Set<string>();
-    expect(regionsWanted({ lat: 64.82, lon: -147.86 }, none)).toEqual([]);
-    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, none)).toEqual(['data/buildings-anc.json']);
-    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, new Set(['data/buildings-anc.json']))).toEqual([]);
+    expect(regionsWanted({ lat: 64.82, lon: -147.86 }, none)).toEqual(['data/roads-more.json', 'data/roads-fai.json']);
+    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, none)).toEqual(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']);
+    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, new Set(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']))).toEqual([]);
   });
 });
 
@@ -63,5 +63,26 @@ describe('painted roads', () => {
   it('keep the centre line solid on trunk roads and leave a motorway to its edge lines', () => {
     expect(roadStrokes(1, 15, 0.5).at(-1)).toMatchObject({ level: ROAD_LEVEL.centre, dash: undefined });
     expect(roadStrokes(0, 15, 0.5).some(s => s.level === ROAD_LEVEL.centre)).toBe(false);
+  });
+});
+
+describe('gravel roads and tracks', () => {
+  it('are painted as gravel, with no lines, whatever their class', () => {
+    expect(roadStrokes(2, 15, 0.5, true).map(s => s.level)).toEqual([ROAD_LEVEL.gravel]);
+    expect(roadStrokes(5, 14, 2, true).map(s => s.level)).toEqual([ROAD_LEVEL.gravel]);
+    expect(roadStrokes(6, 15, 0.5, true)[0].width).toBeLessThan(ROAD_WIDTH_M[6]);
+  });
+  it('keep tracks faint and narrow, and a paved track plain asphalt', () => {
+    expect(roadStrokes(7, 15, 0.5, true)).toEqual([{ width: 3.5, level: ROAD_LEVEL.track }]);
+    expect(roadStrokes(7, 15, 0.5, false).map(s => s.level)).toEqual([ROAD_LEVEL.asphalt]);
+  });
+  it('keep the mask levels in order, so that paving lies over gravel over tracks', () => {
+    const { shoulder, track, gravel, asphalt, edge, centre } = ROAD_LEVEL;
+    expect([shoulder, track, gravel, asphalt, edge, centre]).toEqual([shoulder, track, gravel, asphalt, edge, centre].sort((a, b) => a - b));
+  });
+  it('are painted under the paved roads that cross them', () => {
+    const at = [{ lat: 0, lon: 0 }, { lat: 0, lon: 1 }];
+    const list = [{ rank: 2, points: at }, { rank: 5, unpaved: true, points: at }, { rank: 7, unpaved: true, points: at }, { rank: 4, points: at }, { rank: 2, unpaved: true, points: at }];
+    expect(list.sort(paintOrder).map(r => `${r.rank}${r.unpaved ? 'g' : ''}`)).toEqual(['7g', '5g', '2g', '4', '2']);
   });
 });

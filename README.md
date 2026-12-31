@@ -16,7 +16,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
-- **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you.
+- **Roads:** every street from the map is painted on the ground, black top in summer and packed snow in winter, with cars driving on the ones near you. Gravel roads and tracks are painted as gravel (pale, speckled), and parking lots are paved or gravel ground with parked cars standing in them.
 - **Phones and tablets:** an on-screen stick, throttle, rudder and buttons.
 - **Landmarks:** the Alaska Railroad and the Trans-Alaska Pipeline, raised on its supports where it runs above ground. A blue and gold train works the line, and freight cars stand in the yards. The Mears Memorial Bridge at Nenana and the pipeline's suspension bridge near Delta Junction cross the Tanana.
 - **Effects:** tyre smoke on touchdown, snow thrown up on a winter runway, and contrails behind the 737 up high.
@@ -74,7 +74,7 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down
 
 | Data | Source | Terms |
 |---|---|---|
-| Buildings, roads, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
+| Buildings, roads (with their surface), parking lots, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
 | Runway surfaces and edge lights | [OurAirports](https://ourairports.com/data/), by `tools/import_surfaces.py` | Public domain |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |

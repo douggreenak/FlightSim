@@ -9,7 +9,7 @@ import { relief } from './relief';
 import type { Shadows } from './shadows';
 import { createTreeKinds } from './trees';
 import { nearWater } from './grass';
-import type { Road } from './roads';
+import type { Lot, Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
 import { within } from './polygons';
@@ -268,12 +268,27 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), (1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8);
       float wet = smoothstep(0.25, 0.75, mapped.r);
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
-      // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, asphalt, painted lines.
-      float road = smoothstep(0.35, 0.47, mapped.b);
+      // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, track, gravel, asphalt, painted lines.
+      float road = smoothstep(0.44, 0.5, mapped.b);
+      float sheet = smoothstep(0.34, 0.37, mapped.b);
+      float gravel = sheet * (1.0 - road);
+      float track = smoothstep(0.24, 0.27, mapped.b) * (1.0 - sheet);
       if (mapped.b > 0.05) {
         // Gravel shoulders either side of the main roads, lighter than the ground they cut through.
-        float shoulder = smoothstep(0.08, 0.16, mapped.b) * (1.0 - road) * (1.0 - snow * 0.6);
+        float shoulder = smoothstep(0.08, 0.16, mapped.b) * (1.0 - sheet) * (1.0 - track) * (1.0 - snow * 0.6);
         land = mix(land, mix(land, vec3(0.3, 0.28, 0.25) * warmth, 0.4), shoulder);
+      }
+      if (sheet > 0.0 || track > 0.0) {
+        // Gravel: pale grey-tan and speckled, blotched by wear; packed snow in winter. Tracks are fainter, a strip through the trees.
+        float nearby = 1.0 - smoothstep(150.0, 900.0, far);
+        float speckle = mix(0.5, grain(vAt.xz / 0.9), nearby) * 0.5 + mix(0.5, grain(vAt.xz / 3.4), nearby) * 0.5;
+        vec3 gravelColour = mix(vec3(0.36, 0.33, 0.28), vec3(0.5, 0.5, 0.52), snow) * (0.78 + 0.44 * speckle);
+        // The mask does not give the road's direction, so weather the surface broadly.
+        gravelColour *= 0.9 + 0.2 * grain(vAt.xz / 11.0);
+        float fade = 1.0 - smoothstep(9000.0, 16000.0, far) * 0.5;
+        land = mix(land, gravelColour * warmth, gravel * 0.92 * fade);
+        land = mix(land, mix(gravelColour * 0.8, land, 0.35) * warmth, track * 0.7 * fade);
+        wet *= 1.0 - gravel;
       }
       if (road > 0.0) {
         vec3 paved = mix(vec3(0.085, 0.087, 0.09), vec3(0.3, 0.31, 0.34), snow);
@@ -588,6 +603,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
     setRoads(roads: Road[]) {
       water.roads(roads);
+      version++;
+    },
+    /** Parking lots, painted as paving or gravel. */
+    setLots(lots: Lot[]) {
+      water.lots(lots);
       version++;
     },
     setTown(buildings: ArrayLike<number>[]) {

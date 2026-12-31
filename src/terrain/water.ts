@@ -1,4 +1,4 @@
-import { ROAD_WIDTH_M, type Road } from './roads';
+import { roadWidth, TRACK, type Lot, type Road } from './roads';
 import { tileWidthM, tileXY, type Tile } from './tiles';
 
 /** Each body of water is a list of rings; each ring is lat, lon, lat, lon and so on. */
@@ -8,8 +8,8 @@ const SIZE = 256, BUCKET = 12;
 /** How far round a building the ground counts as built up, metres. */
 const TOWN_M = 90;
 
-/** What the blue of the map mask holds on a road: shoulder, asphalt, then painted lines. The shader reads these levels. */
-export const ROAD_LEVEL = { shoulder: 46, asphalt: 140, edge: 220, centre: 255 };
+/** What the blue of the map mask holds on a road: shoulder, track, gravel, asphalt, then painted lines. The shader reads these levels. */
+export const ROAD_LEVEL = { shoulder: 46, track: 75, gravel: 100, asphalt: 140, edge: 220, centre: 255 };
 
 /** One stroke along a road: its width in metres, the level it paints, and its dashes (on, off) in metres. */
 export interface Stroke { width: number; level: number; dash?: [number, number] }
@@ -18,8 +18,11 @@ export interface Stroke { width: number; level: number; dash?: [number, number] 
  * The strokes that paint a road of this rank, widest first. The pictures are 1 m a pixel at best, so
  * markings are only made for the closest tiles and the main roads; elsewhere a road is plain asphalt.
  */
-export function roadStrokes(rank: number, zoom: number, pixelM: number): Stroke[] {
-  const width = ROAD_WIDTH_M[rank], strokes: Stroke[] = [];
+export function roadStrokes(rank: number, zoom: number, pixelM: number, unpaved = false): Stroke[] {
+  const width = roadWidth(rank, unpaved), strokes: Stroke[] = [];
+  // A track is two ruts through the trees, faint; a gravel road is plain gravel, with no lines or shoulders.
+  if (rank === TRACK) return [{ width: Math.max(width, pixelM * 0.8), level: unpaved ? ROAD_LEVEL.track : ROAD_LEVEL.asphalt }];
+  if (unpaved) return [{ width: Math.max(width, pixelM * 0.8), level: ROAD_LEVEL.gravel }];
   const marked = zoom >= 15 && rank <= 3 && pixelM <= 0.7;
   if (marked) strokes.push({ width: width + 3, level: ROAD_LEVEL.shoulder });
   if (marked) {
@@ -81,6 +84,9 @@ export function curveLine(g: Pick<CanvasPath, 'moveTo' | 'lineTo' | 'quadraticCu
   g.lineTo(line[n * 2 - 2], line[n * 2 - 1]);
 }
 
+/** Gravel roads go down first, so that the paved road that crosses one lies over it; then the lesser roads, so that the greater lie over them. */
+export const paintOrder = (a: Road, b: Road) => +!!b.unpaved - +!!a.unpaved || b.rank - a.rank;
+
 /** Draws rivers and lakes into a mask for one map tile. */
 export function createWater() {
   let bodies: { rings: number[][]; s: number; n: number; w: number; e: number }[] = [];
@@ -88,6 +94,16 @@ export function createWater() {
   let buildings: [number, number][] = [];
   // Roads by each zoom-12 map tile they pass through.
   let roads = new Map<string, Road[]>();
+  // Parking lots by the same buckets.
+  let lots = new Map<string, Lot[]>();
+  /** The zoom-12 buckets a set of points touches. */
+  const bucketsOf = (points: { lat: number; lon: number }[]) => {
+    const at = points.map(p => tileXY(p, BUCKET));
+    const xs = at.map(p => Math.floor(p.x)), ys = at.map(p => Math.floor(p.y));
+    const keys: string[] = [];
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x++) for (let y = Math.min(...ys); y <= Math.max(...ys); y++) keys.push(`${x},${y}`);
+    return keys;
+  };
 
   return {
     /** Buildings as [lat, lon]: among them, dark ground is shadow rather than an unmapped pond. */
@@ -97,14 +113,19 @@ export function createWater() {
     roads(data: Road[]) {
       roads = new Map();
       for (const road of data) {
-        const at = road.points.map(p => tileXY(p, BUCKET));
-        const xs = at.map(p => Math.floor(p.x)), ys = at.map(p => Math.floor(p.y));
-        for (let x = Math.min(...xs); x <= Math.max(...xs); x++) {
-          for (let y = Math.min(...ys); y <= Math.max(...ys); y++) {
-            const key = `${x},${y}`;
-            if (!roads.has(key)) roads.set(key, []);
-            roads.get(key)!.push(road);
-          }
+        for (const key of bucketsOf(road.points)) {
+          if (!roads.has(key)) roads.set(key, []);
+          roads.get(key)!.push(road);
+        }
+      }
+    },
+    /** Parking lots: paved or gravel ground under the parked cars. */
+    lots(data: Lot[]) {
+      lots = new Map();
+      for (const lot of data) {
+        for (const key of bucketsOf(lot.ring)) {
+          if (!lots.has(key)) lots.set(key, []);
+          lots.get(key)!.push(lot);
         }
       }
     },
@@ -127,7 +148,7 @@ export function createWater() {
       const reach = TOWN_M / (111320 * Math.cos((north * Math.PI) / 180));
       const built = buildings.filter(([la, lo]) => la > south - reach && la < north + reach && lo > west - reach && lo < east + reach);
       // Far off, only the main roads are wide enough to show.
-      const through = new Set<Road>();
+      const through = new Set<Road>(), parking = new Set<Lot>();
       if (tile.z >= BUCKET - 1) {
         // The buckets this tile covers: one, or the two by two under a zoom-11 tile.
         const up = 2 ** (BUCKET - tile.z), of = (n: number) => [Math.floor(n * up), Math.ceil((n + 1) * up) - 1];
@@ -135,13 +156,14 @@ export function createWater() {
         for (let x = x0; x <= x1; x++) {
           for (let y = y0; y <= y1; y++) {
             for (const road of roads.get(`${x},${y}`) ?? []) if (tile.z >= 14 || road.rank < 5) through.add(road);
+            if (tile.z >= 15) for (const lot of lots.get(`${x},${y}`) ?? []) parking.add(lot);
           }
         }
       }
-      if (!here.length && !built.length && !through.size) return null;
+      if (!here.length && !built.length && !through.size && !parking.size) return null;
       // Roads need finer lines than water and towns do, and the main roads of the closest tiles finer still.
       const main = tile.z >= 15 && [...through].some(r => r.rank <= 3);
-      const fine = through.size && tile.z >= 14 ? (main ? 4 : 2) : 1;
+      const fine = (through.size || parking.size) && tile.z >= 14 ? (main ? 4 : 2) : 1;
       const canvas = new OffscreenCanvas(SIZE * fine, SIZE * fine), g = canvas.getContext('2d')!;
       g.scale(fine, fine);
       g.fillStyle = '#000';
@@ -149,7 +171,20 @@ export function createWater() {
       // Roads first, a line over the one it crosses where the greater road comes last; water, town and the rest add to them.
       g.lineJoin = g.lineCap = 'round';
       const pixelM = tileWidthM(tile) / (SIZE * fine);
-      for (const road of [...through].sort((a, b) => b.rank - a.rank)) {
+      // Lots lie under the roads that serve them.
+      for (const lot of parking) {
+        const path = new Path2D();
+        lot.ring.forEach((point, i) => {
+          const p = tileXY(point, tile.z);
+          const x = (p.x - tile.x) * SIZE, y = (p.y - tile.y) * SIZE;
+          if (i) path.lineTo(x, y);
+          else path.moveTo(x, y);
+        });
+        path.closePath();
+        g.fillStyle = `rgb(0,0,${lot.unpaved ? ROAD_LEVEL.gravel : ROAD_LEVEL.asphalt})`;
+        g.fill(path);
+      }
+      for (const road of [...through].sort(paintOrder)) {
         const path = new Path2D();
         const flat: number[] = [];
         for (const point of road.points) {
@@ -157,7 +192,7 @@ export function createWater() {
           flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
         }
         curveLine(path, flat, (ROAD_BEND_M / tileWidthM(tile)) * SIZE);
-        for (const stroke of roadStrokes(road.rank, tile.z, pixelM)) {
+        for (const stroke of roadStrokes(road.rank, tile.z, pixelM, road.unpaved)) {
           g.lineWidth = (stroke.width / tileWidthM(tile)) * SIZE;
           g.strokeStyle = `rgb(0,0,${stroke.level})`;
           g.setLineDash(stroke.dash ? stroke.dash.map(m => (m / tileWidthM(tile)) * SIZE) : []);
