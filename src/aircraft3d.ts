@@ -17,13 +17,17 @@ const textures = new Map<string, THREE.Texture>();
 const loader = new THREE.TextureLoader();
 let clothGrain: THREE.Texture | undefined;
 
-function texture(name: string) {
+/** Lettering is seen at a slant and from afar, as thin strokes: it needs the full mipmap chain and the sharpest slanting filter the card has. */
+function texture(name: string, lettering = false) {
   let t = textures.get(name);
   if (!t) {
     t = loader.load(`${base()}tex/${name}`);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.anisotropy = lettering ? 16 : 8;
     textures.set(name, t);
   }
   return t;
@@ -79,7 +83,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const Standard = solid || (paint.albedo && !info.map && !info.glass) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
     const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
-      map: info.map ? texture(info.map) : null,
+      map: info.map ? texture(info.map, !!info.decal) : null,
       envMap,
       envMapIntensity: info.glass ? 1 : paint.env,
       roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),

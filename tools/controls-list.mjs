@@ -526,7 +526,7 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
         if (document.elementFromPoint(x, y) !== view) continue;
         view.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
         if (tip.hidden) continue;
-        const name = tip.textContent.match(/^(Speedbrake|NAV \\d (course|standby|in use)|Speed|Heading|Altitude|Altimeter setting|Autopilot altitude|Autopilot heading|Landing gear|Throttle|Flaps|Pitch trim|Mixture)/)?.[0] ?? tip.textContent;
+        const name = tip.textContent.match(/^(Speedbrake|NAV \\d (course|standby|in use)|Speed|Heading|Altitude|Altimeter setting|Autopilot altitude|Autopilot heading|Landing gear|Navigation display range|Throttle|Flaps|Pitch trim|Mixture)/)?.[0] ?? tip.textContent;
         const s = seen[name] ??= {};
         (s.points ??= []).push([x, y]);
       }
@@ -538,7 +538,7 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
       }
       return JSON.stringify(seen);
     })()`));
-    const expected = jet ? ['NAV 1 course', 'Speed', 'Heading', 'Altitude', 'NAV 2 course', 'Landing gear', 'Throttle', 'Flaps', 'Pitch trim', 'Speedbrake']
+    const expected = jet ? ['NAV 1 course', 'Speed', 'Heading', 'Altitude', 'NAV 2 course', 'Landing gear', 'Navigation display range', 'Throttle', 'Flaps', 'Pitch trim', 'Speedbrake']
       : ['NAV 1 course', 'NAV 2 course', 'Altimeter setting', 'NAV 1 standby', 'NAV 1 in use', 'NAV 2 standby', 'NAV 2 in use', 'Autopilot altitude', 'Autopilot heading', 'Throttle', 'Flaps', 'Pitch trim', 'Mixture'];
     const found = await sweep();
     const drag = async (dx, dy) => {
@@ -614,6 +614,14 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
           const box = `[aria-label="NAV ${name[4]} standby"]`, was = await value(box);
           await press();
           check(`${name}: click swaps`, (await value(box)) !== was, [was, await value(box)]);
+        }
+        if (name === 'Navigation display range') {
+          await press();
+          const vor = await tip();
+          check('the navigation display: click switches to the VOR rose', vor.includes('now VOR'), vor);
+          await press();
+          const map = await tip();
+          check('and back to the map', map.includes('now MAP'), map);
         }
         const mode = { Speed: 'spd', Heading: 'hdg', Altitude: 'alt', 'Autopilot altitude': 'alt', 'Autopilot heading': 'hdg' }[name];
         if (mode) {

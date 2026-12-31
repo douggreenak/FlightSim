@@ -11,6 +11,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Radio navigation:** two VOR/ILS receivers with standby frequencies, DME, ADF, Morse identifiers, HSI and RMI. Mountains block signals, as they do in real interior Alaska.
 - **The stations themselves:** VORs, radio beacons and the ILS localizer and glide slope antennas stand on the ground where the FAA surveyed them, so you can watch them pass underneath.
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Runway 02L has its inner marker beacon, with its lamp and tone. Back courses are not modelled.
+- **737 navigation display:** a moving map (heading up, with the route, stations, airports, the course set on receiver 1 and the wind) or the centred VOR rose. Scroll or click the foot of the display in the cockpit to change the range or mode; on the flat panel, click its lower left for the mode and lower right for the range.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
 - **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.

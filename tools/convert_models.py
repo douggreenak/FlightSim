@@ -492,16 +492,26 @@ def texture_store(limit, replace):
     return store
 
 
-def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None, reshape=None, finish=()):
+# Naming models on the command line converts only those: `python3 tools/convert_models.py max-cockpit`.
+ONLY = sys.argv[1:]
+
+
+def convert(name, sources, parts=(), hinges=None, limit=1024, replace=None, drop=None, tiny=0.0, skip=r"$^", cell=0.0, small=0.0, wanted=(), mesh=None, eye=None, tint=None, remap=None, reshape=None, finish=(), cut=(), keep=None):
+    if ONLY and name not in ONLY:
+        return
     objects = []
     for path, offset in sources:
         read_xml_model(os.path.join(FG, path), offset, objects, skip, wanted=wanted, mesh=mesh)
     if drop:
         objects = [o for o in objects if not re.search(drop, o["name"])]
+    for part, (low, high) in cut:  # Faces wholly inside a box of an object are removed from it.
+        for o in objects:
+            if o["name"] == part:
+                o["surfaces"] = [f for f in o["surfaces"] if not all(all(a <= o["verts"][r[0]][i] <= b for i, (a, b) in enumerate(zip(low, high))) for r in f[2])]
     if tiny:  # Screws and key caps cost far more triangles than they show.
         def size(o):
             return max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3))
-        objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60)]
+        objects = [o for o in objects if not (size(o) < tiny and len(o["surfaces"]) > 60) or (keep and keep(o))]
     if small:  # Seen only from a distance: leave out anything little.
         objects = [o for o in objects if max(max(v[i] for v in o["verts"]) - min(v[i] for v in o["verts"]) for i in range(3)) >= small]
     if reshape:
@@ -602,7 +612,12 @@ MAX_CONTROLS = ("systems/hydraulic/elevator-manual", "systems/hydraulic/aileron-
                 "controls/flight/elevator-trim", "controls/flight/flaps", "controls/flight/speedbrake-norm",
                 "controls/engines/engine[0]/throttle", "controls/engines/engine[1]/throttle")
 convert("max-cockpit", [("max/Models/Cockpit/cockpit.xml", NOUGHT)], tiny=0.035, wanted=MAX_CONTROLS,
-        drop=r"^screen|HotSpot|light\.|flood", eye=(-0.5, 0.345, 0.02),
+        # (The overhead's lamp switches are named light.*, like the lamps that are left out.)
+        drop=r"^screen|HotSpot|light\.(?!landing|rturnoff|taxi|logo|strobe|wing$|wheel$|collision|exit|nosmoking|seatbelts|breaker|panel)|flood",
+        # The overhead panel's small switches and knobs are kept, so that its rows are not left bare.
+        keep=lambda o: min(v[1] for v in o["verts"]) > 0.44 and (len(o["surfaces"]) <= 300 or o["name"].startswith("light.")), eye=(-0.5, 0.345, 0.02),
+        # The two grab handles over the pilots' heads hang in the line of sight, a grey U in the windscreen: not wanted there.
+        cut=[("handle", ((-0.5, 0.35, -0.6), (-0.3, 0.5, 0.6)))],
         # The flight deck of the real aircraft is a darker, bluer grey than the model's.
         tint={None: (0.52, 0.56, 0.63), "max-Models-Cockpit-body.webp": (0.72, 0.76, 0.85),
               "max-Models-Cockpit-texture1.webp": (0.78, 0.82, 0.9), "max-Models-Cockpit-shell-tex.webp": (0.85, 0.88, 0.95)})

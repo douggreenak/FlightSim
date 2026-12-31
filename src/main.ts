@@ -36,7 +36,7 @@ import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
+import { SCREEN_W, STANDBY_W, drawPanel737, nd, ndRange, ndStep } from './ui/panel737';
 import { masterCaution, messages } from './ui/engineDisplay';
 import { createMcp } from './ui/mcp';
 import { cduPages } from './ui/cdu';
@@ -282,6 +282,7 @@ async function main() {
   let track: { lat: number; lon: number }[] = [];
   // A surprise wind stays in force, unseen, until you show it or type your own.
   let secretWind: [number, number] | null = null;
+  let windNow: [number, number] | null = null;
   const windDir = $<HTMLInputElement>('windDir'), windKts = $<HTMLInputElement>('windKts');
   const aloftDir = $<HTMLInputElement>('aloftDir'), aloftKts = $<HTMLInputElement>('aloftKts');
   const month = $<HTMLSelectElement>('month'), hour = $<HTMLSelectElement>('hour'), visibility = $<HTMLSelectElement>('visibility'), clouds = $<HTMLSelectElement>('clouds');
@@ -297,7 +298,10 @@ async function main() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
     const { aglFt } = fdm.state();
-    fdm.setWind(...windAt(aglFt, surface, aloft));
+    const here = windAt(aglFt, surface, aloft);
+    fdm.setWind(...here);
+    // The navigation display shows the wind, unless it is a secret.
+    windNow = secretWind ? null : here;
     scene.setWind(...surface);
     // Today's report has its own temperature and gusts; otherwise a usual day for the month and hour.
     const tempC = live?.tempC ?? usualTempC(+month.value, +hour.value);
@@ -776,6 +780,34 @@ async function main() {
       focusOn(look, name, facing(m.eye, at, m.down, 0.34 / m.lens));
     },
   }));
+  // The navigation display's range and mode, worked at the foot of its glass.
+  const ndName = () => (nd.map ? `MAP ${ndRange()} NM` : 'VOR');
+  jetDials.push({
+    at: [-0.147, -0.15, -0.732], radius: 0.03,
+    tip: () => `Navigation display range, now ${ndName()} · scroll to change, click for ${nd.map ? 'VOR' : 'MAP'}`,
+    turn: step => ndStep(step < 0 ? 1 : -1), press: () => (nd.map = !nd.map),
+  }, {
+    at: [-0.307, -0.15, -0.732], radius: 0.03,
+    tip: () => `Navigation display mode, now ${ndName()} · click for ${nd.map ? 'VOR' : 'MAP'}, scroll to change range`,
+    turn: step => ndStep(step < 0 ? 1 : -1), press: () => (nd.map = !nd.map),
+  });
+  // On the flat panel: the foot of the navigation display, left half for the mode, right half for the range.
+  const flatPanel = $<HTMLCanvasElement>('panel');
+  flatPanel.addEventListener('click', e => {
+    if (!aircraft.jet || view === 'cockpit') return;
+    const box = flatPanel.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * (flatPanel.width / SHARP), y = ((e.clientY - box.top) / box.height) * (flatPanel.height / SHARP);
+    if (x < SCREEN_W || x >= 2 * SCREEN_W || y < 280) return;
+    if (x < 1.5 * SCREEN_W) nd.map = !nd.map; else ndStep(nd.range >= 6 ? -6 : 1);
+  });
+  flatPanel.title = '';
+  flatPanel.addEventListener('pointermove', e => {
+    const box = flatPanel.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * (flatPanel.width / SHARP), y = ((e.clientY - box.top) / box.height) * (flatPanel.height / SHARP);
+    const foot = aircraft.jet && view !== 'cockpit' && x >= SCREEN_W && x < 2 * SCREEN_W && y >= 280;
+    flatPanel.title = foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
+    flatPanel.style.cursor = foot ? 'pointer' : '';
+  });
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens()] : cessnaDials), scene.project);
 
   function frame(now: number) {
@@ -932,6 +964,12 @@ async function main() {
         // Ram heating on top of the day's temperature, which falls two degrees each thousand feet up to the stratosphere.
         tat: (fieldTempC - 0.00198 * (Math.min(s.altFt, 36089) - 439) + 273.15) * (1 + 0.2 * s.mach ** 2) - 273.15,
         marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,
+        map: {
+          navaids, airports, route: gpsBox.gps.route, variation, wind: windNow, tuned: [tuned[0].mystery ? null : tuned[0].station?.id ?? null, tuned[1].mystery ? null : tuned[1].station?.id ?? null],
+          // The course set on the first receiver, through its station, as on the map.
+          course: !gpsDrives && !tuned[0].mystery && tuned[0].station && hasAzimuth(tuned[0].station)
+            ? { lat: tuned[0].station.lat, lon: tuned[0].station.lon, bearing: wrap360(tuned[0].obs + (tuned[0].station.declination ?? 0)), ils: !!tuned[0].station.ils } : null,
+        },
         s, headingMag, flapsDeg, command: autopilot.command, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];

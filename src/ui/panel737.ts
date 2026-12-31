@@ -1,5 +1,5 @@
-import { angleDiff, wrap360 } from '../nav/geo';
-import { isFrontLoc, type VorReading } from '../nav/vor';
+import { angleDiff, wrap360, type LatLon } from '../nav/geo';
+import { hasAzimuth, isFrontLoc, type Navaid, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
 import { engineFigures, messages, wobble } from './engineDisplay';
 import { flightDirector, vSpeeds } from '../sim/vspeeds';
@@ -36,7 +36,33 @@ export interface Panel737Data {
   t?: number;
   /** What the autopilot is steering for, in degrees of bank and pitch: the flight director bars follow it. */
   command?: { roll: number | null; pitch: number | null };
+  /** What the navigation display's moving map draws. Without it the display stays in its VOR mode. */
+  map?: NdMap;
 }
+
+/** The chart behind the navigation display's MAP mode. */
+export interface NdMap {
+  navaids: Navaid[];
+  airports: { id: string; runways: { ends: LatLon[] }[] }[];
+  /** The GPS route, as the legs being flown. */
+  route: (LatLon & { id: string })[];
+  /** Magnetic variation, degrees east. */
+  variation: number;
+  /** The wind the aircraft is in (from, degrees true, and knots); null while it is a secret. */
+  wind: [number, number] | null;
+  /** The course set on the first receiver, drawn through its station: degrees true. */
+  course: (LatLon & { bearing: number; ils: boolean }) | null;
+  /** The stations tuned on the two receivers. */
+  tuned: [string | null, string | null];
+}
+
+/** Ranges the navigation display's selector steps through, nautical miles to the edge of the arc. */
+export const ND_RANGES = [5, 10, 20, 40, 80, 160, 320];
+
+/** The navigation display's switches: MAP or the centred VOR rose, and the range. */
+export const nd = { map: true, range: 3 };
+export const ndRange = () => ND_RANGES[nd.range];
+export function ndStep(step: number) { nd.range = Math.max(0, Math.min(ND_RANGES.length - 1, nd.range + step)); }
 
 type G = CanvasRenderingContext2D;
 
@@ -305,8 +331,162 @@ export function drawPfd(g: G, d: Panel737Data) {
   }
 }
 
-/** The navigation display in its centred VOR mode: the full rose with the course through it. */
+/** Wind speed and direction, with an arrow turned to show which way it blows past the nose. */
+function windBox(g: G, d: Panel737Data, x: number, y: number) {
+  const wind = d.map?.wind;
+  if (!d.map) return;
+  if (!wind || wind[1] < 1) {
+    text(g, wind ? 'WIND CALM' : 'WIND ---', x, y, 13, INK, 'left');
+    return;
+  }
+  const from = wrap360(wind[0] - d.map.variation);
+  text(g, `${three(from)}°/${Math.round(wind[1])}`, x, y, 14, INK, 'left');
+  // Points the way the air is going, relative to the nose.
+  g.save(); g.translate(x + 14, y + 26); g.rotate(angleDiff(wind[0] + 180, d.s.headingTrue) * RAD);
+  line(g, 0, 13, 0, -12, INK, 2);
+  shape(g, [[0, -15], [-6, -5], [6, -5]], INK);
+  g.restore();
+}
+
+/** The navigation display: a moving map, or the centred VOR rose. */
 export function drawNd(g: G, d: Panel737Data) {
+  if (nd.map && d.map) drawMap(g, d, d.map); else drawRose(g, d);
+}
+
+/** Nautical miles east and north of the aircraft, turned so that its heading is up. */
+export function chartPoint(own: LatLon, headingTrue: number) {
+  const cos = Math.cos(own.lat * RAD), a = headingTrue * RAD, sin = Math.sin(a), c = Math.cos(a);
+  return (p: LatLon, scale: number): [number, number] => {
+    const east = (p.lon - own.lon) * 60 * cos, north = (p.lat - own.lat) * 60;
+    return [(east * c - north * sin) * scale, -(east * sin + north * c) * scale];
+  };
+}
+
+/** The MAP mode: the aircraft low on the display, heading up, with the route, stations and airports round it. */
+function drawMap(g: G, d: Panel737Data, m: NdMap) {
+  const cx = 224, cy = 306, r = 212, range = ndRange(), scale = r / range;
+  const { s } = d, [one, two] = d.nav, at = chartPoint(s, s.headingTrue);
+  const shown: [number, number][] = [];
+  /** Writes a name beside a symbol, unless another name is already there. */
+  const name = (word: string, x: number, y: number, colour: string) => {
+    if (shown.some(([u, v]) => Math.abs(u - x) < 30 && Math.abs(v - y) < 12)) return;
+    shown.push([x, y]);
+    text(g, word, x + 8, y - 8, 12, colour, 'left');
+  };
+  g.save(); g.translate(cx, cy);
+  g.beginPath(); g.arc(0, 0, r, Math.PI, 0); g.lineTo(r, 60); g.lineTo(-r, 60); g.closePath(); g.clip();
+
+  // Half range, as a dashed ring.
+  g.setLineDash([3, 7]); g.strokeStyle = '#8a8d92'; g.lineWidth = 1.2;
+  g.beginPath(); g.arc(0, 0, r / 2, Math.PI, 0); g.stroke(); g.setLineDash([]);
+  text(g, String(range / 2), -r / 2 - 14, -4, 11, '#8a8d92');
+  text(g, String(range / 2), r / 2 + 14, -4, 11, '#8a8d92');
+
+  // The course set on the first receiver, through its station.
+  if (m.course) {
+    const [x, y] = at(m.course, scale), a = (m.course.bearing - s.headingTrue) * RAD, far = r * 3;
+    g.strokeStyle = m.course.ils ? MAGENTA : GREEN; g.lineWidth = 1.4; g.setLineDash([9, 6]);
+    g.beginPath(); g.moveTo(x - Math.sin(a) * far, y + Math.cos(a) * far); g.lineTo(x + Math.sin(a) * far, y - Math.cos(a) * far); g.stroke();
+    g.setLineDash([]);
+  }
+
+  // Airports, as the shape of their runways.
+  g.lineCap = 'round';
+  for (const airport of m.airports) {
+    let drawn = false;
+    for (const { ends: [a, b] } of airport.runways) {
+      const [x0, y0] = at(a, scale), [x1, y1] = at(b, scale);
+      if (Math.abs(x0) > r + 20 || y0 > 70 || y0 < -r - 20) continue;
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, length = Math.hypot(x1 - x0, y1 - y0), grow = Math.max(1, 7 / Math.max(0.1, length));
+      g.strokeStyle = CYAN; g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(mx - ((x1 - x0) / 2) * grow, my - ((y1 - y0) / 2) * grow); g.lineTo(mx + ((x1 - x0) / 2) * grow, my + ((y1 - y0) / 2) * grow); g.stroke();
+      if (!drawn && range <= 80) { name(airport.id, mx, my, CYAN); drawn = true; }
+    }
+  }
+  g.lineCap = 'butt';
+
+  // Radio stations: a hexagon for a VOR, a dotted ring for a beacon; the tuned ones in colour.
+  for (const n of m.navaids) {
+    if (n.ils) continue;
+    const [x, y] = at(n, scale);
+    if (Math.abs(x) > r + 20 || y > 70 || y < -r - 20) continue;
+    const mine = n.id === m.tuned[0] ? GREEN : n.id === m.tuned[1] ? CYAN : null;
+    if (!mine && !(range <= 80 || (range <= 160 && hasAzimuth(n)))) continue;
+    const colour = mine ?? (hasAzimuth(n) ? '#6fcf72' : '#b0a070');
+    g.strokeStyle = colour; g.lineWidth = mine ? 2 : 1.4;
+    if (hasAzimuth(n)) {
+      g.beginPath();
+      for (let k = 0; k < 6; k++) g.lineTo(x + Math.sin(k * Math.PI / 3) * 6, y - Math.cos(k * Math.PI / 3) * 6);
+      g.closePath(); g.stroke();
+      g.fillStyle = colour; g.fillRect(x - 1, y - 1, 2, 2);
+    } else {
+      g.setLineDash([2, 2]); g.beginPath(); g.arc(x, y, 5, 0, 7); g.stroke(); g.setLineDash([]);
+    }
+    name(n.id, x, y, colour);
+  }
+
+  // The route, in magenta, a small star at each waypoint.
+  if (m.route.length > 1) {
+    g.strokeStyle = MAGENTA; g.lineWidth = 2.2; g.beginPath();
+    m.route.forEach((p, i) => (i ? g.lineTo(...at(p, scale)) : g.moveTo(...at(p, scale))));
+    g.stroke();
+    m.route.forEach((p, i) => {
+      if (!i && p.id === 'HERE') return;
+      const [x, y] = at(p, scale);
+      shape(g, [[x, y - 6], [x + 2, y - 2], [x + 6, y], [x + 2, y + 2], [x, y + 6], [x - 2, y + 2], [x - 6, y], [x - 2, y - 2]], null, MAGENTA, 1.6);
+      name(p.id, x, y, MAGENTA);
+    });
+  }
+
+  // The aircraft's own symbol and the line it is flying.
+  g.setLineDash([8, 6]); line(g, 0, -12, 0, -r, INK, 1.2); g.setLineDash([]);
+  shape(g, [[0, -14], [3, -4], [15, 5], [15, 8], [3, 4], [2, 12], [7, 15], [7, 17], [0, 16], [-7, 17], [-7, 15], [-2, 12], [-3, 4], [-15, 8], [-15, 5], [-3, -4]], null, '#ffe14a', 1.8);
+  g.restore();
+
+  // The compass arc, ticks inside the edge of the map.
+  g.save(); g.translate(cx, cy);
+  g.strokeStyle = INK; g.lineWidth = 1.4;
+  g.beginPath(); g.arc(0, 0, r, -Math.PI * 0.722, -Math.PI * 0.278); g.stroke();
+  for (let a = 0; a < 360; a += 5) {
+    const off = angleDiff(a, d.headingMag);
+    if (Math.abs(off) > 38) continue;
+    g.save(); g.rotate(off * RAD);
+    line(g, 0, -r, 0, -r + (a % 10 ? 5 : 10));
+    if (a % 10 === 0 && a % 30) text(g, String(a / 10), 0, -r + 19, 12);
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 20, 15);
+    g.restore();
+  }
+  if (d.bug !== null && Math.abs(angleDiff(d.bug, d.headingMag)) < 40) {
+    g.save(); g.rotate(angleDiff(d.bug, d.headingMag) * RAD);
+    shape(g, [[-10, -r], [-10, -r - 9], [-4, -r - 9], [0, -r - 1], [4, -r - 9], [10, -r - 9], [10, -r]], null, MAGENTA, 2);
+    g.restore();
+  }
+  g.restore();
+  shape(g, [[cx, cy - r - 2], [cx - 7, cy - r - 13], [cx + 7, cy - r - 13]], null, INK);
+
+  // Top line, left column and the tuned radios, after the real display.
+  g.strokeStyle = INK; g.lineWidth = 1.2; g.strokeRect(cx - 27, 16, 54, 23);
+  text(g, three(d.headingMag), cx, 28, 19);
+  text(g, 'HDG', cx - 48, 28, 13, GREEN);
+  text(g, 'MAG', cx + 48, 28, 13, GREEN);
+  text(g, `GS ${Math.round(s.groundKts)}`, 8, 14, 14, INK, 'left');
+  windBox(g, d, 8, 34);
+  text(g, 'MAP', 8, 90, 14, GREEN, 'left');
+  text(g, `${range} NM`, 8, 106, 13, CYAN, 'left');
+  const course = one.reading.flag === 'LOC' ? 'ILS' : 'VOR 1';
+  text(g, course, 440, 14, 14, GREEN, 'right');
+  text(g, one.id, 440, 32, 14, INK, 'right');
+  text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');
+  text(g, one.reading.flag, 440, 68, 14, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
+  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 14, INK, 'right');
+  text(g, 'VOR 1', 8, 312, 14, GREEN, 'left');
+  text(g, one.id || '-----', 8, 329, 14, GREEN, 'left');
+  text(g, 'VOR 2', 440, 312, 14, CYAN, 'right');
+  text(g, two.id || '-----', 440, 329, 14, CYAN, 'right');
+}
+
+/** The centred VOR mode: the full rose with the course through it. */
+function drawRose(g: G, d: Panel737Data) {
   const [one, two] = d.nav, cx = 224, cy = 190, r = 132;
   g.save(); g.translate(cx, cy);
   for (let a = 0; a < 360; a += 5) {
@@ -355,6 +535,8 @@ export function drawNd(g: G, d: Panel737Data) {
   text(g, 'HDG', cx - 48, 28, 13, GREEN);
   text(g, 'MAG', cx + 48, 28, 13, GREEN);
   text(g, `GS ${Math.round(d.s.groundKts)}`, 8, 14, 14, INK, 'left');
+  windBox(g, d, 8, 34);
+  if (d.map) { text(g, 'VOR', 8, 90, 14, GREEN, 'left'); }
 
   const course = one.reading.flag === 'LOC' ? (one.reading.back ? 'LOC BC' : 'ILS') : 'VOR 1';
   text(g, course, 440, 14, 14, GREEN, 'right');
