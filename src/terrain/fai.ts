@@ -113,10 +113,18 @@ function gatherer() {
 
 export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, loadJet: () => Promise<ParkedJet>) {
   const group = new THREE.Group();
+  /** Fairbanks International's own buildings and the airliners at its gates. */
+  const faiGroup = new THREE.Group();
+  group.add(faiGroup);
   /** The airliners at the gates: fetched once, moved when the world's origin does. */
   const gates = new THREE.Group();
   let jets: ParkedJet | undefined, asked = false, darkness = 0;
-  group.add(gates);
+  faiGroup.add(gates);
+  /** Other fields: their hangars, sheds and terminals, built as the aircraft comes near. */
+  interface Field { id: string; at: LatLon; buildings: FaiBuilding[]; group: THREE.Group; built: boolean }
+  let fields: Field[] = [];
+  /** The runways, as two ends each, to tell a hangar which side the aircraft are on. */
+  let strips: [LatLon, LatLon][] = [];
   /** Puts an aircraft nose-in at each occupied gate, its front left door at the end of the bridge. */
   function park() {
     const terminal_ = buildings.find(b => b.kind === 'terminal');
@@ -175,7 +183,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   };
   const painted = (text: string, colour: string) => new THREE.MeshLambertMaterial({ map: lettering(text, colour, null), transparent: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
 
-  function hangar(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number, n: number) {
+  function hangar(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number, n: number, airside: THREE.Vector3 = AIRSIDE) {
     const [lat, lon, width, depth, angle] = b.box;
     const centre = local({ lat, lon }).setY(y);
     const a = (angle * Math.PI) / 180;
@@ -200,7 +208,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     }
     if (b.kind === 'hangar') {
       // Sliding doors in the gable end nearer the runways' side of the field.
-      const end = u.dot(AIRSIDE) >= 0 ? 1 : -1, leaves = big ? 4 : 2, span = short * 0.82, high = eaves * 0.86;
+      const end = u.dot(airside) >= 0 ? 1 : -1, leaves = big ? 4 : 2, span = short * 0.82, high = eaves * 0.86;
       for (let k = 0; k < leaves; k++) {
         const out_ = 0.15 + (k % 2) * 0.2;
         const from = at(end, 0, 0).addScaledVector(u, end * out_).addScaledVector(v, -span / 2 + (k * span) / leaves);
@@ -218,7 +226,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       }
     }
     if (b.name && b.kind === 'hangar') {
-      const side = v.dot(AIRSIDE) >= 0 ? 1 : -1, facing = v.clone().multiplyScalar(side);
+      const side = v.dot(airside) >= 0 ? 1 : -1, facing = v.clone().multiplyScalar(side);
       sign(out, painted(b.name.toUpperCase(), '#22303c'), centre.clone().addScaledVector(v, (side * short) / 2).setY(y + eaves - 1.6), facing, Math.min(long * 0.8, b.name.length * 1.5), 2.2);
     }
   }
@@ -370,28 +378,80 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     for (const [n, b] of buildings.entries()) {
       const y = heightAt({ lat: b.box[0], lon: b.box[1] });
       if (y === null) return false; // Elevation still loading.
-      if (b.kind === 'terminal') terminal(out, b, y);
+      if (b.kind === 'terminal' && b.hall) terminal(out, b, y);
       else hangar(out, b, y, n);
     }
-    group.add(...out.meshes());
+    faiGroup.add(...out.meshes());
+    return true;
+  }
+
+  /** The way from a place towards the nearest runway, in the scene's axes: the side hangar doors face. */
+  function towardRunway(at: THREE.Vector3): THREE.Vector3 {
+    let best = new THREE.Vector3(0, 0, 1), far = Infinity;
+    for (const [a, b] of strips) {
+      const p = local(a), q = local(b), along = q.clone().sub(p).setY(0), len2 = along.lengthSq();
+      const t = len2 ? Math.max(0, Math.min(1, at.clone().sub(p).setY(0).dot(along) / len2)) : 0;
+      const near = p.addScaledVector(along, t).sub(at).setY(0), d = near.length();
+      if (d < far) { far = d; best = near.normalize(); }
+    }
+    return best;
+  }
+
+  /** A building drawn from its outline alone: a stone base, a band of glass and a flat roof. */
+  function plain(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number, n: number) {
+    const shape = outline(b.ring, y);
+    const high = 7 + 3 * chance(n + 5), paint = walls[Math.floor(chance(n) * walls.length)];
+    for (const e of shape.edges) {
+      wall(out, stone, e.from, e.to, y - 0.5, y + 3, 3);
+      wall(out, glass, e.from, e.to, y + 3, y + high - 1.4);
+      wall(out, paint, e.from, e.to, y + high - 1.4, y + high, 4);
+    }
+    lid(out, flat, shape.ring, y + high);
+  }
+
+  /** Builds a field's hangars, sheds and terminals; false while the ground under them is still loading. */
+  function buildField(field: Field) {
+    const out = gatherer();
+    for (const [n, b] of field.buildings.entries()) {
+      const y = heightAt({ lat: b.box[0], lon: b.box[1] });
+      if (y === null) return false;
+      if (b.kind === 'terminal') plain(out, b, y, n);
+      else hangar(out, b, y, n, towardRunway(local({ lat: b.box[0], lon: b.box[1] })));
+    }
+    field.group.add(...out.meshes());
     return true;
   }
 
   function clear() {
-    for (const child of [...group.children]) {
-      if (child === gates) continue;
-      (child as THREE.Mesh).geometry.dispose();
-      group.remove(child);
+    for (const holder of [faiGroup, ...fields.map(f => f.group)]) {
+      for (const child of [...holder.children]) {
+        if (child === gates) continue;
+        (child as THREE.Mesh).geometry.dispose();
+        holder.remove(child);
+      }
     }
     // The aircraft's shapes are shared and kept.
     gates.clear();
     built = false;
+    for (const f of fields) f.built = false;
   }
 
   return {
     group,
     clear,
     get waiting() { return 0; },
+    /** The other fields' buildings, and the runways (two ends each) that their hangars face. */
+    loadFields(list: { id: string; buildings: FaiBuilding[] }[], runways: [LatLon, LatLon][]) {
+      strips = runways;
+      for (const f of fields) group.remove(f.group);
+      fields = list.filter(f => f.buildings.length).map(f => {
+        const sum = f.buildings.reduce((t, b) => [t[0] + b.box[0], t[1] + b.box[1]], [0, 0]);
+        const field: Field = { id: f.id, at: { lat: sum[0] / f.buildings.length, lon: sum[1] / f.buildings.length }, buildings: f.buildings, group: new THREE.Group(), built: false };
+        field.group.visible = false;
+        group.add(field.group);
+        return field;
+      });
+    },
     load(data: FaiBuilding[]) {
       // The terminal first: the helpers measure from its outline.
       buildings = [...data].sort((a, b) => Number(b.kind === 'terminal') - Number(a.kind === 'terminal'));
@@ -410,10 +470,22 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     },
     update(at: LatLon, show: boolean) {
       group.visible = show;
-      if (!show || !buildings.length || distanceNm(at, { lat: buildings[0].box[0], lon: buildings[0].box[1] }) > SHOW_NM) {
-        group.visible = false;
+      if (!show) return;
+      // One field is built at a time, so that no frame carries more than one.
+      let busy = false;
+      for (const f of fields) {
+        const near = distanceNm(at, f.at) < SHOW_NM;
+        f.group.visible = near;
+        if (near && !f.built && !busy) {
+          busy = true;
+          f.built = buildField(f);
+        }
+      }
+      if (!buildings.length || distanceNm(at, { lat: buildings[0].box[0], lon: buildings[0].box[1] }) > SHOW_NM) {
+        faiGroup.visible = false;
         return;
       }
+      faiGroup.visible = true;
       if (!built) built = build();
       if (built && !asked) {
         asked = true;

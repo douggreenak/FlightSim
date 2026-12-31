@@ -21,6 +21,16 @@ export function strength(sunUp: number, dull: number, aglFt: number): number {
 /** Three soft copies, each seen through a slightly different sun: sharp where the aircraft touches the ground, blurred further up. */
 const BLUR: [number, number][] = [[0.09, 0], [-0.045, 0.078], [-0.045, -0.078]];
 const PER_COPY = 0.19;
+/**
+ * Contact shadow: the skylight that the aircraft shuts out from the ground just under it. Each part is
+ * carried straight down, darkest where it nearly touches (a nacelle, the belly, a gear door) and gone
+ * by this height. It does not depend on the sun, so it stays under cloud.
+ */
+export const CONTACT_HEIGHT = 2.8;
+/** How dark the contact shadow is, as a share of full, for a part this high (metres) over the ground; `reach` is the height it fades out at, more for a bigger aircraft. */
+export const contactDark = (height: number, reach = CONTACT_HEIGHT) => Math.max(0, Math.min(1, 1 - Math.max(0, height) / reach)) ** 1.2;
+const CONTACT: [number, number][] = [[1.6, 1.1], [-1.6, -1.1]];
+const CONTACT_PER_COPY = 0.62;
 /** The drawn ground lies this far above the terrain's height, under the runway's surfacing. */
 const LIFT = 0.6;
 
@@ -37,6 +47,7 @@ const isInside = (node: THREE.Object3D, ancestor: THREE.Object3D) => {
  */
 export function createAircraftShadow(air: Atmosphere) {
   const ground = { value: 0 };
+  const reach = { value: CONTACT_HEIGHT };
   const materials = BLUR.map(([bx, bz], i) => {
     const m = new THREE.MeshBasicMaterial({
       color: '#000', transparent: true, opacity: PER_COPY, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
@@ -55,6 +66,33 @@ export function createAircraftShadow(air: Atmosphere) {
         world.y = groundY + ${LIFT.toFixed(2)};
         vec4 mvPosition = viewMatrix * world;
         gl_Position = projectionMatrix * mvPosition;
+      `);
+    };
+    return m;
+  });
+
+  const contact = CONTACT.map(([bx, bz], i) => {
+    const m = new THREE.MeshBasicMaterial({
+      color: '#000', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+      stencilWrite: true, stencilRef: 6 + i, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+    });
+    m.customProgramCacheKey = () => 'aircraft-contact';
+    m.onBeforeCompile = shader => {
+      shader.uniforms.groundY = ground;
+      shader.uniforms.blur = { value: new THREE.Vector2(bx, bz) };
+      shader.uniforms.reachUp = reach;
+      shader.vertexShader = 'uniform float groundY;\nuniform vec2 blur;\nvarying float vUp;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+        vec4 world = modelMatrix * vec4(transformed, 1.0);
+        vUp = max(world.y - groundY, 0.0);
+        world.xz += blur;
+        world.y = groundY + ${(LIFT + 0.02).toFixed(2)};
+        vec4 mvPosition = viewMatrix * world;
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+      shader.fragmentShader = 'uniform float reachUp;\nvarying float vUp;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+        #include <color_fragment>
+        diffuseColor.a *= pow(clamp(1.0 - vUp / reachUp, 0.0, 1.0), 1.2);
       `);
     };
     return m;
@@ -85,10 +123,11 @@ export function createAircraftShadow(air: Atmosphere) {
   return {
     root,
     /** Copies the aircraft's parts into shadow casters. */
-    use(source: THREE.Object3D, wheels: [number, number, number][]) {
+    use(source: THREE.Object3D, wheels: [number, number, number][], contactReach = CONTACT_HEIGHT) {
+      reach.value = contactReach;
       for (const c of copies) root.remove(c);
       pairs = [];
-      copies = materials.map(material => {
+      copies = [...materials, ...contact].map(material => {
         const flat = source.clone(true);
         const live: [THREE.Object3D, THREE.Object3D][] = [], leave: THREE.Object3D[] = [];
         const walk = (from: THREE.Object3D, to: THREE.Object3D) => {
@@ -131,14 +170,19 @@ export function createAircraftShadow(air: Atmosphere) {
         root.add(mesh);
       }
     },
-    /** Lays the shadow of the aircraft at `position` and `attitude` on ground of height `height`. */
-    update(position: THREE.Vector3, attitude: THREE.Quaternion, height: number, power: number, soft = true) {
-      root.visible = power > 0.01 && copies.length > 0;
+    /**
+     * Lays the shadow of the aircraft at `position` and `attitude` on ground of height `height`.
+     * `ambient` (0 to 1) is how much of the sky-shade contact shadow shows, where it is drawn at all.
+     */
+    update(position: THREE.Vector3, attitude: THREE.Quaternion, height: number, power: number, soft = true, ambient = 0) {
+      const shaded = ambient > 0.01 && soft;
+      root.visible = (power > 0.01 || shaded) && copies.length > 0;
       if (!root.visible) return;
       ground.value = height;
       // Seen from the cockpit, one copy at a time is enough.
-      materials.forEach((m, i) => (m.opacity = PER_COPY * power * (soft ? 1 : 2.4)));
-      copies.forEach((c, i) => (c.visible = soft || i === 0));
+      materials.forEach((m) => (m.opacity = PER_COPY * power * (soft ? 1 : 2.4)));
+      contact.forEach(m => (m.opacity = CONTACT_PER_COPY * ambient));
+      copies.forEach((c, i) => (c.visible = i < materials.length ? power > 0.01 && (soft || i === 0) : shaded));
       for (const [from, to] of pairs) {
         to.position.copy(from.position);
         to.quaternion.copy(from.quaternion);

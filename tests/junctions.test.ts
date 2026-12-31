@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finerEnds, frameOf, holdDistance, holdPoints, joinEnds, type RunwayRect } from '../src/terrain/junctions';
+import { finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, type RunwayRect } from '../src/terrain/junctions';
 import airports from '../public/data/airports.json';
 import aeroway from '../public/data/aeroway.json';
 
@@ -83,5 +83,35 @@ describe('the real maps', () => {
       const { path } = joinEnds(p, rects, 45);
       for (const i of [0, path.length - 1]) expect(Math.hypot((path[i][0] - p[i][0]) * M, (path[i][1] - p[i][1]) * M * 0.43)).toBeLessThan(46);
     }
+  });
+});
+
+describe('taxiway to taxiway', () => {
+  const M = 111320, k = M * Math.cos((64.8 * Math.PI) / 180);
+  const at = (east: number, north: number): [number, number] => [64.8 + north / M, -147.8 + east / k];
+  const east = (p: [number, number], q: [number, number]) => (q[1] - p[1]) * k;
+
+  it('runs an end that stops short on to the taxiway it is heading for', () => {
+    const across: [number, number][] = [at(-100, 0), at(100, 0)];
+    const stub: [number, number][] = [at(0, 80), at(0, 12)];
+    const { path, meets } = joinToPaths(stub, [across]);
+    expect(meets).toEqual([false, true]);
+    expect(Math.abs((path[1][0] - 64.8) * M)).toBeLessThan(0.1);
+    expect(Math.abs(east(path[0], at(0, 80)))).toBeLessThan(0.01);
+  });
+
+  it('leaves alone an end that points away, or is too far off', () => {
+    const across: [number, number][] = [at(-100, 0), at(100, 0)];
+    // The far end of this stub points away from the other taxiway.
+    expect(joinToPaths([at(0, 12), at(0, 80)], [across]).meets[1]).toBe(false);
+    expect(joinToPaths([at(0, 120), at(0, 60)], [across]).meets).toEqual([false, false]);
+  });
+
+  it('knows an end already on another taxiway, and does not move it', () => {
+    const across: [number, number][] = [at(-100, 0), at(100, 0)];
+    const stub: [number, number][] = [at(0, 80), at(0, 0.5)];
+    const { path, meets } = joinToPaths(stub, [across]);
+    expect(meets[1]).toBe(true);
+    expect(path[1]).toEqual(stub[1]);
   });
 });

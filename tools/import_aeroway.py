@@ -4,6 +4,8 @@
 Query: [out:json];(way["aeroway"~"^(taxiway|apron|taxilane)$"](59,-153,68,-141);
 node["aeroway"="windsock"](59,-153,68,-141););out tags geom;
 and, for multi-part aprons, relation["aeroway"~...](59,-153,68,-141);out geom;
+A taxiway that OpenStreetMap names (ref=A) carries its letter as a third item, for the signs.
+tools/import_taxiway_names.py adds the letters to an existing file without a new big download.
 Data (c) OpenStreetMap contributors, ODbL.
 """
 import json
@@ -49,6 +51,7 @@ for e in elements(sys.argv[1:]):
     if kind == "apron" and len(points) >= 4:
         out["aprons"].append([loose, points])
     elif len(points) >= 2:
-        out["taxiways"].append([loose, points])
+        ref = tags.get("ref", "").strip().upper()
+        out["taxiways"].append([loose, points, ref] if kind == "taxiway" and 0 < len(ref) <= 3 else [loose, points])
 json.dump(out, open("public/data/aeroway.json", "w"), separators=(",", ":"))
 print({k: len(v) for k, v in out.items()})

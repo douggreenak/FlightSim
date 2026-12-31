@@ -16,7 +16,7 @@ Open issues are the to-do list: `gh issue list --state open --limit 300`.
 1. **Cessna left roll after take-off** (#227). It affects how true the flight model is, which the owner cares about.
 2. **High-severity audit issues:** `gh issue list --label "severity: high" --state open`. Mostly the two cockpit interiors, phone layout, the 737 displays, trees and buildings, and Denali.
 3. **The other audit issues** (label `audit`). They were written by an independent review of commit 95f3f0c, before many fixes, so **look first whether each still happens**. Some are probably fixed already and only need closing with a screenshot check.
-4. **Airports in 3D** beyond Fairbanks (#228).
+4. **Airports in 3D**: Fairbanks, Anchorage, Merrill Field, Bettles and Fort Yukon have their OSM hangars and terminals (#228); Eielson, Nenana, Delta Junction and the other bush strips do not yet.
 5. **Things only the owner's equipment can show:** joystick (#4), school laptop (#9), Safari, phone and sound (#230).
 
 Questions waiting on the owner: the name of the simulator (#232).
@@ -31,7 +31,7 @@ Questions waiting on the owner: the name of the simulator (#232).
 | `src/aircraft3d.ts` | Aircraft models, moving surfaces, cockpits, parked jets |
 | `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes |
 | `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking; `fmc.ts` is the 737 flight management computer's route model |
-| `src/terrain/` | Tiles, airports, buildings (`fai.ts` for Fairbanks), trees, water, roads |
+| `src/terrain/` | Tiles, airports, buildings (`fai.ts` for Fairbanks and the other fields' hangars from `fields.json`), trees, water, roads |
 | `src/ui/` | `panel.ts` (Cessna), `panel737.ts`, radios, map, controller setup, touch; `cdu.ts` (pages), `cduKeys.ts`, `cduDraw.ts`, `cduPanel.ts` (the 737 CDU: pages, keys, screen, pop-up keypad) |
 | `public/data/` | Navigation and map data, made by the `tools/import_*.py` scripts |
 | `tests/` | Unit tests (Vitest) |
@@ -95,3 +95,5 @@ Old `assets/index-*` files from uploads made by hand are still on the server. Th
 Safari, sound by ear, a real joystick or yoke, a real touch screen, and a person flying the take-offs, landings and challenges (all have been run by scripts). The phone layout has not been looked at since its last label changes.
 
 **Roads: gravel, tracks, service roads, parked cars.** `tools/import_roads.py highways.json service-fai.json service-anc.json` (downloads in `.cache/osm/`, queries in the script header) writes `roads.json` (motorway to residential; a road's first number is its rank, plus 16 if OSM says the surface is unpaved), `roads-more.json` (unclassified roads, rank 6, and tracks, rank 7; fetched once flying) and `roads-fai.json` / `roads-anc.json` (`{roads, lots}`: service roads, rank 8, and parking-lot rings; fetched within 25 NM of the city, see `src/terrain/regions.ts`). `scene.loadRoads(data, extra)` and `loadCity` add to one list. The ground mask's blue has two new levels (`ROAD_LEVEL.track`, `.gravel`; the shader reads bands, not exact values); lots are filled into the mask at zoom 15 and up. Parked cars (`parkedCars` in `src/terrain/parking.ts`: bays across a lot's long side, fixed per lot) are one more instanced draw in `traffic.ts`. Not done: gravel is not drawn on the moving map, untagged roads count as paved, multi-storey and street-side parking has no cars, parking relations (multipolygons) are skipped.
+
+**Airports.** `junctions.ts` closes the gaps where taxiways meet runways (`joinEnds`) and each other (`joinToPaths`), and finds the hold-short points; `airfield.ts` draws red runway signs and black-and-yellow taxiway letters there (the letters are the third item of a taxiway in `aeroway.json`, added by `tools/import_taxiway_names.py`; the map names only 161 of 1911 taxiways). `airport.ts` draws edge lamps on stems with lenses, approach lights on rods, and distance-remaining boards (`signage.ts`) on paved runways over 1200 m. `fields.json` (`tools/import_fields.py`, downloads kept by `tools/fetch_osm.py` in `.cache/osm/`) holds the other fields' buildings in `fai.json`'s format; `createFai().loadFields` builds each as the aircraft comes within 6 NM, hangar doors facing the nearest runway. Not done: taxiway direction signs (the map has no connectivity names), curved fillet centrelines, the Eielson, Nenana and Delta Junction models.

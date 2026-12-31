@@ -744,6 +744,8 @@ export interface Aircraft3D {
   down: number;
   /** Where the tyres touch the ground, as the aircraft stands: for the shadow's contact spots. */
   wheels: [number, number, number][];
+  /** Height in metres over the ground at which the contact shadow under the aircraft has faded out: more for a big aircraft. */
+  contactReach?: number;
   /** How wide the cockpit view is to begin with, as a share of the usual: the 737's displays are small. */
   lens: number;
   /** Displays that can be clicked to look closely at, where each is in the cockpit. */
@@ -1654,6 +1656,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
+    contactReach: 5,
     displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
     radioWindows: () => radios.map(show => show.plane.position.toArray() as [number, number, number]),
     // One over the panel, and one low over the pedestal, where the throttles and trim wheels are.

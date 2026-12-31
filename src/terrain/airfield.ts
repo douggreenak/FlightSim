@@ -7,11 +7,12 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { dwindle } from './airport';
 import { frosted } from './airport';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { finerEnds, holdPoints, joinEnds, HOLD_LINES, type HoldPoint, type RunwayRect } from './junctions';
+import { finerEnds, holdPoints, joinEnds, joinToPaths, HOLD_LINES, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
-  taxiways: [number, [number, number][]][];
+  /** Loose or paved, the path, and the taxiway's letter where the map names it. */
+  taxiways: [number, [number, number][], string?][];
   aprons: [number, [number, number][]][];
   windsocks: [number, number][];
 }
@@ -23,8 +24,9 @@ const DETAIL_M = 400;
 interface Fleet { places: THREE.Matrix4[]; near: THREE.InstancedBufferAttribute; far: THREE.InstancedMesh; detailed: THREE.InstancedMesh[]; close: number }
 /** How far a parked aircraft's middle stands above its wheels. */
 export const PARKED_HEIGHT = 1.97;
-/** Control towers at Fairbanks International, Fort Wainwright and Eielson, as placed by OpenStreetMap. */
-const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840]];
+/** Control towers at Fairbanks International, Fort Wainwright, Eielson, Anchorage International, Merrill Field, Elmendorf and Kenai, as placed by OpenStreetMap. */
+const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.61763], [64.66193, -147.08840],
+  [61.17673, -149.98302], [61.21720, -149.84383], [61.24949, -149.80001], [60.56916, -151.24094]];
 const M_PER_DEG = 111320;
 
 interface Site { at: LatLon; data: Aeroway & { towers: [number, number][]; moorings: Mooring[] }; group?: THREE.Group }
@@ -73,10 +75,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   /** The runways, so that taxiways can be joined to them and stopped short of them. */
   let runways: RunwayRect[] = [];
   /** Materials that dim with the daylight, with their full colour. */
-  const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
-  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null) => {
+  const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor: number }[] = [];
+  /** `floor` is the least the colour dims to after dark: signs are lit from inside. */
+  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2) => {
     const material = lampLit(new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide }), air);
-    lit.push({ material, colour: material.color.clone() });
+    lit.push({ material, colour: material.color.clone(), floor });
     return material;
   };
   const materials = {
@@ -87,30 +90,34 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   };
 
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
+  // Beside it, yellow on black, the sign that says which taxiway this is.
   const signBoard = new THREE.PlaneGeometry(3.6, 1.1).translate(0, 1.35, 0);
+  const placeBoard = new THREE.PlaneGeometry(1.2, 1.1).translate(0, 1.35, 0);
   const signPost = new THREE.CylinderGeometry(0.06, 0.06, 0.9, 6).translate(0, 0.45, 0);
   const signs = new Map<string, THREE.MeshBasicMaterial>();
-  const signFor = (text: string) => {
-    let material = signs.get(text);
+  const signFor = (text: string, place = false) => {
+    const key = (place ? 'place ' : 'hold ') + text;
+    let material = signs.get(key);
     if (!material) {
       const c = document.createElement('canvas');
-      c.width = 512; c.height = 156;
+      c.width = place ? 160 : 512; c.height = 156;
       const g = c.getContext('2d')!;
-      g.fillStyle = '#b3121a';
-      g.fillRect(0, 0, 512, 156);
-      g.strokeStyle = '#ffffff';
-      g.lineWidth = 6;
-      g.strokeRect(5, 5, 502, 146);
-      g.fillStyle = '#ffffff';
+      const colours = place ? { back: '#0b0b0c', ink: '#f2c500' } : { back: '#b3121a', ink: '#ffffff' };
+      g.fillStyle = colours.back;
+      g.fillRect(0, 0, c.width, 156);
+      g.strokeStyle = colours.ink;
+      g.lineWidth = place ? 8 : 6;
+      g.strokeRect(5, 5, c.width - 10, 146);
+      g.fillStyle = colours.ink;
       g.font = 'bold 96px "Arial Narrow", Arial, sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(text, 256, 82, 470);
+      g.fillText(text, c.width / 2, 82, c.width - 42);
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 8;
-      material = paint('#ffffff', map);
-      signs.set(text, material);
+      material = paint('#ffffff', map, 0.62);
+      signs.set(key, material);
     }
     return material;
   };
@@ -255,7 +262,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const offset = (from: [number, number], east: number, north: number, lift: number) =>
       ground([from[0] + north / M_PER_DEG, from[1] + east / (M_PER_DEG * Math.cos((from[0] * Math.PI) / 180))], lift);
     /** Four yellow lines across a taxiway, two solid and two dashed, and the sign beside them. */
-    const holdShort = (h: HoldPoint, half: number) => {
+    const holdShort = (h: HoldPoint, half: number, name?: string) => {
       const [te, tn] = h.toward, ne = -tn, nn = te;
       const quad = (along: number, across0: number, across1: number) => {
         const corners = [[-0.15, across0], [0.15, across0], [-0.15, across1], [0.15, across1]].map(([a, x]) =>
@@ -278,13 +285,26 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const stand = new THREE.Mesh(signPost, pole);
       stand.position.copy(post);
       out.add(sign, stand);
+      if (name) {
+        // On the right of the taxiway, so that the pilot reads both signs without turning.
+        const side = offset(h.at, -ne * (half + 3), -nn * (half + 3), 0), face = offset(h.at, -ne * (half + 3) - te * 10, -nn * (half + 3) - tn * 10, 0);
+        if (!side || !face) return void (failed = true);
+        const place = new THREE.Mesh(placeBoard, signFor(name, true));
+        place.position.copy(side);
+        place.lookAt(face.setY(side.y));
+        const leg = new THREE.Mesh(signPost, pole);
+        leg.position.copy(side);
+        out.add(place, leg);
+      }
     };
 
-    for (const [loose, raw] of site.data.taxiways) {
+    for (const [loose, raw, name] of site.data.taxiways) {
       // Close the gap to a runway the line stops short of, and widen the pavement into it.
       const joined = joinEnds(raw, here);
-      const path = finerEnds(joined.path, joined.meets);
-      const tips = [path[0], path[path.length - 1]].filter((_, k) => joined.meets[k]);
+      // An end that stops short of another taxiway runs on to it.
+      const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== raw).map(t => t[1]), 30, joined.meets);
+      const path = finerEnds(hooked.path, hooked.meets);
+      const tips = [path[0], path[path.length - 1]].filter((_, k) => hooked.meets[k]);
       const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t, p)) / 25)));
       const points: THREE.Vector3[] = [], weights: number[] = [];
       for (const p of densify(path)) {
@@ -309,7 +329,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       strip(loose ? 'loose' : 'paved', half, 0, true);
       if (!loose) {
         strip('line', 0.22, 0.05, false);
-        for (const h of holdPoints(joined.path, here)) holdShort(h, half);
+        for (const h of holdPoints(joined.path, here)) holdShort(h, half, name);
       }
     }
     if (failed) return undefined;
@@ -498,7 +518,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape, floats, standIn, signBoard, signPost].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats, standIn, signBoard, placeBoard, signPost].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;
@@ -509,8 +529,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
 
   let snow = 0;
   const shade = () => {
-    lit.forEach(({ material, colour }) => {
-      material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
+    lit.forEach(({ material, colour, floor }) => {
+      material.color.copy(colour).multiplyScalar(Math.max(brightness, floor));
       // Frost and packed snow pale the pavement.
       if (material.map === tarmac) material.color.multiply(frosted(snow));
     });

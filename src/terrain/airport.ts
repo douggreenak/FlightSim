@@ -3,6 +3,7 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import type { Airport } from '../scene';
 import { noiseField } from './noise';
 import { lampLit, type Atmosphere } from '../atmosphere';
+import { remainingBoards, remainingBoardsBack } from './signage';
 
 const M_PER_FT = 0.3048;
 
@@ -121,6 +122,38 @@ function tiled(c: HTMLCanvasElement) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 16;
   return t;
+}
+
+/** The numerals 1 to 9 for the distance-remaining boards, three by three, and a plain black square for their backs. */
+function boardAtlas() {
+  const w = 192, h = 128;
+  const c = document.createElement('canvas');
+  c.width = w * 3; c.height = h * 4;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#0c0c0d';
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#f4f4ee';
+  g.strokeStyle = '#f4f4ee';
+  g.lineWidth = 5;
+  g.font = 'bold 104px "Arial Narrow", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let n = 1; n <= 9; n++) {
+    const x = ((n - 1) % 3) * w, y = Math.floor((n - 1) / 3) * h;
+    g.strokeRect(x + 6, y + 6, w - 12, h - 12);
+    g.fillText(String(n), x + w / 2, y + h / 2 + 6);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** The corners' picture coordinates for board `n` (1 to 9; 0 is the black back), as left, bottom, right, top. */
+export function boardCell(n: number): [number, number, number, number] {
+  const col = n === 0 ? 0 : (n - 1) % 3, row = n === 0 ? 3 : Math.floor((n - 1) / 3);
+  // The canvas has its first row at the top, the texture its first row at the bottom.
+  return [col / 3, 1 - (row + 1) / 4, (col + 1) / 3, 1 - row / 4];
 }
 
 const weathering = new Map<number, { chips: Float32Array; grime: Float32Array }>();
@@ -304,9 +337,14 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const lamp = glow();
   const painted = paintwork();
   const rough = gravel();
-  const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
+  const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor?: number }[] = [];
+  const atlas = boardAtlas();
   /** Little stub posts that the edge lamps sit on. */
   const stubs = new THREE.MeshLambertMaterial({ color: '#b9b9b0' });
+  /** The glass of each edge lamp: dull by day, bright when the lamp is on. */
+  const lens = new THREE.MeshBasicMaterial({ color: '#8f8f88' });
+  const stem = new THREE.CylinderGeometry(0.1, 0.16, 0.5, 8), head = new THREE.CylinderGeometry(0.17, 0.17, 0.12, 10), leg = new THREE.BoxGeometry(0.14, 0.7, 0.14);
+  const rod = new THREE.CylinderGeometry(0.035, 0.05, 1.5, 6);
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let beacons: THREE.BufferAttribute[] = [];
   /** Ploughed snow along the runway edges, there only in winter. */
@@ -330,9 +368,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     for (const child of group.children) {
       const mesh = child as THREE.Mesh;
       mesh.geometry.dispose();
-      if (child instanceof THREE.Mesh && mesh.material !== stubs) {
+      if (child instanceof THREE.Mesh && mesh.material !== stubs && mesh.material !== lens) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture && material.map !== atlas) material.map?.dispose();
         material.dispose();
       }
     }
@@ -345,8 +383,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   }
 
   function shadeSurfaces() {
-    surfaces.forEach(({ material, colour }) => {
-      material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
+    surfaces.forEach(({ material, colour, floor }) => {
+      material.color.copy(colour).multiplyScalar(Math.max(brightness, floor ?? 0.2));
       // Frost and packed snow pale the pavement, though not the paint.
       if (material.map === tarmac || material.map === rough) material.color.multiply(frosted(snow));
       // Paint is dulled by wet snow and salt, though not covered where the runway is kept clear.
@@ -360,6 +398,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     lampMaterial.visible = brightness < 0.75;
     lampMaterial.size = brightness < 0.5 ? 6 : 4;
     lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
+    // The lenses of the edge lamps glow once the lamps are on.
+    lens.color.set(brightness < 0.75 ? '#ffffff' : '#8f8f88');
   }
 
   return {
@@ -378,9 +418,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
 
           const water = r.ends[0].id.endsWith('W'); // Float plane water lane.
           if (water) continue;
-          const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}) => {
+          const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}, floor?: number) => {
             const material = lampLit(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, forceSinglePass: true, ...extra }), air);
-            surfaces.push({ material, colour: material.color.clone() });
+            surfaces.push({ material, colour: material.color.clone(), floor });
             group.add(new THREE.Mesh(shape, material));
           };
           const half = width / 2;
@@ -447,11 +487,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const points: THREE.Vector3[] = [], colours: THREE.Color[] = [];
           const add = (p: THREE.Vector3, colour: string) => { points.push(p); colours.push(new THREE.Color(colour)); };
           // Gravel strips have lamps only where the lists say they are lit.
-          const lamped = !loose || !!r.lit, posts: THREE.Vector3[] = [];
+          const lamped = !loose || !!r.lit, posts: { at: THREE.Vector3; colour: string }[] = [];
           if (lamped) {
             for (let m = 0; m <= length; m += 60) for (const x of [-width / 2 - 2, width / 2 + 2]) {
-              add(point(m, x, 0.8), m > length - 600 ? '#ffc040' : '#fff4d8');
-              posts.push(point(m, x, 0.6));
+              const colour = m > length - 600 ? '#ffc040' : '#fff4d8';
+              add(point(m, x, 0.8), colour);
+              posts.push({ at: point(m, x, 0.3), colour });
             }
             for (let x = -width / 2; x <= width / 2; x += 3) {
               add(point(0, x, 0.8), '#30ff70');
@@ -459,16 +500,66 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             }
           }
           if (posts.length) {
-            // A short stub under each lamp, to be seen by day.
-            const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.5, 0.3), stubs, posts.length);
-            posts.forEach((p, k) => fixtures.setMatrixAt(k, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)));
-            fixtures.computeBoundingSphere();
-            group.add(fixtures);
+            // A short stem under each edge lamp and its lens, to be seen by day.
+            const stems = new THREE.InstancedMesh(stem, stubs, posts.length), lenses = new THREE.InstancedMesh(head, lens, posts.length);
+            posts.forEach(({ at, colour }, k) => {
+              stems.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y + 0.3, at.z));
+              lenses.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y + 0.62, at.z));
+              lenses.setColorAt(k, new THREE.Color(colour));
+            });
+            stems.computeBoundingSphere();
+            lenses.computeBoundingSphere();
+            group.add(stems, lenses);
+          }
+          if (!loose && length > 1200) {
+            // Distance-remaining boards beside the runway: for each direction, on the left of the pilot, black with a white numeral.
+            const legs: THREE.Matrix4[] = [], pos: number[] = [], uvs: number[] = [], index: number[] = [];
+            const board = (m: number, n: number, reverse: boolean) => {
+              const x = (reverse ? 1 : -1) * (half + 14), wide = 1.1, low = 1.0, high = 2.5;
+              // Seen from behind the board, reading left to right along the runway's right.
+              const s = reverse ? -1 : 1, cell = boardCell(n), back = boardCell(0);
+              const corners = [[-s * wide, low], [s * wide, low], [-s * wide, high], [s * wide, high]].map(([dx, up]) => point(m, x + dx, up));
+              const k = pos.length / 3;
+              for (const c of corners) pos.push(c.x, c.y, c.z);
+              // The face looks back along the roll, so the numeral reads from the cockpit.
+              uvs.push(cell[0], cell[1], cell[2], cell[1], cell[0], cell[3], cell[2], cell[3]);
+              index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+              legs.push(new THREE.Matrix4().makeTranslation(...point(m, x, 0.65).toArray()));
+              // The back: plain black, turned the other way.
+              const j = pos.length / 3;
+              for (const c of [corners[1], corners[0], corners[3], corners[2]]) pos.push(c.x, c.y, c.z);
+              uvs.push(back[0] + 0.01, back[1] + 0.01, back[0] + 0.02, back[1] + 0.01, back[0] + 0.01, back[1] + 0.02, back[0] + 0.02, back[1] + 0.02);
+              index.push(j, j + 1, j + 2, j + 2, j + 1, j + 3);
+            };
+            for (const { m, n } of remainingBoards(length)) board(m, n, false);
+            for (const { m, n } of remainingBoardsBack(length)) board(m, n, true);
+            if (index.length) {
+              const g = new THREE.BufferGeometry();
+              g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+              g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+              g.setIndex(index);
+              // Seen from the front only, so that the numeral never shows back to front.
+              surface(g, atlas, { side: THREE.FrontSide }, 0.6);
+              const legMesh = new THREE.InstancedMesh(leg, stubs, legs.length);
+              legs.forEach((m, k) => legMesh.setMatrixAt(k, m));
+              legMesh.computeBoundingSphere();
+              group.add(legMesh);
+            }
           }
           if (width > 40 && !loose) {
-            // Approach lights lead in to the threshold.
-            for (let m = 30; m <= 720; m += 30) for (const x of [-3, 0, 3]) add(point(-m, x, 1.5), '#ffffff');
-            for (let x = -15; x <= 15; x += 3) add(point(-300, x, 1.5), '#ffffff');
+            // Approach lights lead in to the threshold, each on its post.
+            const stands: THREE.Matrix4[] = [];
+            const approach = (m: number, x: number) => {
+              add(point(-m, x, 1.5), '#ffffff');
+              const base = point(-m, x, 0);
+              stands.push(new THREE.Matrix4().makeTranslation(base.x, base.y + 0.75, base.z));
+            };
+            for (let m = 30; m <= 720; m += 30) for (const x of [-3, 0, 3]) approach(m, x);
+            for (let x = -15; x <= 15; x += 3) approach(300, x);
+            const rods = new THREE.InstancedMesh(rod, stubs, stands.length);
+            stands.forEach((m, k) => rods.setMatrixAt(k, m));
+            rods.computeBoundingSphere();
+            group.add(rods);
           }
           if (points.length) lights(points, colours, lampMaterial);
 

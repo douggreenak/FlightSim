@@ -69,6 +69,41 @@ export function joinEnds(path: Pt[], runways: RunwayRect[], reach = 45): { path:
 }
 
 /**
+ * Closes the gap between a taxiway's end and another taxiway it is heading for, within `reach`
+ * metres, by running the end on to the other's centreline. An end already on one counts as meeting it.
+ */
+export function joinToPaths(path: Pt[], others: Pt[][], reach = 30, meets: [boolean, boolean] = [false, false]): { path: Pt[]; meets: [boolean, boolean] } {
+  const out = path.map(p => [...p] as Pt), found: [boolean, boolean] = [meets[0], meets[1]];
+  if (out.length < 2) return { path: out, meets: found };
+  [0, 1].forEach(end => {
+    if (found[end]) return;
+    const last = end ? out.length - 1 : 0, inner = end ? last - 1 : 1, tip = out[last];
+    const [de, dn] = metresFrom(out[inner], tip), len = Math.hypot(de, dn);
+    if (!len) return;
+    let best: { d: number; at: Pt } | null = null;
+    for (const other of others) {
+      for (let i = 0; i + 1 < other.length; i++) {
+        const [ae, an] = metresFrom(tip, other[i]), [be, bn] = metresFrom(tip, other[i + 1]);
+        const se = be - ae, sn = bn - an, size = se * se + sn * sn;
+        const t = size ? Math.max(0, Math.min(1, -(ae * se + an * sn) / size)) : 0;
+        const pe = ae + se * t, pn = an + sn * t, d = Math.hypot(pe, pn);
+        if (d > reach || (best && d >= best.d)) continue;
+        // Already on it: nothing to extend.
+        if (d < 1.5) { best = { d, at: tip }; continue; }
+        // Only if the end is heading that way, within about 55 degrees.
+        if ((pe * de + pn * dn) / (d * len) < 0.57) continue;
+        best = { d, at: back(tip, pe, pn) };
+      }
+    }
+    if (best) {
+      out[last] = best.at;
+      found[end] = true;
+    }
+  });
+  return { path: out, meets: found };
+}
+
+/**
  * Adds points every few metres over the first or last stretch of a path, so that what changes
  * there (a fillet's flare) has points to follow.
  */

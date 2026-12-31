@@ -118,6 +118,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(fieldFai.group);
   /** Its buildings, which the plain boxes of the town must leave out. */
   let faiList: FaiBuilding[] = [];
+  /** Hangars and terminals of the other fields, which the town's plain boxes leave out as well. */
+  let fieldList: FaiBuilding[] = [];
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(streets.group);
   const traffic = createTraffic(local, terrain.heightAt, sceneryShadows);
@@ -295,7 +297,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const ground = terrain.heightAt(p), sunUp = air.sunDir.value.y;
     const onDeck = deck.visible && cloud !== null && pos.y > cloud.topFt * M_PER_FT && pos.y - cloud.topFt * M_PER_FT < 1500;
     const floor = onDeck ? cloud!.topFt * M_PER_FT - 80 : ground;
-    shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside);
+    // The contact shadow needs no sun, so it stays under cloud; it fades out in the dark and when high or on the cloud tops.
+    const contact = floor === null || onDeck || !windowLayer ? 0 : Math.max(0, Math.min(1, sunUp * 8 + 0.25)) * Math.max(0, Math.min(1, 1 - (p.aglFt - 40) / 160));
+    shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside, contact);
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT, camera);
     sunShadow.update(renderer, scene, new THREE.Vector3(pos.x, ground ?? 0, pos.z), terrain.revision, air.dull.value, sunElevation, air.sunDir.value);
@@ -362,7 +366,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const night = () => { floods.forEach((lamp, i) => (lamp.intensity = dark * (model.lamps[i]?.power ?? 0))); model.dim(dark); };
   const shadow = createAircraftShadow(air);
   scene.add(shadow.root);
-  shadow.use(model.group, model.wheels);
+  shadow.use(model.group, model.wheels, model.contactReach);
   function setAircraft(id: AircraftId) {
     scene.remove(model.group, model.cockpit);
     // The one leaving keeps its place in the list but gives its graphics memory back (the 737 holds about 350 MB of pictures).
@@ -370,7 +374,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     flying = id;
     model = aircraftFor(id);
     model.setEffects(windowLayer);
-    shadow.use(model.group, model.wheels);
+    shadow.use(model.group, model.wheels, model.contactReach);
     scene.add(model.group, model.cockpit);
     night();
   }
@@ -667,7 +671,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Every list of buildings so far: the town mask and the trees' keep-out are made from all of them. */
   const town: Building[] = [];
   const loadBuildings = (list: Building[]) => {
-    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !nearCampus(campusList, b[0], b[1])));
+    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !withinAny(fieldList, b[0], b[1]) && !nearCampus(campusList, b[0], b[1])));
     for (const b of list) town.push(b);
     terrain.setTown(town);
   };
@@ -734,6 +738,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
+  }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
+    fieldList = data.fields.flatMap(f => f.buildings);
+    fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
   }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
