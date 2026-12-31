@@ -8,6 +8,14 @@ export interface FaiBuilding {
   /** Latitude, longitude, width, depth, and the width axis's angle anticlockwise from east. */
   box: [number, number, number, number, number];
   name?: string;
+  /** The terminal only, traced from the air: its tall hall, raised roofs, jet bridges and rows of parked cars. */
+  hall?: [number, number][];
+  blocks?: [number, number][][];
+  bridges?: [number, number][][];
+  rows?: [number, number][][];
+  /** Pavement: the car parks, and the concrete at the gates. */
+  lots?: [number, number][][];
+  pads?: [number, number][][];
 }
 
 /** Whether a place lies within one of the outlines. */
@@ -109,9 +117,18 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   const roofs = [solid('#8a8f94', { map: sheet }), solid('#5d6a72', { map: sheet })];
   const roofColours = roofs.map(r => r.color.clone());
   const doors = solid('#8f8b80', { map: sheet }), frame = solid('#4c4f52'), dark = solid('#33302d'), timber = solid('#a9713e');
-  const brick = solid('#9a4f36', { map: sheet }), panel = solid('#c9c2b4'), flat = solid('#6d6f70'), concrete = solid('#b9b7b0');
+  const rust = solid('#8a5236', { map: sheet }), stone = solid('#8d857a'), tube = solid('#e4e4e0');
+  const porch = solid('#d9762b', { emissive: '#e07a20', emissiveIntensity: 0 }); const flat = solid('#7d6e62'), concrete = solid('#b9b7b0');
   const glassLit = glazing(true);
   const glass = solid('#ffffff', { map: glazing(false), emissive: '#ffffff', emissiveMap: glassLit, emissiveIntensity: 0 });
+  const grit = picture(128, 128, g => {
+    for (let i = 0; i < 128 * 128; i += 1) {
+      const v = 190 + chance(i) * 65;
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.fillRect(i % 128, Math.floor(i / 128), 1, 1);
+    }
+  });
+  const asphalt = solid('#55575b', { map: grit }), apronConcrete = solid('#a9a8a0', { map: grit });
   const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
   const flatColour = flat.color.clone();
 
@@ -184,65 +201,113 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     }
   }
 
-  function terminal(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number) {
-    const ring = b.ring.map(([lat, lon]) => local({ lat, lon }).setY(y));
+  /** A traced outline on the ground, with each side's direction and the way it faces. */
+  function outline(points: [number, number][], y: number) {
+    const ring = points.map(([lat, lon]) => local({ lat, lon }).setY(y));
     const area = ring.reduce((sum, p, i) => sum + p.x * ring[(i + 1) % ring.length].z - ring[(i + 1) % ring.length].x * p.z, 0);
-    const edges = ring.map((from, i) => {
-      const to = ring[(i + 1) % ring.length], along = to.clone().sub(from), length = along.length();
-      along.normalize();
-      const facing = new THREE.Vector3(along.z, 0, -along.x).multiplyScalar(area > 0 ? 1 : -1);
-      return { from, to, along, length, facing };
-    });
-    // Red walls below, a long band of glass, and a pale fascia under a flat roof.
-    for (const e of edges) {
-      wall(out, brick, e.from, e.to, y - 0.5, y + 4.2);
-      wall(out, glass, e.from, e.to, y + 4.2, y + 8.6);
-      wall(out, panel, e.from, e.to, y + 8.6, y + 10.2);
-    }
+    return {
+      ring,
+      edges: ring.map((from, i) => {
+        const to = ring[(i + 1) % ring.length], along = to.clone().sub(from), length = along.length();
+        along.normalize();
+        return { from, to, along, length, facing: new THREE.Vector3(along.z, 0, -along.x).multiplyScalar(area > 0 ? 1 : -1) };
+      }),
+    };
+  }
+  function lid(out: ReturnType<typeof gatherer>, m: THREE.Material, ring: Corner[], y: number) {
     const shape = ring.map(p => new THREE.Vector2(p.x, p.z));
-    for (const t of THREE.ShapeUtils.triangulateShape(shape, [])) out.face(flat, t.map(i => ring[i].clone().setY(y + 9.9)), [[0, 0], [1, 0], [1, 1]]);
-    // Heating plant on the roof.
-    const middle = local({ lat: b.box[0], lon: b.box[1] }).setY(y + 9.9);
-    for (const [x, z] of [[-18, -6], [4, 8], [22, -4]]) block(out, concrete, middle.clone().add(new THREE.Vector3(x, 0, z)), edges[0].along, 7, 4, 2.2);
-
-    const land = edges.filter(e => e.facing.dot(AIRSIDE) < -0.6 && e.length > 9);
-    for (const e of land) {
-      // The kerbside canopy: a timber soffit on tall dark steel columns.
-      const reach = 6;
-      const top = [e.from.clone(), e.to.clone(), e.to.clone().addScaledVector(e.facing, reach), e.from.clone().addScaledVector(e.facing, reach)];
-      out.face(timber, top.map(p => p.clone().setY(y + 6.2)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
-      out.face(dark, top.map(p => p.clone().setY(y + 6.7)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
-      wall(out, dark, top[3], top[2], y + 6.2, y + 6.7);
-      for (let s = 1; s < e.length; s += 6) block(out, dark, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, reach - 0.6).setY(y), e.along, 0.35, 0.35, 7.6);
+    for (const t of THREE.ShapeUtils.triangulateShape(shape, [])) {
+      const corners = t.map(i => ring[i].clone().setY(y));
+      out.face(m, corners, corners.map(c => [c.x / 8, c.z / 8]));
     }
-    const front = [...land].sort((p, q) => q.length - p.length)[0];
-    if (front) {
-      const mid = front.from.clone().lerp(front.to, 0.5);
-      sign(out, painted('FAIRBANKS INTERNATIONAL AIRPORT', '#14283c'), mid.clone().setY(y + 9.4), front.facing, Math.min(44, Math.max(24, front.length)), 2.4);
-      const pylon = mid.clone().addScaledVector(front.along, 9).addScaledVector(front.facing, 8).setY(y);
-      block(out, dark, pylon, front.along, 1.4, 0.5, 6);
-      sign(out, painted('ARRIVALS', '#ffffff'), pylon.clone().addScaledVector(front.facing, 0.05).setY(y + 5.2), front.facing, 1.3, 0.5);
-      carPark(out, mid, front.along, front.facing, y);
+  }
+
+  function terminal(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number) {
+    const whole = outline(b.ring, y), hall = outline(b.hall!, y);
+    const landward = (e: { facing: Corner }) => e.facing.dot(AIRSIDE) < -0.45;
+
+    // The concourse and offices: a stone base, weathered metal, a band of windows upstairs.
+    for (const e of whole.edges) {
+      if (landward(e)) continue;
+      wall(out, stone, e.from, e.to, y - 0.5, y + 3.2, 3);
+      wall(out, rust, e.from, e.to, y + 3.2, y + 6, 4);
+      wall(out, glass, e.from, e.to, y + 6, y + 8.6);
+      wall(out, rust, e.from, e.to, y + 8.6, y + 10.4, 4);
+      wall(out, dark, e.from, e.to, y + 10.4, y + 10.9);
+    }
+    lid(out, flat, whole.ring, y + 10.4);
+    for (const block_ of b.blocks ?? []) {
+      const raised = outline(block_, y);
+      for (const e of raised.edges) {
+        wall(out, rust, e.from, e.to, y + 10.4, y + 12.6, 4);
+        wall(out, dark, e.from, e.to, y + 12.6, y + 13);
+      }
+      lid(out, flat, raised.ring, y + 12.6);
     }
 
-    // Jet bridges out to the gates, from the longest walls facing the runways.
-    let gates = 0;
-    for (const e of edges.filter(e => e.facing.dot(AIRSIDE) > 0.6).sort((p, q) => q.length - p.length)) {
-      for (let s = Math.min(8, e.length / 2); s < e.length && gates < 4; s += 32) {
-        const root = e.from.clone().addScaledVector(e.along, s).setY(y);
-        if (withinAny([b], ...latLon(root.clone().addScaledVector(e.facing, 12)))) continue;
-        const elbow = root.clone().addScaledVector(e.facing, 9), head = elbow.clone().addScaledVector(e.facing, 12).addScaledVector(e.along, 6);
-        for (const [from, to] of [[root, elbow], [elbow, head]]) {
-          const d = to.clone().sub(from);
-          block(out, panel, from.clone().lerp(to, 0.5).setY(y + 3.6), d, d.length(), 2.8, 2.9);
-          block(out, glass, from.clone().lerp(to, 0.5).setY(y + 4.6), d, d.length() - 1, 2.9, 1);
-        }
-        block(out, concrete, elbow.clone().setY(y + 3.4), e.along, 4, 4, 3.4);
-        block(out, frame, head, e.facing, 4, 4.2, 6.6);
-        block(out, frame, elbow.clone().lerp(head, 0.7), e.along, 0.6, 0.6, 3.6);
-        gates++;
+    // The entrance hall: two storeys of glass to the road under a deep dark fascia.
+    for (const e of hall.edges) {
+      if (landward(e)) {
+        wall(out, glass, e.from, e.to, y - 0.3, y + 5.6, 4);
+        wall(out, glass, e.from, e.to, y + 5.6, y + 11.6, 4);
+        for (let s = 0; s <= e.length; s += 4) block(out, frame, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, 0.15).setY(y), e.along, 0.16, 0.3, 11.6);
+        wall(out, dark, e.from, e.to, y + 11.6, y + 13.6);
+        // The roof's edge reaches out past the glass.
+        const lip = [e.from, e.to, e.to.clone().addScaledVector(e.facing, 2.2), e.from.clone().addScaledVector(e.facing, 2.2)];
+        out.face(timber, lip.map(p => p.clone().setY(y + 11.6)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+        out.face(dark, lip.map(p => p.clone().setY(y + 12.1)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+        wall(out, dark, lip[3], lip[2], y + 11.6, y + 12.1);
+      } else {
+        wall(out, rust, e.from, e.to, y + 10.4, y + 13.6, 4);
       }
     }
+    lid(out, flat, hall.ring, y + 13.3);
+
+    const land = hall.edges.filter(e => landward(e) && e.length > 9).sort((p, q) => q.length - p.length);
+    for (const e of land) {
+      // The kerbside canopy: a timber soffit on slanting rusted steel columns.
+      const reach = 6.5;
+      const top = [e.from.clone(), e.to.clone(), e.to.clone().addScaledVector(e.facing, reach), e.from.clone().addScaledVector(e.facing, reach)];
+      out.face(timber, top.map(p => p.clone().setY(y + 4.6)), [[0, 0], [e.length / 4, 0], [e.length / 4, 2], [0, 2]]);
+      out.face(dark, top.map(p => p.clone().setY(y + 5)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+      wall(out, rust, top[3], top[2], y + 4.6, y + 5);
+      for (let s = 2; s < e.length; s += 7) block(out, rust, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, reach - 0.5).setY(y), e.along, 0.4, 0.4, 7.4);
+    }
+    const front = land[0];
+    if (front) {
+      // Four orange glass entrance porches, which glow after dark.
+      for (let i = 0; i < 4; i++) {
+        const at = front.from.clone().addScaledVector(front.along, ((i + 0.5) / 4) * front.length).addScaledVector(front.facing, 2.4).setY(y);
+        block(out, porch, at, front.along, 6, 4.6, 4.5);
+        block(out, frame, at.clone().addScaledVector(front.facing, 2.35), front.along, 2.6, 0.15, 2.9);
+      }
+      const mid = front.from.clone().lerp(front.to, 0.5);
+      sign(out, painted('FAIRBANKS INTERNATIONAL AIRPORT', '#f4f1e8'), mid.clone().setY(y + 12.6), front.facing, Math.min(48, front.length * 0.8), 1.7);
+      const pylon = mid.clone().addScaledVector(front.along, front.length * 0.3).addScaledVector(front.facing, 9).setY(y);
+      block(out, dark, pylon, front.along, 1.4, 0.5, 6);
+      sign(out, painted('ARRIVALS', '#ffffff'), pylon.clone().addScaledVector(front.facing, 0.05).setY(y + 5.2), front.facing, 1.3, 0.5);
+    }
+
+    // Jet bridges: a short walkway, a turning drum, the long tube and its cab on wheels.
+    for (const path of b.bridges ?? []) {
+      const points = path.map(([lat, lon]) => local({ lat, lon }).setY(y));
+      for (let i = 0; i + 1 < points.length; i++) {
+        const along = points[i + 1].clone().sub(points[i]), run = along.length(), middle = points[i].clone().lerp(points[i + 1], 0.5);
+        block(out, tube, middle.clone().setY(y + 3.4), along, run, 3, 2.9);
+        block(out, tube, middle.clone().setY(y + 6.3), along, run, 3.2, 0.15);
+        for (let s = 3; s < run; s += 3) block(out, frame, points[i].clone().addScaledVector(along, s / run).setY(y + 3.4), along, 0.12, 3.08, 2.9);
+        if (i) block(out, concrete, points[i].clone().setY(y + 3.2), along, 3.8, 3.8, 3.4);
+      }
+      const head = points[points.length - 1], last = head.clone().sub(points[points.length - 2]).normalize();
+      block(out, frame, head.clone().setY(y + 3.2), last, 3, 4.2, 3.4);
+      const leg = head.clone().addScaledVector(last, -5);
+      block(out, frame, leg, last, 0.6, 2.6, 3.4);
+      block(out, dark, leg, last, 1.1, 3.4, 0.8);
+    }
+
+    for (const lot of b.lots ?? []) lid(out, asphalt, outline(lot, y).ring, y + 0.4);
+    for (const pad of b.pads ?? []) lid(out, apronConcrete, outline(pad, y).ring, y + 0.45);
+    carPark(out, b.rows ?? [], y);
   }
 
   /** The inverse of `local`, near the terminal: enough to ask whether a point is indoors. */
@@ -251,28 +316,31 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     return [at[0] - (p.z - o.z) / 111320, at[1] + (p.x - o.x) / (111320 * Math.cos((at[0] * Math.PI) / 180))];
   };
 
-  /** Rows of parked cars and their lamp posts, across the road from the doors. */
-  function carPark(out: ReturnType<typeof gatherer>, mid: Corner, along: Corner, facing: Corner, y: number) {
-    const paints = ['#8f1f1f', '#20344f', '#d9dadb', '#2b2d30', '#7a7f84', '#3f5a45'].map(c => solid(c));
+  /** Cars in the rows the aerial picture shows, with lamp posts down every other one. */
+  function carPark(out: ReturnType<typeof gatherer>, rows: [number, number][][], y: number) {
+    const paints = ['#8f1f1f', '#20344f', '#d9dadb', '#2b2d30', '#7a7f84', '#3f5a45', '#e8e6e0', '#4a3a30'].map(c => solid(c));
     let n = 0;
-    for (const out_ of [34, 41, 56, 63, 78, 85]) {
-      for (let s = -66; s <= 66; s += 3) {
+    rows.forEach((row, r) => {
+      const [from, to] = row.map(([lat, lon]) => local({ lat, lon }).setY(y));
+      const along = to.clone().sub(from), run = along.length();
+      along.normalize();
+      const across = new THREE.Vector3(-along.z, 0, along.x);
+      for (let s = 1.5; s < run; s += 2.9) {
         n++;
-        const at = mid.clone().addScaledVector(along, s).addScaledVector(facing, out_).setY(y);
-        if (chance(n) > 0.55 || withinAny(buildings, ...latLon(at))) continue;
+        if (chance(n) > 0.7) continue;
+        const at = from.clone().addScaledVector(along, s).setY(y + 0.35);
         const paint = paints[Math.floor(chance(n + 1) * paints.length)];
-        block(out, paint, at.clone().setY(y + 0.35), facing, 4.5, 1.9, 0.75);
-        block(out, frame, at.clone().setY(y + 1.1), facing, 2.3, 1.75, 0.65);
+        block(out, paint, at, across, 4.5, 1.9, 0.75);
+        block(out, frame, at.clone().setY(y + 1.1), across, 2.3, 1.75, 0.65);
       }
-    }
-    for (const out_ of [28, 49, 71]) {
-      for (let s = -60; s <= 60; s += 30) {
-        const at = mid.clone().addScaledVector(along, s).addScaledVector(facing, out_).setY(y);
-        if (withinAny(buildings, ...latLon(at))) continue;
-        block(out, frame, at, along, 0.25, 0.25, 10);
-        block(out, lamp, at.clone().setY(y + 10), along, 1.6, 0.6, 0.35);
+      if (r % 2 === 0) {
+        for (let s = 10; s < run; s += 32) {
+          const at = from.clone().addScaledVector(along, s).addScaledVector(across, 3.5).setY(y);
+          block(out, frame, at, along, 0.25, 0.25, 10);
+          block(out, lamp, at.clone().setY(y + 10), along, 1.6, 0.6, 0.35);
+        }
       }
-    }
+    });
   }
 
   function build() {
@@ -304,8 +372,11 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     setConditions(daylight: number, snow: number) {
       const night = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       glass.emissiveIntensity = night;
+      porch.emissiveIntensity = night * 0.9;
       lamp.color.set(night > 0.3 ? '#ffd08a' : '#6b6558');
       roofs.forEach((r, i) => r.color.copy(roofColours[i]).lerp(new THREE.Color('#e9eef4'), snow * 0.9));
+      asphalt.color.set('#55575b').lerp(new THREE.Color('#c9d0d8'), snow * 0.6);
+      apronConcrete.color.set('#a9a8a0').lerp(new THREE.Color('#dfe5ec'), snow * 0.7);
       flat.color.copy(flatColour).lerp(new THREE.Color('#dfe5ec'), snow * 0.9);
     },
     update(at: LatLon, show: boolean) {

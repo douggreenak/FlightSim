@@ -311,6 +311,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const share = Math.min(0.5, 150 / spots.length);
     for (const { lat, lon, angle } of spots) {
       if (baseAt({ lat, lon }) || random() > share) continue;
+      // The airliners' gates at Fairbanks are no place to tie down a light aircraft.
+      if (Math.hypot((lat - 64.8172) * M_PER_DEG, (lon + 147.868) * 47400) < 160) continue;
       const at = ground([lat, lon], PARKED_HEIGHT);
       if (!at) return undefined;
       // Noses point across the row; the model faces north.
