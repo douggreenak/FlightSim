@@ -24,7 +24,7 @@ import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { regionKind, regionsWanted } from './terrain/regions';
 import { AIR_KINDS, type AirKind } from './atmos';
-import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation, veilFor } from './sky';
+import { parseClouds, sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation, veilFor } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
@@ -371,7 +371,7 @@ async function main() {
     // Dust and insects on the windscreen: most in summer.
     scene.setWindscreenAir(tempC, [0.1, 0.1, 0.15, 0.25, 0.4, 0.5, 0.55, 0.5, 0.35, 0.2, 0.12, 0.1][+month.value - 1]);
     $('tempNote').textContent = `${Math.round(tempC)} °C at the field`;
-    const [cover, baseFt] = clouds.value.split(' ').map(Number);
+    const { cover = 0, baseFt = 0 } = parseClouds(clouds.value)[0] ?? {};
     const rough = roughness({
       windKts: surface[1], gustKts: live && surface[1] === live.wind[1] ? live.gustKts : 0, aglFt, sunElevation: sunUp, tempC,
       baseAglFt: cover ? baseFt - 439 : null, cover: cover || 0,
@@ -610,8 +610,8 @@ async function main() {
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     scene.setAutumn(autumnFor(+month.value));
     // Cover, base and top in feet above sea level.
-    const [cover, baseFt, topFt, falling] = clouds.value.split(' ').map(Number);
-    scene.setClouds(cover ? { cover, baseFt, topFt, falling: !!falling } : null);
+    const [main, ...more] = parseClouds(clouds.value);
+    scene.setClouds(main ?? null, more);
   }
   month.onchange = hour.onchange = visibility.onchange = clouds.onchange = airKind.onchange = () => {
     // Choosing another time leaves today's weather behind.

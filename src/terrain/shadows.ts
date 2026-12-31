@@ -32,15 +32,17 @@ export function createShadows(air: Atmosphere) {
   const raised = new Map<number, THREE.MeshBasicMaterial>();
   // Leaves and needles cut out of pictures throw shadows of the same shapes.
   const cut = new Map<THREE.MeshLambertMaterial, THREE.MeshBasicMaterial>();
-  let wanted = true;
+  let wanted = true, lit = 1;
   return {
+    /** How much of the sun reaches the aircraft past the mountains, 0 to 1: the fake shadows fade in the shade of a range. */
+    set sunlit(value: number) { lit = value; },
     /** Slower computers go without. */
     set enabled(value: boolean) { wanted = value; },
     /** Fades out under cloud and after sunset. */
     update() {
       // Low winter sun on snow throws fainter, shorter shadows than the long dark smears of a high one.
       const low = Math.max(0, Math.min(1, (air.sunDir.value.y - 0.05) / 0.3));
-      const opacity = 0.36 * (1 - 0.45 * air.snow.value) * (0.6 + 0.4 * low) * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
+      const opacity = 0.36 * (1 - 0.45 * air.snow.value) * (0.6 + 0.4 * low) * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12)) * lit;
       for (const material of [solid, ...raised.values(), ...cut.values()]) {
         material.opacity = opacity;
         material.visible = wanted && opacity > 0.02;

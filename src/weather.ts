@@ -29,7 +29,7 @@ export interface LiveWeather {
   visibility: 50 | 10 | 3 | 1;
   /** Wildfire smoke or ice fog where the report says so; otherwise the usual air, with haze following the visibility. */
   air: 'auto' | 'smoke' | 'fog';
-  /** Cover, base and top in feet above sea level, and whether snow or rain is falling; null for a clear sky. */
+  /** Cover, base and top in feet above sea level, and whether snow or rain is falling (see parseClouds in sky.ts, which reads the value); null for a clear sky. */
   cloud: { value: string; label: string } | null;
   /** The altimeter setting in inches of mercury, when the report has a pressure. */
   inHg: number | null;
@@ -57,11 +57,16 @@ export function readWeather(o: Observation): LiveWeather {
   const layer = layers.find(l => COVER[l.amount][0] > 0.5) ?? layers[0];
   let cloud: LiveWeather['cloud'] = null;
   if (layer) {
+    const feet = (l: typeof layer) => Math.round((l.base.value! * 3.28084) / 100) * 100;
     const [cover, word] = COVER[layer.amount];
-    const agl = Math.round((layer.base.value! * 3.28084) / 100) * 100, base = agl + FIELD_FT;
+    const agl = feet(layer), base = agl + FIELD_FT;
+    // The other layers the report gives, up to two, are drawn too: one above, or a few clouds beneath.
+    const more = layers.filter(l => l !== layer).slice(0, 2);
+    const extra = more.map(l => `${COVER[l.amount][0]} ${feet(l) + FIELD_FT} ${feet(l) + FIELD_FT + 2500}`);
     cloud = {
-      value: `${falling ? 1 : cover} ${base} ${base + 2500}${falling ? ' 1' : ''}`,
-      label: `${falling ? 'Snow or rain, ' : ''}${word.toLowerCase()} at ${agl.toLocaleString('en-US')} ft`,
+      value: [`${falling ? 1 : cover} ${base} ${base + 2500}${falling ? ' 1' : ''}`, ...extra].join(';'),
+      label: [`${falling ? 'Snow or rain, ' : ''}${word.toLowerCase()} at ${agl.toLocaleString('en-US')} ft`,
+        ...more.map(l => `${COVER[l.amount][1].toLowerCase()} at ${feet(l).toLocaleString('en-US')} ft`)].join(', '),
     };
   }
   const words = [...(o.presentWeather ?? []).map(w => w.weather ?? ''), o.textDescription ?? ''].join(' ').toLowerCase();

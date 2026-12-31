@@ -113,3 +113,67 @@ export function moonAt(date: Date, lat: number, lon: number): Moon {
   const sun = (280.459 + 0.98564736 * d) * rad + 1.915 * rad * Math.sin((357.529 + 0.98560028 * d) * rad);
   return { elevation, azimuth, lit: (1 - Math.cos(longitude - sun) * Math.cos(latitude)) / 2 };
 }
+
+/**
+ * Up to three layers of cloud from a weather choice: each is "cover base top" in feet above sea level, with a
+ * fourth number of 1 when snow or rain falls from it, and layers are told apart by a semicolon. The first is
+ * the one that matters most (a ceiling, or failing that the lowest); the rest are seen above and below it.
+ */
+export function parseClouds(value: string): Cloud[] {
+  const layers: Cloud[] = [];
+  for (const part of value.split(';').slice(0, 3)) {
+    const [cover, baseFt, topFt, falling] = part.trim().split(/\s+/).map(Number);
+    if (cover > 0 && Number.isFinite(baseFt) && Number.isFinite(topFt)) layers.push({ cover, baseFt, topFt, falling: !!falling });
+  }
+  return layers;
+}
+
+const EARTH_RADIUS_M = 6371000;
+/** How far below the horizontal the sun is still seen from a height, in degrees. */
+export const horizonDip = (heightM: number) => Math.acos(EARTH_RADIUS_M / (EARTH_RADIUS_M + Math.max(0, heightM))) / rad;
+
+/**
+ * The sun as cloud at a height sees it: its sRGB colour (reddening and dimming as it sinks) and how strong it is, 0 to 1.
+ * Cloud stands high, so it keeps the sun for a while after the ground has lost it: the tops go gold, pink and then red
+ * through an Alaska evening, while the bases stay grey-blue.
+ */
+export function cloudSunlight(elevation: number, heightM: number): { colour: [number, number, number]; strength: number } {
+  const e = elevation + horizonDip(heightM);
+  const stops: [number, [number, number, number], number][] = [
+    [-5, [0.42, 0.18, 0.3], 0],
+    [-2.5, [0.78, 0.26, 0.3], 0.22],
+    [0, [1, 0.38, 0.22], 0.55],
+    [3, [1, 0.58, 0.32], 0.85],
+    [10, [1, 0.86, 0.66], 1],
+    [25, [1, 0.96, 0.91], 1],
+  ];
+  if (e <= stops[0][0]) return { colour: stops[0][1], strength: 0 };
+  for (let i = 1; i < stops.length; i++) {
+    const [to, b, sb] = stops[i], [from, a, sa] = stops[i - 1];
+    if (e <= to) {
+      const t = (e - from) / (to - from);
+      return { colour: [0, 1, 2].map(k => mix(a[k], b[k], t)) as [number, number, number], strength: mix(sa, sb, t) };
+    }
+  }
+  const last = stops[stops.length - 1];
+  return { colour: last[1], strength: last[2] };
+}
+
+/**
+ * Where the sun is for the terrain's shadows: the ground is a flat plane here, but the Earth curves away and the
+ * air bends the light, so the sun is seen over mountain ridges for a little while after it has set at sea level.
+ * The low sun is therefore held just above the horizon, which lights the high summits and leaves the valleys in
+ * shade. Null once the light is gone.
+ */
+export function shadowSun(elevation: number): number | null {
+  if (elevation < -5) return null;
+  const lifted = elevation + 1.2 * Math.max(0, Math.min(1, (6 - elevation) / 6));
+  return Math.max(0.3, lifted);
+}
+
+/** How much the last glow of the sun on high ground shows: 0 in full day and in the dark, most just after sunset. */
+export function alpenglow(elevation: number): number {
+  const rise = Math.max(0, Math.min(1, (elevation + 5) / 4));
+  const fall = 1 - Math.max(0, Math.min(1, (elevation - 1.5) / 7));
+  return rise * rise * (3 - 2 * rise) * fall;
+}

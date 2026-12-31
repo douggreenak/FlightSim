@@ -10,7 +10,7 @@ import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports, lampReach } from './terrain/airport';
-import { type Moon, visibilityInCloud, sunlight, skylight, type Cloud } from './sky';
+import { type Moon, visibilityInCloud, sunlight, skylight, cloudSunlight, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
@@ -31,6 +31,8 @@ import { createGrass } from './terrain/grass';
 import { createShadows } from './terrain/shadows';
 import { createAircraftShadow, strength } from './aircraftShadow';
 import { createTerrain } from './terrain/terrain';
+import { createSunShadow, sunReaches } from './terrain/sunShadow';
+import { createPost } from './post';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
 import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
@@ -53,6 +55,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.background = new THREE.Color('#9cc3e6');
   scene.fog = new THREE.Fog('#9cc3e6', 6000, 75000);
   const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 200000);
+  const post = createPost(renderer, scene, camera);
+  // With no graphics card (the browser draws on the processor) the extra passes would only slow it: mountain shadows and glare go without.
+  const software = (() => {
+    try {
+      const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+      return !!info && /swiftshader|llvmpipe|softpipe|software/i.test(String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
+    } catch { return false; }
+  })();
 
   // World axes in metres: x east, y up, z south, relative to the origin.
   let origin: LatLon = { lat: 64.815, lon: -147.856 };
@@ -77,12 +87,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const sceneryShadows = createShadows(air);
+  const sunShadow = createSunShadow();
   // The ground levelled for the runways.
   const level = createFlattener(strips);
   const terrain = createTerrain(local, level, renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows, (clearway => {
     const site = stationGround(sitesOf(navaids));
     return (p: LatLon) => clearway(p) || site(p);
-  })(createClearway(strips)));
+  })(createClearway(strips)), sunShadow.uniforms);
   scene.add(terrain.group);
 
   // Grass stands up round the camera, except on the runways.
@@ -204,7 +215,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}`;
     // Easing in on a display changes the lens every frame: that must not resize the canvas each time.
     if (size !== sized || lens !== lensed) {
-      if (size !== sized) renderer.setSize(w, h, false);
+      if (size !== sized) {
+        renderer.setSize(w, h, false);
+        post.setSize(w, h);
+      }
       sized = size;
       lensed = lens;
       camera.aspect = w / h;
@@ -275,6 +289,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside);
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT, camera);
+    sunShadow.update(renderer, scene, new THREE.Vector3(pos.x, ground ?? 0, pos.z), terrain.revision, air.dull.value, sunElevation, air.sunDir.value);
+    mountains(p, pos);
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
     buildings.update(p, towns);
@@ -305,7 +321,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       model.windscreen({ ...glass, ...glassHeld, sun: air.sunDir.value, glare: sunVisible, light: Math.max(0.05, Math.min(1, daylight * 1.1)), kts: p.groundKts });
     }
     const began = performance.now();
-    renderer.render(scene, camera);
+    if (post.enabled) post.render(motion.dt, daylight);
+    else renderer.render(scene, camera);
     submit += (performance.now() - began - submit) * 0.05;
   }
 
@@ -351,25 +368,75 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(deck);
   const cumulus = createCumulus(air);
   scene.add(cumulus.group);
-  let cloud: Cloud | null = null, clearSm = 50, daylight = 1;
+  // Further layers, as a report may give them: each its own sheet and its own heaps, none of them casting shadows.
+  const above = [0, 1].map(() => ({ deck: createOvercast(air), cumulus: createCumulus(air, false), cloud: null as Cloud | null }));
+  for (const layer of above) scene.add(layer.deck, layer.cumulus.group);
+  let cloud: Cloud | null = null, clearSm = 50, daylight = 1, sunElevation = 45, fullClouds = true;
 
-  function setClouds(value: Cloud | null) {
+  /** Every layer in the sky, the main one first. */
+  const skyLayers = () => [cloud, ...above.map(l => l.cloud)].filter((c): c is Cloud => !!c);
+
+  /** Each layer is lit by the sun as it is seen at that height: gold and red at dusk, long after the ground is dark. */
+  function lightClouds() {
+    const light = (c: Cloud | null) => {
+      const { colour, strength } = cloudSunlight(sunElevation, ((c?.baseFt ?? 0) + (c?.topFt ?? 0)) * 0.5 * M_PER_FT);
+      return new THREE.Color().setRGB(colour[0] * strength, colour[1] * strength, colour[2] * strength, THREE.SRGBColorSpace);
+    };
+    deck.setLight(light(cloud));
+    cumulus.setLight(light(cloud), fullClouds);
+    for (const layer of above) {
+      layer.deck.setLight(light(layer.cloud));
+      layer.cumulus.setLight(light(layer.cloud), fullClouds);
+    }
+  }
+
+  function setClouds(value: Cloud | null, more: Cloud[] = []) {
     cloud = value;
     cumulus.set(value && value.cover < 0.9 ? value.cover : 0);
+    above.forEach((layer, i) => {
+      layer.cloud = more[i] ?? null;
+      layer.cumulus.set(layer.cloud && layer.cloud.cover < 0.9 ? layer.cloud.cover : 0);
+    });
+    lightClouds();
+  }
+
+  /** How much of the sun reaches the aircraft past the mountains (smoothed), and when that was last worked out. */
+  let sunReached = 1, sunReachedAt = 0, sunReachTarget = 1;
+  /** Looks along the sun's rays for ridges, a couple of times a second: the trees, buildings and aircraft dim in a valley's shade like the ground. */
+  function mountains(p: LatLon, pos: THREE.Vector3) {
+    const now = performance.now(), lifted = shadowSun(sunElevation);
+    if (now - sunReachedAt > 500) {
+      sunReachedAt = now;
+      if (sunShadow.uniforms.sunShadowOn.value <= 0 || lifted === null) sunReachTarget = 1;
+      else {
+        const horizontal = Math.hypot(air.sunDir.value.x, air.sunDir.value.z) || 1, kx = 111320 * Math.cos((p.lat * Math.PI) / 180);
+        // The coarse heights (already fetched for radio paths) do for far ridges; the close ones need the fine.
+        sunReachTarget = sunReaches((x, z) => {
+          const at = { lat: p.lat - (z - pos.z) / 111320, lon: p.lon + (x - pos.x) / kx };
+          return Math.hypot(x - pos.x, z - pos.z) < 3000 ? terrain.heightAt(at) : terrain.farHeightAt(at);
+        }, pos.x, pos.y, pos.z,
+          [air.sunDir.value.x / horizontal, air.sunDir.value.z / horizontal], Math.tan((lifted * Math.PI) / 180));
+        // Only as strong as the shadows themselves are.
+        sunReachTarget = 1 - (1 - sunReachTarget) * sunShadow.uniforms.sunShadowOn.value;
+      }
+    }
+    sunReached += (sunReachTarget - sunReached) * 0.06;
+    sceneryShadows.sunlit = sunReached;
   }
 
   let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0;
   /** What the sun and sky would light the aircraft with in clear air. */
   let lighting = { hemisphere: 1.7, sun: 1.2 }, reflectedDull = 0;
   function weather(at: THREE.Vector3, altFt: number) {
-    const visible = visibilityInCloud(cloud, altFt, clearSm), far = visible * 1609;
+    const layers = skyLayers();
+    const visible = Math.min(visibilityInCloud(cloud, altFt, clearSm), ...above.map(l => visibilityInCloud(l.cloud, altFt, clearSm))), far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
     fog.near = Math.min(4500, far * 0.1);
     fog.far = Math.min(58000, far);
     // Inside cloud everything turns grey-white.
     const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
     const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1));
-    const under = !!cloud && cloud.cover >= 0.9 && altFt < cloud.topFt;
+    const under = layers.some(c => c.cover >= 0.9 && altFt < c.topFt);
     air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
     cameraAltM = at.y;
     lut.update(cameraAltM);
@@ -392,7 +459,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     }
     // In cloud or under an overcast there is no direct sun: the aircraft is lit evenly and more dimly, not as in open sun.
     const dull = air.dull.value;
-    sun.intensity = lighting.sun * sunlight(dull);
+    sun.intensity = lighting.sun * sunlight(dull) * (0.2 + 0.8 * sunReached);
     hemisphere.intensity = lighting.hemisphere * skylight(dull, thick);
     model.murk(Math.round(thick * 0.5 * 20) / 20);
     cloudThick = thick;
@@ -405,10 +472,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     mist.update(camera.position, thick, fog.color, fog.far);
     (scene.background as THREE.Color).copy(fog.color);
     cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
-    deck.visible = !!cloud && cloud.cover >= 0.9 && thick < 1;
-    if (!deck.visible) return;
-    const base = cloud!.baseFt * M_PER_FT, top = cloud!.topFt * M_PER_FT;
-    deck.position.set(at.x, altFt * M_PER_FT > (base + top) / 2 ? top : base, at.z);
+    above.forEach(l => l.cumulus.update(at, (l.cloud?.baseFt ?? 0) * M_PER_FT));
+    // A sheet lies at the base or the top, whichever faces the aircraft.
+    for (const [sheet, c] of [[deck, cloud], ...above.map(l => [l.deck, l.cloud] as const)] as const) {
+      sheet.visible = !!c && c.cover >= 0.9 && thick < 1;
+      if (!sheet.visible) continue;
+      const base = c!.baseFt * M_PER_FT, top = c!.topFt * M_PER_FT;
+      sheet.position.set(at.x, altFt * M_PER_FT > (base + top) / 2 ? top : base, at.z);
+    }
   }
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
@@ -435,6 +506,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     lut.update(cameraAltM);
     const baked = lut.supported ? lut.colours() : null;
     bake.refresh();
+    sunElevation = sunAt.elevation;
+    lightClouds();
     const el = (sunAt.elevation * Math.PI) / 180, az = (sunAt.azimuth * Math.PI) / 180;
     air.sunDir.value.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
     // Orange when low, nearly white when high.
@@ -503,6 +576,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     setLowDetail(name === 'low');
     model.setEffects(windowLayer);
     lut.setAerial(name !== 'low');
+    fullClouds = name !== 'low';
+    sunShadow.enabled = name !== 'low' && !software;
+    post.enabled = name === 'high' && !software;
+    sunShadow.resolution = name === 'high' ? 2048 : 1024;
+    lightClouds();
     fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
     setScale(scale);
   }

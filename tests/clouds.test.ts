@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { heap } from '../src/clouds';
+import { heap, puffPixels } from '../src/clouds';
+import { alpenglow, cloudSunlight, parseClouds, shadowSun } from '../src/sky';
 
 const cells = Array.from({ length: 400 }, (_, k) => [k % 20, Math.floor(k / 20)] as const);
 
@@ -31,5 +32,89 @@ describe('cumulus', () => {
         expect(Math.hypot(p.x - h.x, p.z - h.z)).toBeLessThan(h.wide);
       }
     }
+  });
+});
+
+describe('puff pictures', () => {
+  const pixels = puffPixels();
+  it('has eight pictures side by side, with shape, lean and thickness', () => {
+    expect(pixels.length).toBe(256 * 8 * 256 * 4);
+    let shape = 0, core = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] > 128) shape++;
+      if (pixels[i + 2] > 200) core++;
+    }
+    // A good share of each picture is cloud, and some of that is thick.
+    expect(shape / (pixels.length / 4)).toBeGreaterThan(0.1);
+    expect(core).toBeGreaterThan(1000);
+  });
+  it('is the same picture every time', () => {
+    expect(Array.from(puffPixels().subarray(0, 4000))).toEqual(Array.from(pixels.subarray(0, 4000)));
+  });
+  it('leans every surface by less than a right angle, and thins to nothing at the rim', () => {
+    for (let i = 0; i < pixels.length; i += 4 * 37) {
+      const x = pixels[i] / 127.5 - 1, y = pixels[i + 1] / 127.5 - 1;
+      expect(Math.hypot(x, y)).toBeLessThan(1.02);
+      // No thickness where there is no cloud.
+      if (pixels[i + 3] === 0) expect(pixels[i + 2]).toBe(0);
+    }
+  });
+  it('leans the left side of a lobe to the left and its upper side up', () => {
+    // Average lean over the left and the top third of the opaque part of the first picture.
+    let left = 0, right = 0, top = 0, bottom = 0;
+    const wide = 256 * 8;
+    for (let row = 0; row < 256; row++) {
+      for (let col = 0; col < 256; col++) {
+        const o = (row * wide + col) * 4;
+        if (pixels[o + 3] < 128) continue;
+        const nx = pixels[o] - 127.5, ny = pixels[o + 1] - 127.5;
+        // Rows count from the bottom of the picture.
+        if (col < 100) left += nx; else if (col > 156) right += nx;
+        if (row > 156) top += ny; else if (row < 100) bottom += ny;
+      }
+    }
+    expect(left).toBeLessThan(right);
+    expect(top).toBeGreaterThan(bottom);
+  });
+});
+
+describe('clouds lit by the sun', () => {
+  it('reads one layer or several from a weather choice', () => {
+    expect(parseClouds('0')).toEqual([]);
+    expect(parseClouds('0.7 4500 6500')).toEqual([{ cover: 0.7, baseFt: 4500, topFt: 6500, falling: false }]);
+    expect(parseClouds('1 1800 6000 1')[0].falling).toBe(true);
+    const three = parseClouds('1 2000 4500;0.4 9000 11500;0.2 20000 22500;0.3 30000 31000');
+    expect(three.map(c => c.baseFt)).toEqual([2000, 9000, 20000]);
+  });
+  it('turns the cloud tops from white to gold to red as the sun sinks, and keeps them lit after the ground is dark', () => {
+    const noon = cloudSunlight(40, 2000), low = cloudSunlight(3, 2000), set = cloudSunlight(-1, 2000);
+    expect(noon.strength).toBe(1);
+    expect(low.colour[2]).toBeLessThan(noon.colour[2]);
+    expect(set.colour[1]).toBeLessThan(low.colour[1]);
+    expect(set.strength).toBeLessThan(low.strength);
+    // High cloud sees the sun longer than low cloud, which sees it longer than the ground.
+    expect(cloudSunlight(-2, 8000).strength).toBeGreaterThan(cloudSunlight(-2, 500).strength);
+    expect(cloudSunlight(-3, 0).strength).toBeGreaterThan(0);
+    expect(cloudSunlight(-12, 9000).strength).toBe(0);
+  });
+});
+
+describe('terrain shadows', () => {
+  it('holds a low sun just above the horizon, so that the summits stay lit and the valleys are shaded, until the light is gone', () => {
+    expect(shadowSun(-1)).toBe(0.3);
+    expect(shadowSun(-4)).toBe(0.3);
+    expect(shadowSun(-6)).toBeNull();
+    // By day it follows the sun, never far from the true elevation.
+    expect(shadowSun(30)).toBe(30);
+    expect(shadowSun(3)! - 3).toBeLessThan(1.3);
+    // And never drops as the sun rises.
+    for (let e = -4; e < 40; e += 0.5) expect(shadowSun(e + 0.5)!).toBeGreaterThanOrEqual(shadowSun(e)! - 1e-9);
+  });
+  it('shows alpenglow after sunset only', () => {
+    expect(alpenglow(30)).toBe(0);
+    expect(alpenglow(-8)).toBe(0);
+    expect(alpenglow(-1)).toBeGreaterThan(0.8);
+    expect(alpenglow(-3)).toBeGreaterThan(0.1);
+    expect(alpenglow(-3)).toBeLessThan(alpenglow(-1));
   });
 });

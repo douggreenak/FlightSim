@@ -12,6 +12,7 @@ import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
 import { createWater, type Water } from './water';
+import { SUN_SHADOW_GLSL, TERRAIN_LAYER } from './sunShadow';
 import { createElevation, download, imagery, type Dem } from './source';
 import { remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
@@ -27,7 +28,7 @@ interface Node { mesh?: THREE.Mesh; stand?: Stand; built?: number; loading?: boo
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
-  cutBack: (p: LatLon) => boolean = () => false) {
+  cutBack: (p: LatLon) => boolean = () => false, sunShadow: Record<string, { value: unknown }> = {}) {
   const group = new THREE.Group();
   const elevation = createElevation();
   const water = createWater();
@@ -55,13 +56,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Goes up when the map data changes, and tiles built before then are due to be redone. */
   let version = 0;
   let detail: Detail = DETAIL.normal;
+  /** A number that changes when other tiles are on show, so that what is cast from them can be redone. */
+  let shownHash = 0, shownBefore = 0, revision = 0;
   /** Metres within which every tile is one of the closest, and so has its trees. */
   const treeReach = { value: tileWidthM({ z: MAX_ZOOM - 1, x: 0, y: 4286 }) * DETAIL.normal.reach * 1.2 };
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: tileWidthM({ z: RING_ZOOM - 2, x: 0, y: 1071 }) * DETAIL.normal.reach * 0.95 };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -78,6 +81,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform sampler2D waterMask, detailMap, vegMap;
       varying vec3 vSlope, vAt;
       ${BEAM}
+      ${SUN_SHADOW_GLSL}
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
       float grain(vec2 p) {
         vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -484,6 +488,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // Sand and gravel at the water's edge is wet, and darker for it.
       land *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * smoothstep(0.35, 0.65, shore) * (1.0 - wet));
+      // Mountains shade the valleys; after sunset only the summits still see the sun, and they glow.
+      float sunLit = 1.0;
+      if (sunShadowOn > 0.0) {
+        vec3 lean = normalize(vSlope);
+        sunLit = terrainSun(vAt, lean);
+        // Where the Earth's own shadow has climbed above the ground, nothing is in the sun.
+        if (earthShadow > 1.0) sunLit *= smoothstep(earthShadow - 250.0, earthShadow + 250.0, vAt.y);
+        // Faces turned from the sun are dark already, through their slope.
+        sunLit = mix(sunLit, 1.0, 1.0 - smoothstep(0.0, 0.3, dot(lean, shadowDir)));
+        sunLit = mix(1.0, sunLit, sunShadowOn);
+        // Shade is lit by the sky alone: blue, and the less dark the lower the sun, which gave little light anyway.
+        vec3 shaded = mix(vec3(0.6, 0.69, 0.88), vec3(0.34, 0.42, 0.63), smoothstep(0.03, 0.45, sunDir.y)) * mix(1.0, 1.15, snow);
+        land *= mix(min(shaded, vec3(1.0)), vec3(1.0), sunLit);
+      }
       // Cloud shadows: look back along the sunlight to the height of the cloud.
       if (cloudShade > 0.0 && sunDir.y > 0.05) {
         vec2 under = vAt.xz + sunDir.xz * ((cloudBase + 150.0 - vAt.y) / max(sunDir.y, 0.18));
@@ -494,6 +512,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       diffuseColor *= vec4(land, ground.a);
       diffuseColor.rgb += rich * beam(vAt);
+      // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
+      if (alpenglow > 0.0 && sunShadowOn > 0.0) {
+        float face = clamp(dot(normalize(vSlope), sunDir) + 0.4, 0.0, 1.0);
+        float high = smoothstep(150.0, 1500.0, vAt.y) * 0.6 + 0.4;
+        diffuseColor.rgb += max(rich, vec3(0.1)) * vec3(1.0, 0.5, 0.36) * alpenglow * sunLit * face * high * (1.0 - dull) * 0.95;
+      }
       // After dark the street lamps lie on the road in pools.
       float lamps = road * (1.0 - smoothstep(0.1, 0.35, daylight));
       diffuseColor.rgb += vec3(0.11, 0.065, 0.022) * lamps * mix(0.55, smoothstep(0.35, 0.8, grain(vAt.xz / 28.0)), 1.0 - smoothstep(1500.0, 5000.0, length(vAt - cameraPosition)));
@@ -675,6 +699,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         stand = plant(t, dem, image, centre, outline);
       }
       mesh.visible = false;
+      mesh.layers.enable(TERRAIN_LAYER);
       // The tile it replaces stayed on screen until now.
       dispose(node);
       node.mesh = mesh;
@@ -733,6 +758,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     request(t, n);
     if (n.mesh) {
       n.mesh.visible = true;
+      shownHash = (shownHash + n.mesh.id * 2654435761) >>> 0;
       const distance = tileDistanceM(t, at, heightM);
       if (n.stand && detail.scenery) {
         const close = distance < NEAR_TREES_M;
@@ -751,6 +777,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h + relief(p, h, 17));
     },
+    /** Goes up when the tiles on show are not the ones of the last frame. */
+    get revision() { return revision; },
     /** Tiles still on their way. */
     get pending() { return pending; },
     /** Trees drawn now per layer, for the debug readout. */
@@ -815,6 +843,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       frame++;
       shown = [];
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
+      shownHash = 0;
       const roots = rootTiles(at);
       // The coarse tiles go first, so that there is ground out to the horizon while the fine ones load.
       for (const root of roots) if (!node(root).mesh) request(root, node(root));

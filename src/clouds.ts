@@ -8,12 +8,17 @@ const RELIEF = 200;
 const VARIANTS = 8;
 const CELL = 2600, REACH = 9, SPAN = (2 * REACH + 1) * CELL;
 
-/** Eight ragged puffs side by side: the shade in red, the shape in alpha. */
-function puffs() {
-  const side = 256, c = document.createElement('canvas');
-  c.width = side * VARIANTS;
-  c.height = side;
-  const g = c.getContext('2d')!, image = g.createImageData(side * VARIANTS, side);
+/** Pixels along one side of a puff picture. */
+const SIDE = 256;
+
+/**
+ * Eight ragged puffs side by side, as bytes: the surface's lean in red (left to right) and green (down to up), how
+ * thick the puff is in blue (0 at the rim, 255 in the core) and its shape in alpha. Made from the same
+ * heap of rounded lobes as before, whose density is also read as a height, so that each puff is a dome.
+ */
+export function puffPixels(): Uint8Array {
+  const side = SIDE, wide = side * VARIANTS;
+  const out = new Uint8Array(wide * side * 4);
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const hash = (x: number, y: number) => {
@@ -24,6 +29,24 @@ function puffs() {
     const i = Math.floor(x), j = Math.floor(y), u = (x - i) ** 2 * (3 - 2 * (x - i)), v = (y - j) ** 2 * (3 - 2 * (y - j));
     const top = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
     return top + (hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u - top) * v;
+  };
+  const alpha = new Float32Array(side * side), blur = new Float32Array(side * side), thick = new Float32Array(side * side), tmp = new Float32Array(side * side);
+  /** A box blur, twice over, on a square picture: close enough to a soft one. */
+  const soften = (field: Float32Array, radius: number) => {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const [from, to, across] of [[field, tmp, true], [tmp, field, false]] as const) {
+        for (let y = 0; y < side; y++) {
+          for (let x = 0; x < side; x++) {
+            let total = 0;
+            for (let k = -radius; k <= radius; k++) {
+              const xx = across ? Math.max(0, Math.min(side - 1, x + k)) : x, yy = across ? y : Math.max(0, Math.min(side - 1, y + k));
+              total += from[yy * side + xx];
+            }
+            to[y * side + x] = total / (2 * radius + 1);
+          }
+        }
+      }
+    }
   };
   for (let k = 0; k < VARIANTS; k++) {
     // A heap of rounded lobes, whose edges noise then breaks up.
@@ -36,17 +59,42 @@ function puffs() {
         for (const l of lobes) dense = Math.max(dense, 1 - Math.hypot(wx - l.x, wy - l.y) / (l.r * 1.25));
         const wisp = noise(px / 9 + k * 5, py / 9) * 0.6 + noise(px / 4, py / 4 + k * 3) * 0.4;
         const edge = Math.max(0, 1 - Math.hypot(x, y)) * 4;
-        const alpha = Math.max(0, Math.min(1, (dense * 1.9 + (wisp - 0.55) * 0.55) * Math.min(1, edge)));
-        // Each lobe is lit from above.
-        const at = (py * side * VARIANTS + k * side + px) * 4;
-        image.data[at] = image.data[at + 1] = image.data[at + 2] = Math.round(255 * Math.max(0.55, Math.min(1, 0.86 - y * 0.22 + (wisp - 0.5) * 0.2)));
-        image.data[at + 3] = Math.round(255 * alpha);
+        const a = Math.max(0, Math.min(1, (dense * 1.9 + (wisp - 0.55) * 0.55) * Math.min(1, edge)));
+        const at = py * side + px;
+        alpha[at] = a;
+        // Lobe tops are high, and the wisps add a little roughness.
+        blur[at] = thick[at] = Math.max(0, dense) * 0.8 + a * 0.25 + (wisp - 0.5) * 0.05 * a;
+      }
+    }
+    soften(blur, 4);
+    soften(thick, 9);
+    for (let py = 0; py < side; py++) {
+      for (let px = 0; px < side; px++) {
+        const at = py * side + px, left = blur[py * side + Math.max(0, px - 1)], right = blur[py * side + Math.min(side - 1, px + 1)];
+        const above = blur[Math.max(0, py - 1) * side + px], below = blur[Math.min(side - 1, py + 1) * side + px];
+        // The surface leans away from where it is higher; a lean toward the top of the picture is up.
+        let nx = (left - right) * 9, ny = (below - above) * 9;
+        const length = Math.hypot(nx, ny);
+        if (length > 0.97) { nx *= 0.97 / length; ny *= 0.97 / length; }
+        // The picture's top row is the top of the puff.
+        const o = ((side - 1 - py) * wide + k * side + px) * 4;
+        out[o] = Math.round(255 * (nx * 0.5 + 0.5));
+        out[o + 1] = Math.round(255 * (ny * 0.5 + 0.5));
+        out[o + 2] = Math.round(255 * Math.max(0, Math.min(1, thick[at] * 1.9 * Math.min(1, alpha[at] * 3))));
+        out[o + 3] = Math.round(255 * alpha[at]);
       }
     }
   }
-  g.putImageData(image, 0, 0);
-  const t = new THREE.CanvasTexture(c);
+  return out;
+}
+
+function puffs() {
+  const t = new THREE.DataTexture(puffPixels(), SIDE * VARIANTS, SIDE, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   t.anisotropy = 4;
+  t.needsUpdate = true;
   return t;
 }
 
@@ -74,11 +122,41 @@ export function heap(i: number, j: number, cover: number, second = false): Heap 
   return { x, z, wide, puffs: list };
 }
 
-/** Fair-weather cumulus on a grid that travels with the aircraft, casting shadows on the ground. */
-export function createCumulus(air: Atmosphere) {
+/**
+ * How sunlight and sky light a cloud (GLSL), shared by the heaps and the sheets: a puff scatters light toward the
+ * sun (the silver edge, brightest looking at the sun), is darkest in a thick core turned away from it, and takes the
+ * colour of the sky for its shade. Given the surface's lean, how thick it is, the way it is seen and where it is.
+ */
+const LIGHTING = `
+  uniform vec3 cloudSun;
+  float hg(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+  // sky: horizon and zenith colours; high: 0 at the base of the cloud to 1 at its top; seen: toward the sun is 1.
+  vec3 lightCloud(vec3 n, float thick, float high, float seen, vec3 horizon, vec3 zenith, float daylight, vec3 sunDir) {
+    float toSun = dot(n, sunDir);
+    float facing = clamp(toSun * 0.5 + 0.5, 0.0, 1.0);
+    // Forward scattering (g 0.6) lights a cloud seen against the sun; back scattering (g -0.3) fills the rest, so shade is never black.
+    float phase = clamp(mix(hg(seen, -0.3), hg(seen, 0.6), 0.3), 0.4, 2.6);
+    // The deeper into the cloud, the more of the sun is lost on the way in; the rim lets it through.
+    float beer = exp(-2.2 * thick * (1.0 - facing));
+    float powder = 1.0 - exp(-3.0 * thick);
+    float direct = facing * facing * beer * mix(0.7, 1.0, powder) * mix(0.65, 1.0, high);
+    // The thin edge of a cloud with the sun behind it glows.
+    float silver = pow(max(seen, 0.0), 5.0) * (1.0 - thick * 0.7) * (0.5 + 0.5 * facing) * 1.3;
+    // Shade is blue-grey sky light: the zenith from above, the haze from the side, a darker ground-bounce below.
+    float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 sky = mix(horizon * 0.55, mix(horizon, zenith, 0.6) * 0.78, smoothstep(0.1, 0.9, up)) * mix(1.0, 0.8, thick);
+    // With the sun low, the sky round it glows in its colour and fills the shade on that side.
+    vec3 glow = cloudSun * 0.22 * (0.35 + 0.65 * clamp(seen * 0.5 + 0.5, 0.0, 1.0)) * (1.0 - smoothstep(0.08, 0.45, sunDir.y));
+    return sky * max(daylight, 0.07) + glow + cloudSun * (direct * phase * 0.78 + silver);
+  }
+`;
+
+/** Fair-weather cumulus on a grid that travels with the aircraft, casting shadows on the ground when asked. */
+export function createCumulus(air: Atmosphere, castsShadow = true) {
   const uniforms = {
     map: { value: puffs() }, base: { value: 0 }, eye: { value: new THREE.Vector3() },
-    sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, daylight: air.daylight,
+    sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, zenith: air.zenith, daylight: air.daylight,
+    cloudSun: { value: new THREE.Color(1, 1, 1) }, rich: { value: 1 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -93,7 +171,8 @@ export function createCumulus(air: Atmosphere) {
       varying vec2 vUv;
       varying vec3 vWorld;
       varying vec2 vPart;
-      varying float vFade;
+      varying vec3 vBulk;
+      varying float vFade, vFlip;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
@@ -102,7 +181,10 @@ export function createCumulus(air: Atmosphere) {
         vec3 middle = centre + vec3(0.0, base, 0.0);
         vWorld = middle + (right * position.x * abs(puff.w) + up * position.y * 0.82) * puff.x;
         vUv = vec2((mix(1.0 - uv.x, uv.x, step(0.0, puff.w)) + puff.y) * ${(1 / VARIANTS).toFixed(4)}, uv.y);
-        float toward = dot(normalize(vec3(side.x, puff.z - 0.4, side.y) + 0.001), sunDir);
+        vFlip = step(0.0, puff.w) * 2.0 - 1.0;
+        // The heap as a whole is a dome: its flanks face outward, its top faces up.
+        vBulk = normalize(vec3(side.x, (puff.z - 0.35) * 1.6, side.y) + 0.001);
+        float toward = dot(vBulk, sunDir);
         vPart = vec2(puff.z + position.y * 0.3, toward);
         float away = distance(eye, middle);
         // Fade where the grid ends, and before flying through a puff's flat picture.
@@ -112,14 +194,16 @@ export function createCumulus(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform sampler2D map;
-      uniform float base, daylight;
-      uniform vec3 eye, sunColor, horizon;
+      uniform float base, daylight, rich;
+      uniform vec3 eye, sunColor, horizon, zenith, sunDir;
       varying vec2 vUv;
       varying vec3 vWorld;
       varying vec2 vPart;
-      varying float vFade;
+      varying vec3 vBulk;
+      varying float vFade, vFlip;
       #include <common>
       #include <logdepthbuf_pars_fragment>
+      ${LIGHTING}
       void main() {
         #include <logdepthbuf_fragment>
         vec4 tex = texture2D(map, vUv);
@@ -127,10 +211,26 @@ export function createCumulus(air: Atmosphere) {
         float alpha = tex.a * vFade * smoothstep(base - 25.0, base + 70.0, vWorld.y);
         if (alpha < 0.01) discard;
         float high = clamp(vPart.x, 0.0, 1.0);
-        float lit = clamp(0.25 + 0.55 * high + 0.4 * vPart.y, 0.0, 1.0);
-        vec3 shadowed = mix(vec3(0.30, 0.35, 0.44), horizon, 0.25);
-        vec3 bright = mix(vec3(1.0), sunColor, 0.6) * 0.98;
-        vec3 colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, (tex.r - 0.55) / 0.45) * max(daylight, 0.07);
+        vec3 colour;
+        vec3 view = normalize(vWorld - cameraPosition);
+        if (rich > 0.5) {
+          // The surface of the puff in the picture, turned to face the camera, leaned toward the shape of the whole heap.
+          vec2 lean = (tex.rg * 2.0 - 1.0) * vec2(vFlip, 1.0);
+          vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+          vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+          vec3 back = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+          vec3 n = normalize(right * lean.x + up * lean.y + back * sqrt(max(0.05, 1.0 - dot(lean, lean))) + vBulk * 0.8);
+          // Cumulus bases are shaded: the heap's underside takes no direct light.
+          float underside = smoothstep(0.35, 0.0, high);
+          vec3 lit = lightCloud(n, tex.b, high, dot(view, sunDir), horizon, zenith, daylight, sunDir);
+          colour = lit * (1.0 - 0.3 * underside);
+        } else {
+          float lit = clamp(0.25 + 0.55 * high + 0.4 * vPart.y, 0.0, 1.0);
+          vec3 shadowed = mix(vec3(0.30, 0.35, 0.44), horizon, 0.25);
+          vec3 bright = mix(vec3(1.0), sunColor, 0.6) * 0.98;
+          colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, clamp(tex.g * 0.5 + 0.5, 0.0, 1.0)) * max(daylight, 0.07);
+        }
+        colour = min(colour, vec3(1.0));
         float away = distance(eye, vWorld);
         colour = mix(colour, horizon, smoothstep(5000.0, ${(SPAN * 0.47).toFixed(1)}, away) * 0.75);
         gl_FragColor = vec4(colour, alpha * 0.93);
@@ -143,10 +243,10 @@ export function createCumulus(air: Atmosphere) {
 
   // Where cloud stands between the ground and the sun, painted from above.
   const shadows = document.createElement('canvas');
-  shadows.width = shadows.height = 1024;
+  shadows.width = shadows.height = castsShadow ? 1024 : 1;
   const shadowMap = new THREE.CanvasTexture(shadows);
   shadowMap.flipY = false;
-  air.cloudMap.value = shadowMap;
+  if (castsShadow) air.cloudMap.value = shadowMap;
 
   let cover = 0, cell = '', list: (Puff & { sun?: number })[] = [];
   const sorted = new THREE.Vector3(Infinity, 0, 0);
@@ -154,7 +254,7 @@ export function createCumulus(air: Atmosphere) {
   function clear() {
     cell = '';
     sorted.x = Infinity;
-    air.cloudShade.value = 0;
+    if (castsShadow) air.cloudShade.value = 0;
   }
 
   /** Gathers the clouds around a cell and paints their shadows. */
@@ -186,21 +286,23 @@ export function createCumulus(air: Atmosphere) {
     group.add(mesh);
 
     const x0 = (ci - REACH) * CELL, z0 = (cj - REACH) * CELL, scale = shadows.width / SPAN;
-    const g = shadows.getContext('2d')!;
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, shadows.width, shadows.height);
-    for (const h of heaps) {
-      for (const p of h.puffs) {
-        const x = (p.x - x0) * scale, y = (p.z - z0) * scale, r = p.size * 0.5 * scale;
-        const soft = g.createRadialGradient(x, y, 0, x, y, r);
-        soft.addColorStop(0, 'rgba(255,255,255,0.75)');
-        soft.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = soft;
-        g.fillRect(x - r, y - r, r * 2, r * 2);
+    if (castsShadow) {
+      const g = shadows.getContext('2d')!;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, shadows.width, shadows.height);
+      for (const h of heaps) {
+        for (const p of h.puffs) {
+          const x = (p.x - x0) * scale, y = (p.z - z0) * scale, r = p.size * 0.5 * scale;
+          const soft = g.createRadialGradient(x, y, 0, x, y, r);
+          soft.addColorStop(0, 'rgba(255,255,255,0.75)');
+          soft.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = soft;
+          g.fillRect(x - r, y - r, r * 2, r * 2);
+        }
       }
+      air.cloudArea.value.set(x0, z0, SPAN);
+      shadowMap.needsUpdate = true;
     }
-    air.cloudArea.value.set(x0, z0, SPAN);
-    shadowMap.needsUpdate = true;
     sorted.x = Infinity;
   }
 
@@ -228,10 +330,15 @@ export function createCumulus(air: Atmosphere) {
       cover = value;
     },
     clear,
+    /** The sun's light on this cloud, its colour times its strength; and whether to light the puffs fully (not on Low). */
+    setLight(colour: THREE.Color, full = true) {
+      uniforms.cloudSun.value.copy(colour);
+      uniforms.rich.value = full ? 1 : 0;
+    },
     update(at: THREE.Vector3, baseM: number) {
       group.visible = cover > 0;
       if (!group.visible) {
-        air.cloudShade.value = 0;
+        if (castsShadow) air.cloudShade.value = 0;
         return;
       }
       const ci = Math.floor(at.x / CELL), cj = Math.floor(at.z / CELL);
@@ -241,8 +348,10 @@ export function createCumulus(air: Atmosphere) {
       }
       uniforms.base.value = baseM;
       uniforms.eye.value.copy(at);
-      air.cloudBase.value = baseM;
-      air.cloudShade.value = 1;
+      if (castsShadow) {
+        air.cloudBase.value = baseM;
+        air.cloudShade.value = 1;
+      }
       if (at.distanceTo(sorted) > 150) sort(at, baseM);
     },
   };
@@ -252,7 +361,7 @@ export function createCumulus(air: Atmosphere) {
 export function createOvercast(air: Atmosphere) {
   const uniforms = {
     noise: { value: noiseTexture() }, sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon,
-    daylight: air.daylight, cover: { value: 1 },
+    daylight: air.daylight, cover: { value: 1 }, cloudSun: { value: new THREE.Color(1, 1, 1) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -270,7 +379,7 @@ export function createOvercast(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform sampler2D noise;
-      uniform vec3 sunDir, sunColor, horizon;
+      uniform vec3 sunDir, sunColor, horizon, cloudSun;
       uniform float daylight, cover;
       varying vec3 vWorld;
       #include <common>
@@ -289,7 +398,7 @@ export function createOvercast(air: Atmosphere) {
         #include <logdepthbuf_fragment>
         vec2 p = vWorld.xz;
         float away = distance(cameraPosition, vWorld);
-        vec3 colour;
+        vec3 colour, glow = vec3(0.0);
         float h = billow(p);
         if (cameraPosition.y > vWorld.y) {
           // From above the sheet is the roof of a slab: the tops lie up to RELIEF below it, so that
@@ -316,12 +425,16 @@ export function createOvercast(air: Atmosphere) {
           lit = mix(1.0, lit, near);
           float sunlit = max(dot(n, sunDir), 0.0) * lit;
           // From above: blue-grey hollows and bright sunward slopes.
-          colour = vec3(0.30, 0.37, 0.50) + vec3(0.14) * smoothstep(0.3, 0.75, h) + mix(vec3(1.0), sunColor, 0.6) * sunlit * 0.6;
+          // The sun's own colour: gold, pink or red when it is low, and still on the tops after the ground has lost it.
+          colour = vec3(0.30, 0.37, 0.50) + vec3(0.14) * smoothstep(0.3, 0.75, h);
+          glow = cloudSun * sunlit * 0.6;
         } else {
           // From below: a grey ceiling, darkest where the cloud is thickest.
           colour = vec3(0.62, 0.66, 0.72) - vec3(0.34) * smoothstep(0.32, 0.72, h);
+          // With the sun low, the thin places of the ceiling carry its colour.
+          glow = cloudSun * 0.16 * (1.0 - smoothstep(0.1, 0.45, sunDir.y)) * (1.0 - smoothstep(0.32, 0.6, h));
         }
-        colour *= max(daylight, 0.1);
+        colour = min(colour * max(daylight, 0.1) + glow, vec3(1.0));
         // Far off the deck brightens toward the haze at the horizon.
         colour = mix(colour, horizon, smoothstep(9000.0, 55000.0, away));
         float thin = smoothstep(0.34, 0.48, h);
@@ -332,5 +445,5 @@ export function createOvercast(air: Atmosphere) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(120000, 120000).rotateX(-Math.PI / 2), material);
   mesh.visible = false;
   mesh.renderOrder = 1;
-  return mesh;
+  return Object.assign(mesh, { setLight: (colour: THREE.Color) => uniforms.cloudSun.value.copy(colour) });
 }

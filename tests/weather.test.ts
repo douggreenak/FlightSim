@@ -14,7 +14,8 @@ describe('live weather', () => {
     const w = readWeather(calm);
     expect(w.wind).toEqual([0, 0]);
     expect(w.visibility).toBe(50);
-    expect(w.cloud).toEqual({ value: '0.75 1239 3739', label: 'broken at 800 ft' });
+    // The lowest broken layer is the ceiling; the second is drawn too.
+    expect(w.cloud).toEqual({ value: '0.75 1239 3739;0.75 5439 7939', label: 'broken at 800 ft, broken at 5,000 ft' });
     expect(w.inHg).toBeCloseTo(29.87, 1);
     expect(w.summary).toBe('Mostly Cloudy, -28 °C, calm');
   });
@@ -27,6 +28,14 @@ describe('live weather', () => {
     expect(w.wind).toEqual([250, 12]);
     expect(w.visibility).toBe(3);
     expect(w.cloud!.value).toBe('1 2439 4939 1');
+  });
+
+  it('keeps the ceiling as the main layer and the others beside it', () => {
+    const w = readWeather({
+      ...calm, cloudLayers: [{ base: { value: 600 }, amount: 'FEW' }, { base: { value: 1200 }, amount: 'OVC' }, { base: { value: 3000 }, amount: 'SCT' }, { base: { value: 6000 }, amount: 'BKN' }],
+    });
+    // The overcast is the ceiling; the few clouds below it and the next layer above come after it (at most two).
+    expect(w.cloud!.value).toBe('1 4339 6839;0.2 2439 4939;0.4 10239 12739');
   });
 
   it('copes with a report that leaves things out', () => {
