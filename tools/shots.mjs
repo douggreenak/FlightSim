@@ -33,7 +33,7 @@ const server = createServer((req, res) => {
 
 // Snap Chromium can only write inside its own folder.
 const profile = join(process.env.HOME, 'snap/chromium/common/flightsim-test');
-const browser = startBrowser(['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu',
+const browser = startBrowser(['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu',
   '--remote-debugging-port=9444', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
