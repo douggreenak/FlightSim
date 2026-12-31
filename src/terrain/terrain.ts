@@ -86,12 +86,23 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       ${BEAM}
       ${SUN_SHADOW_GLSL}
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
+      // A round crown or bush of radius r seen from above, at an offset from its centre: x is how much of the
+      // pixel it covers, y how brightly the sun lights that part of the dome.
+      vec2 dome(vec2 offset, float r) {
+        float rr = length(offset) / r;
+        float cover = 1.0 - smoothstep(0.82, 1.04, rr);
+        vec3 n = normalize(vec3(offset.x / r, sqrt(max(1.0 - rr * rr, 0.0)) * 1.15 + 0.2, offset.y / r));
+        return vec2(cover, max(dot(n, normalize(vec3(sunDir.x, max(sunDir.y, 0.15), sunDir.z))), 0.0));
+      }
       float grain(vec2 p) {
         vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
         return mix(mix(speck(p), speck(p + vec2(1, 0)), u.x), mix(speck(p + vec2(0, 1)), speck(p + vec2(1, 1)), u.x), u.y);
       }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
-      vec4 ground = texture2D(map, vMapUv);
+      // The picture is laid on from straight above, so on a slope its texels are stretched downhill into streaks.
+      // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
+      float tilt = mix(normalize(vSlope).y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
+      vec4 ground = texture2D(map, vMapUv, 2.6 * smoothstep(0.88, 0.5, tilt));
 #ifdef LITE
       vec3 blur3 = texture2D(map, vMapUv, 3.0).rgb;
 #endif
@@ -141,13 +152,21 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #else
       vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0).r, texture2D(detailMap, vAt.zx / 53.0 + 0.31).r) - 0.5;
 #endif
-      vec2 wander = vAt.xz + bend * 16.0;
-      float tuft = texture2D(detailMap, wander / 9.0).r - 0.5;
+      // The bending stays gentle (its slope under one) for the small noise: stronger folds the texture over
+      // itself, which showed as marbled swirls on the grass close by.
+      vec2 wander = vAt.xz + bend * 7.0;
+      vec2 jostle = vAt.xz + bend * 2.5;
+      float tuft = texture2D(detailMap, jostle / 9.0).r - 0.5;
+#ifdef LITE
+      float tuft2 = 0.0;
+#else
+      float tuft2 = texture2D(detailMap, vec2(jostle.y, jostle.x) / 3.1 + 0.17).r - 0.5;
+#endif
       float clump = texture2D(detailMap, vec2(wander.y, wander.x) / 61.0).r - 0.5;
-      float patchy = texture2D(detailMap, wander / 430.0).r - 0.5;
+      float patchy = texture2D(detailMap, (vAt.xz + bend * 16.0) / 430.0).r - 0.5;
       float near = 1.0 - smoothstep(120.0, 700.0, far);
       float mid = 1.0 - smoothstep(900.0, 5000.0, far);
-      rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
+      rich *= 1.0 + near * (tuft * 0.55 + tuft2 * 0.45) + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
       // What grows here, and how tall, from land cover and canopy height data where the tile has any; elsewhere
@@ -271,9 +290,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The picture is laid on the ground from straight above, so on a steep face it is stretched into
       // streaks. There, keep only its average colour and draw rock from noise projected side-on.
       vec3 face = normalize(vSlope);
-      // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
-      float flat0 = mix(face.y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
-      float cliff = smoothstep(0.9, 0.55, flat0);
+      float flat0 = tilt;
+      // Forest keeps the picture on moderate slopes; bare ground goes over to rock sooner than it did.
+      float cliff = smoothstep(0.93, 0.55, flat0) * (1.0 - 0.75 * vForest * vSure * smoothstep(0.6, 0.85, flat0));
       if (cliff > 0.0) {
         vec3 average = BLUR3;
         float mean = dot(average, vec3(0.299, 0.587, 0.114));
@@ -292,6 +311,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 stone = mix(average, vec3(mean) * vec3(1.12, 1.0, 0.9), 0.4) * 1.15 + vec3(0.012);
         stone *= 0.45 + 1.1 * crags;
         rich = mix(rich, stone, cliff * 0.92);
+      }
+      // Gullies and scree on every hillside that leans: the noise is fine across the slope and long down it, using
+      // height as the way down, so that it runs with the fall of the ground instead of being stretched with the picture.
+      float leaning = smoothstep(0.1, 0.4, 1.0 - tilt) * (1.0 - smoothstep(4000.0, 12000.0, far)) * (1.0 - snow * 0.7);
+      if (leaning > 0.0) {
+        vec2 downhill = normalize(-vSlope.xz + vec2(0.0001));
+        vec2 gully = vec2(dot(vAt.xz, vec2(-downhill.y, downhill.x)) / 9.0, vAt.y / 60.0);
+#ifdef LITE
+        float runnels = texture2D(detailMap, gully).r;
+#else
+        float runnels = texture2D(detailMap, gully).r * 0.6 + texture2D(detailMap, gully * vec2(3.1, 1.7) + 0.31).r * 0.4;
+#endif
+        rich *= 1.0 + leaning * (runnels - 0.5) * 1.3;
       }
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
@@ -329,7 +361,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float crownM = mix(13.0, clamp(7.0 + vh * 0.4, 8.0, 14.0), vSure);
       vec2 cell = vAt.xz / crownM, stem = floor(cell);
       vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.6 + 0.2;
-      float dotted = (1.0 - smoothstep(0.18, 0.36, length(fract(cell) - spot))) * step(0.25, speck(stem + 41.0));
+      // Each crown is a small dome lit from the sun, with dark gaps between: it reads as relief, not as dots.
+      vec2 crown = dome(fract(cell) - spot, 0.27 + 0.1 * speck(stem + 23.0));
+      float dotted = crown.x * step(0.25, speck(stem + 41.0)) * (0.35 + 0.65 * crown.y);
+      // Averaged away once a pixel covers more than a crown, so that far forest does not shimmer.
+      dotted = mix(0.3, dotted, 1.0 - smoothstep(0.4, 1.2, length(fwidth(cell))));
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
 #ifdef LITE
       specks = mix(0.3, specks, 0.55);
@@ -345,15 +381,33 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float stands = step(1.5, planted), within = mix(treeReach, ringReach, stands);
       float standing = step(0.5, planted) * mix(1.0, 0.6, stands) * (1.0 - smoothstep(within * 0.65, within * 0.95, length(vAt - cameraPosition)));
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
-      float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
-      float lit = (1.0 - smoothstep(0.18, 0.4, length(fract(cell) - spot - normalize(sunDir.xz + 0.001) * 0.12))) * step(0.15, speck(stem + 41.0));
-      rich *= 1.0 + crowns * (dotted * 0.3 + lit * 0.3 - 0.3) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
+      float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
+      rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
       // Spruce stays nearly black-green against it.
       rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
       float canopy = mix(1.0 - smoothstep(0.03, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
       rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * crownGain * (0.7 + 0.6 * clump);
+#ifndef LITE
+      // Open country the data calls shrub, tundra or fen: dwarf birch, willow and tussocks, each a small
+      // lit dome with a dark gap between, so that remote ground has relief where the picture has none.
+      float scrub = (gShrub + gTundra * 0.45 + gFen * 0.2 + gBlack * 0.15) * vSure * (1.0 - smoothstep(500.0, 2500.0, far));
+      // Meadow, willow and low brush that the picture shows green but no woods stand on: the same domes, so that the ground
+      // a few hundred metres below the wing is not a blur of the satellite's own pixels.
+      float meadow = max(green, vLeaf * vSure) * (1.0 - built) * (1.0 - clamp(crowns + canopy, 0.0, 1.0)) * smoothstep(80.0, 300.0, far) * (1.0 - smoothstep(1500.0, 4500.0, far));
+      scrub = max(scrub, meadow * 0.75) * (1.0 - snow) * (1.0 - steep);
+      vec2 bushAt = vAt.xz / 3.4 + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 0.5;
+      float bushAA = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushAt)));
+      if (scrub > 0.0) {
+        vec2 bush = floor(bushAt);
+        vec2 bushSpot = vec2(speck(bush + 7.0), speck(bush + 19.0)) * 0.5 + 0.25;
+        vec2 shrubby = dome(fract(bushAt) - bushSpot, 0.22 + 0.16 * speck(bush + 31.0));
+        float bushTone = shrubby.x * step(0.2, speck(bush + 43.0)) * (0.25 + 0.9 * shrubby.y);
+        rich *= 1.0 + scrub * bushAA * (bushTone - 0.28) * 0.9;
+        rich *= mix(vec3(1.0), vec3(0.94, 1.04, 0.88), scrub * bushAA * shrubby.x);
+      }
+#endif
       // The forest's rolling crown shows the lie of the hills more than bare ground does.
       float forested = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - snow) * (1.0 - alpine);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);

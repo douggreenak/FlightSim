@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { LatLon } from '../nav/geo';
 
 /** Tufts stand this far apart, out to this far from the camera. */
-const SPACING_M = 0.7, RADIUS_M = 56, MOVE_M = 8;
+const SPACING_M = 0.7, RADIUS_M = 62, MOVE_M = 8;
 const M_PER_DEG = 111320;
 
 export interface Ground {
@@ -42,6 +42,23 @@ const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+
+/** Soft noise from 0 to 1 over the ground, a few tens of metres across. */
+function wander(x: number, z: number, size: number) {
+  const gx = x / size, gz = z / size, i = Math.floor(gx), j = Math.floor(gz);
+  const u = smoothstep(0, 1, gx - i), v = smoothstep(0, 1, gz - j);
+  const top = hash(i, j, 11) * (1 - u) + hash(i + 1, j, 11) * u, bottom = hash(i, j + 1, 11) * (1 - u) + hash(i + 1, j + 1, 11) * u;
+  return top * (1 - v) + bottom * v;
+}
+
+/**
+ * How far into its fade a tuft this far from the camera is, 0 (full grass) to 1 (none): the reach varies from 70 to
+ * 100 percent of the radius from place to place, and the fade starts at a third of it.
+ */
+export function grassFade(dist: number, x: number, z: number): number {
+  const reach = (RADIUS_M - MOVE_M) * (0.7 + 0.3 * wander(x, z, 23));
+  return smoothstep(0.3 * reach, reach, dist);
+}
 
 /** A number from 0 to 1 that stays the same for the same square of ground. */
 function hash(i: number, j: number, k: number) {
@@ -98,11 +115,13 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
     for (let j = cj - cells; j <= cj + cells; j++) {
       for (let i = ci - cells; i <= ci + cells; i++) {
         const x = (i + hash(i, j, 1)) * SPACING_M, z = (j + hash(i, j, 2)) * SPACING_M;
-        if ((x - eye.x) ** 2 + (z - eye.z) ** 2 > RADIUS_M ** 2 || n >= max) continue;
+        const dist = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2);
+        if (dist > RADIUS_M || n >= max) continue;
         const where = { lat: p.lat - (z - at.z) / M_PER_DEG, lon: p.lon + (x - at.x) / east };
-        // Thinner toward the edge, so that the grass runs out into the ground picture instead of stopping at a line.
-        const fade = smoothstep(0.4, 1, Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2) / (RADIUS_M - MOVE_M));
-        if (hash(i, j, 7) < fade * 0.9) continue;
+        // How far the grass reaches wanders with the place, so that its edge is no circle round the camera, and it
+        // thins out gradually before then; the ground picture's own blades and tussocks carry on beyond.
+        const fade = grassFade(dist, x, z);
+        if (hash(i, j, 7) < fade) continue;
         const rgb = ground.coverAt(where);
         if (!rgb || hash(i, j, 3) > grassiness(...rgb)) continue;
         const height = ground.heightAt(where);
@@ -114,10 +133,9 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
         const straw = hash(i, j, 6) ** 3;
         colour.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
         // and toward the edge more like the picture itself.
-        const blend = 1 - 0.4 * fade;
-        colour.r *= (1.35 + 0.7 * straw) * blend;
-        colour.g *= (1.3 + 0.3 * straw) * blend;
-        colour.b *= 0.82 * blend;
+        colour.r *= 1 + (0.35 + 0.7 * straw) * (1 - fade);
+        colour.g *= 1 + (0.3 + 0.3 * straw) * (1 - fade);
+        colour.b *= 1 - 0.18 * (1 - fade);
         mesh.setColorAt(n++, colour);
       }
     }

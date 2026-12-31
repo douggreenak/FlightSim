@@ -8,14 +8,14 @@ const SHOW_NM = 30, PER_FRAME = 4;
 export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
   const group = new THREE.Group();
   const cells: { centre: LatLon; data: number[]; points?: THREE.Points }[] = [];
-  const uniforms = { night: { value: 0 }, pixels: { value: 1 }, reach: { value: 40000 } };
+  const uniforms = { night: { value: 0 }, pixels: { value: 1 }, reach: { value: 40000 }, time: { value: 0 } };
   const material = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     vertexShader: `
-      uniform float night, pixels, reach;
+      uniform float night, pixels, reach, time;
       attribute float major;
       varying vec3 vColour;
       #include <common>
@@ -25,13 +25,19 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         float far = length(seen.xyz);
         gl_Position = projectionMatrix * seen;
         // A lamp never shrinks to nothing; far off it only dims.
-        gl_PointSize = clamp(4800.0 / far, 1.7, 13.0) * pixels;
         float shimmer = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
+        float other = fract(shimmer * 91.7 + 0.37);
+        // Lamps differ in size and in colour (sodium, mercury, LED), so that a far street is not a row of identical dots.
+        gl_PointSize = clamp(4800.0 / far, 1.7, 13.0) * (0.75 + 0.5 * other) * pixels;
         vec3 colour = mix(vec3(1.0, 0.82, 0.55), vec3(1.0, 0.56, 0.16), major);
+        colour = mix(colour, vec3(0.86, 0.93, 1.0), 0.35 * step(0.82, other) * (1.0 - major));
+        // Far off the air makes each light waver, a little and out of step with its neighbours.
+        float distant = smoothstep(4000.0, 14000.0, far);
+        float waver = 1.0 - distant * 0.3 * (0.5 + 0.5 * sin(time * (1.5 + 5.0 * other) + shimmer * 60.0));
         // Far off, a thousand lamps fall on a few dots of the screen: each must give less.
         float thinned = mix(1.0, 0.3, smoothstep(1500.0, 18000.0, far));
         float haze = exp(-pow(far / reach, 2.0) * 3.0);
-        vColour = colour * night * haze * thinned * (0.35 + 0.65 * shimmer) * mix(0.6, 0.85, major);
+        vColour = colour * night * haze * thinned * (0.35 + 0.65 * shimmer) * mix(0.6, 0.85, major) * waver;
         #include <logdepthbuf_vertex>
       }
     `,
@@ -89,6 +95,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
       group.visible = dark > 0.02;
       if (!group.visible) return;
       uniforms.night.value = dark;
+      uniforms.time.value = (performance.now() / 1000) % 1000;
       uniforms.pixels.value = pixelRatio;
       uniforms.reach.value = Math.min(visibility, 60000);
       let built = 0;

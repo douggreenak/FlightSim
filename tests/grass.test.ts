@@ -1,5 +1,5 @@
 import { expect, test, it } from 'vitest';
-import { grassiness } from '../src/terrain/grass';
+import { grassFade, grassiness } from '../src/terrain/grass';
 
 test('grass grows on green ground, not on water, gravel or deep forest', () => {
   expect(grassiness(80, 100, 60)).toBe(1);
@@ -46,4 +46,20 @@ it('knows the middle of a building wider than a grid square', async () => {
   for (const dy of [-80, -40, 0, 40, 80]) for (const dx of [-120, -60, 0, 60, 120]) expect(on(north(dy), east(dx))).toBe(true);
   expect(on(north(0), east(140))).toBe(false);
   expect(on(north(100), east(0))).toBe(false);
+});
+
+test('grass thins out smoothly with distance and its edge is not a circle', () => {
+  // Full near the camera, gone at the far edge, never going back up on the way.
+  expect(grassFade(1, 5, 5)).toBe(0);
+  expect(grassFade(62, 5, 5)).toBe(1);
+  let last = 0;
+  for (let d = 0; d <= 62; d += 1) {
+    const f = grassFade(d, 40, -17);
+    expect(f).toBeGreaterThanOrEqual(last);
+    last = f;
+  }
+  // At the same distance, different places along the edge are in different stages of the fade.
+  const stages = new Set<number>();
+  for (let a = 0; a < 12; a++) stages.add(Math.round(grassFade(45, 45 * Math.cos(a), 45 * Math.sin(a)) * 100));
+  expect(stages.size).toBeGreaterThan(4);
 });
