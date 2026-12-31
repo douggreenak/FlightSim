@@ -10,6 +10,13 @@ export interface Challenge {
   start: Start;
   /** Frequencies and courses set on NAV 1 and NAV 2. */
   radios: [{ freq: number; obs: number }, { freq: number; obs: number }];
+  /**
+   * Whether the map may be opened while the challenge is flown. It would give the answers away in most of them
+   * (radials, airway numbers, the course lines), so it stays shut until the challenge is finished.
+   */
+  map: 'allowed' | 'hidden';
+  /** The challenge needs NAV 2, so its box is opened for the pilot. */
+  usesNav2?: boolean;
   /** Hide the name and frequency of NAV 1. */
   mystery?: boolean;
   /** A wind the pilot is not told: degrees true it blows from, and knots. */
@@ -66,6 +73,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   return [
     {
       title: '1. Which station is that?',
+      map: 'hidden',
       brief: 'Flown in the Cessna. NAV 1 is tuned to a station you cannot see. Press Ident, listen to the Morse code and type the three letters.',
       start: inAir({ lat: 64.6, lon: -147.6 }, 270, 8000),
       // NAV 2 must not be tuned to the answer.
@@ -80,6 +88,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '2. Which radial are you on?',
+      map: 'hidden',
       brief: 'Using NAV 1 (FAI), turn the OBS until the needle centres with a FROM flag, then type the radial.',
       start: inAir(on(fai, lost, 14), wrap360(lost + 90), 5500),
       radios: [radio(fai, wrap360(lost + 120)), radio(enn)],
@@ -98,6 +107,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '3. Intercept and fly outbound',
+      map: 'hidden',
       brief: 'Intercept the FAI 250 radial and track it away from the station for one minute.',
       start: inAir(on(fai, 225, 9), 300, 5500),
       radios: [radio(fai), radio(enn)],
@@ -105,6 +115,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '4. Intercept and fly inbound',
+      map: 'hidden',
       brief: 'Intercept course 230 TO Nenana (ENN) and track it toward the station for one minute.',
       start: inAir(on(enn, 70, 28), 200, 5500),
       radios: [radio(enn), radio(fai)],
@@ -112,6 +123,8 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '5. Find the fix',
+      map: 'hidden',
+      usesNav2: true,
       brief: `Fly to where the FAI ${pad(263)} radial crosses the ENN ${pad(crossing)} radial.`,
       start: inAir({ lat: 64.66, lon: -147.75 }, 320, 5500),
       radios: [radio(fai, 263), radio(enn, crossing)],
@@ -122,6 +135,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '6. Hold it in a crosswind',
+      map: 'hidden',
       brief: 'Track the FAI 200 radial away from the station for one minute. There is a stiff wind you have not been told about: find the heading that stops the needle sliding.',
       start: inAir(on(fai, 200, 6), 200, 5500),
       radios: [radio(fai, 200), radio(enn)],
@@ -130,7 +144,8 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '7. Fly the airway',
-      brief: 'Follow airway V444 from Fairbanks out to IMARE, its second triangle to the south-east. In the Cessna, open the map (M) to see which radial it runs along, set that on NAV 1, join it near the station and stay within half a scale of it all the way.',
+      map: 'allowed',
+      brief: 'Follow airway V444 from Fairbanks out to IMARE, its second triangle to the south-east. Use the map (M) to see which radial it runs along, set that on NAV 1, join it near the station and stay within half a scale of it all the way.',
       start: inAir(on(fai, 250, 7), 70, 5500),
       radios: [radio(fai), radio(enn)],
       fly: now => {

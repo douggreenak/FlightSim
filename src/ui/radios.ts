@@ -100,7 +100,13 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
   adfBox.className = 'radio';
   adfBox.innerHTML = `<b>ADF</b> <input aria-label="ADF frequency" type="number" step="1" min="190" max="535" value="${adf.freq}">
     <button class="ident" aria-pressed="false">Ident</button> <span></span>`;
-  container.append(adfBox);
+  // NAV 2 and the ADF are folded into one line until wanted, so the whole stack fits a laptop screen.
+  const more = document.createElement('details');
+  more.className = 'more';
+  more.innerHTML = '<summary></summary>';
+  container.append(more);
+  more.append(units[1].box, adfBox);
+  const moreSummary = more.querySelector('summary')!;
   const adfIdent = adfBox.querySelector('button')!;
   const ndb = () => navaids.find(n => isNdb(n) && n.freq === adf.freq);
   const adfInput = adfBox.querySelector('input')!;
@@ -117,6 +123,10 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
   return {
     units,
     ndb,
+    /** Opens or folds the box holding NAV 2 and the ADF. */
+    showSecond(open: boolean) {
+      more.open = open;
+    },
     /** What the receivers' windows show: each frequency in use and standing by. */
     windows: () => ({
       nav: units.map(u => (u.radio.mystery ? ['---.--', '---.--'] : [u.radio.freq.toFixed(2), u.radio.standby.toFixed(2)])),
@@ -168,6 +178,8 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
         }
         if (listening === i && s && receives(s, pos)) ident = s.id.replace('-', '');
       });
+      const text = `NAV 2 ${units[1].radio.mystery ? '---.--' : units[1].radio.freq.toFixed(2)} · ADF ${adf.freq}`;
+      if (moreSummary.textContent !== text) moreSummary.textContent = text;
       const beacon = ndb();
       adfBox.querySelector('span')!.textContent = beacon ? beacon.id : 'no station';
       if (adf.listen && beacon && hearsNdb(beacon, pos)) ident = beacon.id;

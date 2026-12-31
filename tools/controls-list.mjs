@@ -351,6 +351,10 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   GROUPS[`${plane} radios, GPS and map`] = async t => {
     const { open, state, until, check, click, enter, value, text, run, sleep } = t;
     await open(`aircraft=${id}&${AIR}`);
+    // NAV 2 and the ADF are folded into one line until opened.
+    check('NAV 2 and the ADF start folded away', !(await run("document.querySelector('details.more').open")));
+    await click('details.more summary');
+    check('their line opens them', await run("document.querySelector('details.more').open"));
     for (const n of [1, 2]) {
       const freq = `[aria-label="NAV ${n} frequency"]`, standby = `[aria-label="NAV ${n} standby"]`, obs = `[aria-label="OBS ${n}"]`;
       await enter(freq, '115.80');
@@ -470,6 +474,9 @@ GROUPS['challenges'] = async t => {
     await sleep(2500);
     const shown = await run("!document.getElementById('challengeBox').hidden");
     check(`"${names[i]}" starts`, shown && !(await state()).wreck && (await text('#challengeBox b')) === names[i], await text('#challengeBox b'));
+    // Only the airway challenge may use the map; the others keep it shut until they are done.
+    const locked = await run("document.getElementById('mapToggle').disabled && document.getElementById('map').hidden");
+    check(`"${names[i]}" ${i < names.length - 1 ? 'keeps the map shut' : 'allows the map'}`, locked === (i < names.length - 1), locked);
     await click('#challengeBox .how');
     check(`"${names[i]}" explains VOR`, await run("document.getElementById('helpBox').open"));
     await click('#helpBox form button');

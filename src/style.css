@@ -26,7 +26,9 @@ input[type=number] { width: 62px; }
 .radio button { padding: 2px 5px; }
 .radio button[aria-pressed=true] { background: #2e6b3a; }
 .radio .notes { font-size: 11px; max-height: 70px; overflow: auto; }
-#engine { width: 250px; }
+#engine, .more { width: 250px; }
+.more > summary { cursor: pointer; font-weight: bold; border: 1px solid #444; border-radius: 6px; padding: 5px; margin-bottom: 5px; }
+.more[open] > summary { border-style: dashed; }
 #challengeBox { width: 290px; padding: 10px; }
 #challengeBox[hidden] { display: none; }
 #challengeBox p { margin: 6px 0; }
@@ -59,7 +61,8 @@ header select, header button { max-width: 100%; }
 aside:has(#map[hidden]) :is(#zoomIn, #zoomOut, #fit) { display: none; }
 .radio summary { cursor: pointer; }
 /* In the 3D cockpit the gauges are on its own panel, so only the radios are laid over the view. */
-body.cockpit #panel { position: absolute; visibility: hidden; width: 10px; }
+/* Still drawn, for the 3D panel to copy from, but with no height, so that it adds nothing to the column's scrolling. */
+body.cockpit #panel { position: absolute; visibility: hidden; width: 10px; max-height: 0; }
 body.cockpit footer { left: auto; right: 8px; transform: none; }
 /* With no flat panel beneath it, the autopilot sits above the radios as a compact grid. */
 body.cockpit #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250px; justify-content: space-between; white-space: nowrap; }
@@ -76,7 +79,7 @@ body.cockpit footer { max-height: calc(100vh - min(300px, 35vh) - 108px); overfl
   aside button { padding: 2px 4px; font-size: 11px; }
   body.cockpit footer { max-height: calc(100vh - 318px); }
   body.cockpit #mcp { gap: 4px; padding: 4px 10px; }
-  .radio { margin-bottom: 3px; padding: 3px 5px; }
+  .radio, .more > summary { margin-bottom: 3px; padding: 3px 5px; }
 }
 /* Throttle, flaps, trim and brakes stay in sight however far the radios are scrolled. */
 body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padding: 3px 0; }
@@ -84,7 +87,7 @@ body.cockpit #engine { position: sticky; bottom: -8px; background: #1b1e22; padd
 body.cockpit footer { scroll-padding-bottom: 90px; }
 /* Narrower windows: a slimmer column, so that the panel's own radios show beside it. */
 @media (max-width: 1150px) {
-  .radio, #engine { width: 212px; }
+  .radio, #engine, .more { width: 212px; }
   .radio input { width: 66px; padding: 3px 2px; }
   .radio input.obs { width: 46px; }
   .radio button { padding: 2px 2px; }
@@ -101,7 +104,7 @@ body.cockpit footer { scroll-padding-bottom: 90px; }
   aside button { padding: 2px 4px; }
   #map { width: min(190px, 45vh); }
   body.cockpit footer { right: 4px; bottom: 16px; padding: 4px; max-height: calc(100vh - 110px); }
-  .radio, #engine { width: 190px; }
+  .radio, #engine, .more { width: 190px; }
   .radio input { width: 56px; }
   .radio input.obs { width: 48px; }
   .radio button { padding: 1px 3px; }
@@ -111,7 +114,7 @@ body.cockpit footer { scroll-padding-bottom: 90px; }
 /* A phone held upright: the radios along the bottom, above the touch controls, and the whole panel over them. */
 @media (orientation: portrait) and (max-width: 600px) {
   body.cockpit footer { left: 4px; right: 4px; max-height: 27vh; }
-  body.cockpit .radio, body.cockpit #engine { width: auto; }
+  body.cockpit .radio, body.cockpit .more, body.cockpit #engine { width: auto; }
   body.cockpit #mcp { max-width: none; }
   body.cockpit:has(#touch:not([hidden])) footer { bottom: 186px; }
   /* The flat panel across the width, with the autopilot above it and the radios below, scrolling as one. */
@@ -120,7 +123,7 @@ body.cockpit footer { scroll-padding-bottom: 90px; }
   body:not(.cockpit) #panel { align-self: center; max-width: 100%; flex: none; }
   body:not(.cockpit) #mcp { position: static; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
   body:not(.cockpit) #radios { max-height: none; overflow: visible; }
-  body:not(.cockpit) .radio, body:not(.cockpit) #engine { width: auto; }
+  body:not(.cockpit) .radio, body:not(.cockpit) .more, body:not(.cockpit) #engine { width: auto; }
 }
 #replayBar { position: fixed; z-index: 4; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; width: min(640px, 94vw); background: #1b1e22e6; border-radius: 8px; padding: 8px; }
 #replayBar[hidden] { display: none; }
@@ -193,3 +196,11 @@ dialog a { color: #7cc4ff; }
 #touch .rest .label { width: 100%; text-align: center; margin-bottom: -5px; }
 @media (max-width: 760px) { header #start, header #aircraft { text-overflow: ellipsis; max-width: 240px; } }
 @media (max-width: 760px) { #credits:focus { white-space: normal; background: #000c; } }
+#challengeBox .mapnote { font-size: 11px; opacity: 0.75; }
+/* Phones and short windows: the settings are a sheet of their own, so that no radio shows through them. */
+@media (max-height: 600px), (max-width: 760px) {
+  #settings[open] { position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: #1b1e22; padding: 0 10px 14px; }
+  #settings[open] > summary { position: sticky; top: 0; z-index: 1; background: #1b1e22; padding: 10px 0; border-bottom: 1px solid #444; font-size: 0; }
+  #settings[open] > summary::after { content: '✕ Close settings'; font-size: 14px; font-weight: bold; }
+  #settings[open] > div { max-width: none; }
+}

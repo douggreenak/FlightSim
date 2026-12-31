@@ -3,7 +3,7 @@ import { createGps, parseRoute, type GpsData } from '../nav/gps';
 import type { LatLon } from '../nav/geo';
 
 /** Flight plan entry and readout under the radios. */
-export function createGpsBox(container: HTMLElement, find: (id: string) => LatLon | undefined, here: () => LatLon) {
+export function createGpsBox(container: HTMLElement, find: (id: string) => LatLon | undefined, here: () => LatLon, onCrowded?: () => void) {
   const gps = createGps();
   // Folded away until wanted, so the radios fit beside the instruments.
   const box = document.createElement('details');
@@ -11,7 +11,12 @@ export function createGpsBox(container: HTMLElement, find: (id: string) => LatLo
   box.innerHTML = `<summary><b>GPS</b></summary><form><input class="route" aria-label="GPS route" placeholder="ENN or FAI ENN" autocomplete="off"> <button>Go</button> <button type="button" class="clear">✕</button></form>
     <div class="out"></div><label><input type="checkbox"> Needle and autopilot follow GPS</label>`;
   container.append(box);
-  box.ontoggle = () => box.scrollIntoView({ block: 'nearest' });
+  box.ontoggle = () => {
+    // On a short screen the column scrolls. Fold NAV 2 and the ADF away first, so that NAV 1 stays in sight above the GPS.
+    const column = box.closest('footer');
+    if (box.open && column && column.scrollHeight > column.clientHeight) onCrowded?.();
+    box.scrollIntoView({ block: 'nearest' });
+  };
   const q = <T extends HTMLElement>(s: string) => box.querySelector(s) as T;
   const input = q<HTMLInputElement>('.route'), out = q('.out'), follow = q<HTMLInputElement>('input[type=checkbox]');
   let message = '';

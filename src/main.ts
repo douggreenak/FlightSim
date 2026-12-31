@@ -158,7 +158,7 @@ async function main() {
     const fix = fixData.fixes[id] as [number, number] | undefined;
     return fix && { lat: fix[0], lon: fix[1] };
   };
-  const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state());
+  const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state(), () => radios.showSecond(false));
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
   const magnetic = geomagnetism.model(new Date());
   const variationHere = () => magnetic.point([64.8, -147.86]).decl;
@@ -399,9 +399,12 @@ async function main() {
     if (challenge) {
       gpsBox.gps.clear(); // Challenges are flown on the radios.
       challenge.radios.forEach((r, i) => radios.set(i, { ...r, standby: challenge.mystery && i === 1 ? challenge.radios[1].freq : challenge.radios[1 - i].freq, mystery: i === 0 && !!challenge.mystery }));
-      setMap(false); // The map would give the answer away.
+      radios.showSecond(!!challenge.usesNav2);
+    }
+    // A challenge that keeps the map shut (it would give the answer away) holds it so until the challenge is done.
+    mapLocked = challenge?.map === 'hidden';
     // A small window has no room for the map; its button still brings it up.
-    } else setMap(!matchMedia('(max-height: 600px), (max-width: 760px)').matches);
+    setMap(!mapLocked && !matchMedia('(max-height: 600px), (max-width: 760px)').matches);
     loading = false;
   }
   /** The other aircraft takes over where this one is, with the radios, map and weather left alone. */
@@ -434,13 +437,20 @@ async function main() {
       // A challenge was set for the aircraft it began in.
       challengeSelect.value = '';
       challengePanel.show(null);
+      mapLocked = false;
+      setMap(!$('map').hidden);
     } finally {
       loading = false;
     }
   }
+  let mapLocked = false;
   const setMap = (visible: boolean) => {
+    visible &&= !mapLocked;
     $('map').hidden = !visible;
-    $('mapToggle').textContent = visible ? 'Hide map (M)' : 'Show map (M)';
+    const button = $<HTMLButtonElement>('mapToggle');
+    button.textContent = mapLocked ? 'Map off' : visible ? 'Hide map (M)' : 'Show map (M)';
+    button.disabled = mapLocked;
+    button.title = mapLocked ? 'This challenge is flown without the map. It comes back when you finish.' : '';
   };
   $('loadingNote').textContent = 'Loading the aircraft and Fairbanks…';
   await restart();
@@ -910,7 +920,10 @@ async function main() {
     mcp.update(!!radios.tuned()[0].station?.ils);
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
-    if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
+    if (challengePanel.update(s, paused || wreck ? 0 : dt)) {
+      mapLocked = false;
+      setMap(true);
+    }
     // Lets scripts wait for the scenery before taking a picture.
     document.body.dataset.flight = [s.ias, s.aglFt, s.headingTrue, s.pitch, s.roll, s.onGround].map(v => Math.round(Number(v))).join(' ');
     document.body.dataset.cost = scene.cost();

@@ -24,6 +24,17 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     written.push([x, y]);
     g.fillText(text, x, y);
   };
+  // Names of stations and fields are placed once everything else is down: nearest first, each at the first free corner.
+  // The scale, the key, the north arrow and the aircraft keep their places clear.
+  const bar = [50, 20, 10, 5, 2, 1].find(n => n <= radiusNm / 2) ?? 1;
+  type Box = { x: number; y: number; w: number; h: number };
+  const taken: Box[] = [
+    { x: 0, y: h - 30, w: Math.max(170, 40 + bar * px), h: 30 }, { x: w - 56, y: h - 70, w: 56, h: 70 },
+    { x: w - 26, y: 4, w: 26, h: 34 }, { x: w / 2 - 12, y: h / 2 - 14, w: 24, h: 26 },
+  ];
+  const tags: { text: string; x: number; y: number; colour: string; rank: number }[] = [];
+  const clear = (b: Box) => b.x >= 2 && b.y >= 2 && b.x + b.w <= w - 2 && b.y + b.h <= h - 2 &&
+    !taken.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h);
   // Station names are written last, so their places are kept clear.
   for (const n of navaids) {
     if (n.ils || !(hasAzimuth(n) || radiusNm < 60)) continue;
@@ -60,6 +71,13 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   g.font = '10px sans-serif'; g.strokeStyle = g.fillStyle = '#aab2bc'; g.lineCap = 'round';
   for (const airport of airports) {
     let longest = 0;
+    for (const { ends: [a, b] } of airport.runways) longest = Math.max(longest, Math.hypot((b.lon - a.lon) * 60 * cos, (b.lat - a.lat) * 60));
+    // Zoomed far out, a stroke for every strip is just speckle: only the fields of about 4000 feet or more, as dots.
+    if (radiusNm > 60) {
+      const [x, y] = xy(airport.runways[0].ends[0]);
+      if (longest > 0.65 && x > -4 && x < w + 4 && y > -4 && y < h + 4) { g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill(); }
+      continue;
+    }
     for (const { ends: [a, b] } of airport.runways) {
       let [x0, y0] = xy(a), [x1, y1] = xy(b);
       if (x0 < -20 || x0 > w + 20 || y0 < -20 || y0 > h + 20) continue;
@@ -67,12 +85,11 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
       [x0, x1] = [(x0 + x1) / 2 - ((x1 - x0) / 2) * grow, (x0 + x1) / 2 + ((x1 - x0) / 2) * grow];
       [y0, y1] = [(y0 + y1) / 2 - ((y1 - y0) / 2) * grow, (y0 + y1) / 2 + ((y1 - y0) / 2) * grow];
       g.lineWidth = 2.5; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-      longest = Math.max(longest, Math.hypot((b.lon - a.lon) * 60 * cos, (b.lat - a.lat) * 60));
     }
     // Far out, only the fields with about 4000 feet or more are named.
     if (longest && (radiusNm <= 20 || (radiusNm <= 60 && longest > 0.65))) {
       const [x, y] = xy(airport.runways[0].ends[0]);
-      g.fillText(airport.id, x + 5, y + 11);
+      tags.push({ text: airport.id, x, y, colour: '#aab2bc', rank: 1 });
     }
   }
   g.lineCap = 'butt';
@@ -122,7 +139,8 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
         const end = (deg: number) => xy(destination(n, n.ils!.course + 180 + deg, 10));
         g.strokeStyle = '#d96'; g.lineWidth = 1; g.beginPath(); g.moveTo(...xy(n));
         g.lineTo(...end(-2.5)); g.lineTo(...end(0)); g.lineTo(...xy(n)); g.lineTo(...end(2.5)); g.lineTo(...end(0)); g.stroke();
-        g.fillStyle = '#d96'; const [lx, ly] = end(0); g.fillText(`${n.id} ${n.freq}`, lx + 4, ly + 4);
+        g.fillStyle = '#d96'; const [lx, ly] = end(0), ils = `${n.id} ${n.freq}`;
+        g.fillText(ils, lx + 4, ly + 4); taken.push({ x: lx + 4, y: ly - 5, w: g.measureText(ils).width, h: 11 });
       }
       continue;
     }
@@ -137,14 +155,29 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
         g.beginPath(); g.moveTo(x + inner * Math.sin(a), y - inner * Math.cos(a)); g.lineTo(x + 28 * Math.sin(a), y - 28 * Math.cos(a)); g.stroke();
       }
     }
-    if (hasAzimuth(n) || radiusNm < 60) g.fillText(`${n.id} ${n.freq ?? ''}`, x + 6, y - 4);
+    if (hasAzimuth(n) || radiusNm < 60) tags.push({ text: `${n.id} ${n.freq ?? ''}`, x, y, colour: g.fillStyle as string, rank: hasAzimuth(n) ? 0 : 2 });
+  }
+  // Nearest the aircraft first, so the stations in front of the pilot keep their names when the map is crowded.
+  const room = (t: { x: number; y: number }) => Math.hypot(t.x - w / 2, t.y - h / 2);
+  for (const { text, x, y, colour } of tags.sort((a, b) => a.rank - b.rank || room(a) - room(b))) {
+    g.fillStyle = colour;
+    const wide = g.measureText(text).width;
+    for (const [dx, dy] of [[6, -4], [6, 12], [-6 - wide, -4], [-6 - wide, 12]]) {
+      const box = { x: x + dx, y: y + dy - 9, w: wide, h: 11 };
+      if (!clear(box)) continue;
+      taken.push(box);
+      g.fillText(text, x + dx, y + dy);
+      break;
+    }
   }
 
   g.save(); g.translate(w / 2, h / 2); g.rotate(((headingTrue - variation) * Math.PI) / 180);
+  // Smaller when zoomed out, where it would hide the stations around it.
+  const icon = radiusNm > 60 ? 0.6 : radiusNm > 20 ? 0.8 : 1;
+  g.scale(icon, icon);
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -10); g.lineTo(6, 8); g.lineTo(0, 4); g.lineTo(-6, 8); g.fill();
   g.restore();
   // A scale bar, a round number of miles long, and the range.
-  const bar = [50, 20, 10, 5, 2, 1].find(n => n <= radiusNm / 2) ?? 1;
   g.strokeStyle = g.fillStyle = '#999'; g.lineWidth = 2; g.beginPath();
   g.moveTo(6, h - 24); g.lineTo(6, h - 20); g.lineTo(6 + bar * px, h - 20); g.lineTo(6 + bar * px, h - 24); g.stroke();
   g.fillText(`${bar} NM`, 10 + bar * px, h - 18);

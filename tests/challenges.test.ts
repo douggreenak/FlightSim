@@ -83,3 +83,17 @@ describe('the crosswind challenge', () => {
     expect(off).toBeLessThan(100);
   });
 });
+
+describe('the map in challenges', () => {
+  const list = buildChallenges(navaids, () => 0);
+  it('is shut in the ones the map would answer, and allowed only for the airway', () => {
+    expect(list.map(c => c.map)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden', 'hidden', 'allowed']);
+  });
+  it('is only recommended in a brief where it is allowed', () => {
+    for (const c of list) if (c.map === 'hidden') expect(c.brief).not.toMatch(/\bmap\b/i);
+    expect(list[6].brief).toMatch(/map \(M\)/);
+  });
+  it('opens the NAV 2 box for the challenge that reads two needles', () => {
+    expect(list.filter(c => c.usesNav2).map(c => c.title)).toEqual([list[4].title]);
+  });
+});
