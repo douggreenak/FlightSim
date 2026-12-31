@@ -646,6 +646,7 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     const button = what => `#touch [data-do=${what}]`;
     const shown = what => run(`!!document.querySelector('${button(what)}') && !document.querySelector('${button(what)}').hidden`);
     for (const what of ['gear', 'speedbrake', 'reverse']) check(`${what} button ${jet ? 'shown' : 'hidden'}`, (await shown(what)) === jet);
+    for (const what of ['mixtureLean', 'mixtureRich']) check(`${what} button ${jet ? 'hidden' : 'shown'}`, (await shown(what)) === !jet);
     const tap = async what => { await t.click(button(what)); };
     const hold = async (what, test) => {
       const at = await spot(button(what));
@@ -657,6 +658,10 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     };
     check('Brake holds the brakes', (await hold('brake', x => x.brake === 1)).brake === 1);
     check('and lets go', (await state()).brake === 0);
+    if (!jet) {
+      check('Mixture - leans it', (await hold('mixtureLean', x => x.mixture < 0.8)).mixture < 0.8);
+      check('Mixture + richens it', (await hold('mixtureRich', x => x.mixture > 0.95)).mixture > 0.95);
+    }
     let was = (await state()).trim;
     check('Trim up', (await hold('trimUp', x => x.trim < was - 0.03)).trim < was - 0.03);
     was = (await state()).trim;

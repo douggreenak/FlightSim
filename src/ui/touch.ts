@@ -18,12 +18,13 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
       <button data-do="brake">Brake</button> <button data-do="view">View</button> <button data-do="gear" data-jet>Gear</button>
       <button data-do="flapsUp">Flaps ▲</button> <button data-do="flapsDown">Flaps ▼</button>
       <button data-do="trimDown">Trim down</button> <button data-do="trimUp">Trim up</button>
+      <button data-do="mixtureLean" data-piston>Mixture -</button> <button data-do="mixtureRich" data-piston>Mixture +</button>
       <button data-do="speedbrake" data-jet>Spoilers</button> <button data-do="reverse" data-jet>Reverse</button>
     </div>`;
   const stick = box.querySelector<HTMLElement>('.stick')!, knob = stick.querySelector('i')!;
   const throttle = box.querySelector<HTMLInputElement>('.throttle')!, rudder = box.querySelector<HTMLInputElement>('.rudder')!;
   let held: { id: number; x: number; y: number } | null = null;
-  let braking = false, trimming = 0, moved: number | null = null, steering = false;
+  let braking = false, trimming = 0, mixing = 0, moved: number | null = null, steering = false;
 
   const move = (e: PointerEvent) => {
     if (held?.id !== e.pointerId) return;
@@ -52,8 +53,9 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
   };
   for (const button of box.querySelectorAll('button')) {
     const what = button.dataset.do!;
-    // The brakes and the trim work for as long as they are held.
+    // The brakes, the trim and the mixture work for as long as they are held.
     const hold = what === 'brake' ? (on: boolean) => (braking = on)
+      : what === 'mixtureRich' || what === 'mixtureLean' ? (on: boolean) => (mixing = on ? (what === 'mixtureRich' ? 1 : -1) : 0)
       : what === 'trimUp' || what === 'trimDown' ? (on: boolean) => (trimming = on ? (what === 'trimUp' ? -1 : 1) : 0) : null;
     if (hold) {
       button.addEventListener('pointerdown', () => hold(true));
@@ -83,11 +85,13 @@ export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp
       else throttle.value = String(Math.round(c.throttle * 100));
       moved = null;
       if (braking) c.brake = 1;
+      if (mixing) c.mixture = Math.max(0, Math.min(1, c.mixture + mixing * 0.3 * dt));
       c.trim = Math.max(-1, Math.min(1, c.trim + trimming * 0.15 * dt));
     },
-    /** The gear, spoiler and reverser buttons are the jet's alone. */
+    /** The gear, spoiler and reverser buttons are the jet's alone, the mixture buttons the piston plane's. */
     setAircraft(jet: boolean) {
       for (const button of box.querySelectorAll<HTMLElement>('[data-jet]')) button.hidden = !jet;
+      for (const button of box.querySelectorAll<HTMLElement>('[data-piston]')) button.hidden = jet;
     },
   };
 }

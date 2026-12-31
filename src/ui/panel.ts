@@ -209,13 +209,10 @@ function altimeter(g: G, d: PanelData) {
   for (let i = 0; i < 10; i++) around(g, i * 36, 50, String(i), 15);
   words(g, 'ALT', 0, -25, 10);
   words(g, '100 FEET', 0, -15, 7);
-  // Kollsman window: the pressure scale turns past an index at three o'clock.
-  g.save(); g.beginPath(); g.rect(23, -9, 19, 18); g.clip();
-  g.fillStyle = '#000'; g.fillRect(23, -9, 19, 18);
-  const inches = Math.floor(d.setting * 10);
-  for (let k = -2; k <= 2; k++) words(g, ((inches + k) / 10).toFixed(1), 31.5, (k - (d.setting * 10 - inches)) * 9, 7.5);
-  g.restore();
-  tick(g, 90, 18, 21, 1.5);
+  // Kollsman window at three o'clock: one clear reading of the pressure dialled in, in inches.
+  g.fillStyle = '#000'; g.fillRect(17, -8.5, 29, 17);
+  g.strokeStyle = '#8a8c90'; g.lineWidth = 1; g.strokeRect(17, -8.5, 29, 17);
+  words(g, d.setting.toFixed(2), 31.5, 0.5, 9.5, '#f2f2ee', true);
   // Striped flag uncovered below ten thousand feet.
   if (d.altFt < 10000) {
     g.save(); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 36, 68 * RAD, 112 * RAD); g.closePath(); g.clip();

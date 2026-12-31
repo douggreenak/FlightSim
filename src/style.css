@@ -108,8 +108,8 @@ body.cockpit footer { scroll-padding-bottom: 90px; }
   .radio input { width: 56px; }
   .radio input.obs { width: 48px; }
   .radio button { padding: 1px 3px; }
-  #credits { left: 6px; right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; font-size: 9px; }
-  #credits:hover, #credits:focus-within { white-space: normal; }
+  #credits { left: 6px; right: 6px; text-align: right; font-size: 9px; line-height: 1.15; }
+  #credits .more { display: none; }
 }
 /* A phone held upright: the radios along the bottom, above the touch controls, and the whole panel over them. */
 @media (orientation: portrait) and (max-width: 600px) {
@@ -193,8 +193,10 @@ dialog a { color: #7cc4ff; }
 #touch .label { font-size: 10px; text-shadow: 0 0 3px #000; pointer-events: none; }
 #touch .label.power { writing-mode: vertical-rl; align-self: center; margin-right: -6px; }
 #touch .rest .label { width: 100%; text-align: center; margin-bottom: -5px; }
-@media (max-width: 760px) { header #start, header #aircraft { text-overflow: ellipsis; max-width: 240px; } }
-@media (max-width: 760px) { #credits:focus { white-space: normal; background: #000c; } }
+header #start, header #aircraft { text-overflow: ellipsis; }
+@media (max-width: 760px) { header #start, header #aircraft { max-width: 240px; } }
+/* Sideways on a phone the header has the whole width: give the start its full name. */
+@media (max-height: 600px) and (min-width: 761px) { header #start { max-width: 230px; } header #aircraft { max-width: 150px; } }
 #challengeBox .mapnote { font-size: 11px; opacity: 0.75; }
 /* Phones and short windows: the settings are a sheet of their own, so that no radio shows through them. */
 @media (max-height: 600px), (max-width: 760px) {
