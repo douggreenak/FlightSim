@@ -5,10 +5,16 @@ import { engineFigures, messages, wobble } from './engineDisplay';
 import { flightDirector, vSpeeds } from '../sim/vspeeds';
 import { SHARP } from './panel';
 import { maxSpeed, stallSpeed, turnLoad } from '../sim/speeds';
+import { peak, terrainClass, type TerrainGrid } from './terrainMap';
 
 /**
  * The 737 MAX's large displays, laid out after the real ones: a primary flight
  * display, a navigation display and the engine display. Each is 448 by 344.
+ *
+ * The layout and several ideas (the three-column flight mode annunciator, the altitude alert, the
+ * radio minimums, the terrain colours, the display switches of the navigation display) come from
+ * the 737 displays of FlightGear (GPL-2.0, https://www.flightgear.org), whose authors are credited in
+ * public/models/CREDITS.txt. The code here is written for this simulator.
  */
 export const SCREEN_W = 448, SCREEN_H = 344;
 export const STANDBY_W = 220, STANDBY_H = 240;
@@ -38,6 +44,12 @@ export interface Panel737Data {
   command?: { roll: number | null; pitch: number | null };
   /** What the navigation display's moving map draws. Without it the display stays in its VOR mode. */
   map?: NdMap;
+  /** The autopilot's lateral mode is following the GPS route (LNAV) rather than a radio course. */
+  lnav?: boolean;
+  /** The altitude alert is on: how the altitude box is to be framed. */
+  alert?: AltAlert;
+  /** Decision height on the radio altimeter, feet; null when no minimums are set. */
+  minimums?: number | null;
 }
 
 /** The chart behind the navigation display's MAP mode. */
@@ -54,13 +66,26 @@ export interface NdMap {
   course: (LatLon & { bearing: number; ils: boolean }) | null;
   /** The stations tuned on the two receivers. */
   tuned: [string | null, string | null];
+  /** The leg being flown: the waypoint it ends at and the distance to it, nautical miles. */
+  leg?: { to: string; nm: number } | null;
+  /** Ground heights round the aircraft for the terrain overlay; null when it is switched off. */
+  terrain?: TerrainGrid | null;
 }
 
 /** Ranges the navigation display's selector steps through, nautical miles to the edge of the arc. */
 export const ND_RANGES = [5, 10, 20, 40, 80, 160, 320];
 
-/** The navigation display's switches: MAP or the centred VOR rose, and the range. */
-export const nd = { map: true, range: 3 };
+/**
+ * The navigation display's switches: MAP or the centred VOR rose, the range, and what the map shows:
+ * the terrain (TERR), the route's waypoints (WPT), airports (ARPT) and radio stations (STA).
+ * Air traffic (TFC) is not here: there is none in this simulator to show.
+ */
+export const nd = { map: true, range: 3, terr: true, wpt: true, arpt: true, sta: true };
+export type NdSwitch = 'terr' | 'wpt' | 'arpt' | 'sta';
+export const ND_SWITCHES: [NdSwitch, string][] = [['terr', 'TERR'], ['wpt', 'WPT'], ['arpt', 'ARPT'], ['sta', 'STA']];
+/** Where the four switch legends sit along the foot of the glass (centres, in display pixels). */
+export const ND_SWITCH_Y = 336, ND_SWITCH_X = [142, 200, 258, 316], ND_SWITCH_W = 54;
+export const ndSwitch = (name: NdSwitch) => { nd[name] = !nd[name]; };
 export const ndRange = () => ND_RANGES[nd.range];
 export function ndStep(step: number) { nd.range = Math.max(0, Math.min(ND_RANGES.length - 1, nd.range + step)); }
 
@@ -101,16 +126,83 @@ function roll(g: G, value: number, step: number, x: number, y: number, digits: n
   g.restore();
 }
 
+/** Radio altimeter reading: the height of the wheels, a little under that of the aircraft's datum. */
+export const radioAltitude = (aglFt: number) => Math.max(0, aglFt - 3);
+
+/** The radio minimums set on the PFD: the decision height, feet, or null for none. */
+export const pfd = { dh: 200 as number | null, last: 200 };
+/** Turns the minimums knob: ten feet a notch, fifty with Shift; from off it comes back at its last setting. */
+export function stepMinimums(step: number, big = false) {
+  if (pfd.dh === null) { pfd.dh = pfd.last; return; }
+  pfd.dh = Math.max(0, Math.min(990, pfd.dh + Math.sign(step) * (big ? 50 : 10)));
+  pfd.last = pfd.dh;
+}
+/** Presses the knob: the minimums off, or on again. */
+export function toggleMinimums() {
+  if (pfd.dh !== null) pfd.last = pfd.dh;
+  pfd.dh = pfd.dh === null ? pfd.last : null;
+}
+/** For a click where there is no wheel: 100, 150 ... 300 feet, then off, then 100 again. */
+export function cycleMinimums() {
+  pfd.dh = pfd.dh === null ? 100 : pfd.dh >= 300 ? null : Math.floor(pfd.dh / 50) * 50 + 50;
+  if (pfd.dh !== null) pfd.last = pfd.dh;
+}
+/** Where the radio minimums sit on the glass, for the hotspot and the click zone (display pixels). */
+export const MINS_AT = { x: 36, y: 304, w: 64, h: 40 };
+
+/** At or below the decision height while coming down (not on the climb out): the minimums are reached. */
+export const atMinimums = (aglFt: number, dh: number | null, onGround: boolean, vsFpm: number) => dh !== null && !onGround && vsFpm < -50 && radioAltitude(aglFt) <= dh;
+
+export type AltAlert = 'none' | 'approach' | 'deviation';
+
+/**
+ * The altitude alert, as on the real display: within 900 feet of the selected altitude and still on
+ * the way to it the altitude box is framed in white; once the altitude has been held (within 100 ft),
+ * wandering more than 200 ft off it frames the box in flashing amber. Choosing a different altitude
+ * starts afresh.
+ */
+export function createAltAlert() {
+  let held = false, chosen: number | null = null;
+  return (altFt: number, selected: number | null): AltAlert => {
+    if (selected === null) { held = false; chosen = null; return 'none'; }
+    if (chosen === null || Math.abs(selected - chosen) > 200) held = false;
+    chosen = selected;
+    const off = Math.abs(selected - altFt);
+    if (off <= 100) held = true;
+    if (off <= 200) return 'none';
+    return held ? 'deviation' : off < 900 ? 'approach' : 'none';
+  };
+}
+
+/** The three columns of the flight mode annunciator: thrust, roll, pitch; and the autopilot status. */
+export interface Fma { at: string; roll: string; pitch: string; ap: string }
+
+/**
+ * What the autopilot is doing, in the real display's words. The simulator's autopilot flies a
+ * vertical speed towards the selected altitude, so far from it that is V/S, then ALT ACQ, then ALT HOLD.
+ */
+export function flightModes(d: Pick<Panel737Data, 'app' | 'vor' | 'lnav' | 'bug' | 'altBug' | 'spdBug'> & { nav: { reading: VorReading }[]; s: { altFt: number } }): Fma {
+  const reading = d.nav[0].reading;
+  const roll = d.app && isFrontLoc(reading) ? 'VOR/LOC' : d.vor ? (d.lnav ? 'LNAV' : 'VOR/LOC') : d.bug !== null ? 'HDG SEL' : '';
+  let pitch = '';
+  if (d.app && reading.glide != null) pitch = 'G/S';
+  else if (d.altBug !== null) {
+    const off = Math.abs(d.altBug - d.s.altFt);
+    pitch = off <= 60 ? 'ALT HOLD' : off < 400 ? 'ALT ACQ' : 'V/S';
+  }
+  const at = d.spdBug !== null ? 'MCP SPD' : '';
+  return { at, roll, pitch, ap: roll || pitch ? 'CMD' : at ? 'A/T' : '' };
+}
+
 /** Flight mode annunciations across the top. */
 function modes(g: G, d: Panel737Data) {
   g.fillStyle = '#14161a'; g.fillRect(96, 4, 252, 22);
   line(g, 180, 4, 180, 26, GREY); line(g, 264, 4, 264, 26, GREY);
-  const roll = d.app && isFrontLoc(d.nav[0].reading) ? 'VOR/LOC' : d.vor ? 'VOR/LOC' : d.bug !== null ? 'HDG SEL' : '';
-  const pitch = d.app && d.nav[0].reading.glide != null ? 'G/S' : d.altBug !== null ? 'ALT HOLD' : '';
-  if (d.spdBug !== null) text(g, 'MCP SPD', 138, 15, 13, GREEN);
-  text(g, roll, 222, 15, 13, GREEN);
-  text(g, pitch, 306, 15, 13, GREEN);
-  if (d.spdBug !== null || roll || pitch) text(g, roll || pitch ? 'CMD' : 'A/T', 222, 38, 14, GREEN);
+  const fma = flightModes(d);
+  text(g, fma.at, 138, 15, 13, GREEN);
+  text(g, fma.roll, 222, 15, 13, GREEN);
+  text(g, fma.pitch, 306, 15, 13, GREEN);
+  if (fma.ap) text(g, fma.ap, 222, 38, 14, GREEN);
 }
 
 const ADI = { x: 222, y: 148, w: 92, h: 90 };
@@ -249,6 +341,11 @@ function tapes(g: G, d: Panel737Data) {
   }
   g.restore();
   shape(g, [[336, mid], [346, mid - 7], [346, mid - 16], [406, mid - 16], [406, mid + 16], [346, mid + 16], [346, mid + 7]], '#000', INK);
+  const alert = d.alert ?? 'none';
+  if (alert === 'approach' || (alert === 'deviation' && Math.floor(performance.now() / 350) % 2 === 0)) {
+    g.strokeStyle = alert === 'approach' ? INK : AMBER; g.lineWidth = 2.5;
+    g.strokeRect(335, mid - 18, 73, 36);
+  }
   const alt = Math.abs(d.altFt);
   text(g, String(Math.floor(alt / 1000) || ''), 370, mid, 18, INK, 'right');
   text(g, String(Math.floor((alt % 1000) / 100)), 378, mid, 15);
@@ -289,6 +386,13 @@ function headingArc(g: G, d: Panel737Data) {
     shape(g, [[-9, -r], [-9, -r - 8], [-4, -r - 8], [0, -r - 1], [4, -r - 8], [9, -r - 8], [9, -r]], null, MAGENTA, 2);
     g.restore();
   }
+  // Where the aircraft is really going over the ground: the heading less the drift of the wind.
+  const drift = angleDiff(d.s.trackTrue, d.s.headingTrue);
+  if (d.s.groundKts > 30 && Math.abs(drift) < 45) {
+    g.save(); g.rotate(drift * RAD);
+    shape(g, [[0, -r + 1], [5, -r + 7], [0, -r + 13], [-5, -r + 7]], null, INK, 1.6);
+    g.restore();
+  }
   g.restore();
   shape(g, [[cx, cy - r], [cx - 7, cy - r - 11], [cx + 7, cy - r - 11]], null, INK);
   // Beside the rose, clear of its figures.
@@ -302,10 +406,20 @@ export function drawPfd(g: G, d: Panel737Data) {
   tapes(g, d);
   headingArc(g, d);
   const { s } = d, reading = d.nav[0].reading;
-  if (s.aglFt < 2500) {
+  const ra = radioAltitude(s.aglFt), low = atMinimums(s.aglFt, d.minimums ?? null, s.onGround, s.vsFpm);
+  if (ra < 2500) {
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(ADI.x - 22, ADI.y + ADI.h - 22, 44, 19);
-    text(g, String(s.aglFt < 100 ? Math.round(s.aglFt / 2) * 2 : Math.round(s.aglFt / 10) * 10), ADI.x, ADI.y + ADI.h - 12, 17);
+    text(g, String(ra < 100 ? Math.round(ra / 2) * 2 : Math.round(ra / 10) * 10), ADI.x, ADI.y + ADI.h - 12, 17, low ? AMBER : INK);
   }
+  // The decision height set on the radio altimeter, and its alert on reaching it.
+  if (d.minimums != null) {
+    text(g, 'RADIO', MINS_AT.x, MINS_AT.y - 8, 11, CYAN);
+    text(g, String(d.minimums), MINS_AT.x, MINS_AT.y + 9, 16, GREEN);
+    if (low && ra > 1) {
+      g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(ADI.x - 40, ADI.y + ADI.h - 44, 80, 19);
+      text(g, 'MINIMUMS', ADI.x, ADI.y + ADI.h - 34, 14, AMBER);
+    }
+  } else text(g, 'MINS', MINS_AT.x, MINS_AT.y, 11, GREY);
   if (reading.flag === 'LOC') {
     // Localizer below the attitude display, glide slope to its right.
     for (const k of [-2, -1, 1, 2]) { g.strokeStyle = INK; g.lineWidth = 1.2; g.beginPath(); g.arc(ADI.x + k * 28, 249, 3.5, 0, 7); g.stroke(); }
@@ -376,6 +490,9 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   g.save(); g.translate(cx, cy);
   g.beginPath(); g.arc(0, 0, r, Math.PI, 0); g.lineTo(r, 60); g.lineTo(-r, 60); g.closePath(); g.clip();
 
+  // The ground, as dots coloured by how it stands against the aircraft's altitude.
+  if (nd.terr && m.terrain) drawTerrain(g, d, m.terrain, at, scale);
+
   // Half range, as a dashed ring.
   g.setLineDash([3, 7]); g.strokeStyle = '#8a8d92'; g.lineWidth = 1.2;
   g.beginPath(); g.arc(0, 0, r / 2, Math.PI, 0); g.stroke(); g.setLineDash([]);
@@ -392,7 +509,7 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
 
   // Airports, as the shape of their runways.
   g.lineCap = 'round';
-  for (const airport of m.airports) {
+  for (const airport of nd.arpt ? m.airports : []) {
     let drawn = false;
     for (const { ends: [a, b] } of airport.runways) {
       const [x0, y0] = at(a, scale), [x1, y1] = at(b, scale);
@@ -411,7 +528,7 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     const [x, y] = at(n, scale);
     if (Math.abs(x) > r + 20 || y > 70 || y < -r - 20) continue;
     const mine = n.id === m.tuned[0] ? GREEN : n.id === m.tuned[1] ? CYAN : null;
-    if (!mine && !(range <= 80 || (range <= 160 && hasAzimuth(n)))) continue;
+    if (!mine && !(nd.sta && (range <= 80 || (range <= 160 && hasAzimuth(n))))) continue;
     const colour = mine ?? (hasAzimuth(n) ? '#6fcf72' : '#b0a070');
     g.strokeStyle = colour; g.lineWidth = mine ? 2 : 1.4;
     if (hasAzimuth(n)) {
@@ -430,7 +547,7 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     g.strokeStyle = MAGENTA; g.lineWidth = 2.2; g.beginPath();
     m.route.forEach((p, i) => (i ? g.lineTo(...at(p, scale)) : g.moveTo(...at(p, scale))));
     g.stroke();
-    m.route.forEach((p, i) => {
+    if (nd.wpt) m.route.forEach((p, i) => {
       if (!i && p.id === 'HERE') return;
       const [x, y] = at(p, scale);
       shape(g, [[x, y - 6], [x + 2, y - 2], [x + 6, y], [x + 2, y + 2], [x, y + 6], [x - 2, y + 2], [x - 6, y], [x - 2, y - 2]], null, MAGENTA, 1.6);
@@ -438,8 +555,13 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     });
   }
 
-  // The aircraft's own symbol and the line it is flying.
+  // The aircraft's own symbol and the line it is flying; the track over the ground beside it when the wind blows it off.
   g.setLineDash([8, 6]); line(g, 0, -12, 0, -r, INK, 1.2); g.setLineDash([]);
+  const drift = angleDiff(s.trackTrue, s.headingTrue);
+  if (s.groundKts > 30 && Math.abs(drift) > 0.7 && Math.abs(drift) < 80) {
+    const a = drift * RAD;
+    line(g, 0, 0, Math.sin(a) * r, -Math.cos(a) * r, INK, 1.4);
+  }
   shape(g, [[0, -14], [3, -4], [15, 5], [15, 8], [3, 4], [2, 12], [7, 15], [7, 17], [0, 16], [-7, 17], [-7, 15], [-2, 12], [-3, 4], [-15, 8], [-15, 5], [-3, -4]], null, '#ffe14a', 1.8);
   g.restore();
 
@@ -473,6 +595,23 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   windBox(g, d, 8, 34);
   text(g, 'MAP', 8, 90, 14, GREEN, 'left');
   text(g, `${range} NM`, 8, 106, 13, CYAN, 'left');
+  if (nd.terr) {
+    const ok = !!m.terrain && m.terrain.known > 0.5;
+    text(g, 'TERR', 8, 124, 13, ok ? GREEN : AMBER, 'left');
+    text(g, ok ? String(Math.round(peak(m.terrain!) / 100) * 100) : 'NO DATA', 8, 140, 12, ok ? CYAN : AMBER, 'left');
+  }
+  if (m.leg) {
+    text(g, m.leg.to, 440, 108, 14, MAGENTA, 'right');
+    text(g, `${m.leg.nm.toFixed(1)} NM`, 440, 124, 13, MAGENTA, 'right');
+    if (s.groundKts > 40) text(g, `${Math.round((m.leg.nm / s.groundKts) * 60)} MIN`, 440, 140, 13, MAGENTA, 'right');
+  }
+  // The display switches along the foot of the glass.
+  g.fillStyle = 'rgba(5,6,7,0.75)'; g.fillRect(ND_SWITCH_X[0] - 32, ND_SWITCH_Y - 10, ND_SWITCH_X[3] - ND_SWITCH_X[0] + 62, 20);
+  for (const [i, [key, label]] of ND_SWITCHES.entries()) {
+    const x = ND_SWITCH_X[i], on = nd[key];
+    g.strokeStyle = on ? GREEN : GREY; g.lineWidth = 1.2; g.strokeRect(x - ND_SWITCH_W / 2, ND_SWITCH_Y - 8, ND_SWITCH_W - 4, 16);
+    text(g, label, x - 2, ND_SWITCH_Y, 11, on ? GREEN : '#80848a');
+  }
   const course = one.reading.flag === 'LOC' ? 'ILS' : 'VOR 1';
   text(g, course, 440, 14, 14, GREEN, 'right');
   text(g, one.id, 440, 32, 14, INK, 'right');
@@ -483,6 +622,27 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   text(g, one.id || '-----', 8, 329, 14, GREEN, 'left');
   text(g, 'VOR 2', 440, 312, 14, CYAN, 'right');
   text(g, two.id || '-----', 440, 329, 14, CYAN, 'right');
+}
+
+/** The terrain overlay: square dots, red above the aircraft, yellow near it, then two greens. */
+function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number) {
+  const gear = d.s.gearPos > 0.5, altFt = d.s.altFt, here = { lat: 0, lon: 0 };
+  const colours = ['', '#1d7d2b', '#34d83e', '#ffd21a', '#ff3b2f'], sizes = [0, 3.4, 4.4, 4.8, 5.2];
+  const dots: number[][] = [[], [], [], [], []];
+  for (let i = 0; i < grid.count; i++) {
+    const ft = grid.ft[i];
+    if (ft !== ft) continue;
+    const cls = terrainClass(ft, altFt, gear);
+    if (!cls) continue;
+    here.lat = grid.lat[i]; here.lon = grid.lon[i];
+    const [x, y] = at(here, scale);
+    dots[cls].push(x, y);
+  }
+  for (let cls = 1; cls <= 4; cls++) {
+    g.fillStyle = colours[cls];
+    const size = sizes[cls], list = dots[cls];
+    for (let k = 0; k < list.length; k += 2) g.fillRect(list[k] - size / 2, list[k + 1] - size / 2, size, size);
+  }
 }
 
 /** The centred VOR mode: the full rose with the course through it. */

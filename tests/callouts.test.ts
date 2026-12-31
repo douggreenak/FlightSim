@@ -30,4 +30,18 @@ describe('737 callouts', () => {
   it('says nothing on the ground', () => {
     expect(createCallouts().update({ ...final, aglFt: 4, onGround: true, gearPos: 0, roll: 50 }, 1)).toBeNull();
   });
+  it('calls approaching minimums and minimums at the decision height set on the display', () => {
+    const voice = createCallouts(), said: string[] = [];
+    for (let agl = 703; agl >= 103; agl -= 2) {
+      const word = voice.update({ ...final, aglFt: agl }, 0.1, 250);
+      if (word) said.push(word);
+    }
+    expect(said).toEqual(['500', '400', 'Approaching minimums', '300', 'Minimums', '200', '100']);
+  });
+  it('says nothing extra with no decision height, or on a go-around', () => {
+    const voice = createCallouts();
+    for (let agl = 703; agl >= 103; agl -= 2) expect(voice.update({ ...final, aglFt: agl }, 0.1, null)).not.toBe('Minimums');
+    voice.reset();
+    for (let agl = 100; agl < 700; agl += 2) expect(voice.update({ ...final, aglFt: agl, vsFpm: 1500 }, 0.1, 250)).toBeNull();
+  });
 });

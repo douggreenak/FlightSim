@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { chartPoint, nd, ND_RANGES, ndRange, ndStep } from '../src/ui/panel737';
+import { atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
+import { trackOf } from '../src/sim/instruments';
+import type { VorReading } from '../src/nav/vor';
 
 describe('navigation display map', () => {
   const own = { lat: 64.8, lon: -147.8 };
@@ -36,5 +38,98 @@ describe('navigation display map', () => {
     ndStep(100);
     expect(ndRange()).toBe(ND_RANGES[ND_RANGES.length - 1]);
     nd.range = 3;
+  });
+});
+
+describe('navigation display switches', () => {
+  it('flips each of the four independently', () => {
+    const was = { ...nd };
+    ndSwitch('terr'); ndSwitch('wpt');
+    expect(nd.terr).toBe(!was.terr);
+    expect(nd.wpt).toBe(!was.wpt);
+    expect(nd.arpt).toBe(was.arpt);
+    ndSwitch('terr'); ndSwitch('wpt');
+    expect(nd.terr).toBe(was.terr);
+  });
+});
+
+describe('flight mode annunciator', () => {
+  const reading = (over: Partial<VorReading> = {}) => ({ flag: 'FROM', needle: 0, ...over }) as VorReading;
+  const base = { app: false, vor: false, lnav: false, bug: null, altBug: null, spdBug: null, nav: [{ reading: reading() }], s: { altFt: 5000 } };
+  it('is blank with nothing engaged', () => {
+    expect(flightModes(base)).toEqual({ at: '', roll: '', pitch: '', ap: '' });
+  });
+  it('names heading select, speed and the climb to a selected altitude', () => {
+    const m = flightModes({ ...base, bug: 90, spdBug: 250, altBug: 9000 });
+    expect(m).toEqual({ at: 'MCP SPD', roll: 'HDG SEL', pitch: 'V/S', ap: 'CMD' });
+  });
+  it('goes from vertical speed through capture to hold as the altitude is reached', () => {
+    expect(flightModes({ ...base, altBug: 5300 }).pitch).toBe('ALT ACQ');
+    expect(flightModes({ ...base, altBug: 5040 }).pitch).toBe('ALT HOLD');
+  });
+  it('says LNAV when the GPS route is flown, VOR/LOC for a radio course', () => {
+    expect(flightModes({ ...base, vor: true, lnav: true }).roll).toBe('LNAV');
+    expect(flightModes({ ...base, vor: true }).roll).toBe('VOR/LOC');
+  });
+  it('shows the glide slope in the approach once the receiver has one', () => {
+    expect(flightModes({ ...base, app: true, nav: [{ reading: reading({ flag: 'LOC', glide: 0.1 }) }] }).pitch).toBe('G/S');
+  });
+  it('shows only the autothrottle as A/T', () => {
+    expect(flightModes({ ...base, spdBug: 210 }).ap).toBe('A/T');
+  });
+});
+
+describe('altitude alert', () => {
+  it('frames the box in white within 900 ft on the way up, and not at all far off or on the altitude', () => {
+    const alert = createAltAlert();
+    expect(alert(1000, 5000)).toBe('none');
+    expect(alert(4300, 5000)).toBe('approach');
+    expect(alert(4900, 5000)).toBe('none');
+  });
+  it('flashes amber for a wander of over 200 ft once the altitude was held, until a new one is chosen', () => {
+    const alert = createAltAlert();
+    alert(4950, 5000);
+    expect(alert(5300, 5000)).toBe('deviation');
+    expect(alert(5300, 8000)).toBe('none');
+    expect(alert(7300, 8000)).toBe('approach');
+  });
+  it('is off with no altitude selected', () => {
+    expect(createAltAlert()(3000, null)).toBe('none');
+  });
+});
+
+describe('radio minimums', () => {
+  it('knob steps ten feet, fifty with Shift, and comes back after off', () => {
+    pfd.dh = 200;
+    stepMinimums(1); expect(pfd.dh).toBe(210);
+    stepMinimums(-1, true); expect(pfd.dh).toBe(160);
+    toggleMinimums(); expect(pfd.dh).toBeNull();
+    toggleMinimums(); expect(pfd.dh).toBe(160);
+  });
+  it('is clamped to 0 to 990', () => {
+    pfd.dh = 5; stepMinimums(-1); expect(pfd.dh).toBe(0);
+    pfd.dh = 985; stepMinimums(1); expect(pfd.dh).toBe(990);
+  });
+  it('cycles through presets from a click, then off', () => {
+    pfd.dh = null; cycleMinimums(); expect(pfd.dh).toBe(100);
+    pfd.dh = 200; cycleMinimums(); expect(pfd.dh).toBe(250);
+    pfd.dh = 300; cycleMinimums(); expect(pfd.dh).toBeNull();
+  });
+  it('alerts only on the way down through the decision height, not on a climb-out or on the ground', () => {
+    expect(radioAltitude(2)).toBe(0);
+    expect(atMinimums(210, 200, false, -700)).toBe(false);
+    expect(atMinimums(150, 200, false, -700)).toBe(true);
+    expect(atMinimums(150, 200, false, 1800)).toBe(false);
+    expect(atMinimums(150, 200, true, -700)).toBe(false);
+    expect(atMinimums(150, null, false, -700)).toBe(false);
+  });
+});
+
+describe('track over the ground', () => {
+  it('is the heading while hardly moving, and the course of the velocity otherwise', () => {
+    expect(trackOf(0, 0, 123)).toBe(123);
+    expect(trackOf(0, 100, 5)).toBeCloseTo(0, 6);
+    expect(trackOf(100, 0, 5)).toBeCloseTo(90, 6);
+    expect(trackOf(-100, -100, 5)).toBeCloseTo(225, 6);
   });
 });

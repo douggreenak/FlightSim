@@ -561,5 +561,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);
-  }, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt };
+  }, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt, mapHeightAt: terrain.mapHeightAt };
 }

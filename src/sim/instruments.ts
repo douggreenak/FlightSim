@@ -17,3 +17,8 @@ export function calibrate(v: number, c?: Calibration): number {
   const span = v < c.centre ? c.centre - c.min : c.max - c.centre;
   return span < 0.1 ? v : Math.max(-1, Math.min(1, (v - c.centre) / span));
 }
+
+/** Course over the ground from the east and north speeds; the heading while hardly moving. */
+export function trackOf(east: number, north: number, heading: number): number {
+  return Math.hypot(east, north) < 3 ? heading : (Math.atan2(east, north) * 180 / Math.PI + 360) % 360;
+}

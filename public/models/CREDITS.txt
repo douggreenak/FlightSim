@@ -19,6 +19,17 @@ Boeing 737 MAX (max.glb, max-cockpit.glb)
   out (tools/shorten.py, tools/tail_paint.py, tools/convert_models.py). The
   picture of what glows at night is made from the paint (tools/night_glow.py).
 
+737 flight, navigation and engine displays (src/ui/panel737.ts, src/ui/terrainMap.ts)
+  Drawn on a canvas by this simulator, in the manner of the displays of the FlightGear
+  737 models: the three-column flight mode annunciator, altitude alert, radio
+  minimums, the terrain (TERR) colours relative to the aircraft's altitude, and the
+  navigation display's TERR, WPT, ARPT and STA switches. The ideas follow the
+  displays of REXO-77/737-MAX (https://github.com/REXO-77/737-MAX) and of the
+  737-800 by zakalawe (https://github.com/zakalawe/737-800), whose PFD and engine
+  display work is by Michael Soitanen and Gijs de Rooy, all GPL-2.0. No FlightGear
+  code or artwork is copied; the code is written for this simulator. The terrain
+  heights are the simulator's own elevation tiles (AWS Terrain Tiles, see README.md).
+
 Licence: GNU General Public License version 2. The full text is in GPL-2.0.txt
 beside this file.
 

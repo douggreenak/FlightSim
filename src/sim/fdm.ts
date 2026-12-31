@@ -3,6 +3,7 @@ import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
 import { crashReason } from './crash';
 import { egtC } from './egt';
+import { trackOf } from './instruments';
 import { createGusts, type Roughness } from './air';
 
 export const STEP = 1 / 120;
@@ -252,6 +253,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     headingTrue: get('attitude/psi-deg'),
     ias: get('velocities/vc-kts'),
     groundKts: get('velocities/vg-fps') / 1.68781,
+    /** The way the aircraft is moving over the ground, degrees true: the heading, plus the drift of the wind. */
+    trackTrue: trackOf(get('velocities/v-east-fps'), get('velocities/v-north-fps'), get('attitude/psi-deg')),
     vsFpm: get('velocities/h-dot-fps') * 60,
     rpm: aircraft.jet ? 0 : get('propulsion/engine/propeller-rpm'),
     n1: aircraft.jet ? get('propulsion/engine[0]/n1') : 0,

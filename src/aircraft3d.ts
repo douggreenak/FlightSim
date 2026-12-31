@@ -907,6 +907,20 @@ const DISPLAYS = ([
   ['Captain\'s flight display', -0.567, 0], ['Navigation display', -0.227, 1], ['Engine display', 0.208, 2], ['First officer\'s flight display', 0.548, 0],
 ] as const).map(([name, x, which]) => ({ name, which, at: [x, -0.069, -0.732] as [number, number, number] }));
 
+/** The widest texture the graphics card takes, found once with a throwaway context. */
+let widest: number | undefined;
+function maxTextureSize(): number {
+  if (widest !== undefined) return widest;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') as WebGL2RenderingContext | null;
+    widest = gl ? Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) : 0;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch {
+    widest = 0;
+  }
+  return widest;
+}
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
@@ -959,6 +973,40 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const small = face(new THREE.PlaneGeometry(0.059, 0.064), standby, [-0.01, 0.038, -0.7262]);
   cockpit.add(small);
   faces.push(small.material);
+  // Where each texture is, in the order of `screens`, then the standby instrument: [material, which part of the panel canvas].
+  const shown = [...DISPLAYS.map(({ which }) => which), 3];
+  /**
+   * The displays are drawn side by side on one canvas (the flat panel's). When the graphics card allows a
+   * texture that wide, the canvas is uploaded once and each screen picks its part by offset and repeat,
+   * rather than being copied to a canvas of its own and uploaded four times. Otherwise (a card with a
+   * small texture limit) the copies are kept.
+   */
+  let direct: { base: THREE.CanvasTexture; parts: THREE.CanvasTexture[]; width: number; height: number } | null = null;
+  let directOk: boolean | undefined;
+  const sharedPanel = (canvas: HTMLCanvasElement) => {
+    directOk ??= maxTextureSize() >= canvas.width;
+    if (!directOk) return null;
+    if (direct && (direct.width !== canvas.width || direct.height !== canvas.height)) {
+      direct.parts.forEach(p => p.dispose());
+      direct.base.dispose();
+      direct = null;
+    }
+    if (!direct) {
+      const base = new THREE.CanvasTexture(canvas);
+      base.colorSpace = THREE.SRGBColorSpace;
+      base.anisotropy = 8;
+      const place = (map: THREE.CanvasTexture, x: number, y: number, w: number, h: number) => {
+        map.repeat.set(w / canvas.width, h / canvas.height);
+        map.offset.set(x / canvas.width, 1 - (y + h) / canvas.height);
+        return map;
+      };
+      const parts = [0, 1, 2].map(i => place(base.clone(), i * SCREEN_W * SHARP, 0, SCREEN_W * SHARP, SCREEN_H * SHARP));
+      parts.push(place(base.clone(), 3 * SCREEN_W * SHARP, 0, STANDBY_W * SHARP, STANDBY_H * SHARP));
+      faces.forEach((m, i) => { m.map = parts[shown[i]]; m.needsUpdate = true; });
+      direct = { base, parts, width: canvas.width, height: canvas.height };
+    }
+    return direct;
+  };
 
   // The model has no landing gear lever: a slot on the centre panel, and a lever ending in a wheel.
   const metal = new THREE.MeshLambertMaterial({ color: '#9aa0a8' });
@@ -1018,6 +1066,12 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       windows.forEach((show, i) => show(figures[i] ?? ''));
       radios.forEach((show, i) => show(figures[6 + i] ?? ''));
       units.forEach(({ show }, i) => show(figures[18 + i] ?? ''));
+      const shared = canvas.width >= 3 * SCREEN_W * SHARP ? sharedPanel(canvas) : null;
+      if (shared) {
+        // One upload: the parts are views of the same canvas, and each is told that it is new.
+        for (const part of shared.parts) part.needsUpdate = true;
+        return;
+      }
       for (const s of screens) {
         s.g.drawImage(canvas, s.from, 0, SCREEN_W * SHARP, SCREEN_H * SHARP, 0, 0, SCREEN_W * SHARP, SCREEN_H * SHARP);
         s.map.needsUpdate = true;

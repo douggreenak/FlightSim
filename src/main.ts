@@ -41,7 +41,8 @@ import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { SCREEN_W, STANDBY_W, drawPanel737, nd, ndRange, ndStep } from './ui/panel737';
+import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, createAltAlert, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
+import { createTerrainOverlay } from './ui/terrainMap';
 import { masterCaution, messages } from './ui/engineDisplay';
 import { createMcp } from './ui/mcp';
 import { cduPages } from './ui/cdu';
@@ -253,10 +254,16 @@ async function main() {
   const setting = $<HTMLInputElement>('setting');
   $('sync').onclick = () => { gyroError = 0; $('sync').blur(); };
   let paused = false, radius = 40;
+  // The 737's glass displays are redrawn about twenty times a second, not every frame: they are
+  // the heaviest 2D drawing there is, and the texture upload that follows is the heaviest copy.
+  const GLASS_MS = 40;
+  let glassAt = -1e9;
+  const terrainOverlay = createTerrainOverlay((p, z) => scene.mapHeightAt(p, z)), altAlert = createAltAlert();
   // Inside the cockpit, the flat instrument panel over the view, or outside.
   let view: View = 'cockpit';
   function setView(next: View) {
     view = next;
+    glassAt = -1e9;
     document.body.classList.toggle('cockpit', view === 'cockpit');
     document.body.classList.toggle('outside', view === 'outside' || view === 'flyby');
     sizePanel();
@@ -842,22 +849,47 @@ async function main() {
     tip: () => `Navigation display mode, now ${ndName()} · click for ${nd.map ? 'VOR' : 'MAP'}, scroll to change range`,
     turn: step => ndStep(step < 0 ? 1 : -1), press: () => (nd.map = !nd.map),
   });
-  // On the flat panel: the foot of the navigation display, left half for the mode, right half for the range.
+  // The four display switches along the foot of the navigation display, and the radio minimums on the flight display.
+  const glassAt3 = (centre: number, px: number, py: number): [number, number, number] => [centre + (px - SCREEN_W / 2) * (0.29 / SCREEN_W), -0.069 - (py - SCREEN_H / 2) * (0.222 / SCREEN_H), -0.732];
+  const onOff = (on: boolean) => (on ? 'on' : 'off');
+  ND_SWITCHES.forEach(([key, label], i) => jetDials.push({
+    at: glassAt3(-0.227, ND_SWITCH_X[i], ND_SWITCH_Y), radius: 0.011,
+    tip: () => `Navigation display ${label} is ${onOff(nd[key])} · click to switch it ${onOff(!nd[key])}`,
+    press: () => ndSwitch(key),
+  }));
+  jetDials.push({
+    at: glassAt3(-0.567, MINS_AT.x, MINS_AT.y), radius: 0.02,
+    tip: () => (pfd.dh === null ? 'Radio minimums off · click to set them' : `Radio minimums ${pfd.dh} ft · scroll to change (Shift: 50 ft), click to switch off`),
+    turn: (step, big) => stepMinimums(step, big), press: toggleMinimums,
+  });
+  // On the flat panel: the foot of the navigation display, left half for the mode, right half for the range,
+  // with the four switches between; the flight display's lower left for the radio minimums.
   const flatPanel = $<HTMLCanvasElement>('panel');
+  const flatSpot = (e: MouseEvent) => {
+    const box = flatPanel.getBoundingClientRect();
+    return { x: ((e.clientX - box.left) / box.width) * (flatPanel.width / SHARP), y: ((e.clientY - box.top) / box.height) * (flatPanel.height / SHARP) };
+  };
+  /** The display switch under a point of the flat panel, if any. */
+  const switchAt = (x: number, y: number) => ND_SWITCHES.find((_, i) => Math.abs(x - SCREEN_W - ND_SWITCH_X[i]) < ND_SWITCH_W / 2 && Math.abs(y - ND_SWITCH_Y) < 10)?.[0];
+  const onMinimums = (x: number, y: number) => Math.abs(x - MINS_AT.x) < MINS_AT.w / 2 && Math.abs(y - MINS_AT.y) < MINS_AT.h / 2;
   flatPanel.addEventListener('click', e => {
     if (!aircraft.jet || view === 'cockpit') return;
-    const box = flatPanel.getBoundingClientRect();
-    const x = ((e.clientX - box.left) / box.width) * (flatPanel.width / SHARP), y = ((e.clientY - box.top) / box.height) * (flatPanel.height / SHARP);
+    const { x, y } = flatSpot(e);
+    if (onMinimums(x, y)) { cycleMinimums(); return; }
+    const key = switchAt(x, y);
+    if (key) { ndSwitch(key); return; }
     if (x < SCREEN_W || x >= 2 * SCREEN_W || y < 280) return;
     if (x < 1.5 * SCREEN_W) nd.map = !nd.map; else ndStep(nd.range >= 6 ? -6 : 1);
   });
   flatPanel.title = '';
   flatPanel.addEventListener('pointermove', e => {
-    const box = flatPanel.getBoundingClientRect();
-    const x = ((e.clientX - box.left) / box.width) * (flatPanel.width / SHARP), y = ((e.clientY - box.top) / box.height) * (flatPanel.height / SHARP);
-    const foot = aircraft.jet && view !== 'cockpit' && x >= SCREEN_W && x < 2 * SCREEN_W && y >= 280;
-    flatPanel.title = foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
-    flatPanel.style.cursor = foot ? 'pointer' : '';
+    const { x, y } = flatSpot(e);
+    const jetFlat = aircraft.jet && view !== 'cockpit';
+    const key = jetFlat ? switchAt(x, y) : undefined, mins = jetFlat && onMinimums(x, y);
+    const foot = jetFlat && x >= SCREEN_W && x < 2 * SCREEN_W && y >= 280;
+    flatPanel.title = key ? `Navigation display: click to switch ${ND_SWITCHES.find(([k]) => k === key)![1]} ${onOff(!nd[key])}`
+      : mins ? 'Radio minimums: click for the next setting' : foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
+    flatPanel.style.cursor = foot || mins ? 'pointer' : '';
   });
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens()] : cessnaDials), scene.project);
 
@@ -1014,7 +1046,7 @@ async function main() {
       quiet: (replay ? !replay.playing : paused || !!wreck) || !$<HTMLInputElement>('sounds').checked,
     });
     if (aircraft.jet && !paused && !wreck) {
-      const word = callouts.update(s, dt);
+      const word = callouts.update(s, dt, pfd.dh);
       if (word && $<HTMLInputElement>('sounds').checked) say(word);
     }
     const readings = tuned.map(t => ({ obs: t.obs, reading: readVor(t.station, s, t.obs) }));
@@ -1031,15 +1063,21 @@ async function main() {
     const gpsDrives = !!route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(readings[0].reading));
     // Miles from each receiver's DME.
     const miles = radios.units.map(u => (u.sample.id && !u.radio.mystery ? u.sample.nm : null));
-    if (aircraft.jet) {
+    // Whether the 737's displays are drawn this frame (see GLASS_MS); the Cessna's gauges move every frame.
+    const glassDue = aircraft.jet && now - glassAt >= GLASS_MS;
+    if (glassDue) {
+      glassAt = now;
       const { set, shown } = readAltimeter(s.altFt);
       drawPanel737(panel, {
+        lnav: gpsDrives, minimums: pfd.dh, alert: altAlert(s.altFt, autopilot.modes.alt),
         altFt: shown, t: displayT,
         // Ram heating on top of the day's temperature, which falls two degrees each thousand feet up to the stratosphere.
         tat: (fieldTempC - 0.00198 * (Math.min(s.altFt, 36089) - 439) + 273.15) * (1 + 0.2 * s.mach ** 2) - 273.15,
         marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,
         map: {
-          navaids, airports, route: gpsBox.gps.route, variation, wind: windNow, tuned: [tuned[0].mystery ? null : tuned[0].station?.id ?? null, tuned[1].mystery ? null : tuned[1].station?.id ?? null],
+          navaids, airports, route: gpsBox.gps.route, variation, wind: windNow,
+          leg: route && gpsBox.following ? { to: route.to, nm: route.distanceNm } : null,
+          terrain: nd.map && nd.terr ? terrainOverlay.grid(s, s.headingTrue, ndRange(), now) : null, tuned: [tuned[0].mystery ? null : tuned[0].station?.id ?? null, tuned[1].mystery ? null : tuned[1].station?.id ?? null],
           // The course set on the first receiver, through its station, as on the map.
           course: !gpsDrives && !tuned[0].mystery && tuned[0].station && hasAzimuth(tuned[0].station)
             ? { lat: tuned[0].station.lat, lon: tuned[0].station.lon, bearing: wrap360(tuned[0].obs + (tuned[0].station.declination ?? 0)), ils: !!tuned[0].station.ils } : null,
@@ -1051,13 +1089,14 @@ async function main() {
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]), dme: gpsShown ? route.distanceNm : miles[i] };
         }),
       });
-    } else drawPanel(panel, {
+    } else if (!aircraft.jet) drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, flownS,
       clock: +$<HTMLSelectElement>('hour').value + 0.17, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
     const figure = bearing3;
-    scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
+    // The jet's glass is only copied to its screens when it has been redrawn, and only if the cockpit is in view.
+    if (!aircraft.jet || (glassDue && view === 'cockpit')) scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
       // Course, speed, heading, altitude, vertical speed and the other course.
       ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
         String(Math.round((ap.alt ?? mcp.selected('alt') ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs),

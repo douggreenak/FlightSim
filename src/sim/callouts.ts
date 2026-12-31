@@ -14,7 +14,7 @@ export function createCallouts() {
   return {
     reset() { height = 0; since = REPEAT; gearWarned = false; },
     /** What to say now, if anything. Call every step of the flight with its length in seconds. */
-    update(s: Heard, dt: number): string | null {
+    update(s: Heard, dt: number, minimums: number | null = null): string | null {
       const was = height;
       // The radio altimeter reads from the wheels.
       height = Math.max(0, s.aglFt - 3);
@@ -35,6 +35,11 @@ export function createCallouts() {
         return 'Too low, gear';
       }
       if (s.vsFpm >= 0) return null;
+      // The decision height set on the PFD: a call a hundred feet above it, and one at it.
+      if (minimums !== null && minimums > 0) {
+        if (was > minimums && height <= minimums) return 'Minimums';
+        if (was > minimums + 100 && height <= minimums + 100) return 'Approaching minimums';
+      }
       const passed = HEIGHTS.filter(h => was > h && height <= h).pop();
       return passed === undefined ? null : (WORDS[passed] ?? String(passed));
     },
