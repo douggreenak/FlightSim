@@ -502,7 +502,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           float lobe = 1.0 / (3.14159 * alphaAlong * alphaAcross * k * k);
           float reflected = 0.02 + 0.98 * pow(1.0 - max(dot(eye, halfway), 0.0), 5.0);
           float lightShadow = 2.0 * lit.y / (lit.y + sqrt(meanAlpha * meanAlpha + (1.0 - meanAlpha * meanAlpha) * lit.y * lit.y));
-          float broad = lobe * reflected * lightShadow * shadowing / (4.0 * seen) * 0.35 * mix(1.0, 2.2, rough);
+          // Far off the sun's image breaks into flashes as the waves pass, more so in a blow.
+          float flash = mix(1.0, 0.45 + 1.1 * (grain(vAt.xz / 55.0 + time * 0.4) * 0.6 + grain(vAt.zx / 19.0 - time * 0.7) * 0.4), rough);
+          float broad = lobe * reflected * lightShadow * shadowing / (4.0 * seen) * mix(0.35, 10.0, rough) * flash;
           float sharp = pow(max(dot(bounce, lit), 0.0), mix(900.0, 180.0, rough)) * mix(0.3, 1.1, near);
           glints += colour * strength * mix(min(broad, 12.0), sharp + min(broad, 12.0) * 0.4, near);
         }

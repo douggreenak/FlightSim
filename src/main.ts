@@ -358,10 +358,22 @@ async function main() {
   if (link.air && AIR_KINDS.includes(link.air as AirKind)) airKind.value = link.air;
   // The northern lights follow NOAA's Kp index, asked for once when the sky is dark enough to show them; offline they show a usual night.
   const auroraSelect = $<HTMLSelectElement>('aurora');
-  if (link.kp !== null) auroraSelect.value = String(Math.round(link.kp));
+  // A Kp given in the link is used as it stands, even where the list has no such step (Kp 5, say): it gets an entry of its own.
+  let linkKp: number | null = null;
+  if (link.kp !== null) {
+    if (link.kp < 0) auroraSelect.value = '-1';
+    else {
+      linkKp = Math.min(9, link.kp);
+      auroraSelect.value = String(linkKp);
+      if (auroraSelect.selectedIndex < 0) {
+        auroraSelect.add(new Option(`From link (Kp ${linkKp})`, 'link'));
+        auroraSelect.value = 'link';
+      }
+    }
+  }
   if (auroraSelect.selectedIndex < 0) auroraSelect.value = 'live';
   let liveKp: number | null = null, askedKp = false;
-  const auroraKp = () => (auroraSelect.value === 'live' ? liveKp ?? DEFAULT_KP : +auroraSelect.value);
+  const auroraKp = () => (auroraSelect.value === 'live' ? liveKp ?? DEFAULT_KP : auroraSelect.value === 'link' ? linkKp ?? DEFAULT_KP : +auroraSelect.value);
   function updateAurora(lat = 64.815) {
     const live = auroraSelect.options[0];
     live.textContent = liveKp === null ? (askedKp ? `Northern lights: live (offline, Kp ${DEFAULT_KP})` : 'Northern lights: live') : `Northern lights: live (Kp ${liveKp.toFixed(1)})`;
