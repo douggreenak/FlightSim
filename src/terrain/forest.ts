@@ -33,7 +33,7 @@ export function treeSpots(rgba: Uint8ClampedArray, extra = 0): [number, number][
         k = Math.imul(k ^ (k >>> 15), 2246822519);
         return ((k ^ (k >>> 13)) >>> 0) / 4294967296;
       })();
-      if (jitter(6) < (stand > 0.45 ? 0.75 : 0.1)) spots.push([within((x + jitter(7) * 2.4 - 0.7) / GRID), within((y + jitter(8) * 2.4 - 0.7) / GRID)]);
+      if (jitter(6) < (stand > 0.45 ? 0.75 : 0.1)) for (let e = 0; e <= extra; e++) spots.push([within((x + jitter(7 + 2 * e) * 2.4 - 0.7) / GRID), within((y + jitter(8 + 2 * e) * 2.4 - 0.7) / GRID)]);
     }
   }
   return spots;
