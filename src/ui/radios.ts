@@ -122,6 +122,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
 
   return {
     units,
+    adfBox,
     ndb,
     /** Opens or folds the box holding NAV 2 and the ADF. */
     showSecond(open: boolean) {

@@ -2,9 +2,10 @@ import { destination, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, radialFrom, type Navaid } from '../nav/vor';
 import type { Airport } from '../scene';
 import type { Stretch } from '../nav/airways';
+import type { createMapBase } from './mapBase';
 
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
-  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false, variation = 0) {
+  track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false, variation = 0, base?: ReturnType<typeof createMapBase>) {
   const { width: w, height: h } = g.canvas;
   const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180);
   // Magnetic north is up, as on the compass, the radials and the headings flown.
@@ -13,7 +14,8 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     const east = (p.lon - own.lon) * 60 * cos * px, north = (p.lat - own.lat) * 60 * px;
     return [w / 2 + east * c - north * s, h / 2 - (east * s + north * c)];
   };
-  g.fillStyle = '#10161c'; g.fillRect(0, 0, w, h);
+  if (base) base.draw(g, own, radiusNm, variation);
+  else { g.fillStyle = '#10161c'; g.fillRect(0, 0, w, h); }
 
   // Victor airways lie underneath, each a radial or two joined up.
   g.font = '10px sans-serif'; g.lineWidth = 1;

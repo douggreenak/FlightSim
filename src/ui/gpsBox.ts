@@ -40,6 +40,7 @@ export function createGpsBox(container: HTMLElement, find: (id: string) => LatLo
 
   return {
     gps,
+    box,
     get following() { return follow.checked && gps.route.length > 1; },
     show(data: GpsData | null, groundKts: number, variation: number) {
       if (!data) {

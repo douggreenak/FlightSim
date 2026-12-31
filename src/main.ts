@@ -38,6 +38,9 @@ import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
+import { createMapBase } from './ui/mapBase';
+import { decodeRoads } from './terrain/roads';
+import { createRadioTabs } from './ui/radioTabs';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const json = async (path: string) => {
@@ -145,9 +148,11 @@ async function main() {
   json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
     .then(() => json('data/buildings.json')).then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
-  json('data/roads.json').then(scene.loadRoads).catch(e => console.warn('No roads', e));
+  // The map lays the same water and roads under its lines; each file is fetched once.
+  const mapBase = createMapBase();
+  json('data/roads.json').then(data => { scene.loadRoads(data); mapBase.loadRoads(decodeRoads(data)); }).catch(e => console.warn('No roads', e));
   json('data/landmarks.json').then(scene.loadLandmarks).catch(e => console.warn('No railway or pipeline', e));
-  json('data/water.json').then(scene.loadWater).catch(e => console.warn('No water outlines', e));
+  json('data/water.json').then(data => { scene.loadWater(data); mapBase.loadWater(data); }).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);
   // Waypoints by name: stations first, then airports (FAI or PAFA), then FAA fixes.
   const waypoint = (id: string) => {
@@ -159,6 +164,11 @@ async function main() {
     return fix && { lat: fix[0], lon: fix[1] };
   };
   const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state(), () => radios.showSecond(false));
+  // A phone held upright shows one radio at a time, picked from a row of tabs.
+  createRadioTabs(document.querySelector('footer')!, [
+    { name: 'AP', element: $('mcp') }, { name: 'NAV 1', element: radios.units[0].box }, { name: 'NAV 2', element: radios.units[1].box },
+    { name: 'ADF', element: radios.adfBox }, { name: 'GPS', element: gpsBox.box },
+  ]);
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
   const magnetic = geomagnetism.model(new Date());
   const variationHere = () => magnetic.point([64.8, -147.86]).decl;
@@ -471,6 +481,11 @@ async function main() {
   $('panelToggle').onclick = () => panels.toggleAttribute('hidden');
   if (innerWidth <= 600 || innerHeight <= 500) setMap(false);
   if (innerHeight <= 500) panels.hidden = true;
+  // A narrow window in the cockpit starts with the radios put away: they would cover its own radios and dials. The Radios button brings them back.
+  else if (innerWidth > 600 && innerWidth <= 1150 && (link.view ?? 'cockpit') === 'cockpit') panels.hidden = true;
+  const showToggle = () => $('panelToggle').setAttribute('aria-pressed', String(!panels.hidden));
+  new MutationObserver(showToggle).observe(panels, { attributes: true, attributeFilter: ['hidden'] });
+  showToggle();
   // In a replay the pause key stops and starts the playing instead.
   const togglePause = () => (replay ? replayPlay.click() : void (paused = !paused));
   $('reset').onclick = () => void restart();
@@ -938,7 +953,7 @@ async function main() {
     drawMap(map, navaids, watched, watched.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
-      $<HTMLInputElement>('explain').checked && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl);
+      $<HTMLInputElement>('explain').checked && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     hintSince ||= now;

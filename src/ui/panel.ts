@@ -461,10 +461,4 @@ export function drawPanel(g: G, d: PanelData) {
     clockAndFuel(g, d);
   }
 
-  g.fillStyle = INK; g.font = `13px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-  g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
-  g.fillText(`GS ${Math.round(d.s.groundKts)} kt`, 110, 336);
-  g.fillText(`Compass ${bearing3(d.headingMag)}°`, 210, 336);
-  g.fillText(`Altitude ${Math.round(d.altFt / 10) * 10} ft`, 350, 336);
-  g.fillText(`Heading gyro ${bearing3(d.gyroHeading)}°`, 490, 336);
 }
