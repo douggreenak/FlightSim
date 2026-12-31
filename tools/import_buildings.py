@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Turns an Overpass download of building outlines into compact boxes.
+"""The older route; tools/import_overture.py now makes the files of public/data/ from Overture Maps.
+
+Turns an Overpass download of building outlines into compact boxes.
 
 Query: [out:json];way["building"](64.55,-148.3,64.95,-146.9);out tags geom;
 and, for multi-part buildings, [out:json];relation["building"](same);out geom;

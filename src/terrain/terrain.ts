@@ -13,6 +13,7 @@ import type { Lot, Road } from './roads';
 import { createWater, type Water } from './water';
 import { createElevation, imagery, type Dem } from './source';
 import { within } from './polygons';
+import { roofColour, type Rgb } from './roofs';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
 const SEGMENTS = 32;
@@ -462,6 +463,29 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       mapped: mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height) ?? null,
     };
   }
+  /** A copy of the picture of each closest tile that has buildings on it, for roof colours; north at the top. */
+  const ROOFS = 256;
+  const roofer = new OffscreenCanvas(ROOFS, ROOFS).getContext('2d', { willReadFrequently: true })!;
+  /** Closest tiles (by key) that a building stands on. */
+  let townTiles = new Set<string>();
+  let onPicture: (south: number, north: number, west: number, east: number) => void = () => {};
+  function roofPicture(image: ImageBitmap) {
+    roofer.setTransform(1, 0, 0, -1, 0, ROOFS);
+    roofer.drawImage(image, 0, 0, ROOFS, ROOFS);
+    return roofer.getImageData(0, 0, ROOFS, ROOFS).data;
+  }
+  /**
+   * The roof colour of a building from the aerial picture: [r, g, b] 0-255; null where the picture shows no roof;
+   * undefined while there is no usable picture there yet (not loaded, or only the satellite base).
+   */
+  function roofAt(lat: number, lon: number, width: number, depth: number, angleDeg: number): Rgb | null | undefined {
+    const { x, y } = tileXY({ lat, lon }, MAX_ZOOM);
+    const t = { z: MAX_ZOOM, x: Math.floor(x), y: Math.floor(y) };
+    const picture = nodes.get(tileKey(t))?.mesh?.userData.roofs as Uint8ClampedArray | undefined;
+    if (!picture) return undefined;
+    return roofColour(picture, ROOFS, tileWidthM(t) / ROOFS, x - t.x, y - t.y, width, depth, (angleDeg * Math.PI) / 180);
+  }
+
   /** The picture's colour on open ground there; null on water, roads, buildings and pavement. */
   function coverAt(p: LatLon): [number, number, number] | null {
     const { x, y } = tileXY(p, MAX_ZOOM);
@@ -521,6 +545,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     } catch { /* the picture was already let go */ }
   }
 
+  const tileCorner = (t: Tile, u: number, v: number): [number, number] => {
+    const p = tilePoint(t, u, v);
+    return [p.lat, p.lon];
+  };
+
   async function build(t: Tile, node: Node) {
     const owner = nodes, from = version, lite = detail.lite;
     node.loading = true;
@@ -533,6 +562,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const centre = local(tilePoint(t, 0.5, 0.5));
       const position = new Float32Array(side * side * 3), uv = new Float32Array(side * side * 2);
       const normal = new Float32Array(side * side * 3);
+      const inset = 0.5 / image.width;
       const step = tileWidthM(t) / SEGMENTS, du = 1 / SEGMENTS;
       const ground = (p: LatLon) => {
         const h = elevation.sample(dem, p);
@@ -545,7 +575,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           const u = Math.max(0, Math.min(1, (i - 1) / SEGMENTS)), v = Math.max(0, Math.min(1, (j - 1) / SEGMENTS));
           const p = tilePoint(t, u, v), at = local(p), k = j * side + i;
           position.set([at.x - centre.x, flatten(p, ground(p)) - (skirt ? drop : 0), at.z - centre.z], k * 3);
-          uv.set([u, 1 - v], k * 2);
+          // Half a texel in from the edge, so that the edge of one tile and the edge of the next show the same ground.
+          uv.set([inset + u * (1 - 2 * inset), 1 - (inset + v * (1 - 2 * inset))], k * 2);
           const h = (du2: number, dv2: number) => ground(tilePoint(t, u + du2, v + dv2));
           const n = new THREE.Vector3((h(-du, 0) - h(du, 0)) / (2 * step), 1, (h(0, -du) - h(0, du)) / (2 * step)).normalize();
           normal.set([n.x, n.y, n.z], k * 3);
@@ -580,6 +611,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (!sentinel && t.z >= 12) learnGain(t, image);
       mesh.position.set(centre.x, 0, centre.z);
       if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline);
+      // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
+      const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
+      if (roofs) mesh.userData.roofs = roofPicture(image);
       if (t.z === MAX_ZOOM || ringTile) {
         const trees = plant(t, dem, image, centre, outline);
         if (trees.length) mesh.add(...trees);
@@ -590,6 +624,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       node.mesh = mesh;
       node.built = from;
       group.add(mesh);
+      if (roofs) {
+        const [north, west] = tileCorner(t, 0, 0), [south, east] = tileCorner(t, 1, 1);
+        onPicture(south, north, west, east);
+      }
     } catch (e) {
       console.warn('Terrain tile failed', e);
       node.failed = performance.now();
@@ -668,7 +706,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       water.lots(lots);
       version++;
     },
+    /** Called when a close picture with roofs on it arrives, with the bounds of its ground. */
+    set onPicture(fn: typeof onPicture) { onPicture = fn; },
+    roofAt,
     setTown(buildings: ArrayLike<number>[]) {
+      townTiles = new Set();
+      for (const b of buildings) {
+        const { x, y } = tileXY({ lat: b[0], lon: b[1] }, MAX_ZOOM);
+        townTiles.add(tileKey({ z: MAX_ZOOM, x: Math.floor(x), y: Math.floor(y) }));
+      }
       water.town(buildings);
       built = builtOn(buildings);
       version++;

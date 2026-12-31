@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
+import { wallTint, type Rgb } from './roofs';
 
-/** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from OpenStreetMap. */
+/** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from Overture Maps (OpenStreetMap, Microsoft, Esri, 3DEP). */
 export type Building = [number, number, number, number, number, number];
 
 const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 5.5;
@@ -34,9 +35,26 @@ export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
 }
 
 /** Draws buildings as plain boxes, a neighbourhood at a time. */
-export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows) {
+/** The colour of a roof read from the aerial picture; null where it shows none, undefined while there is no picture yet. */
+export type RoofAt = (lat: number, lon: number, width: number, depth: number, angle: number) => Rgb | null | undefined;
+
+/** What is needed to repaint the buildings of a cell when a picture of the ground under them arrives. */
+interface Painting {
+  list: Building[];
+  boxes: THREE.InstancedMesh;
+  roofColour: THREE.InstancedBufferAttribute;
+  tops: THREE.InstancedMesh;
+  hipTops: THREE.InstancedMesh;
+  /** Which roof mesh each building has, and its place in it: 0 none, 1 gable, 2 hip. */
+  kind: Uint8Array;
+  slot: Int32Array;
+  /** Whether the building has had its colour from the picture, or the picture was looked at and gave none. */
+  done: Uint8Array;
+}
+
+export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows, roofAt: RoofAt = () => undefined) {
   const group = new THREE.Group();
-  const cells = new Map<string, { centre: LatLon; list: Building[]; mesh?: THREE.Group }>();
+  const cells = new Map<string, { centre: LatLon; list: Building[]; mesh?: THREE.Group; painting?: Painting }>();
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   /** 0 by day, 1 at night. */
   const night = { value: 0 }, snowed = { value: 0 };
@@ -45,8 +63,9 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   walls.onBeforeCompile = shader => {
     shader.uniforms.night = night;
     shader.uniforms.snowed = snowed;
-    shader.vertexShader = 'varying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = 'attribute vec3 roofColour;\nvarying vec3 vRoof;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      vRoof = roofColour;
       vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
       vMetres = position * vSize;
       vSide = normal;
@@ -59,7 +78,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
       }
-    ` + 'uniform float night, snowed;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
+    ` + 'uniform float night, snowed;\nvarying vec3 vRoof;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         snowy = 0.0;
@@ -91,7 +110,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float drift = (1.0 - smoothstep(bank - 0.25, bank + 0.1, vMetres.y)) * wall * snowed;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), drift * 0.95);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
-        vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
+        // Where the aerial picture showed the roof (the colour attribute is not negative), it has that colour.
+        vec3 roof = mix(mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0)), vRoof, step(0.0, vRoof.r));
         // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
         vec2 q = vMetres.xz;
         // Fine gravel, and broad stains where water has stood.
@@ -174,7 +194,30 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const hipped = ([, , width, depth, angle]: Building) => (Math.floor(width * 3 + depth * 7 + angle)) % 4 === 0;
   const colours = ['#b9b4a8', '#989ea3', '#a38b78', '#d6d3ca', '#7d8a94', '#8f6a60', '#c2b49a'].map(c => new THREE.Color(c));
 
-  function make(list: Building[]): THREE.Group | undefined {
+  const paletteWall = (b: Building) => colours[(b[2] * 7 + b[3] * 3 + b[4]) % colours.length];
+  const paletteRoof = (b: Building) => roofs[(b[2] + b[3] * 5 + b[4] * 3) % roofs.length];
+  const tint = new THREE.Color(), base = new THREE.Color();
+  const srgb = (c: Rgb) => tint.setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
+
+  /** Gives building `i` its colours: those read from the aerial picture if it has any, else the palette. */
+  function paint(p: Painting, i: number, found: Rgb | null) {
+    const b = p.list[i];
+    if (found) {
+      p.roofColour.setXYZ(i, ...srgb(found).toArray() as [number, number, number]);
+      const wall = base.copy(paletteWall(b)).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+      const mixed = wallTint([wall.r * 255, wall.g * 255, wall.b * 255], found);
+      p.boxes.setColorAt(i, srgb(mixed));
+    } else {
+      p.roofColour.setXYZ(i, -1, -1, -1);
+      p.boxes.setColorAt(i, paletteWall(b));
+    }
+    if (p.kind[i]) {
+      const mesh = p.kind[i] === 2 ? p.hipTops : p.tops;
+      mesh.setColorAt(p.slot[i], found ? srgb(found) : paletteRoof(b));
+    }
+  }
+
+  function make(list: Building[]): { group: THREE.Group; painting: Painting } | undefined {
     const ground: number[] = [];
     for (const [lat, lon] of list) {
       const h = heightAt({ lat, lon });
@@ -182,8 +225,13 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       ground.push(h);
     }
     const houses = list.filter(b => pitched(b) && !hipped(b)).length, hips = list.filter(b => pitched(b) && hipped(b)).length;
-    const boxes = new THREE.InstancedMesh(box, walls, list.length), tops = new THREE.InstancedMesh(gable, roofing, houses), hipTops = new THREE.InstancedMesh(hip, roofing, hips);
+    // Each cell has its own copy of the box, which carries the colour of every roof.
+    const geometry = box.clone();
+    const roofColour = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3).fill(-1), 3);
+    geometry.setAttribute('roofColour', roofColour);
+    const boxes = new THREE.InstancedMesh(geometry, walls, list.length), tops = new THREE.InstancedMesh(gable, roofing, houses), hipTops = new THREE.InstancedMesh(hip, roofing, hips);
     const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const painting: Painting = { list, boxes, roofColour, tops, hipTops, kind: new Uint8Array(list.length), slot: new Int32Array(list.length), done: new Uint8Array(list.length) };
     let roof = 0, hipRoof = 0;
     list.forEach((b, i) => {
       const [lat, lon, width, depth, angle, height] = b;
@@ -191,21 +239,25 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // Anticlockwise from east is a positive turn about the up axis.
       turn.setFromAxisAngle(up, (angle * Math.PI) / 180);
       boxes.setMatrixAt(i, matrix.compose(at, turn, size.set(width, height + 0.5, depth)));
-      boxes.setColorAt(i, colours[(width * 7 + depth * 3 + angle) % colours.length]);
-      if (!pitched(b)) return;
-      const across = width < depth;
-      turn.setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
-      at.y += height + 0.5;
-      const span = Math.min(width, depth);
-      matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, span * 0.35, span + 0.6));
-      const colour = roofs[(width + depth * 5 + angle * 3) % roofs.length];
-      if (hipped(b)) {
-        hipTops.setMatrixAt(hipRoof, matrix);
-        hipTops.setColorAt(hipRoof++, colour);
-      } else {
-        tops.setMatrixAt(roof, matrix);
-        tops.setColorAt(roof++, colour);
+      if (pitched(b)) {
+        const across = width < depth;
+        turn.setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
+        at.y += height + 0.5;
+        const span = Math.min(width, depth);
+        matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, span * 0.35, span + 0.6));
+        if (hipped(b)) {
+          hipTops.setMatrixAt(hipRoof, matrix);
+          painting.kind[i] = 2;
+          painting.slot[i] = hipRoof++;
+        } else {
+          tops.setMatrixAt(roof, matrix);
+          painting.kind[i] = 1;
+          painting.slot[i] = roof++;
+        }
       }
+      const found = roofAt(lat, lon, width, depth, angle);
+      painting.done[i] = found === undefined ? 0 : 1;
+      paint(painting, i, found ?? null);
     });
     const group = new THREE.Group();
     for (const mesh of [boxes, ...(houses ? [tops] : []), ...(hips ? [hipTops] : [])]) {
@@ -213,13 +265,41 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       group.add(mesh);
     }
     group.add(shadows.of(boxes));
-    return group;
+    return { group, painting };
+  }
+
+  /** A close picture of the ground has arrived: buildings on it that have only the palette take their colours from it. */
+  function repaint(south: number, north: number, west: number, east: number) {
+    for (const cell of cells.values()) {
+      const p = cell.painting;
+      if (!p) continue;
+      const lat = cell.centre.lat, lon = cell.centre.lon;
+      if (lat + CELL_LAT / 2 < south || lat - CELL_LAT / 2 > north || lon + CELL_LON / 2 < west || lon - CELL_LON / 2 > east) continue;
+      let changed = false;
+      p.list.forEach((b, i) => {
+        if (p.done[i] || b[0] < south || b[0] >= north || b[1] < west || b[1] >= east) return;
+        const found = roofAt(b[0], b[1], b[2], b[3], b[4]);
+        if (found === undefined) return;
+        p.done[i] = 1;
+        paint(p, i, found);
+        changed = true;
+      });
+      if (!changed) continue;
+      p.roofColour.needsUpdate = true;
+      if (p.boxes.instanceColor) p.boxes.instanceColor.needsUpdate = true;
+      for (const m of [p.tops, p.hipTops]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
   }
 
   function clear() {
     for (const cell of cells.values()) {
-      cell.mesh?.children.forEach(m => (m as THREE.InstancedMesh).dispose());
+      cell.mesh?.children.forEach(m => {
+        (m as THREE.InstancedMesh).dispose();
+        // The box of each cell is its own copy.
+        if (m === cell.painting?.boxes) (m as THREE.InstancedMesh).geometry.dispose();
+      });
       cell.mesh = undefined;
+      cell.painting = undefined;
     }
     group.clear();
   }
@@ -236,6 +316,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     },
     /** Call when the origin of the world moves. */
     clear,
+    /** Call when a picture of the ground arrives, with its bounds (degrees). */
+    repaint,
     load(buildings: Building[]) {
       for (const b of buildings) {
         const y = Math.floor(b[0] / CELL_LAT), x = Math.floor(b[1] / CELL_LON), key = `${y},${x}`;
@@ -254,8 +336,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         const near = Math.abs(cell.centre.lat - at.lat) < 0.1 && distanceNm(cell.centre, at) < SHOW_NM;
         if (near && !cell.mesh) waiting++;
         if (near && !cell.mesh && !built) {
-          cell.mesh = make(cell.list);
-          if (cell.mesh) {
+          const made = make(cell.list);
+          if (made) {
+            cell.mesh = made.group;
+            cell.painting = made.painting;
             group.add(cell.mesh);
             built = true;
           }

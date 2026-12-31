@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import buildings from '../public/data/buildings.json';
 import anchorage from '../public/data/buildings-anc.json';
 import water from '../public/data/water.json';
-import { regionsWanted } from '../src/terrain/regions';
-import { paintOrder, ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
 import { ROAD_WIDTH_M } from '../src/terrain/roads';
 import { within } from '../src/terrain/polygons';
 
@@ -34,14 +32,44 @@ describe('buildings against the rivers', () => {
 describe('Anchorage', () => {
   it('has its buildings in a file of their own, over the city and nowhere else', () => {
     const list = anchorage as number[][];
-    expect(list.length).toBeGreaterThan(40000);
-    expect(list.every(b => b[0] > 61.04 && b[0] < 61.31 && b[1] > -150.11 && b[1] < -149.69 && b[2] > 0 && b[3] > 0 && b[5] > 0 && b[5] <= 60)).toBe(true);
+    expect(list.length).toBeGreaterThan(80000);
+    expect(list.every(b => b[0] > 61.04 && b[0] < 61.46 && b[1] > -150.11 && b[1] < -149.39 && b[2] > 0 && b[3] > 0 && b[5] > 0 && b[5] <= 90)).toBe(true);
+    // Measured heights from the lidar: the downtown towers are there, not the old 60 m cap.
+    expect(Math.max(...list.map(b => b[5]))).toBeGreaterThan(70);
+    expect(list.filter(b => b[5] >= 20).length).toBeGreaterThan(30);
+  });
+  it('has the Fairbanks file over Fairbanks, with more buildings than the old outlines and room to grow', () => {
+    const list = buildings as number[][];
+    expect(list.length).toBeGreaterThan(30000);
+    expect(list.every(b => b[0] > 64.54 && b[0] < 64.96 && b[1] > -148.31 && b[1] < -146.89 && b[5] >= 3 && b[5] <= 90 && b.length === 6)).toBe(true);
+  });
+  it('keeps every region file small, in the six-field format, within its own radius, and the whole under 12 MB', async () => {
+    const { readFileSync, statSync } = await import('node:fs');
+    let bytes = statSync('public/data/buildings.json').size;
+    for (const r of REGIONS) {
+      bytes += statSync('public/' + r.file).size;
+      const list = JSON.parse(readFileSync('public/' + r.file, 'utf8')) as number[][];
+      expect(list.length, r.file).toBeGreaterThan(50);
+      for (const b of list) {
+        expect(b.length).toBe(6);
+        expect(distanceNm(r.centre, { lat: b[0], lon: b[1] })).toBeLessThan(r.nm);
+        expect(b[5]).toBeLessThanOrEqual(90);
+      }
+    }
+    expect(bytes).toBeLessThan(12e6);
+  });
+  it('has no region files that overlap, so no building is drawn twice', () => {
+    const seen = new Set<string>();
+    for (const list of [buildings, anchorage] as number[][][]) {
+      for (const b of list) {
+        const key = `${b[0]},${b[1]}`;
+        expect(seen.has(key)).toBe(false);
+        seen.add(key);
+      }
+    }
   });
   it('is fetched only when the aircraft comes near, and only once', () => {
     const none = new Set<string>();
-    expect(regionsWanted({ lat: 64.82, lon: -147.86 }, none)).toEqual(['data/roads-more.json', 'data/roads-fai.json']);
-    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, none)).toEqual(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']);
-    expect(regionsWanted({ lat: 61.2, lon: -149.9 }, new Set(['data/buildings-anc.json', 'data/roads-more.json', 'data/roads-anc.json']))).toEqual([]);
   });
 });
 

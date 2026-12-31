@@ -13,7 +13,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Approaches:** localizer and glide slope from FAA data, including both Fairbanks ILS approaches. Runway 02L has its inner marker beacon, with its lamp and tone. Back courses are not modelled.
 - **737 navigation display:** a moving map (heading up, with the route, stations, airports, the course set on receiver 1 and the wind) or the centred VOR rose. Scroll or click the foot of the display in the cockpit to change the range or mode; on the flat panel, click its lower left for the mode and lower right for the range.
 - **GPS:** direct-to and typed routes of FAA fixes, stations and airports. A training-style navigator, not a copy of a real unit.
-- **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with lit windows at night, and cumulus or overcast cloud. Trees and buildings are off on Low graphics.
+- **Scenery:** real terrain and satellite imagery lit by the sun, a sky with the sun and stars, rivers, lakes and the sea that reflect or freeze, spruce and birch, buildings with measured heights where the data has them, roofs coloured from the aerial photo and lit windows at night, and cumulus or overcast cloud. Trees are off on Low graphics.
 - **Sky and air:** a physically based sky (Rayleigh and Mie scattering and ozone, with multiple scattering, after Hillaire 2020) baked on the graphics card into small lookup tables, so that sunsets, the all-night glow of a June midnight and low winter sun get their colours from the air, and distant ground fades through the same table (aerial perspective) instead of a flat fog. The haze follows the visibility, and the Air box adds Alaska's own: wildfire smoke that reddens the sun, ice fog hugging the ground in hard cold, and haze trapped under a temperature inversion with a sharp top. Where a computer cannot draw to floating-point textures, and for the linear fog on Low graphics, the old gradient sky and fog remain.
 - **Hands on:** scroll the mouse over a cockpit dial to turn it, and click the radio or autopilot windows.
 - **Weather:** flat-based cumulus lit by the sun, casting shadows on the ground; a billowing overcast seen from above, a grey ceiling from below; snow in the cold months and rain otherwise, streaming past with your speed.
@@ -75,7 +75,8 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down
 
 | Data | Source | Terms |
 |---|---|---|
-| Buildings, roads (with their surface), parking lots, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
+| Roads (with their surface), parking lots, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
+| Buildings (footprints reduced to boxes, with heights) | [Overture Maps Foundation](https://overturemaps.org/) buildings theme, release 2026-12-16.0: OpenStreetMap contributors, Microsoft Global ML Building Footprints and Esri Community Maps footprints, heights from USGS 3DEP lidar. Shipped in `public/data/buildings*.json`; those files are a derived database offered under the same licence | ODbL (Esri Community Maps: CC BY 4.0) |
 | Runway surfaces and edge lights | [OurAirports](https://ourairports.com/data/), by `tools/import_surfaces.py` | Public domain |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
@@ -89,7 +90,7 @@ Tiles load from those servers straight to the player's browser, not through your
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
-Buildings, water and roads are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py`, `tools/import_roads.py` and `tools/import_fai.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
+Buildings are rebuilt with `tools/import_overture.py` (DuckDB reads only the bounding boxes it needs from the pinned Overture release on S3 and keeps each in `.cache/`; it needs `pip install duckdb`; the older `tools/import_buildings.py` makes the same file from an Overpass download). Water and roads are refreshed with `tools/import_water.py`, `tools/import_aeroway.py`, `tools/import_roads.py` and `tools/import_fai.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 

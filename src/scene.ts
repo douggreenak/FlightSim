@@ -92,7 +92,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(grass.object);
   const onRunway = createRunwayCheck(strips);
   let snowLying = 0;
-  const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
+  const buildings = createBuildings(local, terrain.heightAt, sceneryShadows, terrain.roofAt);
+  // Roofs take their colour from the aerial picture as the close pictures arrive.
+  terrain.onPicture = buildings.repaint;
   scene.add(buildings.group);
   const campus = createCampus(local, terrain.heightAt, sceneryShadows);
   scene.add(campus.group);
