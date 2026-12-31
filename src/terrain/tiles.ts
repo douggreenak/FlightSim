@@ -52,10 +52,17 @@ export function tileDistanceM(t: Tile, at: LatLon, heightM: number): number {
 export const wantsSplit = (t: Tile, at: LatLon, heightM: number, detail = DETAIL.normal) =>
   t.z < detail.maxZoom && tileDistanceM(t, at, heightM) < tileWidthM(t) * detail.reach;
 
+/**
+ * The graphics tiers. `lite` swaps the terrain shader for the lighter one, `shadowSize` is the sun's shadow map
+ * (0 for none), `towns` whether buildings, bridges, landmarks and airfield detail are drawn (trees, grass and traffic follow
+ * `scenery`), and `msaa` whether the tier asks for multisampling when the page starts (a canvas cannot gain or lose it
+ * later). Normal is the look the sim was built around; Low still keeps its colour, lighting, water and towns.
+ */
 export const DETAIL = {
-  low: { maxZoom: 13, reach: 0.7, pixelRatio: 0.75, scenery: false, sharp: false },
-  normal: { maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1, scenery: true, sharp: true },
-  high: { maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, scenery: true, sharp: true },
+  low: { maxZoom: 13, reach: 0.7, pixelRatio: 0.75, scenery: false, towns: true, sharp: false, lite: true, shadowSize: 0, msaa: false },
+  medium: { maxZoom: 14, reach: 0.85, pixelRatio: 0.85, scenery: true, towns: true, sharp: false, lite: true, shadowSize: 1024, msaa: false },
+  normal: { maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true },
+  high: { maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true },
 };
 export type Detail = typeof DETAIL.normal;
 

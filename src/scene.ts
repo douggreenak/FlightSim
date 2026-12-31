@@ -38,8 +38,9 @@ export interface Airport {
 
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
-export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = []) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
+/** `antialias` is fixed when the canvas is first used, so main.ts decides it from the tier it starts on. */
+export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: options.antialias ?? true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene();
@@ -115,7 +116,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(precipitation.object);
   const mist = createMist();
   scene.add(mist.object);
-  let scenery = true;
+  let scenery = true, towns = true;
 
   const tarmac = asphalt();
   const runways = createAirports(local, airports, tarmac, air);
@@ -261,19 +262,19 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     terrain.update(p, p.aglFt * M_PER_FT);
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
-    buildings.update(p, scenery);
-    campus.update(p, scenery);
-    fieldFai.update(p, scenery);
+    buildings.update(p, towns);
+    campus.update(p, towns);
+    fieldFai.update(p, towns);
     lampReach.value = Math.min((scene.fog as THREE.Fog).far, 60000);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
-    airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
+    airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
     setLampGlare(dark);
     traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
     pattern.update(p, scenery && p.aglFt < 6000);
-    landmarks.update(p, scenery && p.aglFt < 6000);
-    bridges.update(p, scenery);
-    navSites.update(p, scenery, dark > 0.3);
+    landmarks.update(p, towns && p.aglFt < 6000);
+    bridges.update(p, towns);
+    navSites.update(p, towns, dark > 0.3);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
@@ -415,8 +416,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
     scenery = DETAIL[name].scenery;
-    sceneryShadows.enabled = sun.castShadow = name !== 'low';
-    fullRatio = name === 'low' ? DETAIL.low.pixelRatio : Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
+    towns = DETAIL[name].towns;
+    const size = DETAIL[name].shadowSize;
+    sceneryShadows.enabled = sun.castShadow = size > 0;
+    if (size > 0 && sun.shadow.mapSize.x !== size) {
+      // A new size needs a new map; the old one is let go.
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapSize.set(size, size);
+    }
+    fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
     setScale(scale);
   }
 
@@ -481,7 +490,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   };
 
   /** How much scenery is still loading. */
-  const busy = () => expected + terrain.pending + (scenery ? buildings.waiting + campus.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
+  const busy = () => expected + terrain.pending + (towns ? buildings.waiting + campus.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
 
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
