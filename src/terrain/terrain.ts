@@ -197,7 +197,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The distant pictures come from another satellite and show forest much darker than the near ones.
       ground.rgb = mix(ground.rgb, toUsgs(ground.rgb), coarse);
       light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
-      // Pale, unsaturated, thirtys of metres across and low down in the distant pictures is the satellite's cloud
+      // Pale, unsaturated, hundreds of metres across and low down in the distant pictures is the satellite's cloud
       // and haze that the mosaic could not remove; ground there is dark. Put the ground back, keeping the picture's texture.
       if (coarse > 0.5) {
         vec3 wide = toUsgs(BLUR3);
