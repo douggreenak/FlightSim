@@ -232,23 +232,28 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await keyUp('KeyR');
     let s = await state();
     check('full power from the runway reaches flying speed', s.ias > (jet ? 130 : 50) && s.throttle === 1, [s.ias, s.throttle]);
+    // Easy handling keeps the wings level, as nobody is minding them.
+    await t.run("(() => { const box = document.getElementById('leveler'); if (!box.checked) box.click(); return box.checked; })()");
     // A pilot inside the page, who looks at every frame: pulls until the nose is up, then eases off.
     // From out here a slow machine would leave the key down, or up, for far too long.
     const ground = s.alt;
     s = JSON.parse(await t.run(`new Promise(done => {
       const press = type => document.body.dispatchEvent(new KeyboardEvent(type, { code: 'ArrowDown', key: 'ArrowDown', bubbles: true }));
       const end = Date.now() + 90000;
-      let held = false;
+      let held = false, trail = [], frame = 0;
       const look = () => {
         const s = JSON.parse(document.body.dataset.controls);
-        if (s.wreck || s.alt >= ${ground} + 100 || Date.now() > end) { press('keyup'); return done(document.body.dataset.controls); }
+        // Where it went, to explain a failure: height gained, pitch, roll and speed.
+        if (frame++ % 10 === 0) trail = [...trail.slice(-11), [s.alt - ${ground}, s.pitch, s.roll, s.ias].map(Math.round).join('/')];
+        if (s.wreck || s.alt >= ${ground} + 100 || Date.now() > end) { press('keyup'); return done(JSON.stringify({ ...s, trail: trail.join(' ') })); }
         const pull = s.pitch < 7;
         if (pull !== held) press((held = pull) ? 'keydown' : 'keyup');
         requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
     })`));
-    check('pulling back takes off', !s.wreck && s.alt >= ground + 100, s.wreck || [s.alt, ground]);
+    check('pulling back takes off', !s.wreck && s.alt >= ground + 100, [s.wreck, s.alt, ground, s.trail]);
+    await key('KeyL');
     if (!jet) return;
     // A rejected take-off: power off and reverse.
     await open(`aircraft=${id}`);

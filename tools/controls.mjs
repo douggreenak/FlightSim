@@ -45,6 +45,8 @@ const send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); w
 const run = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 await send('Runtime.enable');
 await send('Page.enable');
+// THROTTLE=6 runs the page six times slower, as on a small shared runner.
+if (process.env.THROTTLE) await send('Emulation.setCPUThrottlingRate', { rate: +process.env.THROTTLE });
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
 // No drawing, and a joystick the tests can move.
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -58,9 +60,11 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `
 const frames = () => run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
 const state = async () => (await frames(), JSON.parse((await run('document.body.dataset.controls')) || 'null'));
 const pause = async ms => (await sleep(ms), await frames());
+// Drawing in software, the simulator runs in slow motion: SLOW=3 waits three times as long.
+const SLOW = +(process.env.SLOW ?? 1);
 /** Waits until the state satisfies `test`, and returns it; after `ms` returns whatever it is. */
 async function until(test, ms = 6000) {
-  const end = Date.now() + ms;
+  const end = Date.now() + ms * SLOW;
   let s;
   do { await sleep(100); s = await state(); } while (!(s && test(s)) && Date.now() < end);
   return s;

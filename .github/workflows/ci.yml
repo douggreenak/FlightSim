@@ -44,6 +44,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}/8
           CHROME: google-chrome
+          SLOW: 4
           CHROME_GL: --use-angle=swiftshader --enable-unsafe-swiftshader
 
   # What passes on main goes to the website.
