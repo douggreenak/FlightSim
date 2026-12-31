@@ -67,10 +67,14 @@ export interface VorReading {
   radial: number | null;
   /** Glide slope, -1 to +1; positive means fly up. Null when there is no glide slope signal. */
   glide?: number | null;
+  /** A localizer read from behind its antenna. The needle then has reversed sensing and there is no glide slope. */
+  back?: boolean;
 }
 
 const FULL_SCALE_DEG = 10;
 const LOC_FULL_SCALE_DEG = 2.5, GLIDE_FULL_SCALE_DEG = 0.7, LOC_RANGE_NM = 18, GLIDE_RANGE_NM = 12;
+/** A localizer's back beam is weaker, so it carries less far. */
+const BACK_RANGE_NM = 10;
 const CONE_HALF_ANGLE_DEG = 30;
 const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 
@@ -78,23 +82,38 @@ const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 export const receives = (s: Navaid, pos: Position) => (s.ils ? readIls(s, pos).flag === 'LOC'
   : (hasAzimuth(s) || hasDme(s)) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s));
 
-/** Localizer and glide slope. Only the front course is modelled. */
+/** The localizer is only to be flown on its front course: the autopilot must not capture a back-course signal. */
+export const isFrontLoc = (r: VorReading) => r.flag === 'LOC' && !r.back;
+
+/**
+ * Localizer and glide slope. Seen from the antenna at the far end of the runway, an aircraft on the
+ * front course is on the reciprocal of the course. Behind the antenna it is on the course itself:
+ * the back course, which has no glide slope and a shorter range. The needle there keeps its
+ * geometry (it shows which side the front-course line is on for an aircraft flying the front
+ * course heading), so it reads reversed to a pilot flying inbound towards the antenna.
+ */
 export function readIls(station: Navaid, pos: Position): VorReading {
   const ils = station.ils!;
   const nm = distanceNm(station, pos);
-  // Seen from the antenna at the far end, an aircraft on approach is on the reciprocal of the course.
-  const error = angleDiff(bearingTrue(station, pos), ils.course + 180);
-  if (nm > LOC_RANGE_NM || Math.abs(error) > 35 || pos.blocked?.(station)) return OFF;
-  let glide: number | null = null;
-  if (ils.glide) {
-    const out = distanceNm(ils.glide, pos);
-    const angle = Math.atan2((pos.altFt - ils.glide.elevFt) / 6076.12, out) * 180 / Math.PI;
-    const azimuth = angleDiff(bearingTrue(ils.glide, pos), ils.course + 180);
-    if (out <= GLIDE_RANGE_NM && Math.abs(azimuth) <= 8 && angle > ils.glide.angle * 0.3) {
-      glide = Math.max(-1, Math.min(1, (ils.glide.angle - angle) / GLIDE_FULL_SCALE_DEG));
+  const bearing = bearingTrue(station, pos);
+  const front = angleDiff(bearing, ils.course + 180);
+  if (nm <= LOC_RANGE_NM && Math.abs(front) <= 35 && !pos.blocked?.(station)) {
+    let glide: number | null = null;
+    if (ils.glide) {
+      const out = distanceNm(ils.glide, pos);
+      const angle = Math.atan2((pos.altFt - ils.glide.elevFt) / 6076.12, out) * 180 / Math.PI;
+      const azimuth = angleDiff(bearingTrue(ils.glide, pos), ils.course + 180);
+      if (out <= GLIDE_RANGE_NM && Math.abs(azimuth) <= 8 && angle > ils.glide.angle * 0.3) {
+        glide = Math.max(-1, Math.min(1, (ils.glide.angle - angle) / GLIDE_FULL_SCALE_DEG));
+      }
     }
+    return { flag: 'LOC', needle: Math.max(-1, Math.min(1, front / LOC_FULL_SCALE_DEG)), radial: null, glide };
   }
-  return { flag: 'LOC', needle: Math.max(-1, Math.min(1, error / LOC_FULL_SCALE_DEG)), radial: null, glide };
+  const back = angleDiff(bearing, ils.course);
+  if (nm <= BACK_RANGE_NM && Math.abs(back) <= 35 && !pos.blocked?.(station)) {
+    return { flag: 'LOC', needle: Math.max(-1, Math.min(1, -back / LOC_FULL_SCALE_DEG)), radial: null, glide: null, back: true };
+  }
+  return OFF;
 }
 
 export function readVor(station: Navaid | undefined, pos: Position, obs: number): VorReading {

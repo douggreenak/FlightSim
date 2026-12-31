@@ -9,6 +9,7 @@ import { createGps, gpsReading } from '../src/nav/gps';
 import { readVor, type Navaid } from '../src/nav/vor';
 import { AIRCRAFT } from '../src/sim/aircraft';
 import { createAutopilot, navSource } from '../src/sim/autopilot';
+import { machToCas, maxSpeed, stallSpeed, turnLoad } from '../src/sim/speeds';
 import { createFdm, STEP, type Controls, type Start } from '../src/sim/fdm';
 
 const wasm = join(dirname(createRequire(import.meta.url).resolve('@0x62/jsbsim-wasm/wasm/binary')), 'jsbsim_wasm');
@@ -189,5 +190,46 @@ describe('ILS start', () => {
     expect(hi - lo).toBeLessThan(150);
     expect(fdm.state().ias).toBeGreaterThan(138);
     expect(fdm.state().ias).toBeLessThan(152);
+  });
+});
+
+describe('737 speed tape limits', () => {
+  it('has a stall speed that rises with weight, flaps up and bank', () => {
+    const clean = stallSpeed(148000, 0), flaps = stallSpeed(148000, 1);
+    expect(clean).toBeGreaterThan(150);
+    expect(clean).toBeLessThan(175);
+    expect(flaps).toBeLessThan(clean * 0.75);
+    expect(stallSpeed(120000, 0)).toBeLessThan(clean);
+    expect(stallSpeed(148000, 0, turnLoad(60))).toBeCloseTo(clean * Math.SQRT2, 0);
+  });
+  it('limits speed to Vmo low down and Mmo high up', () => {
+    expect(maxSpeed(0, 0)).toBe(340);
+    // 0.82 Mach at FL350 is about 270 knots calibrated.
+    expect(maxSpeed(35000, 0)).toBeGreaterThan(255);
+    expect(maxSpeed(35000, 0)).toBeLessThan(285);
+    expect(machToCas(0.82, 0)).toBeCloseTo(543, -1);
+  });
+  it('limits speed by the flap placard', () => {
+    expect(maxSpeed(2000, 5)).toBe(250);
+    expect(maxSpeed(2000, 40)).toBe(162);
+    expect(maxSpeed(2000, 15)).toBe(200);
+  });
+  it('agrees with the flight model about the stall', async () => {
+    const c = await fdm.reset({ ...air, altFt: 12000 });
+    fdm.set('fcs/flap-cmd-norm', 0);
+    const weight = fdm.state().weightLbs;
+    expect(weight).toBeGreaterThan(110000);
+    // Slow down with the throttle closed, pulling a little more each second, until the wing quits.
+    let peak = 0, speedAtPeak = 0;
+    for (let t = 0; t < 150; t += STEP) {
+      fdm.apply({ ...c, throttle: 0, elevator: -Math.min(1, t / 100) });
+      fdm.step();
+      const s = fdm.state();
+      if (s.alphaDeg > peak) { peak = s.alphaDeg; speedAtPeak = s.ias; }
+      if (s.alphaDeg > 13.5) break;
+    }
+    expect(peak).toBeGreaterThan(13);
+    // The calculated stall speed is where the model reaches its stall angle (162 against 163 knots when written).
+    expect(Math.abs(speedAtPeak - stallSpeed(weight, 0))).toBeLessThan(stallSpeed(weight, 0) * 0.06);
   });
 });

@@ -1,5 +1,5 @@
 import { angleDiff, wrap360 } from '../nav/geo';
-import type { VorReading } from '../nav/vor';
+import { isFrontLoc, type VorReading } from '../nav/vor';
 import type { Controls, FlightState } from './fdm';
 
 export interface Modes {
@@ -17,7 +17,7 @@ export interface NavInput { reading: VorReading; course: number }
 
 /** What the autopilot steers by: the GPS course if followed, until APP picks up the localizer. */
 export function navSource(app: boolean, nav1: NavInput, gps: NavInput | null): NavInput {
-  return gps && !(app && nav1.reading.flag === 'LOC') ? gps : nav1;
+  return gps && !(app && isFrontLoc(nav1.reading)) ? gps : nav1;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -51,7 +51,7 @@ export function createAutopilot(type: keyof typeof HANDLING = 'jet') {
     const out = { ...c };
     const airborne = s.aglFt > 100;
 
-    const ils = modes.app && nav.reading.flag === 'LOC';
+    const ils = modes.app && isFrontLoc(nav.reading);
     const lateral = modes.nav || ils;
     if (airborne && (lateral || modes.hdg !== null)) {
       let target = modes.hdg ?? heading ?? headingMag;

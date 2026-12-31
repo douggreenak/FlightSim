@@ -68,8 +68,8 @@
     <label><input id="airways" type="checkbox" checked> Airways on map</label>
     <label title="Your radial, and where TO and FROM lie for the course on the OBS"><input id="explain" type="checkbox"> Show on map how NAV 1 sees you</label>
     <label><input id="sounds" type="checkbox" checked> Sound</label>
-    <label><span id="atis"></span> · set <input id="setting" type="number" step="0.01" min="28" max="31" aria-label="Altimeter setting"></label>
-    <label title="Off: the altimeter starts at 29.92 and you set it from the field pressure yourself"><input id="autoQnh" type="checkbox" checked> Set the altimeter for me</label>
+    <label>Altimeter setting <input id="setting" type="number" step="0.01" min="28" max="31" aria-label="Altimeter setting"> inHg</label>
+    <label title="Off: the altimeter starts at 29.92, and you set it from the ATIS pressure read out at the start, by turning the altimeter knob"><input id="autoQnh" type="checkbox" checked> Set the altimeter for me</label>
     <label><input id="drift" type="checkbox"> Gyro drift</label> <button id="sync" title="Set the heading gyro to the compass">Align gyro</button>
     <b class="group">Screen and sound</b>
     <select id="quality" aria-label="Graphics quality"><option value="low">Low graphics</option><option value="normal" selected>Normal graphics</option><option value="high">High graphics</option></select>

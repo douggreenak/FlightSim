@@ -16,7 +16,7 @@ import { createTouch } from './ui/touch';
 import { nextScale } from './resolution';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
-import { hasAzimuth, markerOver, readVor, receives, type Navaid } from './nav/vor';
+import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation } from './sky';
@@ -370,7 +370,6 @@ async function main() {
     gyroError = 0;
     pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
     setting.value = ($<HTMLInputElement>('autoQnh').checked ? pressure : 29.92).toFixed(2);
-    $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
     mcp.reset(aircraft.jet);
@@ -529,7 +528,6 @@ async function main() {
       if (now.inHg) {
         pressure = livePressure = now.inHg;
         setting.value = pressure.toFixed(2);
-        $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
       }
       note.textContent = `${now.summary} (${now.at.toLocaleTimeString('en-US', { timeZone: 'America/Anchorage', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} Alaska time)`;
     } catch (e) {
@@ -672,7 +670,7 @@ async function main() {
   });
   const altimeter: Dial = {
     at: [-0.132, 0.1, -0.376], radius: 0.042,
-    tip: () => `Altimeter setting ${setting.value} inHg · scroll to turn`,
+    tip: () => `Altimeter setting ${setting.value} inHg (field pressure ${pressure.toFixed(2)}) · scroll to turn`,
     turn: step => (setting.value = Math.max(28, Math.min(31, (+setting.value || pressure) + step * 0.01)).toFixed(2)),
   };
   // Frequencies are set as on the real radio: dial the standby window, then click to swap.
@@ -870,13 +868,13 @@ async function main() {
     const route = gpsBox.gps.update(s);
     gpsBox.show(route, s.groundKts, variation);
     // With GPS following, the first indicator shows the GPS course.
-    if (route && gpsBox.following && !(autopilot.modes.app && readings[0].reading.flag === 'LOC')) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
+    if (route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(readings[0].reading))) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
     const headingTrue = s.headingTrue;
     const adf = readAdf(radios.ndb(), s, headingTrue);
     const bearingTo = (t: (typeof tuned)[number]) => t.station && hasAzimuth(t.station) && receives(t.station, s)
       ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
-    const gpsDrives = !!route && gpsBox.following && !(autopilot.modes.app && readings[0].reading.flag === 'LOC');
+    const gpsDrives = !!route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(readings[0].reading));
     // Miles from each receiver's DME.
     const miles = radios.units.map(u => (u.sample.id && !u.radio.mystery ? u.sample.nm : null));
     if (aircraft.jet) {
@@ -889,7 +887,7 @@ async function main() {
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
-          const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && r.reading.flag === 'LOC');
+          const gpsShown = i === 0 && route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(r.reading));
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]), dme: gpsShown ? route.distanceNm : miles[i] };
         }),
       });
@@ -932,16 +930,21 @@ async function main() {
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     hintSince ||= now;
     const hint = now - hintSince < 25_000 && !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
+    // The weather broadcast: the field pressure, to set the altimeter from, for a while after starting.
+    const atis = now - hintSince < ($<HTMLInputElement>('autoQnh').checked ? 12_000 : 40_000) && !paused && !wreck && !challengeSelect.value && now >= landed.until
+      && !document.querySelector<HTMLDetailsElement>('header details')!.open;
+    const atisWords = `Weather broadcast: altimeter ${pressure.toFixed(2)}${$<HTMLInputElement>('autoQnh').checked ? ', already set for you.' : '. Turn the altimeter knob to set it.'}`;
+    if (atis) $('status').textContent = atisWords;
     if (hint) {
-      $('status').textContent = aircraft.jet
+      $('status').textContent = (atis ? `${atisWords} ` : '') + (aircraft.jet
         ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'tap ] until the flaps read 5, hold R for full power, and pull back with the Down arrow'} at about 145 knots.`
-        : `To take off: ${fingers ? 'slide the throttle up, then drag the stick gently toward you' : 'hold R for full power, then pull back gently with the Down arrow'} at 55 knots.${fingers ? '' : ' Help lists every control.'}`;
+        : `To take off: ${fingers ? 'slide the throttle up, then drag the stick gently toward you' : 'hold R for full power, then pull back gently with the Down arrow'} at 55 knots.${fingers ? '' : ' Help lists every control.'}`);
     }
     const lost = unreachable();
     if (lost.length) cutOff ||= now;
     const warn = lost.length > 0 && now - cutOff < 30_000 && !wreck && now >= landed.until;
     if (warn) $('status').textContent = `Some scenery cannot be loaded: this network may be blocking ${lost.join(' and ')}. The instruments and radios still work.`;
-    $('status').classList.toggle('hint', hint || warn);
+    $('status').classList.toggle('hint', hint || warn || (atis && !wreck));
     if (replay) $('status').textContent = '';
     requestAnimationFrame(frame);
   }

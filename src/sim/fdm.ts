@@ -258,6 +258,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       n1: get(`propulsion/engine[${i}]/n1`), n2: get(`propulsion/engine[${i}]/n2`), fuelPph: get(`propulsion/engine[${i}]/fuel-flow-rate-pps`) * 3600,
     })) : [],
     fuelLbs: get('propulsion/total-fuel-lbs'),
+    weightLbs: get('inertia/weight-lbs'),
     mach: get('velocities/mach'),
     flapsNorm: get('fcs/flap-pos-norm'),
     speedbrakePos: aircraft.jet ? get('fcs/speedbrake-pos-norm') : 0,

@@ -1,7 +1,8 @@
 import { angleDiff, wrap360 } from '../nav/geo';
-import type { VorReading } from '../nav/vor';
+import { isFrontLoc, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
 import { SHARP } from './panel';
+import { maxSpeed, stallSpeed, turnLoad } from '../sim/speeds';
 
 /**
  * The 737 MAX's large displays, laid out after the real ones: a primary flight
@@ -72,7 +73,7 @@ function roll(g: G, value: number, step: number, x: number, y: number, digits: n
 function modes(g: G, d: Panel737Data) {
   g.fillStyle = '#14161a'; g.fillRect(96, 4, 252, 22);
   line(g, 180, 4, 180, 26, GREY); line(g, 264, 4, 264, 26, GREY);
-  const roll = d.app && d.nav[0].reading.flag === 'LOC' ? 'VOR/LOC' : d.vor ? 'VOR/LOC' : d.bug !== null ? 'HDG SEL' : '';
+  const roll = d.app && isFrontLoc(d.nav[0].reading) ? 'VOR/LOC' : d.vor ? 'VOR/LOC' : d.bug !== null ? 'HDG SEL' : '';
   const pitch = d.app && d.nav[0].reading.glide != null ? 'G/S' : d.altBug !== null ? 'ALT HOLD' : '';
   if (d.spdBug !== null) text(g, 'MCP SPD', 138, 15, 13, GREEN);
   text(g, roll, 222, 15, 13, GREEN);
@@ -139,19 +140,29 @@ function tapes(g: G, d: Panel737Data) {
     line(g, 100, y, 110, y);
     if (v % 20 === 0) text(g, String(v), 82, y, 15);
   }
-  // Stall warning and maximum speed barber poles.
-  const stall = [200, 185, 175, 165, 158, 150, 140, 132, 125][[0, 1, 2, 5, 10, 15, 25, 30, 40].indexOf(d.flapsDeg)] ?? 200;
-  for (const [from, to] of [[ias - 60, s.aglFt > 20 ? stall - 30 : ias - 60], [d.flapsDeg ? 210 : 340, ias + 60]]) {
+  // Stall warning and maximum speed barber poles, from the weight, the bank, the flaps and the height.
+  // The red stops at the stick shaker, a little above the stall; amber marks the speed to keep for manoeuvring.
+  const load = Math.max(turnLoad(s.roll), s.aglFt > 20 ? Math.min(Math.max(s.load, 1), 2.5) : 1);
+  const vs = stallSpeed(s.weightLbs, s.flapsNorm, load);
+  const shaker = vs * 1.07, manoeuvre = vs * 1.2;
+  const pressureAlt = d.altFt + (29.92 - d.setting) * 1000;
+  const limit = maxSpeed(pressureAlt, d.flapsDeg);
+  for (const [from, to] of [[ias - 60, s.aglFt > 20 ? shaker : ias - 60], [limit, ias + 60]]) {
     for (let v = Math.max(from, ias - 60); v < Math.min(to, ias + 60); v += 4) {
       g.fillStyle = Math.floor(v / 4) % 2 ? RED : '#000';
       g.fillRect(110, mid - (v + 4 - ias) * 2, 7, 8.5);
     }
   }
-  // Reference speeds for a typical weight: rotate and climb-out on the take-off roll,
-  // and the approach speed once the landing flaps are down.
+  if (s.aglFt > 20) {
+    const y = mid - (manoeuvre - ias) * 2;
+    line(g, 110, y, 124, y, AMBER, 2);
+  }
+  // Reference speeds: the take-off speeds for a typical 148,000 lb load, scaled to the actual weight,
+  // and on approach 1.3 times the stall speed with the flaps as they are.
+  const weightScale = Math.sqrt(s.weightLbs / 148000);
   const marks: [number, string][] = s.onGround && s.ias < 160 && d.flapsDeg > 0 && d.flapsDeg <= 15
-    ? [[138, 'V1'], [145, 'VR'], [155, 'V2']]
-    : !s.onGround && d.flapsDeg >= 30 ? [[d.flapsDeg >= 40 ? 138 : 143, 'REF']] : [];
+    ? [[138 * weightScale, 'V1'], [145 * weightScale, 'VR'], [155 * weightScale, 'V2']].map(([v, n]) => [Math.round(v as number), n] as [number, string])
+    : !s.onGround && d.flapsDeg >= 30 ? [[Math.round(1.3 * stallSpeed(s.weightLbs, s.flapsNorm)), 'REF']] : [];
   for (const [v, name] of marks) {
     const y = mid - (v - ias) * 2;
     line(g, 104, y, 112, y, GREEN, 2);
@@ -332,7 +343,7 @@ export function drawNd(g: G, d: Panel737Data) {
   text(g, 'MAG', cx + 48, 28, 13, GREEN);
   text(g, `GS ${Math.round(d.s.groundKts)}`, 8, 14, 14, INK, 'left');
 
-  const course = one.reading.flag === 'LOC' ? 'ILS' : 'VOR 1';
+  const course = one.reading.flag === 'LOC' ? (one.reading.back ? 'LOC BC' : 'ILS') : 'VOR 1';
   text(g, course, 440, 14, 14, GREEN, 'right');
   text(g, one.id, 440, 32, 14, INK, 'right');
   text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');

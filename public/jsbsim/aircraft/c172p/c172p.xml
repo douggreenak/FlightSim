@@ -716,6 +716,17 @@
         </axis>
 
         <axis name="ROLL">
+            <function name="aero/coefficient/Clrig">
+                <description>Roll_moment_from_wing_rigging_against_engine_torque_and_slipstream</description>
+                <!-- A real 172 is rigged (aileron and flap droop on the left wing) so that the roll the
+                     engine torque and the slipstream cause is largely cancelled, and a hands-off climb
+                     only drifts slowly. Without this the model rolls left at about 4 degrees a second at full power.
+                     Proportional to engine power (about 3.4 ft-lb per horsepower, 530 ft-lb at full power). -->
+                <product>
+                    <property>propulsion/engine/power-hp</property>
+                    <value>3.4000</value>
+                </product>
+            </function>
             <function name="aero/coefficient/Clb">
                 <description>Roll_moment_due_to_beta</description>
                 <product>

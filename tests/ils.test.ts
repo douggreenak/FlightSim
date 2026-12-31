@@ -3,7 +3,8 @@ import data from '../public/data/navaids.json';
 import airports from '../public/data/airports.json';
 import { readAdf } from '../src/nav/adf';
 import { destination, distanceNm, wrap360 } from '../src/nav/geo';
-import { readDme, readVor, type Navaid } from '../src/nav/vor';
+import { navSource } from '../src/sim/autopilot';
+import { isFrontLoc, readDme, readVor, type Navaid } from '../src/nav/vor';
 
 const navaids = data.navaids as Navaid[];
 const ils = navaids.find(n => n.id === 'I-CNA')!;
@@ -37,9 +38,38 @@ describe('Fairbanks ILS 02L', () => {
     expect(readVor(ils, approach(5, 0, 2.65), 0).glide!).toBeCloseTo(0.5, 1);
     expect(readVor(ils, approach(5, 0, 3.7), 0).glide!).toBeCloseTo(-1, 1);
   });
-  it('is off behind the runway or far away', () => {
-    expect(readVor(ils, { ...destination(ils, course, 3), altFt: 2000 }, 0).flag).toBe('OFF');
+  it('is off abeam the antenna or far away', () => {
+    expect(readVor(ils, { ...destination(ils, course + 90, 3), altFt: 2000 }, 0).flag).toBe('OFF');
     expect(readVor(ils, approach(25), 0).flag).toBe('OFF');
+  });
+  it('has a back course behind the antenna, with reversed sensing and no glide slope', () => {
+    const behind = (nm: number, offDeg = 0) => ({ ...destination(ils, wrap360(course + offDeg), nm), altFt: 2000 });
+    const centre = readVor(ils, behind(5), 0);
+    expect(centre.flag).toBe('LOC');
+    expect(centre.back).toBe(true);
+    expect(centre.glide).toBeNull();
+    expect(centre.needle).toBeCloseTo(0, 1);
+    // East of the line, flying the front-course heading, the course is to the left: the opposite of the front course.
+    expect(readVor(ils, behind(5, 1.25), 0).needle).toBeCloseTo(-0.5, 1);
+    expect(readVor(ils, behind(5, -1.25), 0).needle).toBeCloseTo(0.5, 1);
+    expect(readVor(ils, approach(5), 0).back).toBeUndefined();
+    expect(isFrontLoc(centre)).toBe(false);
+    expect(isFrontLoc(readVor(ils, approach(5), 0))).toBe(true);
+  });
+  it('has a shorter back course, and nothing abeam', () => {
+    expect(readVor(ils, { ...destination(ils, course, 14), altFt: 2000 }, 0).flag).toBe('OFF');
+    expect(readVor(ils, { ...destination(ils, course + 90, 3), altFt: 2000 }, 0).flag).toBe('OFF');
+  });
+  it('is never captured by the autopilot', () => {
+    const gps = { reading: { flag: 'FROM' as const, needle: 0, radial: 0 }, course: 0 };
+    const nav = (r: ReturnType<typeof readVor>) => ({ reading: r, course });
+    expect(navSource(true, nav(readVor(ils, approach(5), 0)), gps).reading.flag).toBe('LOC');
+    expect(navSource(true, nav(readVor(ils, { ...destination(ils, course, 5), altFt: 2000 }, 0)), gps)).toBe(gps);
+  });
+  it('gives DME all round', () => {
+    for (const bearing of [course, course + 90, course + 180, course + 270]) {
+      expect(readDme(ils, { ...destination(ils, wrap360(bearing), 6), altFt: 2000 })!).toBeGreaterThan(5);
+    }
   });
   it('gives DME', () => expect(readDme(ils, approach(5))!).toBeGreaterThan(5));
 });

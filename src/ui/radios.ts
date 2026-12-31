@@ -163,7 +163,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
           u.shown = key;
           u.summary.textContent = !s ? '' : known ? `${s.id} ${s.name} ${morseText(s.id.replace('-', ''))}` : 'Press Ident to identify';
           u.notes.textContent = !s || !known ? '' : s.ils
-            ? `Localizer front course ${Math.round((s.ils.course - (s.declination ?? 0) + 360) % 360)}°${s.ils.glide ? `, ${s.ils.glide.angle}° glide slope` : ''}.`
+            ? `Localizer front course ${Math.round((s.ils.course - (s.declination ?? 0) + 360) % 360)}°${s.ils.glide ? `, ${s.ils.glide.angle}° glide slope` : ''}. Behind the antenna it also has a back course: reversed needle, no glide slope, and the autopilot will not capture it.`
             : [`Aligned to ${s.declination}° (${s.declinationYear}).`, ...s.remarks].join(' · ');
         }
         if (listening === i && s && receives(s, pos)) ident = s.id.replace('-', '');

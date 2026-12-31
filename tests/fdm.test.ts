@@ -43,6 +43,35 @@ describe('control directions', () => {
   });
 });
 
+describe('hands-off climb-out', () => {
+  // Issue 227: with the feet off the rudder and the hands off the ailerons, the engine torque and the
+  // slipstream used to roll the Cessna left at about 4 degrees a second, into a spiral. A real 172 only drifts.
+  it('drifts gently, not into a spiral, after take-off with no aileron or rudder in the air', async () => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset(runway);
+    let liftoff = -1, rollAtTen = NaN, t = 0;
+    for (; t < 40; t += STEP) {
+      const s = fdm.state();
+      // Rudder holds the runway heading on the ground only; the elevator holds about 7 degrees of pitch.
+      const rudder = s.onGround ? Math.max(-1, Math.min(1, -0.05 * turn(s.headingTrue, 38) - 2 * s.yawRate / 57.3)) : 0;
+      const elevator = s.ias > 55 ? Math.max(-1, Math.min(1, (s.pitch - 7) * 0.08 + s.pitchRate * 0.03)) : 0;
+      fdm.apply({ ...c, throttle: 1, rudder, elevator, aileron: 0 });
+      fdm.step();
+      if (liftoff < 0 && !fdm.state().onGround) liftoff = t;
+      if (liftoff >= 0 && Number.isNaN(rollAtTen) && t - liftoff >= 10) rollAtTen = fdm.state().roll;
+    }
+    expect(liftoff).toBeGreaterThan(0);
+    expect(Math.abs(rollAtTen)).toBeLessThan(15);
+    expect(Math.abs(fdm.state().roll)).toBeLessThan(30);
+  });
+  it('still answers the ailerons: a light touch holds the wings against the drift', async () => {
+    fdm.setWind(0, 0);
+    const c = await fdm.reset(air);
+    fly(5, { ...c, throttle: 1 });
+    expect(fly(3, { ...c, throttle: 1, aileron: 0.3 }).roll).toBeGreaterThan(5);
+  });
+});
+
 describe('terrain', () => {
   it('moves the ground under the aircraft', async () => {
     await fdm.reset(air);
