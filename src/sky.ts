@@ -27,6 +27,8 @@ export function lightFor(elevation: number): Light {
     [-4, { sky: [52, 70, 112], ground: 0.3 }],
     [1, { sky: [196, 150, 130], ground: 0.55 }],
     [10, { sky: [156, 195, 230], ground: 1 }],
+    // A high sun looks through less air, so the sky above is a deeper blue: a June noon against a December one.
+    [45, { sky: [128, 178, 232], ground: 1 }],
   ];
   if (elevation <= stops[0][0]) return stops[0][1];
   for (let i = 1; i < stops.length; i++) {
@@ -37,6 +39,18 @@ export function lightFor(elevation: number): Light {
     }
   }
   return stops[stops.length - 1][1];
+}
+
+/**
+ * The high thin cloud of a given day: where its pattern sits, and how much of the sky it covers (0 to 1).
+ * More in the changeable spring and autumn, least in the dead-calm cold of winter; the pattern is
+ * different on every date, and the same on every visit to one.
+ */
+export function veilFor(month: number, day: number): { seed: [number, number]; cover: number } {
+  const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const key = month * 31 + day;
+  const season = [0.35, 0.4, 0.55, 0.75, 0.7, 0.6, 0.55, 0.65, 0.85, 0.8, 0.55, 0.35][((month - 1) % 12 + 12) % 12];
+  return { seed: [hash(key) * 40, hash(key + 0.5) * 40], cover: Math.max(0.15, Math.min(1, season + (hash(key + 0.25) - 0.5) * 0.3)) };
 }
 
 /** How much of the ground is snow-covered in the interior, 0 to 1. */

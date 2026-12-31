@@ -210,6 +210,67 @@ function rubber() {
   return t;
 }
 
+/**
+ * How much snow lies at a place on a runway kept open through the winter: nearly none in the cleared
+ * middle, thin and patchy where the plough has run, packed and deep toward the edges.
+ * `across` is 0 on the centreline and 1 at the pavement edge; `noise` is 0 to 1.
+ */
+export function snowCover(across: number, noise: number): number {
+  const e = Math.min(1, Math.abs(across));
+  // The cleared middle: bare, with a few thin streaks left where the blade did not reach.
+  const bare = Math.max(0, noise - 0.62) * 1.4;
+  const swept = 0.3 + 0.5 * noise;
+  const packed = 0.82 + 0.18 * noise;
+  const t1 = Math.max(0, Math.min(1, (e - 0.42) / 0.22)), t2 = Math.max(0, Math.min(1, (e - 0.72) / 0.2));
+  return bare + (swept - bare) * t1 * t1 * (3 - 2 * t1) + (packed - swept) * t2 * t2 * (3 - 2 * t2);
+}
+
+/** Snow left on the pavement across its width: white, with the alpha from snowCover. Repeats along the runway. */
+function snowSheet() {
+  const w = 128, h = 256;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  const image = g.createImageData(w, h);
+  // Long streaks along the runway: sample a square field stretched four to one.
+  const field = noiseField(h, 32, 77), fine = noiseField(h, 64, 31);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const n = field[j * h + Math.floor(i / 4) * 2 % h] * 0.7 + fine[j * h + i] * 0.3;
+      const a = snowCover((i + 0.5) / w * 2 - 1, n);
+      const k = 238 + Math.round((fine[j * h + i] - 0.5) * 30);
+      image.data.set([k - 6, k - 2, k + 4, Math.round(Math.min(1, a) * 255)], (j * w + i) * 4);
+    }
+  }
+  g.putImageData(image, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 16;
+  return t;
+}
+
+/** A ridge of ploughed snow along one side of the runway, rounded, lit on top and darker at the foot. */
+function ridge(point: Place, from: number, to: number, side: number, inner: number, outer: number, height: number) {
+  const profile: [number, number, number][] = [[0, 0, 0.72], [0.3, 0.55, 0.9], [0.5, 1, 1], [0.72, 0.6, 0.9], [1, 0, 0.7]];
+  const positions: number[] = [], colours: number[] = [], index: number[] = [];
+  for (const m of [from, to]) {
+    for (const [f, h, shade] of profile) {
+      const p = point(m, side * (inner + (outer - inner) * f), 0.34 + height * h);
+      positions.push(p.x, p.y, p.z);
+      colours.push(shade * 0.93, shade * 0.96, shade);
+    }
+  }
+  const n = profile.length;
+  for (let i = 0; i < n - 1; i++) index.push(i, i + 1, n + i, n + i, i + 1, n + i + 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  g.setIndex(index);
+  return g;
+}
+
 /** A point m metres down the runway and x metres right of the centreline, lifted off it. */
 type Place = (m: number, x: number, lift: number) => THREE.Vector3;
 
@@ -250,6 +311,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   let beacons: THREE.BufferAttribute[] = [];
   /** Ploughed snow along the runway edges, there only in winter. */
   let berms: THREE.Mesh[] = [];
+  /** Snow lying on the pavement, there in proportion to how much has fallen. */
+  let sheets: THREE.Mesh[] = [];
+  const snowTexture = snowSheet();
   let brightness = 1, snow = 0;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
   const lampMaterial = dwindle(new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }));
@@ -268,7 +332,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       mesh.geometry.dispose();
       if (child instanceof THREE.Mesh && mesh.material !== stubs) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac && material.map !== painted && material.map !== rough) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture) material.map?.dispose();
         material.dispose();
       }
     }
@@ -277,6 +341,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     papis = [];
     beacons = [];
     berms = [];
+    sheets = [];
   }
 
   function shadeSurfaces() {
@@ -284,7 +349,13 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
       // Frost and packed snow pale the pavement, though not the paint.
       if (material.map === tarmac || material.map === rough) material.color.multiply(frosted(snow));
+      // Paint is dulled by wet snow and salt, though not covered where the runway is kept clear.
+      if (material.map === painted) material.color.multiplyScalar(1 - 0.22 * snow);
     });
+    for (const sheet of sheets) {
+      sheet.visible = snow > 0.05;
+      (sheet.material as THREE.MeshBasicMaterial).opacity = Math.min(1, snow);
+    }
     // By day only the PAPI shows from a distance; edge and approach lamps come on in poor light.
     lampMaterial.visible = brightness < 0.75;
     lampMaterial.size = brightness < 0.5 ? 6 : 4;
@@ -321,16 +392,22 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             // Lighter and browner than the runway: the gravel edge.
             surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
           }
-          const banks = patches(point, 0.37);
-          for (const s of [-1, 1]) banks.add(s * (half + 3), s * (half + 9), -40, length + 40, [0, 0, 1, 1]);
-          surface(banks.geometry(), null, { color: new THREE.Color('#e4eaf0') });
-          const bank = group.children[group.children.length - 1] as THREE.Mesh;
-          bank.visible = snow > 0.9;
-          berms.push(bank);
+          // Ploughed snow heaped along both edges, there only in winter.
+          for (const s of [-1, 1]) {
+            surface(ridge(point, -40, length + 40, s, half + 3, half + 10, 0.8), null, { color: new THREE.Color('#eef2f7'), vertexColors: true });
+            const bank = group.children[group.children.length - 1] as THREE.Mesh;
+            bank.visible = snow > 0.9;
+            berms.push(bank);
+          }
           const paved = patches(point, 0.4);
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
           // Gravel and dirt strips are a plain, tan surface; grass ones take on green.
           surface(paved.geometry(), loose ? rough : tarmac, loose ? { color: r.surface === 'turf' ? new THREE.Color(0.95, 1.1, 0.6) : new THREE.Color(1.3, 1.2, 1.0) } : {});
+          // Snow left on the pavement: a sheet over it, thin in the cleared middle, thick toward the edges.
+          const sheet = patches(point, 0.415);
+          sheet.add(-half, half, 0, length, [0, 0, 1, length / 60]);
+          surface(sheet.geometry(), snowTexture, { transparent: true, depthWrite: false });
+          sheets.push(group.children[group.children.length - 1] as THREE.Mesh);
           // Paint, numbers and rubber are for pavement.
           if (!loose) {
             const worn = patches(point, 0.43), stripes = patches(point, 0.46);

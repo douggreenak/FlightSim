@@ -1,7 +1,7 @@
 import { sunAzimuth } from '../src/sky';
 import { snowFor, visibilityInCloud } from '../src/sky';
 import { describe, expect, it } from 'vitest';
-import { alaskaDate, lightFor, moonAt, sunElevation } from '../src/sky';
+import { alaskaDate, lightFor, moonAt, sunElevation, veilFor } from '../src/sky';
 
 const at = (month: number, hour: number) => sunElevation(alaskaDate(month, hour, 2026), 64.8, -147.85);
 
@@ -18,6 +18,22 @@ describe('lighting', () => {
     expect(lightFor(-30).ground).toBeLessThan(0.1);
     expect(lightFor(30).ground).toBe(1);
     expect(lightFor(-4).ground).toBeCloseTo(0.3);
+  });
+});
+
+describe('high thin cloud', () => {
+  it('has a different pattern each month and each day, and the same one on a repeat visit', () => {
+    expect(veilFor(3, 12).seed).toEqual(veilFor(3, 12).seed);
+    expect(veilFor(3, 12).seed).not.toEqual(veilFor(6, 12).seed);
+    expect(veilFor(9, 2).seed).not.toEqual(veilFor(9, 3).seed);
+  });
+  it('covers more of the sky in autumn than in the calm of winter, and stays within 0 to 1', () => {
+    for (const day of [1, 10, 20, 28]) expect(veilFor(9, day).cover).toBeGreaterThan(veilFor(1, day).cover);
+    for (let m = 1; m <= 12; m++) { const c = veilFor(m, 15).cover; expect(c).toBeGreaterThan(0); expect(c).toBeLessThanOrEqual(1); }
+  });
+  it('deepens the blue overhead as the sun climbs', () => {
+    expect(lightFor(40).sky[0]).toBeLessThan(lightFor(12).sky[0]);
+    expect(lightFor(5).sky[0]).toBeGreaterThan(lightFor(40).sky[0]);
   });
 });
 

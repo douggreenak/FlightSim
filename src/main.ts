@@ -20,7 +20,7 @@ import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } fr
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { regionsWanted } from './terrain/regions';
-import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation } from './sky';
+import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation, veilFor } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
@@ -517,7 +517,8 @@ async function main() {
     const sun = sunElevation(when, 64.815, -147.856);
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
-      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856));
+      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
+      veilFor(+month.value, new Date().getDate()));
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     scene.setAutumn(autumnFor(+month.value));
     // Cover, base and top in feet above sea level.

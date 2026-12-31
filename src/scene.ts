@@ -318,8 +318,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   function weather(at: THREE.Vector3, altFt: number) {
     const visible = visibilityInCloud(cloud, altFt, clearSm), far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
-    fog.near = Math.min(6000, far * 0.1);
-    fog.far = Math.min(75000, far);
+    fog.near = Math.min(4500, far * 0.1);
+    fog.far = Math.min(58000, far);
     // Inside cloud everything turns grey-white.
     const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
     const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1));
@@ -338,7 +338,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
   function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number,
-    sunAt: { elevation: number; azimuth: number }, moon: Moon) {
+    sunAt: { elevation: number; azimuth: number }, moon: Moon, veil: { seed: [number, number]; cover: number } = { seed: [0, 0], cover: 0.6 }) {
+    air.veilSeed.value.set(veil.seed[0], veil.seed[1]);
+    air.veilCover.value = veil.cover;
     const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
     air.moonDir.value.copy(towards((moon.azimuth * Math.PI) / 180, (moon.elevation * Math.PI) / 180));
     air.moonLit.value = moon.lit;

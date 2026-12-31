@@ -16,6 +16,9 @@ export function createAtmosphere() {
     /** How brightly the northern lights show: only in a properly dark sky. */
     aurora: { value: 0 },
     time: { value: 0 },
+    /** Where today's thin high cloud pattern sits, and how much of the sky it covers. */
+    veilSeed: { value: new THREE.Vector2() },
+    veilCover: { value: 0.6 },
     /** Shadows of the broken cloud: a picture of cover from above, the square it shows and the height of the cloud. */
     cloudMap: { value: null as THREE.Texture | null },
     cloudArea: { value: new THREE.Vector3(0, 0, 1) },
@@ -74,7 +77,8 @@ export function createSkyDome(air: Atmosphere) {
       uniform float daylight, dull, aurora;
       uniform vec3 moonDir;
       uniform float moonLit;
-      uniform float time;
+      uniform float time, veilCover;
+      uniform vec2 veilSeed;
       varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
@@ -93,13 +97,21 @@ export function createSkyDome(air: Atmosphere) {
         float near = max(dot(d, sunDir), 0.0);
         float clear = 1.0 - dull;
         colour += sunColor * clear * (pow(near, 8.0) * 0.12 + pow(near, 200.0) * 0.5);
-        // Thin high cloud, drawn out by the wind.
+        // Thin high cloud, drawn out by the wind: broad patches with a clear sky between them, in two
+        // sets of streaks that lie at different angles. The pattern changes with the date.
         if (d.y > 0.0) {
-          vec2 p = d.xz / (d.y + 0.12);
-          float streak = layers(p * vec2(0.8, 2.6) + vec2(layers(p * 1.7) * 1.4, time * 0.002));
-          float veil = smoothstep(0.52, 0.85, streak) * smoothstep(0.02, 0.22, d.y) * clear;
+          vec2 p = d.xz / (d.y + 0.12) + veilSeed;
+          float drift = time * 0.002;
+          float patchy = layers(p * 0.32 + vec2(drift * 0.5, 3.0));
+          float edge = 0.66 - 0.3 * veilCover;
+          float where = smoothstep(edge, edge + 0.2, patchy);
+          float long1 = layers(p * vec2(0.8, 2.6) + vec2(layers(p * 1.7) * 1.4, drift));
+          vec2 r = mat2(0.62, 0.78, -0.78, 0.62) * p;
+          float long2 = layers(r * vec2(1.5, 4.2) + vec2(layers(r * 2.3 + 9.0) * 1.1, drift * 1.4 + 5.0));
+          float streak = mix(long1, long2, 0.4 * where);
+          float veil = smoothstep(0.5, 0.85, streak) * mix(0.35, 1.0, where) * where * smoothstep(0.02, 0.22, d.y) * clear;
           vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
-          colour = mix(colour, lit, veil * 0.55);
+          colour = mix(colour, lit, veil * 0.6);
         }
         colour = mix(colour, sunColor * 4.0, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
         // The moon: a ball lit by the sun, so that it shows the right phase. A touch larger than life.
