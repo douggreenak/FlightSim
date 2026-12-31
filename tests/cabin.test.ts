@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { dress, pieces } from '../src/cabin';
+import { dress, pieces, splitByKind } from '../src/cabin';
 import { cast, strength } from '../src/aircraftShadow';
 
 /** A floor quad fanned from one corner, with uneven baked shade, beside a separate wall triangle. */
@@ -41,6 +41,39 @@ describe('cabin painting', () => {
     expect(c.getX(0)).toBeGreaterThan(0);
     expect(out.getAttribute('uv').count).toBe(9);
     expect(out.index).toBeNull();
+  });
+});
+
+describe('cabin surfaces', () => {
+  const floorOrWall = ({ piece }: { piece: { tris: number } }) => ({ colour: '#ffffff', kind: piece.tris === 2 ? 'carpet' : 'vinyl' });
+
+  it('splits a dressed mesh by what each triangle is made of, keeping every attribute', () => {
+    const parts = splitByKind(dress(room(), floorOrWall));
+    expect([...parts.keys()].sort()).toEqual(['carpet', 'vinyl']);
+    expect(parts.get('carpet')!.getAttribute('position').count).toBe(6);
+    expect(parts.get('vinyl')!.getAttribute('position').count).toBe(3);
+    const wall = parts.get('vinyl')!;
+    expect(wall.getAttribute('position').getX(0)).toBe(5);
+    expect(wall.getAttribute('uv').count).toBe(3);
+    expect(wall.getAttribute('color').count).toBe(3);
+    expect(wall.getAttribute('across')).toBeDefined();
+    expect(wall.getAttribute('kind')).toBeUndefined();
+  });
+
+  it('projects each kind at its own scale and says how far across its piece a corner lies', () => {
+    const out = dress(room(), floorOrWall, { carpet: 0.5, vinyl: 2 });
+    // The floor's second corner is at x = 1 with u = x / 0.5; the wall's is at x = 5, u = 5 / 2.
+    expect(out.getAttribute('uv').getX(1)).toBeCloseTo(2);
+    expect(out.getAttribute('uv').getX(6)).toBeCloseTo(2.5);
+    const across = out.getAttribute('across');
+    expect(across.getX(0)).toBeCloseTo(-1);
+    expect(across.getX(1)).toBeCloseTo(1);
+  });
+
+  it('leaves a mesh with only one kind whole', () => {
+    const parts = splitByKind(dress(room(), () => undefined));
+    expect([...parts.keys()]).toEqual(['']);
+    expect(parts.get('')!.getAttribute('position').count).toBe(9);
   });
 });
 

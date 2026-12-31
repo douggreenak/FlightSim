@@ -10,6 +10,8 @@ export interface Look {
   flat?: number;
   /** Faces that are meant to be level (a floor) are given a straight-up normal. */
   level?: boolean;
+  /** What the surface is made of (seat cloth, carpet, vinyl): `splitByKind` gives each its own mesh, and so its own material. */
+  kind?: string;
 }
 
 /** The shade a flattened surface gets, about the average of what the models bake. */
@@ -73,8 +75,11 @@ export function pieces(geometry: THREE.BufferGeometry, grid = 400): { of: Int32A
  * and the wall it meets can be coloured and shaded apart. `texels` is how many
  * metres one repeat of a cloth or carpet texture covers: the mesh's own
  * texture coordinates are replaced by ones projected along each face.
+ * `texels` may name a size for each kind of surface instead. Besides the colours the geometry
+ * gets `kind` (an index into `userData.kinds`) and `across` (where a corner lies over its piece's
+ * width, -1 to 1: seats show their pleats and bolsters by it).
  */
-export function dress(source: THREE.BufferGeometry, rule: Rule, texels = 0.2): THREE.BufferGeometry {
+export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number | Record<string, number> = 0.2): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   const { of, list } = pieces(source);
   const at = geometry.getAttribute('position');
@@ -86,6 +91,7 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels = 0.2): T
   const uv = new Float32Array(at.count * 2);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), centre = new THREE.Vector3();
   const paint = new THREE.Color();
+  const kinds: string[] = [''], kindOf = new Float32Array(at.count), across = new Float32Array(at.count);
   for (let t = 0; t < triangles; t++) {
     a.fromBufferAttribute(at, t * 3);
     b.fromBufferAttribute(at, t * 3 + 1);
@@ -94,14 +100,21 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels = 0.2): T
     if (normal) n.set(0, 0, 0).add(new THREE.Vector3().fromBufferAttribute(normal, t * 3)).add(new THREE.Vector3().fromBufferAttribute(normal, t * 3 + 1)).add(new THREE.Vector3().fromBufferAttribute(normal, t * 3 + 2)).normalize();
     else n.subVectors(c, b).cross(a.clone().sub(b)).normalize();
     centre.copy(a).add(b).add(c).divideScalar(3);
-    const look = rule({ centre, normal: n, piece: list[of[t]] });
+    const piece = list[of[t]];
+    const look = rule({ centre, normal: n, piece });
+    let kind = kinds.indexOf(look?.kind ?? '');
+    if (kind < 0) kind = kinds.push(look!.kind!) - 1;
+    const texel = typeof texels === 'number' ? texels : texels[look?.kind ?? ''] ?? texels[''] ?? 0.2;
+    const mid = (piece.min.x + piece.max.x) / 2, half = Math.max(1e-6, (piece.max.x - piece.min.x) / 2);
     // Texture coordinates by the face's main direction.
     const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
     for (let k = 0; k < 3; k++) {
       const p = k === 0 ? a : k === 1 ? b : c;
       const [u, v] = ay >= ax && ay >= az ? [p.x, p.z] : ax >= az ? [p.z, p.y] : [p.x, p.y];
-      uv[(t * 3 + k) * 2] = u / texels;
-      uv[(t * 3 + k) * 2 + 1] = v / texels;
+      uv[(t * 3 + k) * 2] = u / texel;
+      uv[(t * 3 + k) * 2 + 1] = v / texel;
+      kindOf[t * 3 + k] = kind;
+      across[t * 3 + k] = (p.x - mid) / half;
     }
     if (!look) continue;
     paint.set(look.colour);
@@ -117,7 +130,38 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels = 0.2): T
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colour, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setAttribute('kind', new THREE.BufferAttribute(kindOf, 1));
+  geometry.setAttribute('across', new THREE.BufferAttribute(across, 1));
+  geometry.userData.kinds = kinds;
   return geometry;
+}
+
+/** The triangles of a dressed geometry, one geometry for each kind of surface it holds (the plain kind is ''). */
+export function splitByKind(geometry: THREE.BufferGeometry): Map<string, THREE.BufferGeometry> {
+  const kinds = (geometry.userData.kinds ?? ['']) as string[], kindOf = geometry.getAttribute('kind');
+  const out = new Map<string, THREE.BufferGeometry>();
+  if (!kindOf) return new Map([['', geometry]]);
+  const names = Object.keys(geometry.attributes);
+  const triangles = kindOf.count / 3;
+  const counts = kinds.map(() => 0);
+  for (let t = 0; t < triangles; t++) counts[kindOf.getX(t * 3)]++;
+  kinds.forEach((name, id) => {
+    if (!counts[id]) return;
+    const part = new THREE.BufferGeometry();
+    for (const key of names) {
+      if (key === 'kind') continue;
+      const from = geometry.getAttribute(key) as THREE.BufferAttribute, size = from.itemSize;
+      const data = new (from.array.constructor as new (n: number) => Float32Array)(counts[id] * 3 * size);
+      let w = 0;
+      for (let t = 0; t < triangles; t++) {
+        if (kindOf.getX(t * 3) !== id) continue;
+        for (let k = 0; k < 3 * size; k++) data[w++] = from.array[t * 3 * size + k];
+      }
+      part.setAttribute(key, new THREE.BufferAttribute(data, size, from.normalized));
+    }
+    out.set(name, part);
+  });
+  return out;
 }
 
 /** A fine woven-cloth speckle in light greys, tinted by the vertex colours it is multiplied with. */
