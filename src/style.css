@@ -58,7 +58,7 @@ header select, header button { max-width: 100%; }
 .radio input[type=checkbox] { width: auto; }
 #map { width: min(300px, 35vh); height: auto; display: block; }
 #map[hidden] { display: none; }
-aside:has(#map[hidden]) :is(#zoomIn, #zoomOut, #fit) { display: none; }
+aside:has(#map[hidden]) :is(#zoomIn, #zoomOut, #fit, #mapBig) { display: none; }
 .radio summary { cursor: pointer; }
 /* In the 3D cockpit the gauges are on its own panel, so only the radios are laid over the view. */
 /* Still drawn, for the 3D panel to copy from, but with no height, so that it adds nothing to the column's scrolling. */
@@ -268,3 +268,27 @@ header #start, header #aircraft { text-overflow: ellipsis; }
 #cdu .keys button.lit { background: #3fae56; color: #031; }
 #cdu button[aria-pressed=true] { background: #2e6b3a; }
 @media (max-width: 480px), (max-height: 600px) { #cdu { left: 4px; top: 4px; bottom: auto; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); } }
+
+/* The cockpit view on a screen with room: the column starts folded to a row of tabs (AP, NAV 1, NAV 2, ADF, GPS), so that it covers none of
+   the cockpit's own radios and displays. A tab opens one page; the open tab again, or the Radios button, puts it away. radios=all in a link lays everything out. */
+@media (min-width: 761px) and (min-height: 601px) {
+  body.cockpit:not(.radios-all) #radioTabs { display: flex; gap: 3px; flex: none; }
+  body.cockpit:not(.radios-all) #radioTabs button { flex: 1; padding: 5px 8px; white-space: nowrap; }
+  body.cockpit:not(.radios-all) #radioTabs button[aria-selected=true] { background: #2e6b3a; }
+  body.cockpit:not(.radios-all) footer .radio:not(.tab-on), body.cockpit:not(.radios-all) footer #mcp:not(.tab-on) { display: none; }
+  body.cockpit:not(.radios-all) footer .more > summary, body.cockpit:not(.radios-all) footer .more:not(:has(.tab-on)) { display: none; }
+  body.cockpit:not(.radios-all) footer .more { width: auto; margin: 0; padding: 0; border: 0; }
+  body.cockpit:not(.radios-all) footer .radio.tab-on { margin-bottom: 0; }
+  /* The throttle and flap line is one row under the page, and goes with it when the column is folded. */
+  body.cockpit:not(.radios-all) #engine { position: static; width: auto; max-width: 100%; padding: 2px 0 0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; }
+  body.cockpit:not(.radios-all) footer.folded #engine { display: none; }
+  body.cockpit:not(.radios-all) footer { overflow-y: auto; gap: 6px; padding: 6px; bottom: 34px; }
+}
+
+/* The larger map: as wide as the screen allows up to 440 px, and the header makes room for it. Not on phones, where the map is small by choice. */
+@media (min-width: 761px) and (min-height: 601px) {
+  body.bigmap #map { width: min(440px, calc(100vw - 24px), calc(100vh - 170px)); }
+  body.bigmap aside { max-width: calc(100vw - 8px); }
+  body.bigmap #top { max-width: calc(100vw - 480px); }
+}
+@media (max-width: 760px), (max-height: 600px) { #mapBig { display: none; } }

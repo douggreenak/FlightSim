@@ -25,6 +25,8 @@ export function readLink(search: string) {
     /** Lights every overhead annunciator and opens the systems page of the engine display, to look at them: lamps=all, eicas=sys */
     eicas: q.get('eicas') === 'sys',
     view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
+    /** radios=all lays every radio out at once in the cockpit view, as before the folding bar (the browser tests rely on it). */
+    allRadios: q.get('radios') === 'all',
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'), paint: q.get('paint'),
     /** For close looks outside: how far off the camera is (1 is usual), how long its lens is (under 1 is longer), and the part aimed at, aim=right,up,aft in metres. */
     zoom: num('zoom'), lens: num('lens'), aim: q.get('aim')?.split(',').map(Number).filter(Number.isFinite) ?? null,

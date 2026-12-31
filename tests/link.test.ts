@@ -37,4 +37,10 @@ describe('links to a place', () => {
     expect(readLink('?cold=battery')).toMatchObject({ cold: true, coldStage: 'battery' });
     expect(readLink('?cold=apu&eicas=sys')).toMatchObject({ cold: true, coldStage: 'apu', eicas: true });
   });
+
+  it('lays every radio out when asked (radios=all), as the browser tests do', () => {
+    expect(readLink('?radios=all').allRadios).toBe(true);
+    expect(readLink('?radios=tabs').allRadios).toBe(false);
+    expect(readLink('').allRadios).toBe(false);
+  });
 });

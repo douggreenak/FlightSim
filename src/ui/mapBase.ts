@@ -1,6 +1,7 @@
 import type { LatLon } from '../nav/geo';
 import type { Road } from '../terrain/roads';
 import type { Water } from '../terrain/water';
+import { paintRelief, reliefZoom } from './mapRelief';
 
 /** The lowest road rank (0 motorway to 5 residential) worth drawing at a map radius: the busier roads first, side streets only close in. */
 export function roadRankLimit(radiusNm: number): number {
@@ -13,6 +14,13 @@ export function stillFits(kept: { radius: number; turn: number; w: number; h: nu
     Math.abs(now.dx - kept.dx) < now.w / 4 && Math.abs(now.dy - kept.dy) < now.h / 4;
 }
 
+/** The lowest place rank (0 city, 1 town, 2 village, 3 hamlet) named at a map radius. */
+export function placeRankLimit(radiusNm: number): number {
+  return radiusNm <= 15 ? 3 : radiusNm <= 45 ? 2 : 1;
+}
+
+/** Pixels of the spare canvas to a cell of the relief grid. */
+const RELIEF_CELL = 4;
 const LAND = '#15201b', WATER = '#1b4668';
 const ROAD_COLOUR = ['#6d737a', '#6d737a', '#5b6168', '#4a5056', '#3d4348', '#32373c'];
 const ROAD_WIDTH = [2, 1.8, 1.4, 1.1, 1, 1];
@@ -24,10 +32,14 @@ const boxOf = (lats: number[], lons: number[]): Box => ({ s: Math.min(...lats), 
  * The ground under the map: water in blue and roads in grey. It is drawn into a spare canvas twice the map's size
  * and shifted as the aircraft moves, so that the thousands of lines are drawn again only now and then.
  */
-export function createMapBase() {
+export function createMapBase(height?: (p: LatLon, zoom: number) => number | null) {
   let bodies: (Box & { rings: number[][] })[] = [];
   let roads: (Box & { road: Road })[] = [];
   let spare: HTMLCanvasElement | null = null;
+  // The shaded relief has a canvas of its own, so that it can be painted again as elevation tiles arrive without redrawing every road.
+  let relief: HTMLCanvasElement | null = null, reliefGrid: HTMLCanvasElement | null = null;
+  let reliefWaiting = false, reliefAt = 0, reliefTries = 0, reliefPlace: { from: LatLon; px: number; cos: number; turn: number } | null = null;
+  let places: [string, number, number, number][] = [];
   let kept: { radius: number; turn: number; w: number; h: number; dx: number; dy: number } | null = null;
   let anchor: LatLon = { lat: 0, lon: 0 }, version = 0, drawnVersion = -1;
 
@@ -40,11 +52,18 @@ export function createMapBase() {
       roads = data.map(road => ({ road, ...boxOf(road.points.map(p => p.lat), road.points.map(p => p.lon)) }));
       version++;
     },
-    /** Paints the land, water and roads of the map's view into g. */
+    /** Town and village names, `[name, latitude, longitude, rank]` with the position in ten-thousandths of a degree. */
+    loadPlaces(data: [string, number, number, number][]) { places = data; },
+    /** The places that are worth a name at this map radius, the largest first. */
+    places(radiusNm: number): { name: string; lat: number; lon: number; rank: number }[] {
+      const limit = placeRankLimit(radiusNm);
+      return places.filter(p => p[3] <= limit).map(([name, lat, lon, rank]) => ({ name, lat: lat / 1e4, lon: lon / 1e4, rank }));
+    },
+    /** Paints the land, shaded relief, water and roads of the map's view into g. */
     draw(g: CanvasRenderingContext2D, own: LatLon, radiusNm: number, variation: number) {
       const { width: w, height: h } = g.canvas;
       g.fillStyle = LAND; g.fillRect(0, 0, w, h);
-      if (!bodies.length && !roads.length) return;
+      if (!bodies.length && !roads.length && !height) return;
       const px = w / 2 / radiusNm, cos = Math.cos((own.lat * Math.PI) / 180), turn = (variation * Math.PI) / 180;
       // Metres east and north of the anchor become pixels in the turned map.
       const project = (at: LatLon, from: LatLon): [number, number] => {
@@ -59,15 +78,53 @@ export function createMapBase() {
         paint(spare.getContext('2d')!, anchor, px, cos, turn, radiusNm);
         kept = { ...now, dx: 0, dy: 0 };
         drawnVersion = version;
+        reliefPlace = { from: anchor, px, cos, turn };
+        reliefWaiting = !!height; reliefAt = 0; reliefTries = 0;
+      }
+      // Tiles still on their way: look again about twice a second until the picture is whole.
+      if (reliefWaiting && reliefPlace && performance.now() - reliefAt > 500) {
+        reliefAt = performance.now();
+        // Offline, or a tile that never comes: give up after about twenty seconds rather than sample for ever.
+        reliefWaiting = paintHeights(w * 2, h * 2, reliefPlace) && ++reliefTries < 40;
       }
       const [ox, oy] = project(own, anchor);
+      if (relief && height) g.drawImage(relief, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
       g.drawImage(spare, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
     },
   };
 
+  /** Samples the elevation tiles over the spare canvas's area and paints the relief. True while some tile is still missing. */
+  function paintHeights(w: number, h: number, at: { from: LatLon; px: number; cos: number; turn: number }): boolean {
+    if (!height) return false;
+    const cols = Math.ceil(w / RELIEF_CELL), rows = Math.ceil(h / RELIEF_CELL), sin = Math.sin(at.turn), cosT = Math.cos(at.turn);
+    const heights = new Float32Array(cols * rows), cellNm = RELIEF_CELL / at.px, z = reliefZoom(cellNm, at.from.lat);
+    let missing = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // The cell's centre on the spare canvas, turned back into metres east and north of the anchor.
+        const dx = (c + 0.5) * RELIEF_CELL - w / 2, dy = h / 2 - (r + 0.5) * RELIEF_CELL;
+        const east = dx * cosT + dy * sin, north = -dx * sin + dy * cosT;
+        const m = height({ lat: at.from.lat + north / at.px / 60, lon: at.from.lon + east / at.px / 60 / at.cos }, z);
+        heights[r * cols + c] = m ?? NaN;
+        if (m === null) missing++;
+      }
+    }
+    reliefGrid ??= document.createElement('canvas');
+    if (reliefGrid.width !== cols || reliefGrid.height !== rows) { reliefGrid.width = cols; reliefGrid.height = rows; }
+    const gc = reliefGrid.getContext('2d')!, image = gc.createImageData(cols, rows);
+    // Wide cells are lit by their real ground size, which is north-up in metres, whatever the turn.
+    paintRelief(heights, cols, rows, cellNm * 1852, image.data);
+    gc.putImageData(image, 0, 0);
+    relief ??= document.createElement('canvas');
+    if (relief.width !== w || relief.height !== h) { relief.width = w; relief.height = h; }
+    const rc = relief.getContext('2d')!;
+    rc.clearRect(0, 0, w, h); rc.imageSmoothingEnabled = true; rc.drawImage(reliefGrid, 0, 0, w, h);
+    return missing > 0;
+  }
+
   function paint(c: CanvasRenderingContext2D, from: LatLon, px: number, cos: number, turn: number, radiusNm: number) {
     const w = c.canvas.width, h = c.canvas.height, sin = Math.sin(turn), cosT = Math.cos(turn);
-    c.fillStyle = LAND; c.fillRect(0, 0, w, h);
+    c.clearRect(0, 0, w, h);
     const x = (lat: number, lon: number): [number, number] => {
       const east = (lon - from.lon) * 60 * cos * px, north = (lat - from.lat) * 60 * px;
       return [w / 2 + east * cosT - north * sin, h / 2 - (east * sin + north * cosT)];

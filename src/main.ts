@@ -178,8 +178,9 @@ async function main() {
   const regionsLoaded = new Set<string>();
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
   // The map lays the same water and roads under its lines; each file is fetched once.
-  const mapBase = createMapBase();
+  const mapBase = createMapBase((p, z) => scene.mapHeightAt(p, z));
   json('data/roads.json').then(data => { scene.loadRoads(data); mapBase.loadRoads(decodeRoads(data)); }).catch(e => console.warn('No roads', e));
+  json('data/places.json').then(mapBase.loadPlaces).catch(e => console.warn('No place names', e));
   json('data/landmarks.json').then(scene.loadLandmarks).catch(e => console.warn('No railway or pipeline', e));
   json('data/water.json').then(data => { scene.loadWater(data); mapBase.loadWater(data); }).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);
@@ -228,10 +229,13 @@ async function main() {
   systemsButton.onclick = () => systemsPanel.toggle();
   $('radios').append(systemsButton);
   // A phone held upright shows one radio at a time, picked from a row of tabs.
+  // On a wide screen in the cockpit view the column starts folded to its row of tabs, so that it covers none of the cockpit's own radios and displays.
+  if (link.allRadios) document.body.classList.add('radios-all');
+  const foldRadios = !link.allRadios && innerWidth > 760 && innerHeight > 600;
   createRadioTabs(document.querySelector('footer')!, [
     { name: 'AP', element: $('mcp') }, { name: 'NAV 1', element: radios.units[0].box }, { name: 'NAV 2', element: radios.units[1].box },
     { name: 'ADF', element: radios.adfBox }, { name: 'GPS', element: gpsBox.box },
-  ]);
+  ], foldRadios ? -1 : 1);
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
   const magnetic = geomagnetism.model(new Date());
   const variationHere = () => magnetic.point([64.8, -147.86]).decl;
@@ -637,8 +641,8 @@ async function main() {
   $('panelToggle').onclick = () => panels.toggleAttribute('hidden');
   if (innerWidth <= 600 || innerHeight <= 500) setMap(false);
   if (innerHeight <= 500) panels.hidden = true;
-  // A narrow window in the cockpit starts with the radios put away: they would cover its own radios and dials. The Radios button brings them back.
-  else if (innerWidth > 600 && innerWidth <= 1150 && (link.view ?? 'cockpit') === 'cockpit') panels.hidden = true;
+  // A small window in the cockpit starts with the radios put away: they would cover its own radios and dials. The Radios button brings them back.
+  else if (innerWidth > 600 && innerWidth <= 760 && (link.view ?? 'cockpit') === 'cockpit') panels.hidden = true;
   const showToggle = () => $('panelToggle').setAttribute('aria-pressed', String(!panels.hidden));
   new MutationObserver(showToggle).observe(panels, { attributes: true, attributeFilter: ['hidden'] });
   showToggle();
@@ -787,6 +791,14 @@ async function main() {
   if (link.lens !== null) Object.assign(look, { tele: link.lens });
   if (link.aim?.length === 3) Object.assign(look, { aim: link.aim });
   if (link.sky?.length === 2) Object.assign(look, { sky: link.sky });
+  // A larger map, drawn at its own larger size, for the zoomed-out view where 300 pixels hold too little.
+  $('mapBig').onclick = () => {
+    const big = !document.body.classList.contains('bigmap'), canvas = $<HTMLCanvasElement>('map');
+    document.body.classList.toggle('bigmap', big);
+    canvas.width = canvas.height = big ? 440 : 300;
+    $('mapBig').setAttribute('aria-pressed', String(big));
+    $('mapBig').textContent = big ? 'Small map' : 'Big map';
+  };
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));
   // Keep Space for the brakes rather than re-pressing the last clicked button.

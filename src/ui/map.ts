@@ -173,6 +173,23 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     }
   }
 
+  // Towns and villages last, in whatever room the stations and fields have left. Larger places first.
+  if (base) {
+    g.font = '10px sans-serif';
+    for (const place of base.places(radiusNm)) {
+      const [x, y] = xy(place);
+      if (x < 4 || x > w - 4 || y < 4 || y > h - 4) continue;
+      const wide = g.measureText(place.name).width, colour = place.rank <= 1 ? '#e2d6aa' : '#b9ae8a';
+      const fits = [[6, 3], [6, 14], [-6 - wide, 3], [-6 - wide, 14]].map(([dx, dy]) => ({ x: x + dx, y: y + dy - 9, w: wide, h: 11, dx, dy })).find(clear);
+      if (!fits) continue;
+      taken.push(fits, { x: x - 3, y: y - 3, w: 6, h: 6 });
+      g.fillStyle = colour; g.fillRect(x - 2, y - 2, 4, 4);
+      g.strokeStyle = '#0a0f0cd0'; g.lineWidth = 3; g.lineJoin = 'round'; g.strokeText(place.name, x + fits.dx, y + fits.dy);
+      g.fillText(place.name, x + fits.dx, y + fits.dy);
+    }
+    g.font = '11px sans-serif';
+  }
+
   g.save(); g.translate(w / 2, h / 2); g.rotate(((headingTrue - variation) * Math.PI) / 180);
   // Smaller when zoomed out, where it would hide the stations around it.
   const icon = radiusNm > 60 ? 0.6 : radiusNm > 20 ? 0.8 : 1;
