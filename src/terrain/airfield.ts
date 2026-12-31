@@ -7,6 +7,7 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { dwindle } from './airport';
 import { frosted } from './airport';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
+import { finerEnds, holdPoints, joinEnds, HOLD_LINES, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -69,6 +70,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const group = new THREE.Group();
   const sites = new Map<string, Site>();
   let brightness = 1, waiting = 0;
+  /** The runways, so that taxiways can be joined to them and stopped short of them. */
+  let runways: RunwayRect[] = [];
   /** Materials that dim with the daylight, with their full colour. */
   const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null) => {
@@ -81,6 +84,35 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     loose: paint(new THREE.Color(2.5, 2.25, 1.85), tarmac),
     apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
     line: paint('#c9a21e'),
+  };
+
+  // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
+  const signBoard = new THREE.PlaneGeometry(3.6, 1.1).translate(0, 1.35, 0);
+  const signPost = new THREE.CylinderGeometry(0.06, 0.06, 0.9, 6).translate(0, 0.45, 0);
+  const signs = new Map<string, THREE.MeshBasicMaterial>();
+  const signFor = (text: string) => {
+    let material = signs.get(text);
+    if (!material) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 156;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#b3121a';
+      g.fillRect(0, 0, 512, 156);
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 6;
+      g.strokeRect(5, 5, 502, 146);
+      g.fillStyle = '#ffffff';
+      g.font = 'bold 96px "Arial Narrow", Arial, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(text, 256, 82, 470);
+      const map = new THREE.CanvasTexture(c);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 8;
+      material = paint('#ffffff', map);
+      signs.set(text, material);
+    }
+    return material;
   };
 
   const socks = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -216,28 +248,71 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       return s.p.length / 3 - 1;
     };
 
-    for (const [loose, path] of site.data.taxiways) {
-      const points: THREE.Vector3[] = [];
+    // Only the runways of this field matter.
+    const here = runways.filter(r => Math.abs(r.a[0] - site.at.lat) < 0.15 && Math.abs(r.a[1] - site.at.lon) < 0.4);
+    let failed = false;
+    /** A point so many metres east and north of another, on the ground. */
+    const offset = (from: [number, number], east: number, north: number, lift: number) =>
+      ground([from[0] + north / M_PER_DEG, from[1] + east / (M_PER_DEG * Math.cos((from[0] * Math.PI) / 180))], lift);
+    /** Four yellow lines across a taxiway, two solid and two dashed, and the sign beside them. */
+    const holdShort = (h: HoldPoint, half: number) => {
+      const [te, tn] = h.toward, ne = -tn, nn = te;
+      const quad = (along: number, across0: number, across1: number) => {
+        const corners = [[-0.15, across0], [0.15, across0], [-0.15, across1], [0.15, across1]].map(([a, x]) =>
+          offset(h.at, te * (along + a) + ne * x, tn * (along + a) + nn * x, 0.37));
+        if (corners.includes(null)) return void (failed = true);
+        const k = shapes.line.p.length / 3;
+        for (const v of corners as THREE.Vector3[]) { shapes.line.p.push(v.x, v.y, v.z); shapes.line.uv.push(v.x / 24, v.z / 24); }
+        shapes.line.i.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+      };
+      for (const { along, dashed } of HOLD_LINES) {
+        if (!dashed) quad(along, -half, half);
+        else for (let x = -half; x < half - 0.9; x += 2) quad(along, x, x + 1);
+      }
+      // The board stands beside the taxiway, on the left, facing the aircraft as it comes.
+      const post = offset(h.at, ne * (half + 3), nn * (half + 3), 0), toward = offset(h.at, ne * (half + 3) - te * 10, nn * (half + 3) - tn * 10, 0);
+      if (!post || !toward) return void (failed = true);
+      const sign = new THREE.Mesh(signBoard, signFor(h.runway.replace('/', ' - ')));
+      sign.position.copy(post);
+      sign.lookAt(toward.setY(post.y));
+      const stand = new THREE.Mesh(signPost, pole);
+      stand.position.copy(post);
+      out.add(sign, stand);
+    };
+
+    for (const [loose, raw] of site.data.taxiways) {
+      // Close the gap to a runway the line stops short of, and widen the pavement into it.
+      const joined = joinEnds(raw, here);
+      const path = finerEnds(joined.path, joined.meets);
+      const tips = [path[0], path[path.length - 1]].filter((_, k) => joined.meets[k]);
+      const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t, p)) / 25)));
+      const points: THREE.Vector3[] = [], weights: number[] = [];
       for (const p of densify(path)) {
-        const at = ground(p, 0.3);
+        const w = flare(p), at = ground(p, 0.3 + 0.1 * w); // Rising to the runway's own level.
         if (!at) return undefined;
         points.push(at);
+        weights.push(w);
       }
       const half = loose ? 5 : 8;
-      const strip = (kind: keyof typeof shapes, width: number, lift: number) => {
+      const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean) => {
         let last: [number, number] | null = null;
         points.forEach((at, i) => {
           const along = points[Math.min(i + 1, points.length - 1)].clone().sub(points[Math.max(i - 1, 0)]);
-          const side = new THREE.Vector3(-along.z, 0, along.x).normalize().multiplyScalar(width);
+          const across = width + (flared ? 7 * weights[i] * weights[i] : 0);
+          const side = new THREE.Vector3(-along.z, 0, along.x).normalize().multiplyScalar(across);
           const next: [number, number] = [push(kind, at.clone().sub(side).setY(at.y + lift)), push(kind, at.clone().add(side).setY(at.y + lift))];
           if (last) shapes[kind].i.push(last[0], last[1], next[0], next[0], last[1], next[1]);
           last = next;
           if (kind !== 'line' && !loose && i % 2 === 0) lamps.push(at.clone().add(side).setY(at.y + 0.3), at.clone().sub(side).setY(at.y + 0.3));
         });
       };
-      strip(loose ? 'loose' : 'paved', half, 0);
-      if (!loose) strip('line', 0.22, 0.05);
+      strip(loose ? 'loose' : 'paved', half, 0, true);
+      if (!loose) {
+        strip('line', 0.22, 0.05, false);
+        for (const h of holdPoints(joined.path, here)) holdShort(h, half);
+      }
     }
+    if (failed) return undefined;
 
     const spots: Spot[] = [];
     for (const [loose, path] of site.data.aprons) {
@@ -423,7 +498,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape, floats, standIn].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats, standIn, signBoard, signPost].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;
@@ -481,6 +556,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         s.data.moorings.push(m);
       }
       clear(); // Build again with them.
+    },
+    /** The runways, which taxiways run on to and stop short of. */
+    setRunways(list: RunwayRect[]) {
+      runways = list;
+      clear();
     },
     /** More windsocks, for fields the map has none for. */
     addWindsocks(places: [number, number][]) {

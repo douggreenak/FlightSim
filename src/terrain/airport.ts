@@ -37,16 +37,47 @@ export function dwindle<T extends THREE.PointsMaterial>(material: T, within = 70
 
 const PAINT = '#e6e6e0';
 
-/** A square of weathered asphalt that repeats without seams. */
-export function asphalt() {
+/** Whether a runway is gravel, dirt or turf rather than pavement. */
+export const isLoose = (surface?: string) => surface === 'gravel' || surface === 'turf';
+
+/** A square of packed gravel and dirt, with the darker tracks that wheels wear in, repeating every 24 m. */
+export function gravel() {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d')!;
   const image = g.createImageData(size, size);
-  const stone = noiseField(size, 64, 9), stain = noiseField(size, 4, 23);
+  const grit = noiseField(size, 128, 31), patch = noiseField(size, 6, 47), fine = noiseField(size, 32, 53);
   for (let i = 0; i < size * size; i++) {
-    const v = 74 + (stone[i] - 0.5) * 30 + (stain[i] - 0.5) * 14;
+    const v = 112 + (grit[i] - 0.5) * 46 + (patch[i] - 0.5) * 40 + (fine[i] - 0.5) * 18;
+    image.data.set([v + 8, v + 2, v - 14, 255], i * 4);
+  }
+  g.putImageData(image, 0, 0);
+  // A few larger stones.
+  let seed = 11;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 220; i++) {
+    const light = random() > 0.5;
+    g.fillStyle = light ? 'rgba(206,196,176,0.55)' : 'rgba(58,52,44,0.45)';
+    const x = random() * size, y = random() * size, r = 0.8 + random() * 1.6;
+    for (const dx of [0, size, -size]) for (const dy of [0, size, -size]) { g.beginPath(); g.arc(x + dx, y + dy, r, 0, 7); g.fill(); }
+  }
+  return tiled(c);
+}
+
+/** A square of weathered asphalt that repeats without seams: 24 m of runway in 512 texels, so single stones show close up. */
+export function asphalt() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  const image = g.createImageData(size, size);
+  const stone = noiseField(size, 128, 9), stain = noiseField(size, 4, 23), grit = noiseField(size, 256, 71);
+  let spark = 3;
+  for (let i = 0; i < size * size; i++) {
+    // Coarse patches, then aggregate, then the grain of the stones themselves.
+    spark = (spark * 16807) % 2147483647;
+    const v = 74 + (stone[i] - 0.5) * 26 + (stain[i] - 0.5) * 14 + (grit[i] - 0.5) * 22 + (spark / 2147483647 - 0.5) * 12;
     image.data.set([v, v + 1, v + 4, 255], i * 4);
   }
   g.putImageData(image, 0, 0);
@@ -54,14 +85,14 @@ export function asphalt() {
   let seed = 5;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   g.strokeStyle = 'rgba(16,17,20,0.4)';
-  g.lineWidth = 1;
+  g.lineWidth = 1.5;
   for (const down of [false, false, true]) {
-    const start = 20 + random() * (size - 40);
+    const start = 40 + random() * (size - 80);
     let off = 0;
     g.beginPath();
-    for (let i = 0; i <= size; i += 8) {
+    for (let i = 0; i <= size; i += 16) {
       // Come back to where it began, so the pattern repeats without a step.
-      off = i >= size - 16 ? off * 0.4 : off + (random() - 0.5) * 5;
+      off = i >= size - 32 ? off * 0.4 : off + (random() - 0.5) * 10;
       if (down) g.lineTo(start + off, i);
       else g.lineTo(i, start + (i === size ? 0 : off));
     }
@@ -168,7 +199,10 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const group = new THREE.Group();
   const lamp = glow();
   const painted = paintwork();
+  const rough = gravel();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
+  /** Little stub posts that the edge lamps sit on. */
+  const stubs = new THREE.MeshLambertMaterial({ color: '#b9b9b0' });
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let beacons: THREE.BufferAttribute[] = [];
   /** Ploughed snow along the runway edges, there only in winter. */
@@ -189,9 +223,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     for (const child of group.children) {
       const mesh = child as THREE.Mesh;
       mesh.geometry.dispose();
-      if (child instanceof THREE.Mesh) {
+      if (child instanceof THREE.Mesh && mesh.material !== stubs) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac && material.map !== painted) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted && material.map !== rough) material.map?.dispose();
         material.dispose();
       }
     }
@@ -206,7 +240,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     surfaces.forEach(({ material, colour }) => {
       material.color.copy(colour).multiplyScalar(Math.max(brightness, 0.2));
       // Frost and packed snow pale the pavement, though not the paint.
-      if (material.map === tarmac) material.color.multiply(frosted(snow));
+      if (material.map === tarmac || material.map === rough) material.color.multiply(frosted(snow));
     });
     // By day only the PAPI shows from a distance; edge and approach lamps come on in poor light.
     lampMaterial.visible = brightness < 0.75;
@@ -236,11 +270,14 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             group.add(new THREE.Mesh(shape, material));
           };
           const half = width / 2;
-          // Paved shoulders, then the runway itself with the texture repeating every 24 m.
-          const shoulder = patches(point, 0.34);
-          shoulder.add(-half - 5, half + 5, -40, length + 40, [0, 0, (width + 10) / 24, (length + 80) / 24]);
-          // Lighter and browner than the runway: the gravel edge.
-          surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
+          const loose = isLoose(r.surface);
+          if (!loose) {
+            // Paved shoulders, then the runway itself with the texture repeating every 24 m.
+            const shoulder = patches(point, 0.34);
+            shoulder.add(-half - 5, half + 5, -40, length + 40, [0, 0, (width + 10) / 24, (length + 80) / 24]);
+            // Lighter and browner than the runway: the gravel edge.
+            surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
+          }
           const banks = patches(point, 0.37);
           for (const s of [-1, 1]) banks.add(s * (half + 3), s * (half + 9), -40, length + 40, [0, 0, 1, 1]);
           surface(banks.geometry(), null, { color: new THREE.Color('#e4eaf0') });
@@ -249,55 +286,73 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           berms.push(bank);
           const paved = patches(point, 0.4);
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
-          surface(paved.geometry(), tarmac);
-          const worn = patches(point, 0.43), stripes = patches(point, 0.46);
-          const paint = {
-            add: (x0: number, x1: number, m0: number, m1: number) => stripes.add(x0, x1, m0, m1, [x0 / 12, m0 / 12, x1 / 12, m1 / 12]),
-          };
-          for (const s of [-1, 1]) paint.add(s * (half - 1.8), s * (half - 0.9), 0, length);
-          for (let at = 120; at < length - 150; at += 61) paint.add(-0.45, 0.45, at, at + 36);
-          r.ends.forEach((end, e) => {
-            /** Measured from this end's threshold, mirrored for the far end. */
-            const bar = (across: number, along: number, w: number, len: number) =>
-              e ? paint.add(-across + w / 2, -across - w / 2, length - along, length - along - len)
-                : paint.add(across - w / 2, across + w / 2, along, along + len);
-            for (let i = 1; i <= (width > 40 ? 6 : 4); i++) for (const s of [-1, 1]) bar(s * (i * 3.5 - 1), 6, 1.8, 45);
-            const digits = end.id.replace(/[LRCW]$/, ''), side = end.id.slice(digits.length);
-            const write = (text: string, along: number, wide: number, tall: number) => {
-              const block = patches(point, 0.47);
-              if (e) block.add(wide / 2, -wide / 2, length - along, length - along - tall);
-              else block.add(-wide / 2, wide / 2, along, along + tall);
-              const map = lettering(text);
-              surface(block.geometry(), map, { transparent: true, depthWrite: false });
+          // Gravel and dirt strips are a plain, tan surface; grass ones take on green.
+          surface(paved.geometry(), loose ? rough : tarmac, loose ? { color: r.surface === 'turf' ? new THREE.Color(0.95, 1.1, 0.6) : new THREE.Color(1.3, 1.2, 1.0) } : {});
+          // Paint, numbers and rubber are for pavement.
+          if (!loose) {
+            const worn = patches(point, 0.43), stripes = patches(point, 0.46);
+            const paint = {
+              add: (x0: number, x1: number, m0: number, m1: number) => stripes.add(x0, x1, m0, m1, [x0 / 12, m0 / 12, x1 / 12, m1 / 12]),
             };
-            const tall = width > 30 ? 18 : 11, wide = Math.min(width * 0.5, tall * 0.9);
-            if (side) write(side, 63, wide * 0.55, tall * 0.8);
-            write(digits, side ? 63 + tall : 66, wide, tall);
-            if (width < 30) return;
-            for (const at of [150, 500, 650]) for (const s of [-1, 1]) for (const k of at === 150 ? [0, 1, 2] : [0, 1]) bar(s * (width * 0.16 + k * 2.6), at, 1.6, 22.5);
-            for (const s of [-1, 1]) bar(s * width * 0.2, 300, 6, 45);
-            if (e) worn.add(8, -8, length - 130, length - 620);
-            else worn.add(-8, 8, 130, 620);
-          });
-          surface(worn.geometry(), rubber(), { transparent: true, depthWrite: false });
-          surface(stripes.geometry(), painted);
+            for (const s of [-1, 1]) paint.add(s * (half - 1.8), s * (half - 0.9), 0, length);
+            for (let at = 120; at < length - 150; at += 61) paint.add(-0.45, 0.45, at, at + 36);
+            r.ends.forEach((end, e) => {
+              /** Measured from this end's threshold, mirrored for the far end. */
+              const bar = (across: number, along: number, w: number, len: number) =>
+                e ? paint.add(-across + w / 2, -across - w / 2, length - along, length - along - len)
+                  : paint.add(across - w / 2, across + w / 2, along, along + len);
+              for (let i = 1; i <= (width > 40 ? 6 : 4); i++) for (const s of [-1, 1]) bar(s * (i * 3.5 - 1), 6, 1.8, 45);
+              const digits = end.id.replace(/[LRCW]$/, ''), side = end.id.slice(digits.length);
+              const write = (text: string, along: number, wide: number, tall: number) => {
+                const block = patches(point, 0.47);
+                if (e) block.add(wide / 2, -wide / 2, length - along, length - along - tall);
+                else block.add(-wide / 2, wide / 2, along, along + tall);
+                const map = lettering(text);
+                surface(block.geometry(), map, { transparent: true, depthWrite: false });
+              };
+              const tall = width > 30 ? 18 : 11, wide = Math.min(width * 0.5, tall * 0.9);
+              if (side) write(side, 63, wide * 0.55, tall * 0.8);
+              write(digits, side ? 63 + tall : 66, wide, tall);
+              if (width < 30) return;
+              for (const at of [150, 500, 650]) for (const s of [-1, 1]) for (const k of at === 150 ? [0, 1, 2] : [0, 1]) bar(s * (width * 0.16 + k * 2.6), at, 1.6, 22.5);
+              for (const s of [-1, 1]) bar(s * width * 0.2, 300, 6, 45);
+              if (e) worn.add(8, -8, length - 130, length - 620);
+              else worn.add(-8, 8, 130, 620);
+            });
+            surface(worn.geometry(), rubber(), { transparent: true, depthWrite: false });
+            surface(stripes.geometry(), painted);
+          }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
           const points: THREE.Vector3[] = [], colours: THREE.Color[] = [];
           const add = (p: THREE.Vector3, colour: string) => { points.push(p); colours.push(new THREE.Color(colour)); };
-          for (let m = 0; m <= length; m += 60) for (const x of [-width / 2 - 2, width / 2 + 2]) add(point(m, x, 0.8), m > length - 600 ? '#ffc040' : '#fff4d8');
-          for (let x = -width / 2; x <= width / 2; x += 3) {
-            add(point(0, x, 0.8), '#30ff70');
-            add(point(length, x, 0.8), '#ff3030');
+          // Gravel strips have lamps only where the lists say they are lit.
+          const lamped = !loose || !!r.lit, posts: THREE.Vector3[] = [];
+          if (lamped) {
+            for (let m = 0; m <= length; m += 60) for (const x of [-width / 2 - 2, width / 2 + 2]) {
+              add(point(m, x, 0.8), m > length - 600 ? '#ffc040' : '#fff4d8');
+              posts.push(point(m, x, 0.6));
+            }
+            for (let x = -width / 2; x <= width / 2; x += 3) {
+              add(point(0, x, 0.8), '#30ff70');
+              add(point(length, x, 0.8), '#ff3030');
+            }
           }
-          if (width > 40) {
+          if (posts.length) {
+            // A short stub under each lamp, to be seen by day.
+            const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.5, 0.3), stubs, posts.length);
+            posts.forEach((p, k) => fixtures.setMatrixAt(k, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)));
+            fixtures.computeBoundingSphere();
+            group.add(fixtures);
+          }
+          if (width > 40 && !loose) {
             // Approach lights lead in to the threshold.
             for (let m = 30; m <= 720; m += 30) for (const x of [-3, 0, 3]) add(point(-m, x, 1.5), '#ffffff');
             for (let x = -15; x <= 15; x += 3) add(point(-300, x, 1.5), '#ffffff');
           }
-          lights(points, colours, lampMaterial);
+          if (points.length) lights(points, colours, lampMaterial);
 
-          if (width < 30) continue;
+          if (width < 30 || loose) continue;
           for (const [from, dir] of [[0, 1], [length, -1]]) {
             const side = -dir * (width / 2 + 15);
             const boxes = [0, 1, 2, 3].map(i => point(from + dir * 300, side - dir * i * 9, 0.6));
@@ -310,7 +365,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       shadeSurfaces();
       // A rotating beacon beside every field with a long runway, flashing white and green by turns.
       for (const ap of airports) {
-        const long = ap.runways.find(r => r.widthFt * M_PER_FT > 40);
+        const long = ap.runways.find(r => r.widthFt * M_PER_FT > 40 && !isLoose(r.surface));
         if (!long || distanceNm(origin, long.ends[0]) > 40) continue;
         const [a, b] = long.ends.map(e => local(e).setY((e.elevFt ?? ap.elevFt) * M_PER_FT));
         const at = a.clone().lerp(b, 0.5).add(new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(260)).setY(a.y + 22);

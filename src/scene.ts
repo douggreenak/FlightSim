@@ -30,7 +30,7 @@ const M_PER_NM = 1852, M_PER_FT = 0.3048;
 
 export interface Airport {
   id: string; name: string; elevFt: number;
-  runways: { id: string; widthFt: number; ends: (LatLon & { id: string; elevFt: number | null })[] }[];
+  runways: { id: string; widthFt: number; /** paved, gravel, turf or water, where the lists say. */ surface?: string; /** Edge lamps, where the lists say so. */ lit?: number; ends: (LatLon & { id: string; elevFt: number | null })[] }[];
 }
 
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
@@ -116,6 +116,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(airfields.group);
   // A windsock left of each runway, by the touchdown zone, where the map marks none near.
   void airfields.parkedModel().then(pattern.dress).catch(e => console.warn('No traffic model', e));
+  airfields.setRunways(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map(r => ({
+    name: r.id, a: [r.ends[0].lat, r.ends[0].lon] as [number, number], b: [r.ends[1].lat, r.ends[1].lon] as [number, number], widthM: r.widthFt * M_PER_FT }))));
   airfields.addWindsocks(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [number, number] => {
     const [a, b] = r.ends, side = (r.widthFt * M_PER_FT) / 2 + 30;
     const length = distanceNm(a, b) * 1852, along = Math.min(300, length / 4) / length;

@@ -33,7 +33,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Traffic:** two other Cessnas fly touch-and-goes on the small runway at Fairbanks, landing into whatever wind you set.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, the northern lights in dark skies, and the moon where it really is, in its right phase, for today's date in the month and hour chosen.
 - **Fairbanks International:** its terminal and jet bridges, hangars, parking lots and two Alaska jets at the gates.
-- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night. The military runways are there too, with fighters and tankers at Eielson and helicopters at Fort Wainwright.
+- **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, plain gravel and turf strips without markings where the lists say a runway is unpaved, and taxiways (run on to the runway, with hold-short lines and runway signs), aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night. The military runways are there too, with fighters and tankers at Eielson and helicopters at Fort Wainwright.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
 - **Practice:** seven VOR challenges (including a crosswind you are not told and a real airway to follow), a map overlay showing your radial and where TO and FROM lie, hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
@@ -74,6 +74,7 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down
 | Data | Source | Terms |
 |---|---|---|
 | Buildings, roads, rivers, lakes, taxiways | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, shipped in `public/data/` | ODbL |
+| Runway surfaces and edge lights | [OurAirports](https://ourairports.com/data/), by `tools/import_surfaces.py` | Public domain |
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
