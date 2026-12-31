@@ -56,6 +56,43 @@ function liner() {
   return linerNoise;
 }
 
+/** A texture touched up once it has loaded: `paint` draws over the picture, which fills the canvas. */
+function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: number) => void) {
+  const key = `retouched:${name}`;
+  let t = textures.get(key);
+  if (!t) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    const picture = new Image();
+    const made = new THREE.CanvasTexture(canvas);
+    made.colorSpace = THREE.SRGBColorSpace;
+    made.wrapS = made.wrapT = THREE.RepeatWrapping;
+    made.anisotropy = 8;
+    picture.onload = () => {
+      canvas.width = picture.naturalWidth;
+      canvas.height = picture.naturalHeight;
+      const g = canvas.getContext('2d')!;
+      g.drawImage(picture, 0, 0);
+      paint(g, canvas.width);
+      made.needsUpdate = true;
+    };
+    picture.src = `${base()}tex/${name}`;
+    textures.set(key, t = made);
+  }
+  return t;
+}
+
+/**
+ * The autopilot's picture holds every glyph its display can show, which the real set picks
+ * from; here the lit window is drawn over the unit, so the glyphs are painted out and only the
+ * face plate, its lettering and buttons stay. Positions are in a texture 1024 pixels across.
+ */
+function kap140Face(g: CanvasRenderingContext2D, size: number) {
+  const k = size / 1024;
+  g.fillStyle = '#060505';
+  for (const [x, y, w, h] of [[0, 0, 1024, 384], [680, 444, 344, 392], [0, 932, 1024, 92]]) g.fillRect(x * k, y * k, w * k, h * k);
+}
+
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
 async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; /** Dark glass that shows what lies behind it, this opaque. */ tinted?: number; glass?: string; albedo?: number; glow?: { on: string; map: string };
   /** Colours for surfaces the model left plain, by material number. */
@@ -66,6 +103,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   grain?: number[];
   /** Materials of cabin lining and walls, given a fine woven grain. */
   lined?: number[];
+  /** Window glass, by material number, seen from inside: all but clear, so that nothing ghosts over what is beyond. */
+  clear?: number[];
+  /** Pictures to touch up, by file name. */
+  retouch?: Record<string, (g: CanvasRenderingContext2D, size: number) => void>;
   /** Panels that are backlit after dark: the texture, and the one that shows how they look lit (or true for itself). */
   lit?: Record<string, string | true> }) {
   const [gltf, list] = await Promise.all([
@@ -77,20 +118,20 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
-    const solid = info.glass && !!paint.solidGlass;
+    const solid = info.glass && !!paint.solidGlass, clear = !!paint.clear?.includes(number);
     const see = !solid && (info.glass || info.opacity < 1 || !!info.decal);
     // Glass and paint get a clear coat; the glass also catches light at grazing angles (below).
     const Standard = solid || (paint.albedo && !info.map && !info.glass) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
     const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
-      map: info.map ? texture(info.map, !!info.decal) : null,
+      map: info.map ? (paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : texture(info.map, !!info.decal)) : null,
       envMap,
-      envMapIntensity: info.glass ? 1 : paint.env,
+      envMapIntensity: info.glass ? (clear ? 0.2 : 1) : paint.env,
       roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),
-      metalness: info.metal ?? (info.glass ? (solid ? 0.35 : 0.6) : 0.05),
+      metalness: info.metal ?? (info.glass ? (solid ? 0.35 : clear ? 0 : 0.6) : 0.05),
       side: info.oneSide ? THREE.FrontSide : THREE.DoubleSide,
       transparent: see,
-      opacity: solid ? 1 : info.glass ? paint.tinted ?? 0.16 : info.opacity,
+      opacity: solid ? 1 : info.glass ? (clear ? 0.05 : paint.tinted ?? 0.16) : info.opacity,
       depthWrite: !see,
       polygonOffset: !!info.decal,
       polygonOffsetFactor: -2,
@@ -315,6 +356,96 @@ function cduScreen(parent: THREE.Group, width: number, height: number) {
   }, { plane });
 }
 
+/** A round instrument face drawn on a canvas: `paint` gets the context and the radius in pixels, with the origin at the centre. */
+function dial(radius: number, paint: (g: CanvasRenderingContext2D, r: number) => void, at: [number, number, number]) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const g = canvas.getContext('2d')!;
+  g.translate(128, 128);
+  paint(g, 126);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  return face(new THREE.CircleGeometry(radius, 40), map, at);
+}
+
+/** The suction gauge: black, with white marks and a needle at the usual 5 inches. */
+function suctionGauge(g: CanvasRenderingContext2D, r: number) {
+  g.fillStyle = '#0b0b0c';
+  g.beginPath();
+  g.arc(0, 0, r, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = g.fillStyle = '#f2f0ea';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // 0 to 10 inches over 270 degrees, from lower left round the top to lower right.
+  const angle = (v: number) => Math.PI * (0.75 + 1.5 * (v / 10));
+  for (let v = 0; v <= 10; v += 1) {
+    const major = v % 2 === 0, a = angle(v);
+    g.lineWidth = major ? 7 : 4;
+    g.beginPath();
+    g.moveTo(Math.cos(a) * r * (major ? 0.72 : 0.78), Math.sin(a) * r * (major ? 0.72 : 0.78));
+    g.lineTo(Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9);
+    g.stroke();
+    if (major) {
+      g.font = 'bold 30px Arial, sans-serif';
+      g.fillText(String(v), Math.cos(a) * r * 0.55, Math.sin(a) * r * 0.55);
+    }
+  }
+  // The green arc of the normal range, 4.5 to 5.5.
+  g.strokeStyle = '#3fbf5a';
+  g.lineWidth = 9;
+  g.beginPath();
+  g.arc(0, 0, r * 0.95, angle(4.5), angle(5.5));
+  g.stroke();
+  g.fillStyle = '#f2f0ea';
+  g.font = 'bold 22px Arial, sans-serif';
+  g.fillText('SUCTION', 0, r * 0.3);
+  g.font = 'bold 16px Arial, sans-serif';
+  g.fillText('IN. HG', 0, r * 0.45);
+  g.strokeStyle = '#f2f0ea';
+  g.lineWidth = 8;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(0, 0);
+  g.lineTo(Math.cos(angle(5)) * r * 0.62, Math.sin(angle(5)) * r * 0.62);
+  g.stroke();
+  g.fillStyle = '#3a3a3c';
+  g.beginPath();
+  g.arc(0, 0, 11, 0, Math.PI * 2);
+  g.fill();
+}
+
+/** A round louvred fresh-air vent: slats in a grey housing. */
+function ventFace(g: CanvasRenderingContext2D, r: number) {
+  g.fillStyle = '#2a2b2d';
+  g.beginPath();
+  g.arc(0, 0, r, 0, Math.PI * 2);
+  g.fill();
+  g.save();
+  g.beginPath();
+  g.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+  g.clip();
+  g.fillStyle = '#050505';
+  g.fillRect(-r, -r, 2 * r, 2 * r);
+  for (let y = -r; y < r; y += 26) {
+    const slat = g.createLinearGradient(0, y, 0, y + 20);
+    slat.addColorStop(0, '#6b6d70');
+    slat.addColorStop(1, '#2c2d2f');
+    g.fillStyle = slat;
+    g.fillRect(-r, y, 2 * r, 20);
+  }
+  g.restore();
+  // The knob that turns the slats.
+  g.fillStyle = '#17181a';
+  g.beginPath();
+  g.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#6b6d70';
+  g.lineWidth = 5;
+  g.stroke();
+}
+
 export interface Aircraft3D {
   /** The outside of the aircraft, with its reference point at the origin. */
   group: THREE.Group;
@@ -406,6 +537,22 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(ring);
   }
 
+  // The two round recesses on the co-pilot's side of the panel, which the model leaves empty.
+  for (const [x, radius, paint] of [[0.263, 0.029, suctionGauge], [0.363, 0.033, ventFace]] as const) {
+    const filler = dial(radius, paint, [x, 0.0915, -0.3615]);
+    faces.push(filler.material);
+    cockpit.add(filler);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.001, 0.0022, 8, 40), bezel);
+    ring.position.set(x, 0.0915, -0.3598);
+    cockpit.add(ring);
+  }
+  // The glove box door: a latch at the top and a finger pull.
+  const latch = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.009, 0.003), bezel);
+  latch.position.set(0.384, 0.006, -0.3585);
+  const pull = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.005, 0.0015), new THREE.MeshBasicMaterial({ color: '#2c2a27' }));
+  pull.position.set(0.384, -0.012, -0.3592);
+  cockpit.add(latch, pull);
+
   // The marker lamps on the audio panel: white over the inner marker, blue outer, amber middle.
   const markerLamps = ([['IM', 0.049, '#ffffff'], ['OM', 0.0632, '#5aa8ff'], ['MM', 0.0785, '#ffb43a']] as const).map(([type, x, colour]) => {
     const lamp = face(new THREE.PlaneGeometry(0.0115, 0.0075), null, [x, 0.118, -0.3478]);
@@ -428,7 +575,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ];
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.265, 0.13], down: 0.2, lens: 1, displays: [],
+    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.295, 0.13], down: 0.265, lens: 1, displays: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
@@ -472,7 +619,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, {
       roughness: 0.75, env: 0.35, trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
-      furnish: { 11: hardwareLook, 12: cabinLook }, grain: [12],
+      furnish: { 11: hardwareLook, 12: cabinLook }, grain: [12], clear: [1, 16],
+      retouch: { 'c172p-Models-Interior-Panel-Instruments-kap140-kap140.webp': kap140Face },
     }),
   ]).then(([a, b]) => {
     outside = a;
@@ -486,7 +634,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: model === b ? 0.035 : 0.12, alphaTest: 0 });
+        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: model === b ? 0.09 : 0.12, alphaTest: 0 });
         o.castShadow = false;
       });
     }
