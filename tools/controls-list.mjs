@@ -904,3 +904,19 @@ GROUPS['Changing aircraft'] = async t => {
     }
   }
 };
+
+GROUPS['Aircraft paint'] = async t => {
+  const { open, run, check, sleep } = t;
+  const offered = () => run("(() => { const s = document.getElementById('livery'); return !s.hidden && s.options.length >= 2; })()");
+  await open('aircraft=c172');
+  for (let i = 0; i < 60 && !(await offered()); i++) await sleep(500);
+  check('the Cessna offers a choice of paint', await offered());
+  await run("(() => { const s = document.getElementById('livery'); s.value = 'PT-IAO'; s.dispatchEvent(new Event('change')); })()");
+  check('the choice is remembered', await run("localStorage.getItem('set-paint-c172') === 'PT-IAO'"));
+  await open('aircraft=c172&paint=N35799');
+  for (let i = 0; i < 60 && !(await offered()); i++) await sleep(500);
+  check('a link can choose the paint', await run("document.getElementById('livery').value === 'N35799'"));
+  await open('aircraft=b738max');
+  await sleep(1500);
+  check('the 737 has one paint, so no choice is shown', await run("document.getElementById('livery').hidden"));
+};

@@ -16,4 +16,12 @@ describe('links to a place', () => {
     expect(readLink('?air=smoke').air).toBe('smoke');
     expect(readLink('?month=1').air).toBeNull();
   });
+
+  it('can choose the paint and hold the windscreen weather', () => {
+    const l = readLink('?aircraft=c172&paint=PT-IAO&glass=rain:0.8,ice:0.2,fog:1,snow:x');
+    expect(l.paint).toBe('PT-IAO');
+    expect(l.glass).toEqual({ rain: 0.8, ice: 0.2 });
+    expect(readLink('').paint).toBeNull();
+    expect(readLink('').glass).toEqual({});
+  });
 });

@@ -1,0 +1,42 @@
+[
+ {
+  "id": "N6575E",
+  "name": "Blue and white",
+  "fuselage": "c172p-Models-Liveries-N6575E-fuselage.webp",
+  "wing": "c172p-Models-Liveries-N6575E-wing.webp",
+  "tail": "c172p-Models-Liveries-N6575E-tail.webp",
+  "prop": "c172p-Models-Liveries-N6575E-prop.webp"
+ },
+ {
+  "id": "N35799",
+  "name": "White with green",
+  "fuselage": "c172p-Models-Liveries-N35799-fuselage.webp",
+  "wing": "c172p-Models-Liveries-N35799-wing.webp",
+  "tail": "c172p-Models-Liveries-N35799-tail.webp",
+  "prop": "c172p-Models-Liveries-N35799-prop.webp"
+ },
+ {
+  "id": "N73429",
+  "name": "Weathered grey-green",
+  "fuselage": "c172p-Models-Liveries-N73429-fuselage.webp",
+  "wing": "c172p-Models-Liveries-N73429-wing.webp",
+  "tail": "c172p-Models-Liveries-N73429-tail.webp",
+  "prop": "c172p-Models-Liveries-N73429-prop.webp"
+ },
+ {
+  "id": "PT-IAO",
+  "name": "Bush yellow",
+  "fuselage": "c172p-Models-Liveries-PT-IAO-fuselage.webp",
+  "wing": "c172p-Models-Liveries-PT-IAO-wing.webp",
+  "tail": "c172p-Models-Liveries-PT-IAO-tail.webp",
+  "prop": "c172p-Models-Liveries-PT-IAO-prop.webp"
+ },
+ {
+  "id": "OH-CTL",
+  "name": "Red and white",
+  "fuselage": "c172p-Models-Liveries-OH-CTL-fuselage.webp",
+  "wing": "c172p-Models-Liveries-OH-CTL-wing.webp",
+  "tail": "c172p-Models-Liveries-OH-CTL-tail.webp",
+  "prop": "c172p-Models-Liveries-OH-CTL-prop.webp"
+ }
+]

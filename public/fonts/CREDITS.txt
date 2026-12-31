@@ -1,0 +1,9 @@
+B612 and B612 Mono
+==================
+
+Typefaces made for cockpit displays by Airbus, the Enac and the PolarSys / Eclipse
+working group (Thierry Gonzalez, Nicolas Chauvin, Jean-Luc Vinot and others).
+https://github.com/polarsys/b612 , https://b612-font.com
+
+Licence: SIL Open Font License 1.1. The full text is in OFL.txt beside this file.
+The files here are the originals repacked as WOFF2 (tools/fonts.mjs); the glyphs are not changed.

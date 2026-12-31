@@ -103,7 +103,11 @@ It is for learning and fun, not for real-world navigation.
 
 ## Aircraft models
 
-The aircraft in `public/models/` are converted from FlightGear add-ons with `tools/convert_models.py`, which needs ImageMagick, NumPy and the URW Nimbus Sans font (the `fonts-urw-base35` package). FlightGear draws one shape for the 737 MAX 8 and 9, the longer 9's; `tools/shorten.py` takes out two lengths of body to make it an 8. See [CREDITS.txt](public/models/CREDITS.txt). To look at a change, `npm run build && node tools/shots.mjs <list.json> <folder>` takes screenshots in headless Chromium.
+The aircraft in `public/models/` are converted from FlightGear add-ons with `tools/convert_models.py`, which needs ImageMagick, NumPy and the URW Nimbus Sans font (the `fonts-urw-base35` package). FlightGear draws one shape for the 737 MAX 8 and 9, the longer 9's; `tools/shorten.py` takes out two lengths of body to make it an 8. The Cessna's sharper pictures (2048-pixel cabin and panel, normal maps, light maps, grime, and the extra paints N35799, N73429, PT-IAO and OH-CTL) come from the same c172p repository through `tools/cessna_textures.py`, which needs only ffmpeg and NumPy (the sources are cached under `.cache/fg/`). The cockpit fonts are [B612 and B612 Mono](https://github.com/polarsys/b612) (SIL Open Font License 1.1; `public/fonts/OFL.txt` and `CREDITS.txt`), packed as WOFF2 by `tools/fonts.mjs`. See [CREDITS.txt](public/models/CREDITS.txt). To look at a change, `npm run build && node tools/shots.mjs <list.json> <folder>` takes screenshots in headless Chromium.
+
+## Cockpit look
+
+Both flight decks are lit and finished in code (`src/aircraft3d.ts`): metal knobs and levers against matt lining, a dim cabin probe that the matt parts reflect, glass over every display and gauge that mirrors the room and the sun, display glow at night, and the Cessna's own FlightGear light maps for its panel. The windscreen layer (`src/windscreen.ts`, `src/windscreenWeather.ts`) draws rain, wet snow, frost and dirt on the glass from the weather and speed, and a sun bloom that grows with whatever is on the glass; **Low graphics** leaves it out. The Cessna's paint can be chosen under **Weather and settings**.
 
 ## License
 

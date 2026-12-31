@@ -368,6 +368,8 @@ async function main() {
     const tempC = live?.tempC ?? usualTempC(+month.value, +hour.value);
     fdm.setAir(tempC);
     fieldTempC = tempC;
+    // Dust and insects on the windscreen: most in summer.
+    scene.setWindscreenAir(tempC, [0.1, 0.1, 0.15, 0.25, 0.4, 0.5, 0.55, 0.5, 0.35, 0.2, 0.12, 0.1][+month.value - 1]);
     $('tempNote').textContent = `${Math.round(tempC)} °C at the field`;
     const [cover, baseFt] = clouds.value.split(' ').map(Number);
     const rough = roughness({
@@ -457,6 +459,7 @@ async function main() {
     mcp.reset(aircraft.jet);
     touch.setAircraft(aircraft.jet);
     scene.setAircraft(aircraft.id);
+    void offerPaints();
     sizePanel();
     // Ready the radios for the approach.
     const ils = approaches.get(start);
@@ -489,6 +492,27 @@ async function main() {
     setMap(!mapLocked && !matchMedia('(max-height: 600px), (max-width: 760px)').matches);
     loading = false;
   }
+  /** The Cessna's paint to wear: the one last chosen (or the link's), shown in the list only while the aircraft has a choice. */
+  const paintSelect = $<HTMLSelectElement>('livery');
+  async function offerPaints() {
+    const model = scene.cockpit();
+    const list = await model.paints;
+    if (scene.cockpit() !== model) return;
+    paintSelect.hidden = list.length < 2;
+    paintSelect.replaceChildren(...list.map(p => new Option(p.name, p.id)));
+    let kept: string | null = null;
+    try { kept = localStorage.getItem(`set-paint-${aircraft.id}`); } catch { /* storage disabled */ }
+    const chosen = [link.paint, kept].find(id => id && list.some(p => p.id === id)) ?? list[0]?.id;
+    if (chosen) {
+      paintSelect.value = chosen;
+      model.setPaint(chosen);
+    }
+  }
+  paintSelect.onchange = () => {
+    scene.cockpit().setPaint(paintSelect.value);
+    try { localStorage.setItem(`set-paint-${aircraft.id}`, paintSelect.value); } catch { /* storage disabled */ }
+    paintSelect.blur();
+  };
   /** The other aircraft takes over where this one is, with the radios, map and weather left alone. */
   async function swap() {
     const next = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
@@ -510,6 +534,7 @@ async function main() {
       mcp.reset(aircraft.jet);
       touch.setAircraft(aircraft.jet);
       scene.setAircraft(aircraft.id);
+      void offerPaints();
       sizePanel();
       wind();
       recorder.clear();
@@ -691,6 +716,7 @@ async function main() {
   const small = hints.touch && hints.shortSide <= 600;
   setView(link.view ?? (small ? 'panel' : 'cockpit'));
   if (link.paused) paused = true;
+  if (Object.keys(link.glass).length) scene.holdWindscreen(link.glass);
   if (link.bare) document.body.classList.add('bare');
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
   if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;

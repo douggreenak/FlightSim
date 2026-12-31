@@ -4,7 +4,7 @@ import { AERIAL } from './aerial';
 import { airFor, type AirKind, type AirState } from './atmos';
 import { createSkyLut, hazeShare } from './skyLut';
 import { createSkyBake } from './skyBake';
-import { createAircraft, setLampGlare, type AircraftId, type Motion, parkedJet } from './aircraft3d';
+import { createAircraft, setLampGlare, setLowDetail, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
@@ -18,6 +18,7 @@ import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
+import { createWindscreenWeather, type Windscreen } from './windscreenWeather';
 import { createMist } from './mist';
 import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
@@ -293,7 +294,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
-    precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
+    const falling = !!cloud?.falling && p.altFt < cloud.topFt, snowing = (envMap.userData.snow as number) >= 0.5;
+    precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight);
+    if (inside) {
+      // What is on the windscreen, and the sun in it.
+      const glass = windscreenWeather.update(motion.dt, {
+        falling, snow: snowing, tempC: fieldTempC - 0.00198 * (p.altFt - 439), cloud: cloudThick, kts: p.groundKts, onGround: p.onGround, dirt: windscreenDirt,
+      });
+      const sunVisible = Math.max(0, Math.min(1, 1 - air.dull.value * 1.2)) * Math.max(0, Math.min(1, (air.sunDir.value.y + 0.03) / 0.1));
+      model.windscreen({ ...glass, ...glassHeld, sun: air.sunDir.value, glare: sunVisible, light: Math.max(0.05, Math.min(1, daylight * 1.1)), kts: p.groundKts });
+    }
     const began = performance.now();
     renderer.render(scene, camera);
     submit += (performance.now() - began - submit) * 0.05;
@@ -307,6 +317,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const aircraftFor = createAircraft(envMap, () => { setAircraft(flying); night(); });
   let flying: AircraftId = 'c172';
   let model = aircraftFor(flying);
+  /** Rain, snow and ice on the windscreen, and the air they come from. */
+  const windscreenWeather = createWindscreenWeather();
+  let fieldTempC = 10, windscreenDirt = 0.3, cloudThick = 0, windowLayer = true;
+  model.setEffects(windowLayer);
   scene.add(model.group, model.cockpit);
   // The sun casts the aircraft's own shadows, in the cockpit and on the wings.
   sun.castShadow = true;
@@ -326,6 +340,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     scene.remove(model.group, model.cockpit);
     flying = id;
     model = aircraftFor(id);
+    model.setEffects(windowLayer);
     shadow.use(model.group, model.wheels);
     scene.add(model.group, model.cockpit);
     night();
@@ -380,6 +395,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     sun.intensity = lighting.sun * sunlight(dull);
     hemisphere.intensity = lighting.hemisphere * skylight(dull, thick);
     model.murk(Math.round(thick * 0.5 * 20) / 20);
+    cloudThick = thick;
     // The paint reflects the grey of the cloud, not the blue sky it was last drawn for.
     if (Math.abs(dull - reflectedDull) > 0.1) {
       reflectedDull = dull;
@@ -453,6 +469,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     night();
   }
 
+  /** The air at the field, °C, and how dusty and buggy the season is (0 to 1): what the windscreen weather starts from. */
+  let glassHeld: Partial<Windscreen> = {};
+  function setWindscreenAir(tempC: number, dirt: number) {
+    fieldTempC = tempC;
+    windscreenDirt = dirt;
+  }
+  /** A link can hold the windscreen's weather as it is, to look at it. */
+  const holdWindscreen = (state: Partial<Windscreen>) => { glassHeld = state; };
+
   /** Trades sharpness for speed on slower computers. */
   let fullRatio = 1, scale = 1;
   /** Draws at this share of full resolution. */
@@ -473,6 +498,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       sun.shadow.mapSize.set(size, size);
     }
     // The Low tier keeps the cheap linear fog; the sky itself is baked and costs less than the gradient's cloud noise did.
+    // The weather layer over the windscreen costs a window's worth of fill: not on Low.
+    windowLayer = name !== 'low';
+    setLowDetail(name === 'low');
+    model.setEffects(windowLayer);
     lut.setAerial(name !== 'low');
     fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
     setScale(scale);
@@ -557,7 +586,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
-  }, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

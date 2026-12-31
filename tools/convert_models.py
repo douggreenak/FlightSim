@@ -7,7 +7,8 @@
 
 Moving parts become named nodes placed at their hinges. Colours and textures are
 described in the material names' companion list (public/models/<name>.json).
-Needs ImageMagick for the textures and numpy for the soft shade in the cockpits.
+Needs ImageMagick for the textures and numpy for the soft shade in the cockpits. The Cessna's
+sharper pictures, maps and paints are then made by tools/cessna_textures.py (run from here).
 """
 import json
 import math
@@ -575,6 +576,11 @@ convert("c172-cockpit", [("c172p/Models/c172p.xml", NOUGHT)], replace=PAINT, wan
              r"|^(Comm|Nav)(Use|Stby)|^indicator\.(Use|Stby)",   # The radio figures are drawn live.
         parts=[("propeller", r"^(Propeller|Spinner)$"), ("disc", r"^Propeller\.Fast")],
         hinges={"propeller": "spin", "disc": "spin"}, tiny=0.012, eye=(-0.23, 0.265, 0.13))
+
+# The Cessna's pictures at full size, its normal and light maps and its extra paints: run after the models,
+# which rewrite the material lists they are added to.
+if not ONLY or any(n.startswith("c172") for n in ONLY):
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "cessna_textures.py")], check=True)
 
 MAX_SURFACES = ("surface-positions/flap-pos-norm",) \
     + tuple(f"sim/multiplay/generic/float[{i}]" for i in (7, 8, 9, 11)) \

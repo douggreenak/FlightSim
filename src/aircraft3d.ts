@@ -8,17 +8,41 @@ import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { cloth, dress, type Facet, type Look } from './cabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { fontEpoch, loadCockpitFonts } from './fonts';
+import { createWindscreen, type WindscreenView } from './windscreen';
 
 export type AircraftId = 'c172' | 'b738max';
 
 export type { Motion };
 
-interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean; decal?: boolean; metal?: number; rough?: number; oneSide?: boolean }
+interface MaterialInfo { map: string | null; color: [number, number, number]; opacity: number; glass: boolean; decal?: boolean; metal?: number; rough?: number; oneSide?: boolean;
+  /** A tangent-space normal map, a grime layer to tile over the paint, and a picture of how it glows after dark. */
+  normal?: string; dirt?: boolean; glow?: string }
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
 const textures = new Map<string, THREE.Texture>();
 const loader = new THREE.TextureLoader();
 let clothGrain: THREE.Texture | undefined;
+/** Low graphics leaves out the normal maps and the grime: a phone or an old laptop has no memory to spare for them. */
+let lowDetail = (() => {
+  try { return new URLSearchParams(location.search).get('quality') === 'low' || localStorage.getItem('quality') === 'low'; } catch { return false; }
+})();
+export const setLowDetail = (low: boolean) => { lowDetail = low; };
+/** How much road dust and grime the Cessna's paint wears, 0 to 1. */
+const grime = { value: 0.25 };
+
+/** A picture that holds numbers, not colour (a normal map): read as they are. */
+function dataTexture(name: string) {
+  const key = `data:${name}`;
+  let t = textures.get(key);
+  if (!t) {
+    t = loader.load(`${base()}tex/${name}`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    textures.set(key, t);
+  }
+  return t;
+}
 
 /** Lettering is seen at a slant and from afar, as thin strokes: it needs the full mipmap chain and the sharpest slanting filter the card has. */
 function texture(name: string, lettering = false) {
@@ -111,7 +135,13 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Pictures to touch up, by file name. */
   retouch?: Record<string, (g: CanvasRenderingContext2D, size: number) => void>;
   /** Panels that are backlit after dark: the texture, and the one that shows how they look lit (or true for itself). */
-  lit?: Record<string, string | true> }) {
+  lit?: Record<string, string | true>;
+  /** Metalness and roughness for a material, by what it wears or its number: knobs and bezels are metal, glareshields matte. */
+  finish?: (info: MaterialInfo, number: number) => [metal: number, rough: number] | undefined;
+  /** What matte parts reflect in place of the sky: a cockpit is a dim room with bright windows. */
+  probe?: THREE.Texture;
+  /** Material numbers of window glass, whose shapes are kept for the weather layer over the windscreen. */
+  panes?: number[] }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
@@ -128,7 +158,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
       map: info.map ? (paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : texture(info.map, !!info.decal)) : null,
-      envMap,
+      envMap: paint.probe && !info.glass ? paint.probe : envMap,
       envMapIntensity: info.glass ? (clear ? 0.2 : 1) : paint.env,
       roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),
       metalness: info.metal ?? (info.glass ? (solid ? 0.35 : clear ? 0 : 0.6) : 0.05),
@@ -167,6 +197,25 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       coat.clearcoat = 0.6;
       coat.clearcoatRoughness = 0.12;
     }
+    const finish = info.glass || info.metal !== undefined ? undefined : paint.finish?.(info, number);
+    if (finish) [m.metalness, m.roughness] = finish;
+    if (info.normal && !lowDetail) {
+      m.normalMap = dataTexture(info.normal);
+      m.normalScale.setScalar(0.7);
+    }
+    if (info.dirt && !lowDetail) {
+      // Gravel and dust, where the paint is old, tiled over the picture.
+      const dust = texture('c172p-Models-dirt.webp');
+      m.onBeforeCompile = shader => {
+        shader.uniforms.dust = { value: dust };
+        shader.uniforms.dustAmount = grime;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D dust;\nuniform float dustAmount;')
+          .replace('#include <map_fragment>', `#include <map_fragment>
+          vec4 grit = texture2D(dust, vMapUv * 7.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, grit.rgb * 1.3, grit.a * dustAmount);`);
+      };
+    }
     const trim = paint.trim?.[number];
     if (trim) {
       m.color.set(trim);
@@ -183,7 +232,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       glows.push(m);
     }
     // Panel lettering and switches lit from behind: seen after dark by their own glow, not the flood lamps.
-    const backlight = info.map && paint.lit?.[info.map];
+    const backlight = info.glow ?? (info.map && paint.lit?.[info.map]);
     if (backlight) {
       m.emissive.set('#ffe2c0');
       m.emissiveMap = backlight === true ? m.map : texture(backlight);
@@ -193,8 +242,11 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     return m;
   });
   const parts = new Map<string, { node: THREE.Object3D; axis: THREE.Vector3; home: THREE.Vector3 }>();
+  const windows: THREE.BufferGeometry[] = [];
+  gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse(o => {
     if (o instanceof THREE.Mesh) {
+      if (paint.panes?.includes(Number((o.material as THREE.Material).name))) windows.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
       const material = materials[Number((o.material as THREE.Material).name)];
       const number = Number((o.material as THREE.Material).name), rule = paint.furnish?.[number];
       if (rule) {
@@ -225,7 +277,19 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   });
   /** Backlit panels come up as it gets dark. */
   const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; };
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, backlit, materials, list };
+  /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
+  let probeYaw = NaN;
+  const yaw = (angle: number) => {
+    if (!paint.probe || Math.abs(angle - probeYaw) < 0.02) return;
+    probeYaw = angle;
+    for (const m of materials) if (m.envMap === paint.probe) m.envMapRotation.y = angle;
+  };
+  /** Gives each paint its picture in this model: which of the model's pictures are `part` of a livery is named by `kind`. */
+  const repaint = (kinds: Record<string, string>) => list.forEach((info, i) => {
+    const part = info.map?.match(/Liveries-N6575E-(fuselage|wing|tail|prop)\.webp$/)?.[1];
+    if (part && kinds[part]) materials[i].map = texture(kinds[part], !!info.decal);
+  });
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, backlit, materials, list, windows, yaw, repaint };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -250,6 +314,22 @@ function halo(colour: string) {
   const sprite = new THREE.Sprite(material);
   sprite.scale.setScalar(0.022);
   return sprite;
+}
+let haloLightPicture: THREE.CanvasTexture | undefined;
+/** A soft round fade to nothing, to stretch over a display as the light it spills. */
+function haloLight() {
+  if (!haloLightPicture) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!, soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    soft.addColorStop(0, 'rgba(255,255,255,0.9)');
+    soft.addColorStop(0.55, 'rgba(255,255,255,0.35)');
+    soft.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = soft;
+    g.fillRect(0, 0, 64, 64);
+    haloLightPicture = new THREE.CanvasTexture(c);
+  }
+  return haloLightPicture;
 }
 /** How dark it is, 0 to 1: glare shows far more at night. */
 export function setLampGlare(dark: number) {
@@ -295,6 +375,57 @@ function face(geometry: THREE.BufferGeometry, map: THREE.Texture | null, at: [nu
   return mesh;
 }
 
+/**
+ * What the matte parts of a cockpit reflect: a dim room (dark roof, floor and back) with the bright
+ * strips of the windows all round the front and sides, as seen from the seat. It is drawn as the
+ * aircraft's own, and turned with its heading.
+ */
+function cabinProbe() {
+  const w = 64, h = 32, data = new Float32Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    // Direction for this pixel, as the renderer's equirectangular lookup reads it (-z is ahead).
+    const u = (x + 0.5) / w, lon = (u - 0.5) * Math.PI * 2, lat = ((y + 0.5) / h - 0.5) * Math.PI;
+    const up = Math.sin(lat), dx = Math.cos(lon) * Math.cos(lat), dz = Math.sin(lon) * Math.cos(lat);
+    // Windows: the front wide and high, the sides narrower; roof, floor and rear dark.
+    const front = Math.max(0, -dz), side = Math.abs(dx) * 0.55, rear = Math.max(0, dz);
+    const band = Math.max(0, 1 - Math.abs(up - 0.18) / 0.42);
+    // A rear window and the sides behind the seat are what the glass over the dials mirrors.
+    const behind = rear ** 3 * Math.max(0, 1 - Math.abs(up - 0.3) / 0.5);
+    let v = 0.13 + 0.07 * Math.max(0, up) + band * (1.45 * front ** 1.5 + 0.7 * side ** 2) - 0.08 * rear + 1.1 * behind;
+    if (up < -0.25) v = 0.05 + 0.05 * (up + 1);
+    const i = (y * w + x) * 4;
+    data.set([v * 0.92, v * 0.97, v * 1.05, 1], i);
+  }
+  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * The glass over a display or gauge: all that is seen of it is the room and the sun reflected in it, added
+ * to the picture below. One material serves them all.
+ */
+function glassOver(env: THREE.Texture) {
+  const material = new THREE.MeshPhysicalMaterial({
+    color: '#000000', roughness: 0.05, metalness: 0, ior: 1.8, envMap: env, envMapIntensity: 1.6, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  return {
+    material,
+    /** A pane the size of a display, a hair in front of it. */
+    over(shape: THREE.BufferGeometry, mesh: THREE.Object3D, lift = 0.0004) {
+      const pane = new THREE.Mesh(shape, material);
+      pane.position.copy(mesh.position);
+      pane.position.z += lift;
+      pane.quaternion.copy(mesh.quaternion);
+      pane.renderOrder = 2;
+      return pane;
+    },
+  };
+}
+
 /** A small lit window showing figures, such as a radio frequency. */
 function lcd(parent: THREE.Group, at: [number, number, number], width: number, height: number, colour: string) {
   const canvas = document.createElement('canvas');
@@ -306,10 +437,11 @@ function lcd(parent: THREE.Group, at: [number, number, number], width: number, h
   map.anisotropy = 8;
   const plane = face(new THREE.PlaneGeometry(width, height), map, at);
   parent.add(plane);
-  let shown: string | undefined;
+  let shown: string | undefined, fonts = -1;
   return Object.assign((text: string) => {
-    if (text === shown) return;
+    if (text === shown && fonts === fontEpoch()) return;
     shown = text;
+    fonts = fontEpoch();
     g.fillStyle = '#060504';
     g.fillRect(0, 0, canvas.width, canvas.height);
     g.fillStyle = colour;
@@ -332,14 +464,15 @@ function cduScreen(parent: THREE.Group, width: number, height: number) {
   map.anisotropy = 8;
   const plane = face(new THREE.PlaneGeometry(width, height), map, [0, 0, 0]);
   parent.add(plane);
-  let shown: string | undefined, last = 0;
+  let shown: string | undefined, last = 0, fonts = -1;
   return Object.assign((page: string) => {
-    if (page === shown) return;
+    if (page === shown && fonts === fontEpoch()) return;
     // Figures that creep (position, distance to go) are redrawn a few times a second, not every frame.
     const now = performance.now();
     if (shown && now - last < 200) return;
     last = now;
     shown = page;
+    fonts = fontEpoch();
     if (page) paintCdu(g, canvas.width, canvas.height, JSON.parse(page) as CduScreen);
     else {
       g.fillStyle = '#040605';
@@ -468,6 +601,13 @@ export interface Aircraft3D {
   dim(dark: number): void;
   /** 0 in clear air to 1 deep in cloud: the paint reflects less of a sky that is itself murk. */
   murk(amount: number): void;
+  /** The weather on the windows (rain, snow, ice, dirt) and the sun's glare in them, once a frame. */
+  windscreen(view: WindscreenView): void;
+  /** The windscreen layer is left out on Low graphics. */
+  setEffects(on: boolean): void;
+  /** Paints the aircraft can wear, and a way to choose: the Cessna has several, the 737 its Alaska paint. */
+  paints: Promise<{ id: string; name: string }[]>;
+  setPaint(id: string): void;
   ready: boolean;
 }
 
@@ -493,6 +633,17 @@ export function cabinLook(f: Facet): Look | undefined {
   return { colour: '#b4ad9f' };
 }
 
+/** What the Cessna's cabin is made of: vinyl and moulded plastic, with metal controls. */
+function cessnaFinish(info: MaterialInfo): [number, number] | undefined {
+  const map = info.map ?? '';
+  if (/-interior\.webp$/.test(map)) return [0, 0.88];
+  if (/-panel\.webp$/.test(map)) return [0, 0.6];
+  if (/-panel-parts\.webp$/.test(map)) return [0.3, 0.5];
+  if (/yoke|pedal|magneto/.test(map)) return [0.5, 0.42];
+  if (/Instruments/.test(map)) return [0, 0.5];
+  return undefined;
+}
+
 /** Knobs, levers and switches in a Cessna's usual colours; large mouldings stay beige. */
 export function hardwareLook(f: Facet, part: string): Look | undefined {
   const { centre: c } = f, big = size(f);
@@ -511,6 +662,18 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let darkness = 0, murkiness = 0;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
   const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
+  const probe = cabinProbe(), glass = glassOver(probe), weatherOn = createWindscreen(), heading = new THREE.Euler();
+  let paintId = 'N6575E', paintList: { id: string; name: string; fuselage: string; wing: string; tail: string; prop: string }[] = [];
+  const paints = fetch(`${base()}liveries.json`).then(r => r.json()).then((list: typeof paintList) => {
+    paintList = list;
+    wear();
+    return list.map(({ id, name }) => ({ id, name }));
+  }).catch(() => []);
+  /** Puts the chosen paint on every part of the Cessna that wears one. */
+  function wear() {
+    const entry = paintList.find(p => p.id === paintId);
+    if (entry) for (const model of [outside, inside]) model?.repaint(entry);
+  }
   let rudder: Step[] = [];
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
@@ -528,7 +691,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     }
     const gauge = face(shape, panel, [x, y, -0.352]);
     faces.push(gauge.material);
-    cockpit.add(gauge);
+    cockpit.add(gauge, glass.over(new THREE.CircleGeometry(0.0415, 32), gauge, 0.0006));
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0425, 0.003, 8, 40), bezel);
     ring.position.set(x, y, -0.351);
     cockpit.add(ring);
@@ -538,7 +701,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   for (const [x, radius, paint] of [[0.263, 0.029, suctionGauge], [0.363, 0.033, ventFace]] as const) {
     const filler = dial(radius, paint, [x, 0.0915, -0.3615]);
     faces.push(filler.material);
-    cockpit.add(filler);
+    cockpit.add(filler, glass.over(new THREE.CircleGeometry(radius, 24), filler, 0.0004));
     const ring = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.001, 0.0022, 8, 40), bezel);
     ring.position.set(x, 0.0915, -0.3598);
     cockpit.add(ring);
@@ -581,6 +744,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
+      if (within) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
       const values = cessnaValues(m);
       model.drive(values, m.dt);
       // The Cessna's tail lamp is on the rudder, and swings with it.
@@ -608,20 +772,30 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       darkness = dark;
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
+      inside?.backlit(dark);
+      glass.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(dark, murkiness));
     },
     murk(amount) {
       if (amount === murkiness) return;
       murkiness = amount;
       outside?.darken(Math.max(darkness, amount));
       inside?.darken(Math.max(darkness, amount));
+      glass.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(darkness, amount));
+    },
+    windscreen: view => weatherOn.update(view),
+    setEffects: on => weatherOn.enable(on),
+    paints,
+    setPaint(id) {
+      paintId = id;
+      wear();
     },
   };
 
   void Promise.all([
-    load('c172', envMap, { roughness: 0.3, env: 0.8, albedo: 0.9, tinted: 0.5, glass: '#27333d' }),
+    load('c172', envMap, { roughness: 0.3, env: 0.8, albedo: 0.9, tinted: 0.5, glass: '#27333d', panes: [9] }),
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, {
-      roughness: 0.75, env: 0.35, trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
+      roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
       furnish: { 11: hardwareLook, 12: cabinLook }, grain: [12], clear: [1, 16],
       retouch: { 'c172p-Models-Interior-Panel-Instruments-kap140-kap140.webp': kap140Face },
     }),
@@ -629,6 +803,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     outside = a;
     inside = b;
     for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
+    b.backlit(darkness);
+    wear();
+    for (const pane of a.windows) weatherOn.add(pane);
+    cockpit.add(weatherOn.group);
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
     group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
@@ -916,6 +1094,19 @@ function maxTextureSize(): number {
   return widest;
 }
 
+/** What the 737's flight deck is made of: metal knobs, levers and guards, plastic buttons, matt lining and panels. */
+function jetFinish(info: MaterialInfo, number: number): [number, number] | undefined {
+  const map = info.map ?? '';
+  if (/EFIS-knobs|start-knob|lever|rudder-trim-knob|parking-brake|FMC-Screw|brake-press|socket/.test(map)) return [0.7, 0.32];
+  if (/Overhead-switch|guard-switch/.test(map)) return [0.45, 0.4];
+  if (/yoke/.test(map)) return [0.35, 0.5];
+  if (/mcp-button|MCP-buttons|EFIS-button|FMC-Annunicator|MCWS/.test(map)) return [0, 0.45];
+  if (/-body|shell-tex|texture1|texture2|texture3|texture6/.test(map) || number === 21) return [0, 0.85];
+  if (number === 26) return [0, 0.7];
+  if (/ECAM/.test(map)) return [0, 0.35];
+  return [0.03, 0.65];
+}
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
@@ -936,11 +1127,24 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   dome.castShadow = dome.receiveShadow = true;
   body.add(dome);
   const lights = lamps(body, [17.2, 0.9, 5.25], [0, 1.74, 21.28], [0, 2.2, 0], 0.075);
+  const probe = cabinProbe(), reflect = glassOver(probe), weatherOn = createWindscreen(), heading = new THREE.Euler();
+  /** A faint light spilled over the bezel by each display after dark. */
+  const spill: THREE.MeshBasicMaterial[] = [];
   // Where each tip lamp sits on a wing at rest, and how that side of the wing bends.
   const tips = lights.wingtips.map(meshes => meshes.map(mesh => ({ mesh, home: mesh.position.clone() })));
   let bends: Step[][] = [];
   const bent = new THREE.Matrix4();
 
+  /** The light a display throws on its surround: a soft pane just in front, which shows only in the dark. */
+  const glow = (screen: THREE.Mesh, w: number, h: number) => {
+    const material = new THREE.MeshBasicMaterial({ map: haloLight(), color: '#6f9cff', blending: THREE.AdditiveBlending, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+    spill.push(material);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.7, h * 1.9), material);
+    pane.position.copy(screen.position);
+    pane.position.z += 0.0008;
+    pane.renderOrder = 3;
+    return pane;
+  };
   // Flight and navigation displays for the captain, engines and a flight display to the right.
   const screens = [0, 1, 2].map(i => {
     const canvas = document.createElement('canvas');
@@ -954,7 +1158,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const glass = new THREE.PlaneGeometry(0.29, 0.222);
   const faces = (DISPLAYS.map(({ at, which }) => [at[0], which] as const)).map(([x, which]) => {
     const screen = face(glass, screens[which].map, [x, -0.069, -0.732]);
-    cockpit.add(screen);
+    cockpit.add(screen, reflect.over(glass, screen), glow(screen, 0.29, 0.222));
     return screen.material;
   });
 
@@ -966,7 +1170,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   standby.colorSpace = THREE.SRGBColorSpace;
   standby.anisotropy = 8;
   const small = face(new THREE.PlaneGeometry(0.059, 0.064), standby, [-0.01, 0.038, -0.7262]);
-  cockpit.add(small);
+  cockpit.add(small, reflect.over(new THREE.PlaneGeometry(0.059, 0.064), small), glow(small, 0.059, 0.064));
   faces.push(small.material);
   // Where each texture is, in the order of `screens`, then the standby instrument: [material, which part of the panel canvas].
   const shown = [...DISPLAYS.map(({ which }) => which), 3];
@@ -1049,6 +1253,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
+      if (within) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
       if (!!m.master !== master) lenses?.show(master = !!m.master);
       // Down for gear down, as the wheels go.
       gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
@@ -1078,18 +1283,25 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     },
     dim(dark) {
       for (const m of faces) m.color.setScalar(1 - 0.12 * dark);
+      for (const m of spill) m.opacity = 0.2 * dark;
       darkness = dark;
       shine();
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
       inside?.backlit(dark);
+      reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(dark, murkiness));
     },
     murk(amount) {
       if (amount === murkiness) return;
       murkiness = amount;
       outside?.darken(Math.max(darkness, amount));
       inside?.darken(Math.max(darkness, amount));
+      reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(darkness, amount));
     },
+    windscreen: view => weatherOn.update(view),
+    setEffects: on => weatherOn.enable(on),
+    paints: Promise.resolve([{ id: 'ASA', name: 'Alaska Airlines' }]),
+    setPaint() { /* one paint */ },
   };
 
   void Promise.all([
@@ -1097,7 +1309,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, lined: [16, 20], lit: BACKLIT, trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -1115,6 +1327,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     b.backlit(darkness);
     body.add(a.group);
     cockpit.add(b.group);
+    for (const pane of b.windows) weatherOn.add(pane);
+    cockpit.add(weatherOn.group);
     // Sit the radio windows and display screens on the pedestal top, wherever the model has it.
     const solid: THREE.Mesh[] = [];
     b.group.traverse(o => { if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent) solid.push(o); });
@@ -1136,6 +1350,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
 /** Each aircraft is fetched the first time it is flown. */
 export function createAircraft(envMap: THREE.Texture, onReady: () => void) {
+  void loadCockpitFonts();
   const made: Partial<Record<AircraftId, Aircraft3D>> = {};
   return (id: AircraftId) => (made[id] ??= (id === 'c172' ? cessna : jet)(envMap, onReady));
 }
