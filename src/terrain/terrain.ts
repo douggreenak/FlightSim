@@ -5,6 +5,7 @@ import type { LatLon } from '../nav/geo';
 import { CELL_M, GRID, treeSpots } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
 import { noiseTexture } from './noise';
+import { landDetailTexture } from './landDetail';
 import { relief } from './relief';
 import type { Shadows } from './shadows';
 import { createTreeKinds, type Placed } from './trees';
@@ -42,6 +43,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   dry.needsUpdate = true;
   const detailMap = noiseTexture();
+  /** Grass, gravel, tundra and sand patterns that the ground shader lays over the pictures close to the ground, by land cover. */
+  const landMap = landDetailTexture(Math.min(anisotropy, DETAIL.normal.aniso));
   /** Land cover and tree height; the ground shader reads a slice of it for each tile. */
   const vegetation = remoteVegetation(import.meta.env.BASE_URL, download);
   const noVeg = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -79,7 +82,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -115,7 +118,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform sampler2D waterMask, detailMap, vegMap;
+      uniform sampler2D waterMask, detailMap, vegMap, landMap;
       varying vec3 vSlope, vAt;
       ${BEAM}
       ${SUN_SHADOW_GLSL}
@@ -194,8 +197,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       {
         float closeBy = 1.0 - smoothstep(1500.0, 9000.0, length(vAt - cameraPosition));
         // Close up a texel covers many pixels, and a blur of the mip levels alone would be the same picture:
-        // so the blur is taken a texel and a bit to each side.
-        vec2 px = 1.3 / vec2(textureSize(map, 0));
+        // so the blur is taken a texel and a bit to each side, and no closer than the pixel's own footprint on the picture (found
+        // from the screen derivatives of the picture's coordinates): otherwise, low and oblique, where a pixel covers a long strip of
+        // texels, the sharpening is measured against a blur finer than the pixel and leaves a streak along the view direction.
+        vec2 texelAt = vMapUv * vec2(textureSize(map, 0));
+        float footprint = clamp(max(length(dFdx(texelAt)), length(dFdy(texelAt))), 1.0, 3.0);
+        vec2 px = 1.3 * footprint / vec2(textureSize(map, 0));
         vec3 soft = (texture2D(map, vMapUv + px).rgb + texture2D(map, vMapUv - px).rgb + texture2D(map, vMapUv + vec2(px.x, -px.y)).rgb + texture2D(map, vMapUv + vec2(-px.x, px.y)).rgb) * 0.25;
         soft = mix(soft, texture2D(map, vMapUv, 1.2).rgb, 0.4);
         if (coarse > 0.5) soft = toUsgs(soft);
@@ -245,9 +252,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The noise is a square tile repeated across the ground; bending the place it is read from
       // keeps the repeats from showing as rows of the same clump.
 #ifdef LITE
-      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0).r - 0.5) * vec2(1.0, -1.0);
+      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0, 2.5).r - 0.5) * vec2(1.0, -1.0);
 #else
-      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0).r, texture2D(detailMap, vAt.zx / 53.0 + 0.31).r) - 0.5;
+      // Only its broad swells (a coarse mip level): the fine octaves of the noise fold the texture over on itself, and that was the marbling.
+      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0, 2.5).r, texture2D(detailMap, vAt.zx / 53.0 + 0.31, 2.5).r) - 0.5;
 #endif
       // The bending stays gentle (its slope under one) for the small noise: stronger folds the texture over
       // itself, which showed as marbled swirls on the grass close by.
@@ -276,6 +284,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float gWhite = step(abs(vg - 2.0), 0.5), gBlack = step(abs(vg - 3.0), 0.5), gBirch = step(abs(vg - 4.0), 0.5), gPoplar = step(abs(vg - 5.0), 0.5);
       float gMixed = step(abs(vg - 6.0), 0.5), gShrub = step(abs(vg - 7.0), 0.5), gTundra = step(abs(vg - 8.0), 0.5), gFen = step(abs(vg - 9.0), 0.5);
       float gCrop = step(abs(vg - 13.0), 0.5), gIce = step(abs(vg - 11.0), 0.5);
+      float gBarrenW = step(abs(vg - 10.0), 0.5), gDeveloped = step(abs(vg - 12.0), 0.5);
       vec3 vmap = texture2D(waterMask, vMapUv).rgb;
       // Roads and town lots keep the picture's reading; so does ground the data has nothing on.
       float vSure = step(0.5, vraw.b) * (1.0 - max(smoothstep(0.25, 0.6, vmap.b), smoothstep(0.25, 0.6, vmap.g)));
@@ -302,7 +311,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec2 step1 = (vAt.xz + bend * 2.5) / 1.3;
       float tussock = (grain(step1) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step1)))), blade = 0.0;
 #else
-      vec2 crimp = vec2(texture2D(detailMap, vAt.xz / 5.3).r, texture2D(detailMap, vAt.zx / 4.1 + 0.6).r) - 0.5;
+      vec2 crimp = vec2(texture2D(detailMap, vAt.xz / 5.3, 2.5).r, texture2D(detailMap, vAt.zx / 4.1 + 0.6, 2.5).r) - 0.5;
       vec2 step1 = (vAt.xz + bend * 2.5) / 1.3, step2 = (vAt.zx + crimp.yx * 0.5) / 0.27;
       float tussock = (grain(step1) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step1))));
       float blade = (grain(step2) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step2))));
@@ -374,6 +383,53 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Sandy patches run warm, stony ones grey.
       rich *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.03), vec3(1.07, 1.0, 0.86), smoothstep(-0.15, 0.15, patchBar)), bare * seen);
       rich *= 1.0 - 0.4 * pebbles * bare * (1.0 - smoothstep(60.0, 500.0, far));
+      // Land-cover detail: the pictures run out of detail a few hundred metres up, and the ground shows as a smear of their
+      // pixels. Small seamless patterns (grass blades, pebbles, lichen and moss; see landDetail.ts) are laid over it by what the
+      // land cover says is there, falling back on the picture's own colour. Each stretch of ground has its own turn of the pattern.
+      vec4 lcd = vec4(0.5);
+      float landFade = 1.0 - smoothstep(300.0, 1700.0, far);
+      if (landFade > 0.0) {
+#ifdef LITE
+        // The light tiers read the pattern once. Each 61 m square of ground has its own turn and place in it: the pattern is
+        // like noise, so the change at a square's edge does not show, and bending the place it is read from would swirl it.
+        vec2 sqi = floor(vAt.xz / 61.0);
+        float turnA = speck(sqi + 5.0) * 6.2832;
+        lcd = texture2D(landMap, mat2(cos(turnA), -sin(turnA), sin(turnA), cos(turnA)) * vAt.xz / 4.7 + speck(sqi + 9.0) * 7.0);
+#else
+        // Two reads of the pattern, at different turns and sizes, one turn chosen for each 53 m square of ground and
+        // faded out toward the square's edges so that no seam shows; the mix keeps the pattern's contrast. A third, larger read gives clumps.
+        vec2 sq = vAt.xz / 53.0, sqi = floor(sq), inSq = fract(sq);
+        float turnA = speck(sqi + 5.0) * 6.2832, ca = cos(turnA), sa = sin(turnA);
+        float inner = smoothstep(0.0, 0.3, min(min(inSq.x, 1.0 - inSq.x), min(inSq.y, 1.0 - inSq.y)));
+        float wA = inner * (0.35 + 0.3 * smoothstep(0.3, 0.7, texture2D(detailMap, vAt.xz / 83.0, 2.0).r));
+        vec2 pA = mat2(ca, -sa, sa, ca) * vAt.xz / 5.9 + speck(sqi + 9.0) * 7.0, pB = mat2(0.8, 0.6, -0.6, 0.8) * vAt.xz / 4.3;
+        vec4 la = texture2D(landMap, pA), lb = texture2D(landMap, pB);
+        lcd = (mix(lb, la, wA) - 0.5) / sqrt(wA * wA + (1.0 - wA) * (1.0 - wA)) + 0.5;
+        vec4 lc = texture2D(landMap, mat2(0.28, -0.96, 0.96, 0.28) * vAt.xz / 23.0 + 0.4);
+        lcd = mix(lcd, lcd + (lc - 0.5) * 0.9, 0.55);
+#endif
+      }
+      {
+        float notRoad = (1.0 - smoothstep(0.05, 0.25, mapped.b)) * (1.0 - smoothstep(0.25, 0.75, mapped.r)) * (1.0 - 0.5 * smoothstep(0.3, 0.7, mapped.g));
+        float lit = landFade * notRoad * (1.0 - alpine);
+        float stony = clamp(bare * 0.9 + gBarrenW * vSure, 0.0, 1.0);
+        float mossy = clamp(vSure * (gTundra * 0.8 + gShrub * 0.35 + gFen * 0.5 + vForest * 0.5) + (1.0 - vSure) * (1.0 - smoothstep(0.03, 0.2, light)) * 0.5, 0.0, 1.0);
+        float grassy = clamp(max(green * (1.0 - stony), vSure * (gTundra * 0.55 + gShrub * 0.55 + gFen * 0.6 + gCrop + gDeveloped * 0.7))
+          + 0.35 * (1.0 - mossy) * (1.0 - stony) * (1.0 - snow), 0.0, 1.0);
+        // A finer read, blades and pebbles a few centimetres across, for the ground close under the wing.
+#ifdef LITE
+        float fineD = 0.0;
+#else
+        float nearFine = 1.0 - smoothstep(30.0, 260.0, far);
+        vec4 lf = texture2D(landMap, mat2(0.6, -0.8, 0.8, 0.6) * vAt.xz / 1.9 + 0.7);
+        float fineD = ((lf.r - 0.5) * grassy * (1.0 - mossy * 0.5) + (lf.g - 0.5) * stony + (lf.b - 0.5) * mossy * 0.6) * nearFine * 0.9;
+#endif
+        float d = (lcd.r - 0.5) * grassy * 1.25 * (1.0 - mossy * 0.5) + (lcd.g - 0.5) * stony * 1.1 + (lcd.b - 0.5) * mossy * 2.3 + fineD;
+        // Added to the colour and not only multiplied into it, or dark forest floor and shade would show none of it.
+        rich = max(rich * (1.0 + d * lit * (1.0 - snow * 0.7)) + d * lit * 0.12 * (1.0 - snow), 0.0);
+        // Grass lit from above is yellower where the blades catch light, and sand and stones have their own warmth.
+        rich *= 1.0 + vec3(0.1, 0.03, -0.1) * (lcd.r - 0.5) * grassy * lit * (1.0 - snow);
+      }
       // Northern grass is more olive than the satellite pictures make it.
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), max(snow, alpine));
       // The strongest greens in the pictures are brighter than any forest looks from the air.
@@ -469,6 +525,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float drifts = grain(vAt.xz / 170.0) * 0.65 + grain(vAt.zx / 43.0) * 0.35;
       float lying = mix(smoothstep(0.82 - snow, 1.18 - snow, drifts), 1.0, step(0.99, snow)) * step(0.001, snow);
       rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
+      // Wind ripples and crust in the snow, close to.
+      rich *= 1.0 + (lcd.a - 0.5) * lying * landFade * (1.0 - steep) * 0.55;
       // Shadows on snow come out a flat bright blue in the pictures; they are greyer than that.
       float bluish = smoothstep(0.02, 0.14, ground.b - ground.r);
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);
@@ -960,7 +1018,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
       const texture = new THREE.Texture(image);
       texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = anisotropy;
+      texture.anisotropy = Math.min(anisotropy, detail.aniso);
       texture.flipY = false; // Already flipped when decoded.
       texture.needsUpdate = true;
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
@@ -1073,6 +1131,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     trees: () => forest.stats(),
     setDetail(value: Detail) {
       // Tiles drawn with the other shader, or without their trees, are rebuilt (the old ones stay up until the new ones arrive).
+      if (value.aniso !== detail.aniso) {
+        for (const t of [landMap, detailMap]) {
+          t.anisotropy = Math.min(anisotropy, value.aniso);
+          t.needsUpdate = true;
+        }
+        version++;
+      }
       if (value.lite !== detail.lite || value.scenery !== detail.scenery || finestZoom(value) !== finestZoom(detail)) version++;
       detail = value;
       treeReach.value = treeReachOf(value);

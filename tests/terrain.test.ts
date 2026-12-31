@@ -80,3 +80,10 @@ describe('runway approaches', () => {
     expect(clear({ lat: 64.01, lon: east(200) })).toBe(false);
   });
 });
+
+describe('ground filtering by tier', () => {
+  it('asks for 16x anisotropy on High, falling to 2x on Low, powers of two each', () => {
+    expect([DETAIL.high.aniso, DETAIL.normal.aniso, DETAIL.medium.aniso, DETAIL.low.aniso]).toEqual([16, 8, 4, 2]);
+    for (const d of Object.values(DETAIL)) expect(Math.log2(d.aniso) % 1).toBe(0);
+  });
+});
