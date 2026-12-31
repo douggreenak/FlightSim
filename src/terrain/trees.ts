@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Shadows } from './shadows';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { SPECIES, SPECIES_COUNT } from './forest';
 import { choose, createPool, makeStand, type Planting, type Shown, type Stand, type TreeBudget } from './batches';
 
 /** Colours a geometry from dark at the bottom to light at the top. */
@@ -84,7 +85,13 @@ function spray(bare: boolean) {
   });
 }
 
-/** Spruce and birch, the two common trees round Fairbanks, a few triangles each. */
+/** A tree to plant: where it stands (relative to the tile centre), which model, and its height in metres. */
+export interface Placed { at: THREE.Vector3; species: number; height: number; tone: number }
+
+/** The height each model is built to, in metres: a tree of the data's height is the model scaled by the ratio. */
+const DESIGN = [11.5, 9.5, 7.5, 2.6];
+
+/** White spruce, birch and aspen, black spruce and willow or alder shrub, a few triangles each. */
 export function createTreeKinds(shadows: Shadows, reach: { value: number }, ringReach: { value: number }) {
   // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
   // so that the wood thins out instead of stopping along the side of a tile.
@@ -107,8 +114,10 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
         // How far the wood reaches varies in patches a few hundred metres across, so that its edge is a coast of
         // bays and headlands rather than a circle round the aircraft; never past where trees are planted.
         float stand = blob(foot.xz / 240.0) * 0.65 + blob(foot.xz / 85.0) * 0.35;
-        float cut = 0.55 + 0.45 * smoothstep(0.2, 0.8, stand);
-        transformed *= 1.0 - smoothstep(0.85, 1.0, distance(foot, cameraPosition) / (reach * cut) + 0.2 * ragged);
+        float cut = 0.78 + 0.22 * smoothstep(0.2, 0.8, stand);
+        // A long fade: the trees shrink over the last third of their reach, each at its own distance, while the painted
+        // canopy of the ground takes over.
+        transformed *= 1.0 - smoothstep(0.62, 1.0, distance(foot, cameraPosition) / (reach * cut) + 0.16 * ragged);
       `);
       // Lit the same from behind: light comes through leaves.
       if (leafy) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
@@ -153,47 +162,96 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     return leaf;
   });
   const birch = graded(mergeGeometries([trunk(0.22, 6, 0.02, 0.98), ...sprays]), 9.5);
+  // Black spruce of the bogs: a thin trunk with a narrow tuft of short boughs in its upper half, and a spike on top.
+  const blackSpruce = graded(mergeGeometries([
+    trunk(0.14, 6.4, 0.5, 0.9), bough(1.05, 1.9, 2.7, 0.3), bough(0.95, 1.9, 3.7, 2.2), bough(0.8, 1.8, 4.6, 1.0), bough(0.6, 1.7, 5.5, 2.8), bough(0.35, 1.7, 6.4, 0.7),
+  ]), 7.6);
+  // Willow and alder: a low, rounded clump of leafy sprays from the ground.
+  const bushRandom = numbers(1311);
+  const bush = graded(mergeGeometries(Array.from({ length: 9 }, () => {
+    const up = bushRandom(), turn = bushRandom() * Math.PI * 2, out = 0.3 + 0.7 * bushRandom();
+    const x = Math.cos(turn) * out * 0.9, y = 0.9 + up * 1.2, z = Math.sin(turn) * out * 0.9;
+    const leaf = new THREE.PlaneGeometry(1.6, 1.6).rotateX((bushRandom() - 0.5) * 2.4).rotateY(bushRandom() * Math.PI * 2).translate(x, y, z);
+    const normal = leaf.getAttribute('normal'), n = new THREE.Vector3(x, y - 0.6, z).normalize();
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, n.x, n.y, n.z);
+    return leaf;
+  })), 2.6);
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
+  const blackFar = graded(new THREE.ConeGeometry(1.05, 7, 4, 1, true).translate(0, 4, 0).toNonIndexed(), 7.6);
+  const bushFar = graded(new THREE.OctahedronGeometry(1.3, 0).scale(1, 0.9, 1).translate(0, 1.2, 0), 2.6);
   const solid = (width?: { value: number }, range?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width, range);
-  /** A bare birch seen from far off is a thin grey thing, not a ball. */
-  const bare = { value: 1 };
+  /** A bare birch seen from far off is a thin grey thing, not a ball; a willow is half buried. */
+  const bare = { value: 1 }, buried = { value: 1 };
   const needles = boughs(), leaves = spray(false), twigs = spray(true);
   const cut = (map: THREE.Texture) => {
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, map, alphaTest: 0.4, side: THREE.DoubleSide });
     return thinned(material, true);
   };
   // Lifted a little to make up for the shade painted into the pictures and the gaps between them.
+  // `turns` is how much of the autumn colour the species takes (spruce none), `shed` whether it loses its leaves.
   const kinds = [
-    { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
-    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
+    { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#76877f'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.45 },
+    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#8c8683'), autumnColour: new THREE.Color('#b8922c'), turns: 1, shed: true, lift: 1.4 },
+    // Black spruce is darker, browner and greyer than white spruce, and keeps its colour in the cold.
+    { geometry: blackSpruce, far: blackFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#3a4f30'), winter: new THREE.Color('#5c6b62'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.4 },
+    // Tundra and bog shrubs turn rust-red and orange, a week before the birches go yellow.
+    { geometry: bush, far: bushFar, material: cut(leaves), distant: solid(buried), ring: solid(buried, ringReach), summer: new THREE.Color('#4e6a35'), winter: new THREE.Color('#8f8985'), autumnColour: new THREE.Color('#b5612a'), turns: 1, shed: true, lift: 1.15 },
   ];
-  const gold = new THREE.Color('#b8922c');
-  const colour = (amount: number, autumn: number) => kinds.forEach((k, kind) => {
-    // Only the birch turns; spruce stays dark.
-    k.distant.color.copy(k.summer).lerp(gold, kind === 1 ? autumn : 0).lerp(k.winter, amount);
+  console.assert(kinds.length === SPECIES_COUNT && SPECIES.shrub === 3);
+  const colour = (amount: number, autumn: number) => kinds.forEach(k => {
+    k.distant.color.copy(k.summer).lerp(k.autumnColour, k.turns * autumn).lerp(k.winter, amount);
     k.ring.color.copy(k.distant.color);
     k.material.color.copy(k.distant.color).multiplyScalar(k.lift);
   });
   let snow = 0, autumn = 0;
   const season = () => {
     colour(snow, autumn);
-    kinds[1].material.map = snow > 0.75 ? twigs : leaves;
+    for (const k of kinds) if (k.shed) k.material.map = snow > 0.75 ? twigs : leaves;
     bare.value = snow > 0.75 ? 0.4 : 1;
+    // Willow and alder are buried in snow, with a few twigs showing through: not drawn at all.
+    buried.value = 1 - 0.5 * snow;
+    const shrub = kinds[SPECIES.shrub];
+    shrub.material.visible = shrub.distant.visible = shrub.ring.visible = snow < 0.6;
   };
   season();
 
   // One pool per kind and layer: single trees, their shadows, cones for further off, and the wide tiles' stands.
+  // Shrubs throw no shadow of their own.
   const group = new THREE.Group();
-  const pools = (['near', 'shadow', 'far', 'ring'] as const).flatMap(layer => kinds.map(k => {
+  const pools = (['near', 'shadow', 'far', 'ring'] as const).flatMap(layer => kinds.flatMap((k, kind) => {
+    if (layer === 'shadow' && kind === SPECIES.shrub) return [];
     const geometry = layer === 'near' || layer === 'shadow' ? k.geometry : k.far;
     const material = layer === 'near' ? k.material : layer === 'shadow' ? shadows.material(k.material) : layer === 'far' ? k.distant : k.ring;
     const pool = createPool(geometry, material, layer !== 'shadow');
     group.add(pool.object);
-    return { layer, pool };
+    return [{ layer, kind, pool }];
   }));
   const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere();
+
+  /** Matrices and tints of the trees of one species. `grow` is the extra width of each tree and `tall` the extra height (the wide tiles' stands are bigger). */
+  const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color();
+  const planting = (list: Placed[], kind: number, grow: number, tall: number, leaning: number): Planting => {
+    const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
+    list.forEach(({ at, height, tone }, i) => {
+      const k = (height / DESIGN[kind]) * tall;
+      // Spruce is slim when tall; the others are as wide as they are by nature, with some variation.
+      const wide = (0.85 + ((i * 101) % 50) / 100) * grow * (kind === SPECIES.spruce ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.3 : 1);
+      turn.setFromAxisAngle(up, i * 2.4);
+      if (leaning) turn.premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * leaning, 0, (((i * 59) % 11) - 5) * leaning)));
+      matrix.compose(at, turn, size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
+      const shade = 0.75 + ((i * 3571) % 100) / 200;
+      // Each tree's own tone: more yellow-green the higher it is.
+      tint.setRGB(shade * (0.88 + 0.22 * tone), shade * (0.97 + 0.08 * tone), shade * (0.97 - 0.2 * tone)).toArray(colours, i * 3);
+    });
+    return { count: list.length, matrices, colours };
+  };
+  const bySpecies = (places: Placed[]) => {
+    const lists: Placed[][] = Array.from({ length: SPECIES_COUNT }, () => []);
+    for (const p of places) lists[p.species].push(p);
+    return lists;
+  };
 
   return {
     /** Turns birches bare and frosts the spruce. */
@@ -209,47 +267,21 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     group,
     /**
      * Stands of cheap trees on the wider tiles, past where single trees are planted. Each is bigger than a
-     * close one, since the places are further apart, and all shrink away at the edge of `ringReach`.
+     * close one, since the places are further apart, and all shrink away at the edge of `ringReach`. They keep their
+     * species and (scaled) heights from the data, so that the stands match the trees closer in.
      */
-    plantRing(places: THREE.Vector3[], scale: number, origin: THREE.Vector3): Stand | null {
-      const chosen: THREE.Vector3[][] = [[], []];
-      places.forEach((at, i) => chosen[Math.sin(at.x / 300) * Math.cos(at.z / 230) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push(at));
-      const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-      return makeStand(origin, chosen.map((list): Planting => {
-        const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
-        list.forEach((at, i) => {
-          const k = (0.6 + ((i * 7919) % 100) / 100) * scale, wide = 0.8 + ((i * 101) % 50) / 100;
-          matrix.compose(at, turn.setFromAxisAngle(up, i * 2.4), size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
-          const shade = 0.75 + ((i * 3571) % 100) / 200;
-          tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95).toArray(colours, i * 3);
-        });
-        return { count: list.length, matrices, colours };
-      }), true);
+    plantRing(places: Placed[], scale: number, origin: THREE.Vector3): Stand | null {
+      return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, scale, 1 + (scale - 1) * 0.5, 0)), true);
     },
-    /** The trees of a close tile, with their tints. */
-    plant(places: THREE.Vector3[], origin: THREE.Vector3): Stand | null {
-      const chosen: { at: THREE.Vector3; small?: boolean }[][] = [[], []];
-      // Birches grow in stands, so pick them by neighbourhood with a little mixing.
-      places.forEach((at, i) => chosen[Math.sin(at.x / 70) * Math.cos(at.z / 55) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push({ at }));
-      // Willow and alder shrubs, and young spruce, crowd in beside the trees, so the ground between them is not bare.
-      places.forEach((at, i) => {
-        if (i % 3) return;
-        const turn = i * 2.1, away = 2.5 + ((i * 53) % 40) / 10;
-        chosen[i % 9 ? 1 : 0].push({ at: new THREE.Vector3(at.x + Math.cos(turn) * away, at.y - 0.15, at.z + Math.sin(turn) * away), small: true });
+    /** The trees of a close tile, with their tints; shrubs come up beside some of the taller trees, so the ground between is not bare. */
+    plant(places: Placed[], origin: THREE.Vector3): Stand | null {
+      const all = places.slice();
+      places.forEach(({ at, species, height }, i) => {
+        if (i % 4 || height < 6 || (species !== SPECIES.spruce && species !== SPECIES.birch)) return;
+        const around = i * 2.1, away = 2.5 + ((i * 53) % 40) / 10;
+        all.push({ at: new THREE.Vector3(at.x + Math.cos(around) * away, at.y - 0.1, at.z + Math.sin(around) * away), species: SPECIES.shrub, height: 1.2 + ((i * 7919) % 100) / 100, tone: 0.5 });
       });
-      const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color();
-      return makeStand(origin, chosen.map((list, kind): Planting => {
-        const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
-        list.forEach(({ at, small }, i) => {
-          const k = small ? 0.2 + ((i * 7919) % 100) / 330 : 0.55 + ((i * 7919) % 100) / 110, wide = (0.8 + ((i * 101) % 50) / 100) * (small && kind === 1 ? 1.5 : 1);
-          // A slight lean, more on the shrubs.
-          turn.setFromAxisAngle(up, i * 2.4).premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * (small ? 0.02 : 0.008), 0, (((i * 59) % 11) - 5) * (small ? 0.02 : 0.008))));
-          matrix.compose(at, turn, size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
-          const shade = 0.75 + ((i * 3571) % 100) / 200;
-          tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95).toArray(colours, i * 3);
-        });
-        return { count: list.length, matrices, colours };
-      }), false);
+      return makeStand(origin, bySpecies(all).map((list, kind) => planting(list, kind, 1, 1, 0.008)), false);
     },
     /**
      * Fills the shared meshes with the trees of the tiles on show this frame: detailed trees with shadows close to,
@@ -266,7 +298,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
         };
       }
       const set = choose(shown, budget, inView);
-      pools.forEach((p, i) => p.pool.set(set[p.layer], i % kinds.length));
+      for (const p of pools) p.pool.set(set[p.layer], p.kind);
       return set;
     },
     /** What is drawn now: instances per layer, and the graphics memory held for them. */

@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { builtOn } from './buildings';
 import { BEAM, type Atmosphere } from '../atmosphere';
 import type { LatLon } from '../nav/geo';
-import { GRID, treeSpots } from './forest';
+import { CELL_M, GRID, treeSpots } from './forest';
 import { blend, DEFAULT_GAIN, matchGain } from './match';
 import { noiseTexture } from './noise';
 import { relief } from './relief';
 import type { Shadows } from './shadows';
-import { createTreeKinds } from './trees';
+import { createTreeKinds, type Placed } from './trees';
 import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
@@ -21,10 +21,17 @@ import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistan
 
 const SEGMENTS = 32;
 const NEAR_TREES_M = 600;
-/** The finest tiles that carry stands of cheap trees, not single ones; one level coarser carries them too. */
-const RING_ZOOM = MAX_ZOOM - 1;
+/** The finest tile a tier draws; it carries the single trees, and the two levels above it the stands. */
+const finestZoom = (d: { maxZoom: number }) => Math.min(MAX_ZOOM, d.maxZoom);
+/** Width in metres of a tile of this zoom near Fairbanks. */
+const widthAt = (z: number) => tileWidthM({ z, x: 0, y: Math.floor(4286 * 2 ** (z - 14)) });
+/** How far single trees and the stands of cheap ones reach, in metres, for a tier. */
+const treeReachOf = (d: Detail) => widthAt(finestZoom(d) - 1) * d.reach * 1.2;
+const ringReachOf = (d: Detail) => widthAt(finestZoom(d) - 3) * d.reach * 0.95;
 
-interface Node { mesh?: THREE.Mesh; stand?: Stand; built?: number; loading?: boolean; failed?: number; used: number }
+/** The trees of a tile, in one stand or (on wide finest tiles) one for each quarter, each with the tile it covers. */
+interface Planted { stand: Stand; tile: Tile }
+interface Node { mesh?: THREE.Mesh; stands?: Planted[]; built?: number; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
@@ -59,9 +66,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** A number that changes when other tiles are on show, so that what is cast from them can be redone. */
   let shownHash = 0, shownBefore = 0, revision = 0;
   /** Metres within which every tile is one of the closest, and so has its trees. */
-  const treeReach = { value: tileWidthM({ z: MAX_ZOOM - 1, x: 0, y: 4286 }) * DETAIL.normal.reach * 1.2 };
+  const treeReach = { value: treeReachOf(DETAIL.normal) };
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
-  const ringReach = { value: tileWidthM({ z: RING_ZOOM - 2, x: 0, y: 1071 }) * DETAIL.normal.reach * 0.95 };
+  const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
   const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
     Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
@@ -624,7 +631,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Tiles on show this frame that have trees. */
   let shown: Shown[] = [];
   let paved = within([]);
-  const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
+  const samplers = new Map<number, OffscreenCanvasRenderingContext2D>();
+  const samplerFor = (grid: number) => {
+    let g = samplers.get(grid);
+    if (!g) samplers.set(grid, g = new OffscreenCanvas(grid, grid).getContext('2d', { willReadFrequently: true })!);
+    return g;
+  };
 
   /** A finer copy of a closest tile's picture, and its map outlines, for the grass to ask about. */
   const COVER = 128;
@@ -676,25 +688,40 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     return [picture[i], picture[i + 1], picture[i + 2]];
   }
 
-  /** Trees for one of the closest tiles, placed relative to its centre; wider tiles get stands of cheap ones. */
-  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3, mask: OffscreenCanvas | null) {
+  /**
+   * Trees for a tile, placed relative to its centre: single trees on the finest tile the tier draws (so every tier has near
+   * trees), stands of cheap ones, as big as the ground they stand for, on the two levels above. What grows where, and how
+   * tall, comes from the vegetation data when the tile has it, and from the picture otherwise.
+   */
+  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3, mask: OffscreenCanvas | null, slice: Slice | null) {
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
+    const finest = finestZoom(detail), wide = t.z < finest;
+    // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
+    const grid = wide ? GRID : Math.max(GRID, Math.min(96, Math.round(tileWidthM(t) / CELL_M)));
+    const sampler = samplerFor(grid);
     // The bitmap was flipped for drawing on the ground; turn it back to north up.
-    sampler.setTransform(1, 0, 0, -1, 0, GRID);
-    sampler.drawImage(image, 0, 0, GRID, GRID);
-    const places: THREE.Vector3[] = [];
-    const wide = t.z < MAX_ZOOM;
-    for (const [u, v] of treeSpots(sampler.getImageData(0, 0, GRID, GRID).data, wide ? 1 : 0)) {
-      const p = tilePoint(t, u, v);
+    sampler.setTransform(1, 0, 0, -1, 0, grid);
+    sampler.drawImage(image, 0, 0, grid, grid);
+    // A wide finest tile keeps its trees in a stand for each quarter, so that the nearer quarters can have their single trees
+    // when the whole tile is more than the budget allows.
+    const split = !wide && tileWidthM(t) > 700;
+    const quarters: Placed[][] = split ? [[], [], [], []] : [[]];
+    for (const spot of treeSpots(sampler.getImageData(0, 0, grid, grid).data, wide ? 1 : 0, slice, grid)) {
+      const { u, v } = spot, p = tilePoint(t, u, v);
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       const height = elevation.sample(dem, p);
       if (height < 1) continue; // Nothing grows in the sea.
-      places.push(new THREE.Vector3(at.x - centre.x, height, at.z - centre.z));
+      quarters[split ? (u < 0.5 ? 0 : 1) + (v < 0.5 ? 0 : 2) : 0].push({ at: new THREE.Vector3(at.x - centre.x, height, at.z - centre.z), species: spot.species, height: spot.height, tone: spot.tone });
     }
     // Each tree stands for more ground the wider the tile, so it is drawn bigger.
-    return wide ? forest.plantRing(places, t.z === RING_ZOOM ? 1.4 : 2.2, centre) : forest.plant(places, centre);
+    const out: Planted[] = [];
+    quarters.forEach((places, q) => {
+      const stand = wide ? forest.plantRing(places, t.z === finest - 1 ? 1.4 : 2.2, centre) : forest.plant(places, centre);
+      if (stand) out.push({ stand, tile: split ? { z: t.z + 1, x: t.x * 2 + (q & 1), y: t.y * 2 + (q >> 1) } : t });
+    });
+    return out;
   }
 
   /** Darkens the imagery at dusk and night. */
@@ -729,7 +756,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     node.loading = true;
     pending++;
     try {
-      const ringTile = t.z >= RING_ZOOM - 1 && t.z < MAX_ZOOM && detail.scenery;
+      const finest = finestZoom(detail), ringTile = t.z >= finest - 2 && t.z < finest && detail.scenery;
       const [dem, { image, sentinel }, slice] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM), vegetation.slice(t).catch(() => null)]);
       if (owner !== nodes) return; // The world moved while loading.
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
@@ -778,7 +805,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
       const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t));
+      material.onBeforeCompile = dress(wet ?? dry, sentinel, detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t));
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
@@ -786,20 +813,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
       mesh.position.set(centre.x, 0, centre.z);
-      let stand: Stand | null = null;
+      let stands: Planted[] = [];
       if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline);
       // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
       const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
       if (roofs) mesh.userData.roofs = roofPicture(image);
-      if (t.z === MAX_ZOOM || ringTile) {
-        stand = plant(t, dem, image, centre, outline);
+      if ((t.z === finest && detail.scenery) || ringTile) {
+        stands = plant(t, dem, image, centre, outline, slice);
       }
       mesh.visible = false;
       mesh.layers.enable(TERRAIN_LAYER);
       // The tile it replaces stayed on screen until now.
       dispose(node);
       node.mesh = mesh;
-      node.stand = stand ?? undefined;
+      node.stands = stands;
       node.built = from;
       group.add(mesh);
       if (roofs) {
@@ -818,7 +845,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   function dispose(node: Node) {
     if (!node.mesh) return;
     group.remove(node.mesh);
-    node.stand = undefined;
+    node.stands = undefined;
     const material = node.mesh.material as THREE.MeshBasicMaterial;
     (material.map!.image as ImageBitmap).close();
     material.map!.dispose();
@@ -856,9 +883,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       n.mesh.visible = true;
       shownHash = (shownHash + n.mesh.id * 2654435761) >>> 0;
       const distance = tileDistanceM(t, at, heightM);
-      if (n.stand && detail.scenery) {
-        const close = distance < NEAR_TREES_M;
-        shown.push({ stand: n.stand, close, distance, ground: close ? tileDistanceM(t, at, 0) : distance });
+      if (n.stands && detail.scenery) {
+        for (const { stand, tile } of n.stands) {
+          const d = tile === t ? distance : tileDistanceM(tile, at, heightM), close = d < NEAR_TREES_M;
+          shown.push({ stand, close, distance: d, ground: close ? tileDistanceM(tile, at, 0) : d });
+        }
       }
     }
   }
@@ -881,10 +910,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     trees: () => forest.stats(),
     setDetail(value: Detail) {
       // Tiles drawn with the other shader, or without their trees, are rebuilt (the old ones stay up until the new ones arrive).
-      if (value.lite !== detail.lite || value.scenery !== detail.scenery) version++;
+      if (value.lite !== detail.lite || value.scenery !== detail.scenery || finestZoom(value) !== finestZoom(detail)) version++;
       detail = value;
-      treeReach.value = tileWidthM({ z: MAX_ZOOM - 1, x: 0, y: 4286 }) * value.reach * 1.2;
-      ringReach.value = tileWidthM({ z: RING_ZOOM - 2, x: 0, y: 1071 }) * value.reach * 0.95;
+      treeReach.value = treeReachOf(value);
+      ringReach.value = ringReachOf(value);
     },
     /** Rivers and lakes arrive after the flight starts; tiles already built are redone. */
     setRoads(roads: Road[]) {
@@ -954,11 +983,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Over the tier's memory budget, the tiles longest out of view go first; none in view are dropped.
         const built = [...nodes].filter(([, n]) => n.mesh && frame - n.used > 60).sort((a, b) => a[1].used - b[1].used);
         let tiles = 0, held = 0;
-        for (const n of nodes.values()) if (n.mesh) { tiles++; held += n.stand?.total ?? 0; }
+        for (const n of nodes.values()) if (n.mesh) { tiles++; for (const p of n.stands ?? []) held += p.stand.total; }
         for (const [key, n] of built) {
           if (tiles <= detail.tiles && held <= detail.trees.held) break;
           tiles--;
-          held -= n.stand?.total ?? 0;
+          for (const p of n.stands ?? []) held -= p.stand.total;
           dispose(n);
           nodes.delete(key);
         }
