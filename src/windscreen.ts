@@ -70,7 +70,11 @@ export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
   return geometry;
 }
 
+// The renderer uses a logarithmic depth buffer, so both shaders must write log depth like every other material
+// or the depth test rejects the layer wherever it overlaps terrain, clouds or cockpit parts.
 const VERTEX = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 attribute vec2 pane;
 attribute vec2 edge;
 varying vec2 vPane;
@@ -82,10 +86,13 @@ void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
+  #include <logdepthbuf_vertex>
 }`;
 
 // Drops, snow, frost and dirt drawn on the glass in its own flat coordinates, so that they stay put as the head moves.
 const FRAGMENT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform float rain;
 uniform float snow;
 uniform float ice;
@@ -132,6 +139,7 @@ vec4 drops(vec2 p, float size, float amount, float streak, float seed) {
 }
 
 void main() {
+  #include <logdepthbuf_fragment>
   vec2 p = vPane;
   vec3 colour = vec3(0.0);
   float alpha = 0.0;

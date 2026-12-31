@@ -9,6 +9,17 @@ function pane(x0: number, y0: number, w: number, h: number, z: number) {
   return g;
 }
 
+describe('windscreen depth', () => {
+  it('writes logarithmic depth like the other materials, or terrain and cockpit parts hide the layer', () => {
+    const { material } = createWindscreen();
+    for (const chunk of ['common', 'logdepthbuf_pars_vertex', 'logdepthbuf_vertex']) expect(material.vertexShader).toContain(`#include <${chunk}>`);
+    for (const chunk of ['common', 'logdepthbuf_pars_fragment', 'logdepthbuf_fragment']) expect(material.fragmentShader).toContain(`#include <${chunk}>`);
+    // The vertex chunk comes after gl_Position is set, the fragment one first in main.
+    expect(material.vertexShader.indexOf('logdepthbuf_vertex')).toBeGreaterThan(material.vertexShader.indexOf('gl_Position ='));
+    expect(material.fragmentShader).toMatch(/void main\(\) \{\s*#include <logdepthbuf_fragment>/);
+  });
+});
+
 describe('windscreen panes', () => {
   it('gives each pane flat coordinates in metres and 0 to 1 across it', () => {
     const g = panes(pane(-0.5, 0.1, 1, 0.4, -0.3));
