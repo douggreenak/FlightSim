@@ -62,6 +62,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
       vec4 ground = texture2D(map, vMapUv);
+      // The far pictures are soft and their shaded slopes have lost their edge; sharpen them with distance.
+      float remote = coarse * smoothstep(4000.0, 20000.0, length(vAt - cameraPosition));
+      ground.rgb = max(ground.rgb + (ground.rgb - texture2D(map, vMapUv, 2.0).rgb) * 1.1 * remote, 0.0);
       float light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       // The distant pictures come from another satellite and show forest much darker than the near ones.
       ground.rgb *= mix(vec3(1.0), coarseGain, coarse * (1.0 - smoothstep(0.05, 0.3, light)));
@@ -107,6 +110,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float most = max(ground.r, max(ground.g, ground.b)), least = min(ground.r, min(ground.g, ground.b));
       float pale = smoothstep(0.16, 0.45, light) * (1.0 - smoothstep(0.15, 0.4, (most - least) / max(most, 0.001)));
       rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow) * (1.0 - alpine));
+      // Gravel bars and sandbars are not one flat colour: patches of finer sand and coarser stones, some wet-dark,
+      // with stones scattered over them. The noise fades out with distance, where the picture says enough.
+      float bare = pale * (1.0 - snow) * (1.0 - alpine);
+      float seen = 1.0 - smoothstep(3000.0, 9000.0, far);
+      float coarseBar = texture2D(detailMap, vAt.xz / 37.0).r - 0.5, fineBar = texture2D(detailMap, vAt.zx / 7.0).r - 0.5;
+      float patchBar = texture2D(detailMap, vAt.zx / 150.0).r - 0.5;
+      float pebbles = smoothstep(0.62, 0.8, grain(vAt.xz / 0.55)) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(vAt.xz / 0.55))));
+      rich *= 1.0 + bare * seen * (patchBar * 0.9 + coarseBar * 0.9 + fineBar * 0.6 * (1.0 - smoothstep(300.0, 1200.0, far)));
+      // Sandy patches run warm, stony ones grey.
+      rich *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.03), vec3(1.07, 1.0, 0.86), smoothstep(-0.15, 0.15, patchBar)), bare * seen);
+      rich *= 1.0 - 0.4 * pebbles * bare * (1.0 - smoothstep(60.0, 500.0, far));
       // Northern grass is more olive than the satellite pictures make it.
       rich *= mix(vec3(1.07, 1.0, 0.9), vec3(1.0), max(snow, alpine));
       // The strongest greens in the pictures are brighter than any forest looks from the air.
@@ -119,9 +133,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Only grass and leaves warm; spruce, roads and buildings keep their colour.
       vec3 inked = texture2D(waterMask, vMapUv).rgb;
       float built = max(smoothstep(0.25, 0.6, inked.b), smoothstep(0.25, 0.6, inked.g));
-      rich *= mix(vec3(1.0), vec3(1.1, 0.97, 0.84), autumn * (1.0 - pale) * leafy * (1.0 - built));
-      vec3 turned = light * mix(vec3(1.9, 1.2, 0.35), vec3(1.55, 0.98, 0.6), tundra);
-      rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))) * (1.0 - 0.35 * tundra));
+      // Low sun warms everything by itself (below), so the gold is held back then.
+      float noon = mix(0.55, 1.0, smoothstep(0.05, 0.4, sunDir.y));
+      rich *= mix(vec3(1.0), vec3(1.05, 0.98, 0.9), autumn * (1.0 - pale) * leafy * (1.0 - built) * noon);
+      // Stands of birch and aspen, a few hundred metres across, between the spruce that stays dark.
+      float stand = smoothstep(0.5, 0.72, grain(vAt.xz / 170.0) * 0.6 + grain(vAt.zx / 46.0) * 0.4);
+      // Some turn yellow, some copper.
+      vec3 gold = mix(vec3(1.75, 1.3, 0.42), vec3(1.85, 1.0, 0.36), grain(vAt.xz / 57.0));
+      vec3 turned = light * mix(gold, vec3(1.5, 1.0, 0.62), tundra);
+      rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (1.0 - built) * stand * noon * (1.0 - 0.3 * tundra));
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
@@ -165,13 +185,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
-      float shade = 1.0 + (facing - level) * 1.3 * (1.0 - dull);
+      // Far off the slopes are drawn with few triangles and read soft, so their lighting is pushed.
+      float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far));
+      float shade = 1.0 + (facing - level) * relief * (1.0 - dull);
       // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
       float up = smoothstep(-0.06, 0.12, sunDir.y);
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
       vec3 mapped = texture2D(waterMask, vMapUv).rgb;
-      float wet = smoothstep(0.35, 0.65, mapped.r);
+      float wet = smoothstep(0.25, 0.75, mapped.r);
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       float road = smoothstep(0.25, 0.6, mapped.b);
       if (road > 0.0) {
@@ -193,7 +215,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec2 texel = vec2(3.5 / 256.0, 0.0);
       float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
         max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
-      wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.016, 0.034, around)));
+      // Silty rivers are lighter in the picture than that; one band wider keeps their edge from showing as a second outline.
+      wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.02, 0.042, around)));
       // The sea and its tide flats lie at nought; no map outline marks them.
       wet = max(wet, 1.0 - smoothstep(0.4, 1.6, vAt.y));
       // Higher flats show as reddish silt; grass is greener than it is red, and pavement is grey.
@@ -238,9 +261,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float crack = 1.0 - smoothstep(0.0, 0.035, abs(grain(along + grain(along * 2.0) * 0.8) - 0.5));
         float sheet = smoothstep(0.55, 0.85, grain(along * vec2(0.3, 0.7) + 3.1));
         ice = mix(ice, ice * vec3(0.8, 0.86, 0.93), (crack * 0.8 + sheet * 0.3) * (1.0 - smoothstep(1500.0, 6000.0, far)));
+        // After dark the water is hardly lighter than the land: the sky colours meant for dusk would make it glow.
+        open *= mix(1.0, 0.4, 1.0 - smoothstep(-0.22, -0.07, sunDir.y));
         // The tint applied to the ground at dusk is already in the sky colours.
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
       }
+      // Sand and gravel at the water's edge is wet, and darker for it.
+      land *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * smoothstep(0.35, 0.65, shore) * (1.0 - wet));
       // Cloud shadows: look back along the sunlight to the height of the cloud.
       if (cloudShade > 0.0 && sunDir.y > 0.05) {
         vec2 under = vAt.xz + sunDir.xz * ((cloudBase + 150.0 - vAt.y) / max(sunDir.y, 0.18));
