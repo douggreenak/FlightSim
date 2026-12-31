@@ -164,6 +164,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
         return mix(mix(speck(p), speck(p + vec2(1, 0)), u.x), mix(speck(p + vec2(0, 1)), speck(p + vec2(1, 1)), u.x), u.y);
       }
+      // One lattice of crowns: x is the cover of the pixel, y how brightly the sun lights that part of the dome, z the
+      // crown's own tone. Each has its own size (about half to one and a half times the average, kept inside its square so
+      // that no crown is cut flat), a lumpy outline, and is left out with probability gap. The seed moves a class of forest
+      // onto a lattice of its own.
+      vec3 crownLattice(vec2 p, float m, float seed, float gap) {
+        vec2 cell = p / m, stem = floor(cell) + seed;
+        vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.5 + 0.25;
+        float room = min(min(spot.x, 1.0 - spot.x), min(spot.y, 1.0 - spot.y));
+        float r = min(0.16 + 0.3 * speck(stem + 23.0) * speck(stem + 29.0) + 0.06 * speck(stem + 31.0), room * 0.96 + 0.02);
+        // The outline wanders with a second, finer noise, so that crowns are not all discs.
+        r *= 0.86 + 0.28 * grain(p / (m * 0.33) + seed);
+        vec2 d = dome(fract(cell) - spot, r);
+        return vec3(d.x * step(gap, speck(stem + 41.0)), d.y, 0.62 + 0.76 * speck(stem + 53.0));
+      }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
       // The picture is laid on from straight above, so on a slope its texels are stretched downhill into streaks.
       // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
@@ -283,6 +297,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float tuft2 = texture2D(detailMap, vec2(jostle.y, jostle.x) / 3.1 + 0.17).r - 0.5;
 #endif
       float clump = texture2D(detailMap, vec2(wander.y, wander.x) / 61.0).r - 0.5;
+#ifndef LITE
+      // A second, turned and differently sized copy, or the 61 m repeat of the picture shows as rows of the same clump on bare tundra.
+      clump = (clump + texture2D(detailMap, vec2(wander.x - wander.y, wander.x + wander.y) * 0.7071 / 47.0 + 0.23).r - 0.5) * 0.8;
+#endif
       float patchy = texture2D(detailMap, (vAt.xz + bend * 16.0) / 430.0).r - 0.5;
       float near = 1.0 - smoothstep(120.0, 700.0, far);
       float mid = 1.0 - smoothstep(900.0, 5000.0, far);
@@ -610,13 +628,31 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // A dot for each tree, its size and place its own, blurring into an even shade far away.
       // Crowns are smaller and closer in low bog spruce than in tall white spruce.
       float crownM = mix(13.0, clamp(7.0 + vh * 0.4, 8.0, 14.0), vSure);
-      vec2 cell = vAt.xz / crownM, stem = floor(cell);
-      vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.6 + 0.2;
+      // The crowns are laid on the slope rather than on the plan, or on a hillside they stretch into ovals downhill.
+      float lie = 1.0 / clamp(face.y, 0.6, 1.0) - 1.0;
+      vec2 crownDown = normalize(face.xz + vec2(0.0001));
+      vec2 onSlope = vAt.xz + crownDown * dot(vAt.xz, crownDown) * lie;
+      // Each class of forest has a lattice of its own, so that none shows a seam or a grid where two meet.
+      float seed = gBlack * 101.0 + gBirch * 211.0 + gPoplar * 307.0 + gMixed * 401.0 + gShrub * 503.0 + gTundra * 601.0 + gFen * 709.0;
+      // Low canopy is open, with gaps; tall canopy closes up.
+      float gap = mix(0.3, mix(0.5, 0.14, smoothstep(2.0, 12.0, vh)), vSure);
+      float mA = crownM * 0.62;
+      vec3 crownA = crownLattice(onSlope, mA, seed, gap);
+      float aaA = 1.0 - smoothstep(0.4, 1.2, length(fwidth(onSlope / mA)));
+      vec3 crown = crownA;
+      float crownAA = aaA;
+#ifndef LITE
+      // Two scales of crown, in patches a few hundred metres across: small young trees and a few old, broad ones.
+      float mB = crownM * 1.5;
+      vec3 crownB = crownLattice(onSlope + 37.0, mB, seed + 5.0, gap * 0.6);
+      float aaB = 1.0 - smoothstep(0.4, 1.2, length(fwidth(onSlope / mB)));
+      float crownBroad = smoothstep(0.44, 0.56, grain(vAt.xz / 190.0) * 0.65 + grain(vAt.zx / 67.0) * 0.35 + 0.12 * smoothstep(8.0, 18.0, vh));
+      crown = mix(crownA, crownB, crownBroad);
+      crownAA = mix(aaA, aaB, crownBroad);
+#endif
       // Each crown is a small dome lit from the sun, with dark gaps between: it reads as relief, not as dots.
-      vec2 crown = dome(fract(cell) - spot, 0.27 + 0.1 * speck(stem + 23.0));
-      float dotted = crown.x * step(0.25, speck(stem + 41.0)) * (0.35 + 0.65 * crown.y);
-      // Averaged away once a pixel covers more than a crown, so that far forest does not shimmer.
-      dotted = mix(0.3, dotted, 1.0 - smoothstep(0.4, 1.2, length(fwidth(cell))));
+      float dotted = crown.x * (0.35 + 0.65 * crown.y) * crown.z;
+      dotted = mix(0.3, dotted, crownAA);
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
 #ifdef LITE
       specks = mix(0.3, specks, 0.55);
@@ -634,8 +670,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
       float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
       rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
-      // Spruce stays nearly black-green against it.
-      rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
+      // Spruce stays nearly black-green against it: from high up a snowy forest is mottled dark, each crown carrying
+      // only part of a cover of snow, more so on the black spruce of the bogs. The sunlit side of a crown is a little paler.
+      float conifer = min(gWhite + gBlack + gMixed * 0.6, 1.0) * vSure;
+      float underSnow = snow * woods * (1.0 - standing);
+      float mottle = (0.12 + 0.75 * specks) * (1.0 + 0.5 * conifer + 0.4 * gBlack * vSure) * (1.0 - 0.25 * crown.y * crownAA);
+      rich = mix(rich, vec3(0.045, 0.062, 0.055), clamp(underSnow * mottle, 0.0, 0.78));
+      // The gaps between crowns and the shaded side of each lie in the blue of the sky.
+      rich *= mix(vec3(1.0), vec3(0.9, 0.97, 1.1), underSnow * 0.6 * (1.0 - smoothstep(0.0, 0.5, specks)) * (1.0 - smoothstep(6000.0, 20000.0, far)));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
       float canopy = mix(1.0 - smoothstep(0.03, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
@@ -648,15 +690,37 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // a few hundred metres below the wing is not a blur of the satellite's own pixels.
       float meadow = max(green, vLeaf * vSure) * (1.0 - built) * (1.0 - clamp(crowns + canopy, 0.0, 1.0)) * smoothstep(80.0, 300.0, far) * (1.0 - smoothstep(1500.0, 4500.0, far));
       scrub = max(scrub, meadow * 0.75) * (1.0 - snow) * (1.0 - steep);
-      vec2 bushAt = vAt.xz / 3.4 + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 0.5;
-      float bushAA = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushAt)));
+      // Low brush and tussocks in two sizes of patch, each dome its own size and tone, laid on the slope so that they
+      // stay round on a hillside, and on a lattice of the class's own so that no grid shows.
+      vec2 bushP = onSlope + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 1.7;
+      float bushAAa = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 3.0)));
+      float bushAAb = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 7.0)));
+      float bushBig = smoothstep(0.42, 0.58, grain(vAt.xz / 120.0) * 0.6 + grain(vAt.zx / 37.0) * 0.4);
+      float bushAA = mix(bushAAa, bushAAb, bushBig);
       if (scrub > 0.0) {
-        vec2 bush = floor(bushAt);
-        vec2 bushSpot = vec2(speck(bush + 7.0), speck(bush + 19.0)) * 0.5 + 0.25;
-        vec2 shrubby = dome(fract(bushAt) - bushSpot, 0.22 + 0.16 * speck(bush + 31.0));
-        float bushTone = shrubby.x * step(0.2, speck(bush + 43.0)) * (0.25 + 0.9 * shrubby.y);
+        vec3 shrubby = mix(crownLattice(bushP, 3.0, seed + 11.0, 0.2 + 0.2 * gTundra), crownLattice(bushP + 19.0, 7.0, seed + 23.0, 0.5), bushBig);
+        float bushTone = shrubby.x * (0.25 + 0.9 * shrubby.y) * shrubby.z;
         rich *= 1.0 + scrub * bushAA * (bushTone - 0.28) * 0.9;
         rich *= mix(vec3(1.0), vec3(0.94, 1.04, 0.88), scrub * bushAA * shrubby.x);
+      }
+#endif
+#ifndef LITE
+      // Remote tundra, bog and scrub: lichen, tufted and bare rock in patches of their own sizes, laid on noise that is warped
+      // and not on a lattice, so that no grid of domes shows however far the eye goes.
+      float fineAA = 1.0 - smoothstep(0.5, 1.2, length(fwidth(vAt.xz / 7.5)));
+      // Where the data has nothing, open ground that is not dark enough to be forest or built over counts as half tundra.
+      float barren = ((gTundra + gShrub * 0.5 + gFen * 0.6 + gBlack * 0.3) * vSure + (1.0 - vSure) * 0.5 * smoothstep(0.1, 0.22, light) * (1.0 - built)) * (1.0 - snow) * (1.0 - 0.5 * steep) * smoothstep(120.0, 600.0, far) * (1.0 - smoothstep(9000.0, 24000.0, far));
+      if (barren > 0.0) {
+        vec2 warped = vAt.xz + 55.0 * vec2(grain(vAt.xz / 140.0), grain(vAt.zx / 140.0)) + 14.0 * vec2(grain(vAt.xz / 31.0), grain(vAt.zx / 31.0));
+        float bigN = grain(warped / 70.0), midN = grain(warped.yx / 23.0);
+        float fine = mix(0.5, grain(warped / 7.5), fineAA);
+        float lichen = smoothstep(0.52, 0.8, bigN * 0.6 + midN * 0.4);
+        float tufted = smoothstep(0.5, 0.82, midN * 0.45 + fine * 0.55);
+        float outcrop = smoothstep(0.76, 0.9, grain(warped.yx / 160.0) * 0.55 + midN * 0.45) * gTundra * smoothstep(0.02, 0.25, 1.0 - face.y);
+        rich = mix(rich, rich * vec3(1.24, 1.22, 1.04) + 0.03, lichen * 0.8 * barren);
+        rich *= 1.0 - tufted * 0.3 * barren * (1.0 - 0.5 * lichen);
+        rich *= 1.0 + (grain(warped / 45.0) - 0.5) * 0.3 * barren;
+        rich = mix(rich, vec3(0.4, 0.38, 0.35) * (0.75 + 0.5 * fine), outcrop * 0.45 * barren);
       }
 #endif
       // The forest's rolling crown shows the lie of the hills more than bare ground does.

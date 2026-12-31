@@ -85,6 +85,37 @@ function spray(bare: boolean) {
   });
 }
 
+/**
+ * A shrub seen from a distance: the upper half of a rough ball, its points pushed in and out so that its outline and its
+ * facets differ from side to side, not a regular pyramid. Twelve triangles, foot buried a little in the ground.
+ */
+export function lumpyDome(radius: number, squash: number, lift: number) {
+  const ball = new THREE.IcosahedronGeometry(radius, 0);
+  const at = ball.getAttribute('position');
+  const random = numbers(4421);
+  // Each corner of the ball gets one push, shared by the faces that meet there.
+  const pushes = new Map<string, number>();
+  const push = (x: number, y: number, z: number) => {
+    const key = [x, y, z].map(v => v.toFixed(3)).join();
+    if (!pushes.has(key)) pushes.set(key, 0.72 + 0.56 * random());
+    return pushes.get(key)!;
+  };
+  const kept: number[] = [];
+  for (let i = 0; i < at.count; i += 3) {
+    // Faces whose middle is in the lower part are under the ground.
+    const mid = (at.getY(i) + at.getY(i + 1) + at.getY(i + 2)) / 3;
+    if (mid < -radius * 0.08) continue;
+    for (let k = i; k < i + 3; k++) {
+      const x = at.getX(k), y = at.getY(k), z = at.getZ(k), f = push(x, y, z);
+      kept.push(x * f, Math.max(y * f * squash, -radius * 0.3) + lift - radius * 0.3, z * f);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(kept, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 /** A tree to plant: where it stands (relative to the tile centre), which model, and its height in metres. */
 export interface Placed { at: THREE.Vector3; species: number; height: number; tone: number }
 
@@ -180,7 +211,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
   const blackFar = graded(new THREE.ConeGeometry(1.05, 7, 4, 1, true).translate(0, 4, 0).toNonIndexed(), 7.6);
-  const bushFar = graded(new THREE.OctahedronGeometry(1.3, 0).scale(1, 0.9, 1).translate(0, 1.2, 0), 2.6);
+  const bushFar = graded(lumpyDome(1.35, 0.9, 1.5), 2.6);
   const solid = (width?: { value: number }, range?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width, range);
   /** A bare birch seen from far off is a thin grey thing, not a ball; a willow is half buried. */
   const bare = { value: 1 }, buried = { value: 1 };

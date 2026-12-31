@@ -66,15 +66,32 @@ function hash(i: number, j: number, k: number) {
   return v - Math.floor(v);
 }
 
-/** A handful of blades leaning apart, darker at the root; one unit tall, foot at the origin. */
-function tuft() {
+/** Blades in a tuft. */
+const BLADES = 6;
+
+/**
+ * A small clump of blades, one unit tall with its foot at the origin. Each blade is a strip that narrows toward a point
+ * and bends outward as it rises (a lower and an upper section, so that it curves instead of leaning like a flat spike),
+ * darker at the root and straw-coloured at the tip. Blades fan out from the centre at their own angles, heights and
+ * stances, so that a tuft is a loose clump from every side.
+ */
+export function tuft() {
   const position: number[] = [], colour: number[] = [];
-  for (let k = 0; k < 7; k++) {
-    const a = k * 2.4, out = 0.3 + 0.9 * hash(k, 1, 0), tall = 0.55 + 0.45 * hash(k, 2, 0);
-    const x = Math.cos(a) * out * 0.5, z = Math.sin(a) * out * 0.5, lean = 0.45;
-    const wx = -Math.sin(a) * 0.13, wz = Math.cos(a) * 0.13;
-    position.push(x - wx, 0, z - wz, x + wx, 0, z + wz, x * (1 + lean), tall, z * (1 + lean));
-    colour.push(0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 1.8, 1.8, 1.55);
+  const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number) => position.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  for (let k = 0; k < BLADES; k++) {
+    const a = k * 2.4 + hash(k, 3, 0) * 0.6, out = 0.15 + 0.55 * hash(k, 1, 0), tall = 0.5 + 0.5 * hash(k, 2, 0);
+    // Where it leaves the ground, and the way it leans: its height splits at 0.55 where it starts to curve over.
+    const dx = Math.cos(a), dz = Math.sin(a), lean = 0.25 + 0.35 * hash(k, 4, 0);
+    const wx = -dz, wz = dx;
+    const bx = dx * out * 0.5, bz = dz * out * 0.5;
+    const mx = bx + dx * lean * 0.18 * tall, mz = bz + dz * lean * 0.18 * tall, my = tall * 0.55;
+    const tx = bx + dx * lean * 0.75 * tall, tz = bz + dz * lean * 0.75 * tall;
+    const w0 = 0.12, w1 = 0.085;
+    // Lower section: a quad of two triangles; upper section: one triangle to the tip.
+    quad(bx - wx * w0, 0, bz - wz * w0, bx + wx * w0, 0, bz + wz * w0, mx + wx * w1, my, mz + wz * w1);
+    quad(bx - wx * w0, 0, bz - wz * w0, mx + wx * w1, my, mz + wz * w1, mx - wx * w1, my, mz - wz * w1);
+    quad(mx - wx * w1, my, mz - wz * w1, mx + wx * w1, my, mz + wz * w1, tx, tall, tz);
+    colour.push(0.7, 0.72, 0.7, 0.7, 0.72, 0.7, 1.05, 1.08, 0.98, 0.7, 0.72, 0.7, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.8, 1.8, 1.5);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));

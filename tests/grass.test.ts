@@ -1,5 +1,5 @@
 import { expect, test, it } from 'vitest';
-import { grassFade, grassiness } from '../src/terrain/grass';
+import { grassFade, grassiness, tuft } from '../src/terrain/grass';
 
 test('grass grows on green ground, not on water, gravel or deep forest', () => {
   expect(grassiness(80, 100, 60)).toBe(1);
@@ -62,4 +62,29 @@ test('grass thins out smoothly with distance and its edge is not a circle', () =
   const stages = new Set<number>();
   for (let a = 0; a < 12; a++) stages.add(Math.round(grassFade(45, 45 * Math.cos(a), 45 * Math.sin(a)) * 100));
   expect(stages.size).toBeGreaterThan(4);
+});
+
+test('a tuft is a clump of curved, tapering blades, not flat spikes', () => {
+  const g = tuft();
+  const p = g.getAttribute('position'), c = g.getAttribute('color');
+  // Six blades of three triangles each, a colour for every vertex.
+  expect(p.count).toBe(6 * 9);
+  expect(c.count).toBe(p.count);
+  let top = 0, rootWidth = 0;
+  for (let i = 0; i < p.count; i++) {
+    expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i))).toBe(true);
+    expect(p.getY(i)).toBeGreaterThanOrEqual(0);
+    top = Math.max(top, p.getY(i));
+    expect(Math.hypot(p.getX(i), p.getZ(i))).toBeLessThan(1);
+  }
+  // One unit tall at most; the first blade's root is a pair of points a little apart.
+  expect(top).toBeLessThanOrEqual(1);
+  expect(top).toBeGreaterThan(0.8);
+  rootWidth = Math.hypot(p.getX(0) - p.getX(1), p.getZ(0) - p.getZ(1));
+  expect(rootWidth).toBeGreaterThan(0.15);
+  // Each blade has a bend: a ring of vertices part way up as well as the tip.
+  const mid = Array.from({ length: p.count }, (_, i) => p.getY(i)).filter(y => y > 0.2 && y < 0.6);
+  expect(mid.length).toBeGreaterThan(6 * 3);
+  // Darker at the root than at the tip.
+  expect(c.getX(0)).toBeLessThan(c.getX(8));
 });
