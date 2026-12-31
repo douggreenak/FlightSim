@@ -41,17 +41,44 @@ const BEND_M = 90;
  * Where a ring of points (x, y, x, y) should curve: for each corner, the points it
  * leaves the straight edges, or null to keep it sharp, as the corners of a dug pond are.
  */
-export function bends(ring: number[], reach: number): ([number, number, number, number] | null)[] {
+export function bends(ring: number[], reach: number, minCos = 0.5): ([number, number, number, number] | null)[] {
   const n = ring.length / 2;
   return Array.from({ length: n }, (_, i) => {
     const a = ((i + n - 1) % n) * 2, b = i * 2, c = ((i + 1) % n) * 2;
     const ix = ring[b] - ring[a], iy = ring[b + 1] - ring[a + 1], ox = ring[c] - ring[b], oy = ring[c + 1] - ring[b + 1];
     const into = Math.hypot(ix, iy), out = Math.hypot(ox, oy);
     // Only turns gentler than 60 degrees are river bends and shorelines.
-    if (!into || !out || (ix * ox + iy * oy) / (into * out) < 0.5) return null;
+    if (!into || !out || (ix * ox + iy * oy) / (into * out) < minCos) return null;
     const back = Math.min(reach, into / 2) / into, on = Math.min(reach, out / 2) / out;
     return [ring[b] - ix * back, ring[b + 1] - iy * back, ring[b] + ox * on, ring[b + 1] + oy * on];
   });
+}
+
+/** How far either side of a vertex a road's rounding reaches, metres. */
+const ROAD_BEND_M = 22;
+
+/**
+ * Traces an open line (x, y, x, y) on the path, rounding every vertex but the ends so a road
+ * mapped as straight stretches reads as the smooth curve it was built as; hairpins too.
+ */
+export function curveLine(g: Pick<CanvasPath, 'moveTo' | 'lineTo' | 'quadraticCurveTo'>, line: number[], reach: number) {
+  const n = line.length / 2;
+  if (n < 3) {
+    for (let i = 0; i < n; i++) (i ? g.lineTo : g.moveTo).call(g, line[i * 2], line[i * 2 + 1]);
+    return;
+  }
+  const round = bends(line, reach, -0.95);
+  g.moveTo(line[0], line[1]);
+  for (let i = 1; i < n - 1; i++) {
+    const bend = round[i], x = line[i * 2], y = line[i * 2 + 1];
+    if (!bend) {
+      g.lineTo(x, y);
+      continue;
+    }
+    g.lineTo(bend[0], bend[1]);
+    g.quadraticCurveTo(x, y, bend[2], bend[3]);
+  }
+  g.lineTo(line[n * 2 - 2], line[n * 2 - 1]);
 }
 
 /** Draws rivers and lakes into a mask for one map tile. */
@@ -124,12 +151,12 @@ export function createWater() {
       const pixelM = tileWidthM(tile) / (SIZE * fine);
       for (const road of [...through].sort((a, b) => b.rank - a.rank)) {
         const path = new Path2D();
-        road.points.forEach((point, i) => {
+        const flat: number[] = [];
+        for (const point of road.points) {
           const p = tileXY(point, tile.z);
-          const x = (p.x - tile.x) * SIZE, y = (p.y - tile.y) * SIZE;
-          if (i) path.lineTo(x, y);
-          else path.moveTo(x, y);
-        });
+          flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
+        }
+        curveLine(path, flat, (ROAD_BEND_M / tileWidthM(tile)) * SIZE);
         for (const stroke of roadStrokes(road.rank, tile.z, pixelM)) {
           g.lineWidth = (stroke.width / tileWidthM(tile)) * SIZE;
           g.strokeStyle = `rgb(0,0,${stroke.level})`;

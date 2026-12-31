@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { bearingTrue, distanceNm, type LatLon } from '../nav/geo';
 import type { Airport } from '../scene';
+import { dwindle } from './airport';
 
 const M_PER_FT = 0.3048;
 /** Turn radius, height of the circuit, and how far out the final turn is made, metres. */
 const RADIUS = 650, HEIGHT = 300, FINAL = 1800, PAST = 900;
 const SPEED = 38; // Metres a second, about 75 knots.
 const SHOW_NM = 10;
+/** The strobes are only worth showing this close: far off they are a stray dot beside a plane too small to see. */
+const STROBE_NM = 3;
 
 /**
  * A touch-and-go circuit round a runway, by the distance flown: x metres along the landing
@@ -54,7 +57,16 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
   const field = airports.find(a => a.id === 'FAI');
   const small = field?.runways.find(r => r.id === '02R/20L'), main = field?.runways.find(r => r.id === '02L/20R');
   const strobeShape = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0.4, 0], 3));
-  const strobe = new THREE.PointsMaterial({ color: '#ffffff', size: 4, sizeAttenuation: false });
+  // A soft round flash that shrinks with distance, rather than a hard square that stays four pixels wide.
+  const flash = document.createElement('canvas');
+  flash.width = flash.height = 32;
+  const fg = flash.getContext('2d')!, glow = fg.createRadialGradient(16, 16, 0, 16, 16, 16);
+  glow.addColorStop(0, 'rgba(255,255,255,1)');
+  glow.addColorStop(0.3, 'rgba(255,255,255,0.7)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  fg.fillStyle = glow;
+  fg.fillRect(0, 0, 32, 32);
+  const strobe = dwindle(new THREE.PointsMaterial({ color: '#ffffff', size: 5, sizeAttenuation: false, map: new THREE.CanvasTexture(flash), transparent: true, depthWrite: false }), 600, 0.3);
   const planes = [0, 0.47].map(share => {
     const body = new THREE.Group(), light = new THREE.Points(strobeShape, strobe.clone());
     body.add(light);
@@ -88,7 +100,7 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
       const path = circuit(length), now = performance.now() / 1000;
       const ground = (a.elevFt ?? field!.elevFt) * M_PER_FT;
       const place = (p: { x: number; y: number }, out: THREE.Vector3) => out.copy(start).addScaledVector(along, p.x).addScaledVector(left, p.y * side);
-      const ahead = new THREE.Vector3();
+      const ahead = new THREE.Vector3(), near = distanceNm(at, small!.ends[0]) < STROBE_NM;
       planes.forEach(({ body, light, share }, i) => {
         const s = now * SPEED + share * path.total, p = path.at(s);
         place(p, body.position);
@@ -96,7 +108,7 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
         body.position.y = ground + p.h + wheelsBelow;
         // A little nose-up in the air, level when rolling.
         body.rotation.set(Math.atan(p.climb) + (p.h > 1 ? 0.04 : 0), Math.atan2(-ahead.x, -ahead.z), p.bank * side * 0.24);
-        light.visible = (now * 1.2 + i * 0.4) % 1 < 0.08;
+        light.visible = near && (now * 1.2 + i * 0.4) % 1 < 0.08;
       });
     },
   };
