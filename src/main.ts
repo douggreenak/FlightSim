@@ -108,6 +108,14 @@ async function main() {
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
   let tier: Tier = choice === 'auto' ? startTier(hints, recall(lookup('quality-auto'), Date.now())) : choice;
   const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: DETAIL[tier].msaa, tier });
+  // The flight deck dimmer (night lighting of the cockpits), remembered.
+  const deckLights = $<HTMLInputElement>('deckLights');
+  try { const kept = localStorage.getItem('set-deckLights'); if (kept !== null && Number.isFinite(+kept)) deckLights.value = kept; } catch { /* storage disabled */ }
+  deckLights.addEventListener('input', () => {
+    scene.setDeckLights(+deckLights.value / 100);
+    try { localStorage.setItem('set-deckLights', deckLights.value); } catch { /* storage disabled */ }
+  });
+  scene.setDeckLights(+deckLights.value / 100);
 
   const fai = airports.find(a => a.id === 'FAI')!;
   const main = fai.runways.find(r => r.id === '02L/20R')!;

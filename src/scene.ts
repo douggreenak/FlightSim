@@ -4,6 +4,7 @@ import { AERIAL } from './aerial';
 import { airFor, type AirKind, type AirState } from './atmos';
 import { createSkyLut, hazeShare } from './skyLut';
 import { createSkyBake } from './skyBake';
+import { deck as flightDeck, FLOOD_COLOUR, FLOOD_POWER } from './cabinShade';
 import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, textureUse, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { TEXTURE_CAP } from './textureBudget';
 import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
@@ -278,6 +279,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (view3.right !== reach) {
       Object.assign(view3, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: reach * 6 });
       view3.updateProjectionMatrix();
+      // Inside, the picture covers 3.6 m: a larger normal offset keeps the small curved switches from speckling.
+      sun.shadow.normalBias = inside ? 0.03 : 0.02;
     }
     sun.target.position.copy(pos);
     sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(pos);
@@ -360,10 +363,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   sun.shadow.normalBias = 0.02;
   scene.add(sun.target);
   // A soft light over the instruments after dark.
-  const floods = [0, 1].map(() => new THREE.PointLight('#ffd8b8', 0, 3, 1.5));
+  // A dim, cool light, as the flood lights of a modern flight deck: the lit panels, not the lining, lead at night.
+  const floods = [0, 1].map(() => new THREE.PointLight(FLOOD_COLOUR, 0, 3, 1.5));
   scene.add(...floods);
   let dark = 0;
-  const night = () => { floods.forEach((lamp, i) => (lamp.intensity = dark * (model.lamps[i]?.power ?? 0))); model.dim(dark); };
+  const night = () => { floods.forEach((lamp, i) => (lamp.intensity = dark * flightDeck.level * FLOOD_POWER * (model.lamps[i]?.power ?? 0))); model.dim(dark); };
   const shadow = createAircraftShadow(air);
   scene.add(shadow.root);
   shadow.use(model.group, model.wheels, model.contactReach);
@@ -737,7 +741,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit`;
   };
 
-  return { project, cost, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  /** The dimmer of the flight deck's lights at night: 0 off, 1 the usual, up to 1.5. */
+  const setDeckLights = (level: number) => {
+    flightDeck.level = Math.max(0, Math.min(1.5, level));
+    night();
+  };
+
+  return { project, cost, setDeckLights, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {

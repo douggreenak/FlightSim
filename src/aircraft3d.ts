@@ -12,9 +12,10 @@ import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { cloth, dress, splitByKind, type Facet, type Look } from './cabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
-import { cabinLight, shadeCabin } from './cabinShade';
+import { backlightAt, cabinLight, deck, shadeCabin } from './cabinShade';
 import { buildDecor } from './jetDecor';
 import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
 
@@ -199,6 +200,59 @@ function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: numb
 }
 
 /**
+ * The CDU keys' legends are hairlines in the model's pictures (the keypad reads as plain dark plastic from a seat).
+ * Each glyph is thickened by a pixel or so in every direction.
+ */
+function boldLegend(g: CanvasRenderingContext2D, size: number) {
+  const copy = document.createElement('canvas');
+  copy.width = g.canvas.width;
+  copy.height = g.canvas.height;
+  copy.getContext('2d')!.drawImage(g.canvas, 0, 0);
+  const reach = Math.max(1, Math.round(size / 1024));
+  for (const [dx, dy] of [[-reach, 0], [reach, 0], [0, -reach], [0, reach], [-reach, -reach], [reach, reach], [-reach, reach], [reach, -reach]]) g.drawImage(copy, dx, dy);
+}
+
+/**
+ * The parts under `top` (which must not move relative to each other), each material's meshes welded into one,
+ * in `top`'s own frame: every small mesh costs a draw call in the picture and again in the sun's shadow
+ * picture. (The 737 flight deck's own model arrives as one mesh already; this is for the parts built here,
+ * such as the first officer.) Returns how many meshes went into others.
+ */
+export function weld(top: THREE.Object3D): number {
+  top.updateWorldMatrix(true, true);
+  let saved = 0;
+  {
+    const inverse = top.matrixWorld.clone().invert();
+    const groups = new Map<string, THREE.Mesh[]>();
+    top.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || Array.isArray(mesh.material) || mesh.children.length) return;
+      const attributes = Object.keys(mesh.geometry.attributes).sort().join();
+      const key = `${mesh.material.uuid}|${mesh.castShadow}|${mesh.receiveShadow}|${mesh.renderOrder}|${mesh.visible}|${attributes}|${mesh.geometry.index ? 'i' : 'n'}|${mesh.geometry.morphTargetsRelative}`;
+      (groups.get(key) ?? groups.set(key, []).get(key)!).push(mesh);
+    });
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const geometries = list.map(m => m.geometry.clone().applyMatrix4(inverse.clone().multiply(m.matrixWorld)));
+      const merged = mergeGeometries(geometries);
+      for (const g of geometries) g.dispose();
+      if (!merged) continue;
+      const first = list[0];
+      const mesh = new THREE.Mesh(merged, first.material);
+      mesh.name = first.name;
+      mesh.castShadow = first.castShadow;
+      mesh.receiveShadow = first.receiveShadow;
+      mesh.renderOrder = first.renderOrder;
+      mesh.visible = first.visible;
+      for (const m of list) { m.parent?.remove(m); m.geometry.dispose(); }
+      top.add(mesh);
+      saved += list.length - 1;
+    }
+  }
+  return saved;
+}
+
+/**
  * The autopilot's picture holds every glyph its display can show, which the real set picks
  * from; here the lit window is drawn over the unit, so the glyphs are painted out and only the
  * face plate, its lettering and buttons stay. Positions are in a texture 1024 pixels across.
@@ -230,6 +284,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   cabin?: { detail: number[] };
   /** Materials whose parts are too small to throw a shadow that is seen (switches, knobs, sockets): left out of the shadow picture, which saves drawing them twice. */
   noShadow?: number[];
+  /** Parts whose picture matches this are out of the sun's shadow picture altogether (neither cast nor receive): the overhead sits under the roof, in its shade, and the shadow picture speckles on its small curved parts. */
+  outOfSun?: RegExp;
   /** Window glass, by material number, seen from inside: all but clear, so that nothing ghosts over what is beyond. */
   clear?: number[];
   /** Pictures to touch up, by file name. */
@@ -335,7 +391,11 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     }
     if (paint.grain?.includes(number)) m.map = clothGrain ??= cloth();
     m.name = String(number);
-    if (paint.cabin && !info.glass && !info.decal && !see) shadeCabin(m, !lowDetail && paint.cabin.detail.includes(number));
+    if (paint.cabin && !info.glass && !info.decal && !see) {
+      const roofed = !!paint.outOfSun?.test(info.map ?? '');
+      // (A roofed part's picture is too small and too far to show the grain, which only sparkles.)
+      shadeCabin(m, !lowDetail && !roofed && paint.cabin.detail.includes(number), roofed);
+    }
     if (paint.lined?.includes(number)) Object.assign(m, { bumpMap: liner(), bumpScale: 0.6 });
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
@@ -412,8 +472,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
           }
         });
       }
-      o.castShadow = !(o.material as THREE.Material).transparent && !paint.noShadow?.includes(number);
-      o.receiveShadow = true;
+      const roofed = !!paint.outOfSun?.test(list[number]?.map ?? '');
+      o.castShadow = !(o.material as THREE.Material).transparent && !paint.noShadow?.includes(number) && !roofed;
+      o.receiveShadow = !roofed;
     }
   });
   for (const [parent, mesh] of extra) parent.add(mesh);
@@ -1352,13 +1413,14 @@ const ball = (at: [number, number, number], radius: number, material: THREE.Mate
  * The pilot whose eye is the camera has no head, which would be in the way.
  */
 function pilot(x: number, head: boolean) {
-  const jacket = new THREE.MeshLambertMaterial({ color: '#1d2740' });
-  const shirt = new THREE.MeshLambertMaterial({ color: '#e6e8ec' });
-  const trousers = new THREE.MeshLambertMaterial({ color: '#171c28' });
-  const skin = new THREE.MeshLambertMaterial({ color: '#c99a7c' });
-  const hair = new THREE.MeshLambertMaterial({ color: '#2b2118' });
-  const shoes = new THREE.MeshLambertMaterial({ color: '#0d0d0f' });
-  const gold = new THREE.MeshLambertMaterial({ color: '#c9a227' });
+  // Lit like the flight deck round them (skylight by day, the flood lights at night), not by the sun alone.
+  const cloth = (color: string, roughness = 0.9) => {
+    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity: 0.15 });
+    shadeCabin(m, false);
+    return m;
+  };
+  const jacket = cloth('#1d2740'), shirt = cloth('#e6e8ec'), trousers = cloth('#171c28'), skin = cloth('#c99a7c', 0.7), hair = cloth('#2b2118');
+  const shoes = cloth('#0d0d0f', 0.5), gold = cloth('#c9a227', 0.5), headset = cloth('#17181b', 0.5), eyes = cloth('#14120f', 0.4);
   const group = new THREE.Group();
   const at = (dx: number) => x + dx;
   // Hips on the seat, thighs forward to the knees, shins down to the pedals.
@@ -1393,6 +1455,21 @@ function pilot(x: number, head: boolean) {
     group.add(tube([at(0), 0.13, 0.2], [at(0), 0.2, 0.16], 0.045, skin));
     group.add(ball([at(0), 0.3, 0.14], 0.092, skin, [0.92, 1.12, 1]));
     group.add(ball([at(0), 0.335, 0.165], 0.094, hair, [0.96, 0.9, 1]));
+    // The face looks forward (towards -z): a nose, brows and eyes, and ears.
+    group.add(ball([at(0), 0.285, 0.046], 0.017, skin, [0.8, 1.2, 1.3]));
+    for (const side of [-1, 1] as const) {
+      group.add(ball([at(side * 0.034), 0.318, 0.06], 0.009, eyes, [1.3, 0.8, 0.6]));
+      group.add(ball([at(side * 0.034), 0.333, 0.058], 0.008, hair, [2, 0.4, 0.7]));
+      group.add(ball([at(side * 0.088), 0.295, 0.13], 0.02, skin, [0.45, 1.1, 0.9]));
+      // The headset's ear cups.
+      group.add(ball([at(side * 0.097), 0.295, 0.13], 0.033, headset, [0.55, 1, 1]));
+    }
+    // ... joined over the crown by its band, with the boom to the mouth.
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.006, 6, 20, Math.PI), headset);
+    band.position.set(at(0), 0.295, 0.13);
+    band.castShadow = true;
+    group.add(band);
+    group.add(tube([at(0.097), 0.285, 0.1], [at(0.035), 0.25, 0.04], 0.003, headset));
     // The collar and tie.
     group.add(tube([at(0), 0.13, 0.12], [at(0), -0.1, 0.07], 0.012, shirt, 0.045));
   }
@@ -1404,7 +1481,7 @@ const BACKLIT: Record<string, string | true> = (() => {
   const co = 'max-Models-Cockpit-', ov = `${co}Overhead-`;
   const own = ['pedestal-aft', 'throttle-quad', 'fwd-pedestal-panel', 'mcp-base', 'MCP-buttons', 'EFIS-base', 'EFIS-button', 'MCWS', 'fuel-ind', 'trim',
     'Overhead-fuel-guage', 'Overhead-cabin-climb-guage', 'Overhead-bleed-guage', 'Overhead-cabin-alt-guage', 'Overhead-air-cond-guage', 'Overhead-pass-oxy-guage',
-    'Overhead-fwd-overhead-lettering', 'Overhead-aft-overhead-lettering'];
+    'Overhead-fwd-overhead-lettering', 'Overhead-aft-overhead-lettering', 'FMC-GLARE-1', 'FMC-GLARE-2', 'FMC-GLARE-3'];
   return {
     [`${co}forwardpanel-state-off.webp`]: `${co}forwardpanel-state-on.webp`,
     [`${co}forwardpanel-state-on.webp`]: true,
@@ -1514,8 +1591,14 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let decor: ReturnType<typeof buildDecor> | undefined;
   /** The landing gear legs, wheels and links of the outside model: not drawn while they are folded inside. */
   let gearParts: THREE.Object3D[] = [];
+  /** How brightly the panels' own lettering glows: with the dark, the electrics and the dimmer. */
+  const glowLevel = () => (powered ? darkness * backlightAt(deck.level) : 0);
   /** The skylight that fills the flight deck: less under cloud and gone at night. */
-  const skylight = () => { cabinLight.ambient.value = 0.95 * (1 - 0.94 * darkness) * (1 - 0.45 * murkiness); };
+  const skylight = () => {
+    cabinLight.ambient.value = 0.95 * (1 - 0.94 * darkness) * (1 - 0.45 * murkiness);
+    // The overhead is under the roof: the sun reaches it only dimly, through the side windows; the flood lights at night in full.
+    cabinLight.roof.value = 0.3 + 0.7 * darkness;
+  };
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
   // The dome over the Wi-Fi aerial, on the roof behind the wing: the model lacks it.
@@ -1628,8 +1711,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(bezel, lamp);
     return material;
   });
-  // The captain, seen only as arms and knees when looking down, and the first officer in the right seat.
-  cockpit.add(pilot(-0.5, false), pilot(0.5, true));
+  // The first officer in the right seat. The captain's seat is the camera's: a body drawn there would only show as arms and knees in the way (the model's yoke is left bare).
+  const copilot = pilot(0.5, true);
+  weld(copilot);
+  cockpit.add(copilot);
 
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
@@ -1652,7 +1737,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, -0.02], down: 0.27, lens: 0.72, ready: false,
+    // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
+    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], down: 0.27, lens: 0.92, ready: false,
     // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
@@ -1669,7 +1755,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       if (!!m.master !== master) lenses?.show(master = !!m.master);
       if ((m.powered !== false) !== powered) {
         powered = m.powered !== false;
-        inside?.backlit(powered ? darkness : 0);
+        inside?.backlit(glowLevel());
       }
       overhead.show(m.lamps ?? [], 1, !!m.lampsAll);
       // The gear lamps: green when it is down and locked, red while the legs are on the move.
@@ -1712,7 +1798,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       shine();
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
-      inside?.backlit(powered ? dark : 0);
+      inside?.backlit(glowLevel());
       decor?.night(dark);
       skylight();
       reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(dark, murkiness));
@@ -1736,7 +1822,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -1752,7 +1838,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     });
     shine();
     for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
-    b.backlit(powered ? darkness : 0);
+    b.backlit(glowLevel());
     body.add(a.group);
     cockpit.add(b.group);
     for (const pane of b.windows) weatherOn.add(pane);

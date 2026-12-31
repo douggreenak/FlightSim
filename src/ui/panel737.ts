@@ -643,11 +643,20 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   text(g, two.id || '-----', 440, 329, 14, CYAN, 'right');
 }
 
-/** The terrain overlay: square dots, red above the aircraft, yellow near it, then two greens. */
-function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number) {
+/**
+ * The terrain overlay: a stipple of fine translucent dots, as the ground proximity display of a real
+ * 737 draws it, so that the map and the track stay legible through it. Each sampled cell holds up to
+ * four dots (a corner each): the sparse ones are ground a thousand feet or more below the aircraft or
+ * within 500 ft of its level, the densest is terrain more than 2000 ft above it. The colours are
+ * the class of `terrainClass`: two greens, yellow, red.
+ */
+export function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number) {
   const gear = d.s.gearPos > 0.5, altFt = d.s.altFt, here = { lat: 0, lon: 0 };
-  const colours = ['', '#1d7d2b', '#34d83e', '#ffd21a', '#ff3b2f'], sizes = [0, 3.4, 4.4, 4.8, 5.2];
-  const dots: number[][] = [[], [], [], [], []];
+  const colours = ['', '#1d9d2f', '#38e045', '#ffd21a', '#ff3b2f'];
+  // The dots of a cell, as corner offsets in pixels, for each density. Neighbouring cells use the other diagonal.
+  const corner = 1.5, dotSize = 2.2;
+  const spots: [number, number][] = [[-corner, -corner], [corner, corner], [corner, -corner], [-corner, corner]];
+  const lists: Record<string, number[]> = {};
   for (let i = 0; i < grid.count; i++) {
     const ft = grid.ft[i];
     if (ft !== ft) continue;
@@ -655,13 +664,26 @@ function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, s
     if (!cls) continue;
     here.lat = grid.lat[i]; here.lon = grid.lon[i];
     const [x, y] = at(here, scale);
-    dots[cls].push(x, y);
+    const level = cls === 3 && Math.abs(ft - altFt) < 500;
+    // Dots in a cell: one for the far-below green, two for the near green and for ground level with the aircraft, three for yellow above, four for red.
+    const count = cls === 1 ? 1 : cls === 2 || level ? 2 : cls === 3 ? 3 : 4;
+    const key = `${cls}:${count}:${i & 1}`;
+    (lists[key] ??= []).push(x, y);
   }
-  for (let cls = 1; cls <= 4; cls++) {
+  g.save();
+  g.globalAlpha = 0.85;
+  for (const [key, list] of Object.entries(lists)) {
+    const [cls, count, parity] = key.split(':').map(Number);
     g.fillStyle = colours[cls];
-    const size = sizes[cls], list = dots[cls];
-    for (let k = 0; k < list.length; k += 2) g.fillRect(list[k] - size / 2, list[k + 1] - size / 2, size, size);
+    const first = parity ? 2 : 0;
+    for (let k = 0; k < list.length; k += 2) {
+      for (let n = 0; n < count; n++) {
+        const [dx, dy] = spots[(first + n) % 4];
+        g.fillRect(list[k] + dx - dotSize / 2, list[k + 1] + dy - dotSize / 2, dotSize, dotSize);
+      }
+    }
   }
+  g.restore();
 }
 
 /** The centred VOR mode: the full rose with the course through it. */

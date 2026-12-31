@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
+import { drawTerrain, atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
 import { trackOf } from '../src/sim/instruments';
 import type { VorReading } from '../src/nav/vor';
 
@@ -147,5 +147,42 @@ describe('traffic switch and engine page', () => {
     expect(eicas.page).toBe('sys');
     toggleEicas();
     expect(eicas.page).toBe('eng');
+  });
+});
+
+describe('terrain overlay (TERR)', () => {
+  /** A canvas that only counts the dots it is asked to fill, by colour. */
+  const recorder = () => {
+    const dots: Record<string, number> = {};
+    let colour = '';
+    const g = { save() {}, restore() {}, globalAlpha: 1, set fillStyle(c: string) { colour = c; }, fillRect() { dots[colour] = (dots[colour] ?? 0) + 1; } };
+    return { g: g as unknown as CanvasRenderingContext2D, dots };
+  };
+  const grid = (heights: number[]) => ({
+    lat: Float64Array.from(heights.map((_, i) => 64 + i * 0.01)), lon: new Float64Array(heights.length).fill(-147),
+    ft: Float32Array.from(heights), count: heights.length, complete: true, known: 1,
+  });
+  const data = (altFt: number) => ({ s: { altFt, gearPos: 0 } }) as unknown as Parameters<typeof drawTerrain>[1];
+  const at = () => [0, 0] as [number, number];
+
+  it('draws a sparse stipple of dots, not a solid fill: at most four small dots to a cell', () => {
+    const { g, dots } = recorder();
+    drawTerrain(g, data(10000), grid([13000, 13000, 13000, 13000]), at, 1);
+    expect(Object.keys(dots)).toEqual(['#ff3b2f']);
+    expect(dots['#ff3b2f']).toBe(16);
+  });
+
+  it('draws fewer dots for ground near the aircraft than for ground well above it', () => {
+    const level = recorder(), above = recorder();
+    drawTerrain(level.g, data(10000), grid([10100]), at, 1);
+    drawTerrain(above.g, data(10000), grid([11500]), at, 1);
+    expect(level.dots['#ffd21a']).toBe(2);
+    expect(above.dots['#ffd21a']).toBe(3);
+  });
+
+  it('leaves out the sea, ground far below, and cells with no height yet', () => {
+    const { g, dots } = recorder();
+    drawTerrain(g, data(10000), grid([0, 5000, NaN]), at, 1);
+    expect(dots).toEqual({});
   });
 });

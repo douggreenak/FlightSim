@@ -92,3 +92,21 @@ describe('aircraft shadow', () => {
     expect(strength(0.7, 0, 3500)).toBe(0);
   });
 });
+
+describe('flight deck night lighting', () => {
+  it('keeps the flood lights cool and dim, so that the lit panels lead', async () => {
+    const { FLOOD_COLOUR, FLOOD_POWER } = await import('../src/cabinShade');
+    const c = new THREE.Color(FLOOD_COLOUR);
+    // Blue at least as strong as red: no sepia cast on the lining.
+    expect(c.b).toBeGreaterThanOrEqual(c.r);
+    expect(FLOOD_POWER).toBeLessThan(0.6);
+  });
+
+  it('turns the panel backlight down with the dimmer, but never to nothing', async () => {
+    const { backlightAt } = await import('../src/cabinShade');
+    expect(backlightAt(1)).toBeCloseTo(1, 6);
+    expect(backlightAt(0)).toBeGreaterThan(0.3);
+    expect(backlightAt(0)).toBeLessThan(backlightAt(0.5));
+    expect(backlightAt(9)).toBe(backlightAt(1.5));
+  });
+});
