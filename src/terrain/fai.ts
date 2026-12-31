@@ -1,0 +1,320 @@
+import * as THREE from 'three';
+import { distanceNm, type LatLon } from '../nav/geo';
+
+/** Fairbanks International as built: tools/import_fai.py, from OpenStreetMap outlines. */
+export interface FaiBuilding {
+  kind: 'terminal' | 'hangar' | 'shed';
+  ring: [number, number][];
+  /** Latitude, longitude, width, depth, and the width axis's angle anticlockwise from east. */
+  box: [number, number, number, number, number];
+  name?: string;
+}
+
+/** Whether a place lies within one of the outlines. */
+export function withinAny(buildings: FaiBuilding[], lat: number, lon: number) {
+  return buildings.some(({ ring }) => {
+    let odd = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [a, b] = [ring[i], ring[j]];
+      if (a[0] > lat !== b[0] > lat && lon < ((b[1] - a[1]) * (lat - a[0])) / (b[0] - a[0]) + a[1]) odd = !odd;
+    }
+    return odd;
+  });
+}
+
+const SHOW_NM = 6;
+/** Toward the runways from the terminal, in world x (east) and z (south). */
+const AIRSIDE = new THREE.Vector3(0.79, 0, 0.62);
+
+function picture(width: number, height: number, paint: (g: CanvasRenderingContext2D) => void, repeat = true) {
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  paint(c.getContext('2d')!);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Ribbed sheet metal, four metres of it, pale so that each building's paint tints it. */
+const corrugated = () => picture(128, 32, g => {
+  for (let x = 0; x < 128; x += 8) {
+    g.fillStyle = '#e8e8e8'; g.fillRect(x, 0, 5, 32);
+    g.fillStyle = '#c4c4c4'; g.fillRect(x + 5, 0, 3, 32);
+  }
+});
+
+/** A bay of the terminal's glass, four metres wide, with its frames. */
+const glazing = (lit: boolean) => picture(128, 128, g => {
+  g.fillStyle = lit ? '#000' : '#4a5052'; g.fillRect(0, 0, 128, 128);
+  for (let x = 4; x < 128; x += 42) {
+    const pane = g.createLinearGradient(0, 0, 0, 128);
+    pane.addColorStop(0, lit ? '#ffca7a' : '#8fb0c8');
+    pane.addColorStop(1, lit ? '#b87830' : '#27394a');
+    g.fillStyle = pane; g.fillRect(x, 6, 36, 116);
+  }
+});
+
+const lettering = (text: string, colour: string, back: string | null, width = 1024, height = 96) => picture(width, height, g => {
+  if (back) { g.fillStyle = back; g.fillRect(0, 0, width, height); }
+  g.fillStyle = colour;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  let size = height * 0.7;
+  do g.font = `bold ${size}px sans-serif`; while (g.measureText(text).width > width * 0.95 && (size -= 2) > 8);
+  g.fillText(text, width / 2, height / 2);
+}, false);
+
+/** A repeatable 0 to 1 from a whole number. */
+const chance = (n: number) => Math.abs(Math.sin(n * 127.1 + 31.7) * 43758.5453) % 1;
+
+type Corner = THREE.Vector3;
+
+/** Flat faces gathered by material, so that the whole airport is a handful of draws. */
+function gatherer() {
+  const faces = new Map<THREE.Material, { p: number[]; uv: number[] }>();
+  return {
+    /** Corners in order round the face, with the picture's coordinates for each. */
+    face(material: THREE.Material, corners: Corner[], uvs: [number, number][]) {
+      let f = faces.get(material);
+      if (!f) faces.set(material, (f = { p: [], uv: [] }));
+      for (let i = 1; i + 1 < corners.length; i++) {
+        for (const k of [0, i, i + 1]) {
+          f.p.push(corners[k].x, corners[k].y, corners[k].z);
+          f.uv.push(...uvs[k]);
+        }
+      }
+    },
+    meshes() {
+      return [...faces].map(([material, f]) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(f.p, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(f.uv, 2));
+        g.computeVertexNormals();
+        const mesh = new THREE.Mesh(g, material);
+        mesh.castShadow = mesh.receiveShadow = true;
+        return mesh;
+      });
+    },
+  };
+}
+
+export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
+  const group = new THREE.Group();
+  let buildings: FaiBuilding[] = [], built = false;
+  const solid = (colour: string, more: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color: colour, side: THREE.DoubleSide, ...more });
+  const sheet = corrugated();
+  const walls = ['#b9ad92', '#c6c8c6', '#8c9aa6', '#a99a80', '#d8d6cf', '#7f8f86'].map(c => solid(c, { map: sheet }));
+  const roofs = [solid('#8a8f94', { map: sheet }), solid('#5d6a72', { map: sheet })];
+  const roofColours = roofs.map(r => r.color.clone());
+  const doors = solid('#8f8b80', { map: sheet }), frame = solid('#4c4f52'), dark = solid('#33302d'), timber = solid('#a9713e');
+  const brick = solid('#9a4f36', { map: sheet }), panel = solid('#c9c2b4'), flat = solid('#6d6f70'), concrete = solid('#b9b7b0');
+  const glassLit = glazing(true);
+  const glass = solid('#ffffff', { map: glazing(false), emissive: '#ffffff', emissiveMap: glassLit, emissiveIntensity: 0 });
+  const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
+  const flatColour = flat.color.clone();
+
+  /** An upright rectangle from a to b, from height y0 to y1, its picture repeating every `tile` metres. */
+  const wall = (out: ReturnType<typeof gatherer>, m: THREE.Material, a: Corner, b: Corner, y0: number, y1: number, tile = 4, tall = y1 - y0) => {
+    const run = Math.hypot(b.x - a.x, b.z - a.z) / tile;
+    out.face(m, [a.clone().setY(y0), b.clone().setY(y0), b.clone().setY(y1), a.clone().setY(y1)], [[0, 0], [run, 0], [run, (y1 - y0) / tall], [0, (y1 - y0) / tall]]);
+  };
+  /** A box standing on its base, turned so that its width runs along `along`. */
+  const block = (out: ReturnType<typeof gatherer>, m: THREE.Material, centre: Corner, along: Corner, width: number, depth: number, height: number) => {
+    const u = along.clone().setY(0).normalize().multiplyScalar(width / 2), v = new THREE.Vector3(-u.z, 0, u.x).normalize().multiplyScalar(depth / 2);
+    const c = [centre.clone().sub(u).sub(v), centre.clone().add(u).sub(v), centre.clone().add(u).add(v), centre.clone().sub(u).add(v)];
+    for (let i = 0; i < 4; i++) wall(out, m, c[i], c[(i + 1) % 4], centre.y, centre.y + height);
+    out.face(m, c.map(p => p.clone().setY(centre.y + height)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  };
+  const sign = (out: ReturnType<typeof gatherer>, m: THREE.Material, middle: Corner, facing: Corner, width: number, height: number) => {
+    // Reads left to right for someone looking at the wall.
+    const right = new THREE.Vector3(facing.z, 0, -facing.x).normalize().multiplyScalar(width / 2);
+    const at = middle.clone().addScaledVector(facing, 0.25);
+    const low = at.y - height / 2, high = at.y + height / 2;
+    out.face(m, [at.clone().sub(right).setY(low), at.clone().add(right).setY(low), at.clone().add(right).setY(high), at.clone().sub(right).setY(high)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  };
+  const painted = (text: string, colour: string) => new THREE.MeshLambertMaterial({ map: lettering(text, colour, null), transparent: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+
+  function hangar(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number, n: number) {
+    const [lat, lon, width, depth, angle] = b.box;
+    const centre = local({ lat, lon }).setY(y);
+    const a = (angle * Math.PI) / 180;
+    // The ridge runs along the longer side.
+    const alongWidth = width >= depth;
+    const long = Math.max(width, depth), short = Math.min(width, depth);
+    const turned = a + (alongWidth ? 0 : Math.PI / 2);
+    const u = new THREE.Vector3(Math.cos(turned), 0, -Math.sin(turned)), v = new THREE.Vector3(-u.z, 0, u.x);
+    const big = long * short > 700;
+    const eaves = b.kind === 'hangar' ? (big ? 8.5 : 5.5) : 4 + 2 * chance(n + 3), rise = short * 0.13;
+    const at = (i: number, j: number, h: number) => centre.clone().addScaledVector(u, (i * long) / 2).addScaledVector(v, (j * short) / 2).setY(y + h);
+    const paint = walls[Math.floor(chance(n) * walls.length)], roof = roofs[chance(n + 7) < 0.6 ? 0 : 1];
+    for (const j of [-1, 1]) {
+      wall(out, paint, at(-1, j, 0), at(1, j, 0), y - 0.5, y + eaves);
+      // Roof slopes, overhanging a little.
+      const slope = [at(-1.01, j * 1.04, eaves), at(1.01, j * 1.04, eaves), at(1.01, 0, eaves + rise), at(-1.01, 0, eaves + rise)];
+      out.face(roof, slope, [[0, 0], [long / 4, 0], [long / 4, 1], [0, 1]]);
+    }
+    for (const i of [-1, 1]) {
+      wall(out, paint, at(i, -1, 0), at(i, 1, 0), y - 0.5, y + eaves);
+      out.face(paint, [at(i, -1, eaves), at(i, 1, eaves), at(i, 0, eaves + rise)], [[0, 0], [short / 4, 0], [short / 8, rise / eaves]]);
+    }
+    if (b.kind === 'hangar') {
+      // Sliding doors in the gable end nearer the runways' side of the field.
+      const end = u.dot(AIRSIDE) >= 0 ? 1 : -1, leaves = big ? 4 : 2, span = short * 0.82, high = eaves * 0.86;
+      for (let k = 0; k < leaves; k++) {
+        const out_ = 0.15 + (k % 2) * 0.2;
+        const from = at(end, 0, 0).addScaledVector(u, end * out_).addScaledVector(v, -span / 2 + (k * span) / leaves);
+        const to = from.clone().addScaledVector(v, span / leaves - 0.15);
+        wall(out, doors, from, to, y, y + high, 2);
+      }
+      block(out, frame, at(end, 0, high).addScaledVector(u, end * 0.3), v, span + 1, 0.5, 0.5);
+    }
+    // A person's door and a few small windows along each side.
+    for (const j of [-1, 1]) {
+      for (let s = -long / 2 + 5; s < long / 2 - 4; s += 9) {
+        const spot = centre.clone().addScaledVector(u, s).addScaledVector(v, j * (short / 2 + 0.12));
+        const door = chance(n + s) < 0.18;
+        wall(out, door ? frame : glass, spot, spot.clone().addScaledVector(u, door ? 1 : 1.6), y + (door ? 0 : 2), y + (door ? 2.2 : 3.2), door ? 1 : 4);
+      }
+    }
+    if (b.name && b.kind === 'hangar') {
+      const side = v.dot(AIRSIDE) >= 0 ? 1 : -1, facing = v.clone().multiplyScalar(side);
+      sign(out, painted(b.name.toUpperCase(), '#22303c'), centre.clone().addScaledVector(v, (side * short) / 2).setY(y + eaves - 1.6), facing, Math.min(long * 0.8, b.name.length * 1.5), 2.2);
+    }
+  }
+
+  function terminal(out: ReturnType<typeof gatherer>, b: FaiBuilding, y: number) {
+    const ring = b.ring.map(([lat, lon]) => local({ lat, lon }).setY(y));
+    const area = ring.reduce((sum, p, i) => sum + p.x * ring[(i + 1) % ring.length].z - ring[(i + 1) % ring.length].x * p.z, 0);
+    const edges = ring.map((from, i) => {
+      const to = ring[(i + 1) % ring.length], along = to.clone().sub(from), length = along.length();
+      along.normalize();
+      const facing = new THREE.Vector3(along.z, 0, -along.x).multiplyScalar(area > 0 ? 1 : -1);
+      return { from, to, along, length, facing };
+    });
+    // Red walls below, a long band of glass, and a pale fascia under a flat roof.
+    for (const e of edges) {
+      wall(out, brick, e.from, e.to, y - 0.5, y + 4.2);
+      wall(out, glass, e.from, e.to, y + 4.2, y + 8.6);
+      wall(out, panel, e.from, e.to, y + 8.6, y + 10.2);
+    }
+    const shape = ring.map(p => new THREE.Vector2(p.x, p.z));
+    for (const t of THREE.ShapeUtils.triangulateShape(shape, [])) out.face(flat, t.map(i => ring[i].clone().setY(y + 9.9)), [[0, 0], [1, 0], [1, 1]]);
+    // Heating plant on the roof.
+    const middle = local({ lat: b.box[0], lon: b.box[1] }).setY(y + 9.9);
+    for (const [x, z] of [[-18, -6], [4, 8], [22, -4]]) block(out, concrete, middle.clone().add(new THREE.Vector3(x, 0, z)), edges[0].along, 7, 4, 2.2);
+
+    const land = edges.filter(e => e.facing.dot(AIRSIDE) < -0.6 && e.length > 9);
+    for (const e of land) {
+      // The kerbside canopy: a timber soffit on tall dark steel columns.
+      const reach = 6;
+      const top = [e.from.clone(), e.to.clone(), e.to.clone().addScaledVector(e.facing, reach), e.from.clone().addScaledVector(e.facing, reach)];
+      out.face(timber, top.map(p => p.clone().setY(y + 6.2)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+      out.face(dark, top.map(p => p.clone().setY(y + 6.7)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+      wall(out, dark, top[3], top[2], y + 6.2, y + 6.7);
+      for (let s = 1; s < e.length; s += 6) block(out, dark, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, reach - 0.6).setY(y), e.along, 0.35, 0.35, 7.6);
+    }
+    const front = [...land].sort((p, q) => q.length - p.length)[0];
+    if (front) {
+      const mid = front.from.clone().lerp(front.to, 0.5);
+      sign(out, painted('FAIRBANKS INTERNATIONAL AIRPORT', '#14283c'), mid.clone().setY(y + 9.4), front.facing, Math.min(44, Math.max(24, front.length)), 2.4);
+      const pylon = mid.clone().addScaledVector(front.along, 9).addScaledVector(front.facing, 8).setY(y);
+      block(out, dark, pylon, front.along, 1.4, 0.5, 6);
+      sign(out, painted('ARRIVALS', '#ffffff'), pylon.clone().addScaledVector(front.facing, 0.05).setY(y + 5.2), front.facing, 1.3, 0.5);
+      carPark(out, mid, front.along, front.facing, y);
+    }
+
+    // Jet bridges out to the gates, from the longest walls facing the runways.
+    let gates = 0;
+    for (const e of edges.filter(e => e.facing.dot(AIRSIDE) > 0.6).sort((p, q) => q.length - p.length)) {
+      for (let s = Math.min(8, e.length / 2); s < e.length && gates < 4; s += 32) {
+        const root = e.from.clone().addScaledVector(e.along, s).setY(y);
+        if (withinAny([b], ...latLon(root.clone().addScaledVector(e.facing, 12)))) continue;
+        const elbow = root.clone().addScaledVector(e.facing, 9), head = elbow.clone().addScaledVector(e.facing, 12).addScaledVector(e.along, 6);
+        for (const [from, to] of [[root, elbow], [elbow, head]]) {
+          const d = to.clone().sub(from);
+          block(out, panel, from.clone().lerp(to, 0.5).setY(y + 3.6), d, d.length(), 2.8, 2.9);
+          block(out, glass, from.clone().lerp(to, 0.5).setY(y + 4.6), d, d.length() - 1, 2.9, 1);
+        }
+        block(out, concrete, elbow.clone().setY(y + 3.4), e.along, 4, 4, 3.4);
+        block(out, frame, head, e.facing, 4, 4.2, 6.6);
+        block(out, frame, elbow.clone().lerp(head, 0.7), e.along, 0.6, 0.6, 3.6);
+        gates++;
+      }
+    }
+  }
+
+  /** The inverse of `local`, near the terminal: enough to ask whether a point is indoors. */
+  const latLon = (p: Corner): [number, number] => {
+    const at = buildings[0].ring[0], o = local({ lat: at[0], lon: at[1] });
+    return [at[0] - (p.z - o.z) / 111320, at[1] + (p.x - o.x) / (111320 * Math.cos((at[0] * Math.PI) / 180))];
+  };
+
+  /** Rows of parked cars and their lamp posts, across the road from the doors. */
+  function carPark(out: ReturnType<typeof gatherer>, mid: Corner, along: Corner, facing: Corner, y: number) {
+    const paints = ['#8f1f1f', '#20344f', '#d9dadb', '#2b2d30', '#7a7f84', '#3f5a45'].map(c => solid(c));
+    let n = 0;
+    for (const out_ of [34, 41, 56, 63, 78, 85]) {
+      for (let s = -66; s <= 66; s += 3) {
+        n++;
+        const at = mid.clone().addScaledVector(along, s).addScaledVector(facing, out_).setY(y);
+        if (chance(n) > 0.55 || withinAny(buildings, ...latLon(at))) continue;
+        const paint = paints[Math.floor(chance(n + 1) * paints.length)];
+        block(out, paint, at.clone().setY(y + 0.35), facing, 4.5, 1.9, 0.75);
+        block(out, frame, at.clone().setY(y + 1.1), facing, 2.3, 1.75, 0.65);
+      }
+    }
+    for (const out_ of [28, 49, 71]) {
+      for (let s = -60; s <= 60; s += 30) {
+        const at = mid.clone().addScaledVector(along, s).addScaledVector(facing, out_).setY(y);
+        if (withinAny(buildings, ...latLon(at))) continue;
+        block(out, frame, at, along, 0.25, 0.25, 10);
+        block(out, lamp, at.clone().setY(y + 10), along, 1.6, 0.6, 0.35);
+      }
+    }
+  }
+
+  function build() {
+    const out = gatherer();
+    for (const [n, b] of buildings.entries()) {
+      const y = heightAt({ lat: b.box[0], lon: b.box[1] });
+      if (y === null) return false; // Elevation still loading.
+      if (b.kind === 'terminal') terminal(out, b, y);
+      else hangar(out, b, y, n);
+    }
+    group.add(...out.meshes());
+    return true;
+  }
+
+  function clear() {
+    for (const child of group.children) (child as THREE.Mesh).geometry.dispose();
+    group.clear();
+    built = false;
+  }
+
+  return {
+    group,
+    clear,
+    get waiting() { return 0; },
+    load(data: FaiBuilding[]) {
+      // The terminal first: the helpers measure from its outline.
+      buildings = [...data].sort((a, b) => Number(b.kind === 'terminal') - Number(a.kind === 'terminal'));
+    },
+    setConditions(daylight: number, snow: number) {
+      const night = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
+      glass.emissiveIntensity = night;
+      lamp.color.set(night > 0.3 ? '#ffd08a' : '#6b6558');
+      roofs.forEach((r, i) => r.color.copy(roofColours[i]).lerp(new THREE.Color('#e9eef4'), snow * 0.9));
+      flat.color.copy(flatColour).lerp(new THREE.Color('#dfe5ec'), snow * 0.9);
+    },
+    update(at: LatLon, show: boolean) {
+      group.visible = show;
+      if (!show || !buildings.length || distanceNm(at, { lat: buildings[0].box[0], lon: buildings[0].box[1] }) > SHOW_NM) {
+        group.visible = false;
+        return;
+      }
+      if (!built) built = build();
+    },
+  };
+}

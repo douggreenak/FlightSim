@@ -137,7 +137,9 @@ async function main() {
   }
   if (link.aircraft && link.aircraft in AIRCRAFT) aircraftSelect.value = link.aircraft;
   // Scenery can arrive after the flight has started.
-  json('data/buildings.json').then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
+  // The airport first, so that the town's plain boxes can leave its buildings out.
+  json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
+    .then(() => json('data/buildings.json')).then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
   json('data/roads.json').then(scene.loadRoads).catch(e => console.warn('No roads', e));
   json('data/landmarks.json').then(scene.loadLandmarks).catch(e => console.warn('No railway or pipeline', e));

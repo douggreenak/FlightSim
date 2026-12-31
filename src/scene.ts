@@ -7,6 +7,7 @@ import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield
 import { asphalt, createAirports } from './terrain/airport';
 import { type Moon, visibilityInCloud, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
+import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
@@ -80,6 +81,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let snowLying = 0;
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
+  const fieldFai = createFai(local, terrain.heightAt);
+  scene.add(fieldFai.group);
+  /** Its buildings, which the plain boxes of the town must leave out. */
+  let faiList: FaiBuilding[] = [];
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(streets.group);
   const traffic = createTraffic(local, terrain.heightAt);
@@ -123,6 +128,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     terrain.clear();
     grass.clear();
     buildings.clear();
+    fieldFai.clear();
     streets.clear();
     traffic.clear();
     landmarks.clear();
@@ -243,6 +249,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
     buildings.update(p, scenery);
+    fieldFai.update(p, scenery);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, scenery, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
@@ -366,6 +373,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     bridges.setBrightness(ground);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
+    fieldFai.setConditions(ground, snow);
     runways.setBrightness(ground);
     runways.setSnow(snow);
     airfields.setSnow(snow);
@@ -406,7 +414,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   };
 
   const loadBuildings = (list: Building[]) => {
-    buildings.load(list);
+    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1])));
     terrain.setTown(list);
   };
   const loadWater = (data: Water) => {
@@ -444,7 +452,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What the last frame cost to draw. */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  return { project, cost, instruments, busy, loadBuildings, loadFai: (list: FaiBuilding[]) => {
+    faiList = list;
+    fieldFai.load(list);
+  }, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);
