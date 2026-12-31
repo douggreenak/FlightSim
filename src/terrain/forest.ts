@@ -1,8 +1,11 @@
 /** Trees are placed where the satellite picture looks like forest: dark, green and grainy. */
 export const GRID = 40;
 
-/** Positions as fractions (u east, v south) of a tile, from a GRID x GRID copy of its imagery, top row north. */
-export function treeSpots(rgba: Uint8ClampedArray): [number, number][] {
+/**
+ * Positions as fractions (u east, v south) of a tile, from a GRID x GRID copy of its imagery, top row north.
+ * Wide tiles ask for `extra` more trees in each square, to keep their stands as thick as the close ones.
+ */
+export function treeSpots(rgba: Uint8ClampedArray, extra = 0): [number, number][] {
   const luma = (x: number, y: number) => {
     const i = (Math.max(0, Math.min(GRID - 1, y)) * GRID + Math.max(0, Math.min(GRID - 1, x))) * 4;
     return 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
@@ -23,14 +26,14 @@ export function treeSpots(rgba: Uint8ClampedArray): [number, number][] {
         return ((k ^ (k >>> 13)) >>> 0) / 4294967296;
       };
       const within = (v: number) => Math.max(0, Math.min(0.999, v));
-      spots.push([within((x + jitter(1) * 1.8 - 0.4) / GRID), within((y + jitter(2) * 1.8 - 0.4) / GRID)]);
+      for (let e = 0; e <= extra; e++) spots.push([within((x + jitter(1 + 2 * e) * 1.8 - 0.4) / GRID), within((y + jitter(2 + 2 * e) * 1.8 - 0.4) / GRID)]);
       // Spruce grows in dense stands with gaps between, not evenly spaced: some patches get a second tree beside each.
       const stand = (() => {
         let k = Math.imul(Math.floor(x / 4) * 374761393 + Math.floor(y / 4) * 668265263, 1274126177);
         k = Math.imul(k ^ (k >>> 15), 2246822519);
         return ((k ^ (k >>> 13)) >>> 0) / 4294967296;
       })();
-      if (jitter(3) < (stand > 0.45 ? 0.75 : 0.1)) spots.push([within((x + jitter(4) * 2.4 - 0.7) / GRID), within((y + jitter(5) * 2.4 - 0.7) / GRID)]);
+      if (jitter(6) < (stand > 0.45 ? 0.75 : 0.1)) spots.push([within((x + jitter(7) * 2.4 - 0.7) / GRID), within((y + jitter(8) * 2.4 - 0.7) / GRID)]);
     }
   }
   return spots;

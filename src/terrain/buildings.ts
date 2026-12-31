@@ -5,18 +5,23 @@ import type { Shadows } from './shadows';
 /** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from OpenStreetMap. */
 export type Building = [number, number, number, number, number, number];
 
-const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 3.5;
+const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 5.5;
 
 /** Answers whether a place is on a building, or close enough for a tree there to grow into it. */
 export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
   const size = 0.002, cells = new Map<string, ArrayLike<number>[]>();
   const key = (lat: number, lon: number) => `${Math.floor(lat / size)},${Math.floor(lon / (size * 2))}`;
   for (const b of buildings) {
-    // Listed in every square its corners can reach.
+    // Listed in every square its footprint can reach, including those between the corners of a big roof.
     const reach = Math.hypot(b[2], b[3]) / 2 + margin, dLat = reach / 111320, dLon = dLat / Math.cos((b[0] * Math.PI) / 180);
-    for (const k of new Set([-1, 1].flatMap(i => [-1, 1].map(j => key(b[0] + i * dLat, b[1] + j * dLon))))) {
-      if (!cells.has(k)) cells.set(k, []);
-      cells.get(k)!.push(b);
+    const y0 = Math.floor((b[0] - dLat) / size), y1 = Math.floor((b[0] + dLat) / size);
+    const x0 = Math.floor((b[1] - dLon) / (size * 2)), x1 = Math.floor((b[1] + dLon) / (size * 2));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const k = `${y},${x}`;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k)!.push(b);
+      }
     }
   }
   return (lat: number, lon: number) => (cells.get(key(lat, lon)) ?? []).some(b => {
@@ -88,13 +93,19 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         roof *= 1.0 + (speckle(q * 2.5) - 0.5) * 0.2 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
         roof *= 0.82 + 0.36 * speckle(q / 6.0 + vLot * 40.0);
         float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
-        vec2 plot = floor(q / 7.0), in_ = fract(q / 7.0) * 7.0;
-        float there = step(0.72, fract(sin(dot(plot + floor(vLot * 64.0 + 0.5) * 0.7, vec2(41.3, 289.1))) * 43758.5453))
-          * step(300.0, vSize.x * vSize.z) * step(2.0, edge);
-        float unit = there * step(2.0, in_.x) * step(in_.x, 4.6) * step(2.2, in_.y) * step(in_.y, 4.2);
-        float shadowed = there * step(2.7, in_.x) * step(in_.x, 5.4) * step(2.9, in_.y) * step(in_.y, 5.0) * (1.0 - unit);
+        // Rooftop plant: each building has its own spacing and share of boxes, and each box its own size, place and shade.
+        float spacing = 6.0 + 6.0 * fract(vLot * 13.0), dense = 0.55 + 0.35 * fract(vLot * 29.0);
+        vec2 plot = floor(q / spacing), in_ = fract(q / spacing) * spacing;
+        vec2 lot = plot + floor(vLot * 64.0 + 0.5) * 0.7;
+        vec4 dice = vec4(chance(lot * 1.37 + 3.1), chance(lot * 2.11 + 7.7), chance(lot * 0.73 + 1.9), chance(lot * 1.91 + 5.3));
+        vec2 from = (0.08 + 0.3 * dice.xy) * spacing, wide = (0.2 + 0.3 * dice.zw) * spacing;
+        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(300.0, vSize.x * vSize.z) * step(2.0, edge);
+        vec2 inside = step(from, in_) * step(in_, from + wide);
+        float unit = there * inside.x * inside.y;
+        vec2 umbra = step(from + 0.5, in_) * step(in_, from + wide + 1.2);
+        float shadowed = there * umbra.x * umbra.y * (1.0 - unit);
         roof = mix(roof, roof * 0.55, shadowed);
-        roof = mix(roof, vec3(0.5, 0.52, 0.53), unit);
+        roof = mix(roof, vec3(0.42, 0.44, 0.45) + 0.14 * dice.x + vec3(0.03, 0.0, -0.03) * (dice.w - 0.5), unit);
         float rim = 1.0 - step(0.45, edge);
         roof = mix(roof, diffuseColor.rgb * 1.15, rim);
         roof *= 1.0 - 0.25 * step(0.45, edge) * (1.0 - smoothstep(0.45, 1.6, edge));
@@ -113,10 +124,19 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     [0.5, 0, 0.5], [0.5, 0, -0.5], [0.5, 1, 0], [-0.5, 0, -0.5], [-0.5, 0, 0.5], [-0.5, 1, 0],
   ].map(p => new THREE.Vector3(...(p as [number, number, number]))));
   gable.computeVertexNormals();
+  // A hipped roof: the same, with the ends sloping too.
+  const hip = new THREE.BufferGeometry().setFromPoints([
+    [-0.5, 0, 0.5], [0.5, 0, 0.5], [0.25, 1, 0], [-0.5, 0, 0.5], [0.25, 1, 0], [-0.25, 1, 0],
+    [0.5, 0, -0.5], [-0.5, 0, -0.5], [-0.25, 1, 0], [0.5, 0, -0.5], [-0.25, 1, 0], [0.25, 1, 0],
+    [0.5, 0, 0.5], [0.5, 0, -0.5], [0.25, 1, 0], [-0.5, 0, -0.5], [-0.5, 0, 0.5], [-0.25, 1, 0],
+  ].map(p => new THREE.Vector3(...(p as [number, number, number]))));
+  hip.computeVertexNormals();
   const roofing = new THREE.MeshLambertMaterial();
   const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
   /** Houses get pitched roofs; large buildings stay flat. */
   const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
+  /** About one house in four has its roof sloping at the ends too. */
+  const hipped = ([, , width, depth, angle]: Building) => (Math.floor(width * 3 + depth * 7 + angle)) % 4 === 0;
   const colours = ['#b9b4a8', '#989ea3', '#a38b78', '#d6d3ca', '#7d8a94', '#8f6a60', '#c2b49a'].map(c => new THREE.Color(c));
 
   function make(list: Building[]): THREE.Group | undefined {
@@ -126,10 +146,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (h === null) return undefined; // Elevation still loading.
       ground.push(h);
     }
-    const houses = list.filter(pitched).length;
-    const boxes = new THREE.InstancedMesh(box, walls, list.length), tops = new THREE.InstancedMesh(gable, roofing, houses);
+    const houses = list.filter(b => pitched(b) && !hipped(b)).length, hips = list.filter(b => pitched(b) && hipped(b)).length;
+    const boxes = new THREE.InstancedMesh(box, walls, list.length), tops = new THREE.InstancedMesh(gable, roofing, houses), hipTops = new THREE.InstancedMesh(hip, roofing, hips);
     const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    let roof = 0;
+    let roof = 0, hipRoof = 0;
     list.forEach((b, i) => {
       const [lat, lon, width, depth, angle, height] = b;
       const at = local({ lat, lon }).setY(ground[i] - 0.5);
@@ -142,11 +162,18 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       turn.setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
       at.y += height + 0.5;
       const span = Math.min(width, depth);
-      tops.setMatrixAt(roof, matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, span * 0.35, span + 0.6)));
-      tops.setColorAt(roof++, roofs[(width + depth * 5 + angle * 3) % roofs.length]);
+      matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, span * 0.35, span + 0.6));
+      const colour = roofs[(width + depth * 5 + angle * 3) % roofs.length];
+      if (hipped(b)) {
+        hipTops.setMatrixAt(hipRoof, matrix);
+        hipTops.setColorAt(hipRoof++, colour);
+      } else {
+        tops.setMatrixAt(roof, matrix);
+        tops.setColorAt(roof++, colour);
+      }
     });
     const group = new THREE.Group();
-    for (const mesh of houses ? [boxes, tops] : [boxes]) {
+    for (const mesh of [boxes, ...(houses ? [tops] : []), ...(hips ? [hipTops] : [])]) {
       mesh.computeBoundingSphere();
       group.add(mesh);
     }

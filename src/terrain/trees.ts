@@ -84,12 +84,12 @@ function spray(bare: boolean) {
 }
 
 /** Spruce and birch, the two common trees round Fairbanks, a few triangles each. */
-export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
+export function createTreeKinds(shadows: Shadows, reach: { value: number }, ringReach: { value: number }) {
   // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
   // so that the wood thins out instead of stopping along the side of a tile.
-  const thinned = (material: THREE.MeshLambertMaterial, leafy = false, width = { value: 1 }) => {
+  const thinned = (material: THREE.MeshLambertMaterial, leafy = false, width = { value: 1 }, range = reach) => {
     material.onBeforeCompile = shader => {
-      shader.uniforms.reach = reach;
+      shader.uniforms.reach = range;
       shader.uniforms.width = width;
       shader.vertexShader = `uniform float reach, width;
         float scatter(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -155,7 +155,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
-  const solid = (width?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width);
+  const solid = (width?: { value: number }, range?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width, range);
   /** A bare birch seen from far off is a thin grey thing, not a ball. */
   const bare = { value: 1 };
   const needles = boughs(), leaves = spray(false), twigs = spray(true);
@@ -165,13 +165,14 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
   };
   // Lifted a little to make up for the shade painted into the pictures and the gaps between them.
   const kinds = [
-    { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
-    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
+    { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#5d6f66'), lift: 1.45 },
+    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#86827f'), lift: 1.4 },
   ];
   const gold = new THREE.Color('#b8922c');
   const colour = (amount: number, autumn: number) => kinds.forEach((k, kind) => {
     // Only the birch turns; spruce stays dark.
     k.distant.color.copy(k.summer).lerp(gold, kind === 1 ? autumn : 0).lerp(k.winter, amount);
+    k.ring.color.copy(k.distant.color);
     k.material.color.copy(k.distant.color).multiplyScalar(k.lift);
   });
   let snow = 0, autumn = 0;
@@ -192,18 +193,48 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
       autumn = amount;
       season();
     },
-    /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
-    plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
+    /**
+     * Stands of cheap trees on the wider tiles, past where single trees are planted. Each is bigger than a
+     * close one, since the places are further apart, and all shrink away at the edge of `ringReach`.
+     */
+    plantRing(places: THREE.Vector3[], scale: number): THREE.InstancedMesh[] {
       const chosen: THREE.Vector3[][] = [[], []];
-      // Birches grow in stands, so pick them by neighbourhood with a little mixing.
-      places.forEach((at, i) => chosen[Math.sin(at.x / 70) * Math.cos(at.z / 55) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push(at));
+      places.forEach((at, i) => chosen[Math.sin(at.x / 300) * Math.cos(at.z / 230) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push(at));
       const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
       return chosen.flatMap((list, kind) => {
         if (!list.length) return [];
-        const mesh = new THREE.InstancedMesh(kinds[kind].geometry, kinds[kind].material, list.length);
+        const mesh = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].ring, list.length);
         list.forEach((at, i) => {
-          const k = 0.55 + ((i * 7919) % 100) / 110, wide = 0.8 + ((i * 101) % 50) / 100;
+          const k = (0.6 + ((i * 7919) % 100) / 100) * scale, wide = 0.8 + ((i * 101) % 50) / 100;
           mesh.setMatrixAt(i, matrix.compose(at, turn.setFromAxisAngle(up, i * 2.4), size.set(k * wide, k, k * wide)));
+          const shade = 0.75 + ((i * 3571) % 100) / 200;
+          mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
+        });
+        mesh.computeBoundingSphere();
+        mesh.userData.near = false;
+        return [mesh];
+      });
+    },
+    /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
+    plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
+      const chosen: { at: THREE.Vector3; small?: boolean }[][] = [[], []];
+      // Birches grow in stands, so pick them by neighbourhood with a little mixing.
+      places.forEach((at, i) => chosen[Math.sin(at.x / 70) * Math.cos(at.z / 55) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push({ at }));
+      // Willow and alder shrubs, and young spruce, crowd in beside the trees, so the ground between them is not bare.
+      places.forEach((at, i) => {
+        if (i % 3) return;
+        const turn = i * 2.1, away = 2.5 + ((i * 53) % 40) / 10;
+        chosen[i % 9 ? 1 : 0].push({ at: new THREE.Vector3(at.x + Math.cos(turn) * away, at.y - 0.15, at.z + Math.sin(turn) * away), small: true });
+      });
+      const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color();
+      return chosen.flatMap((list, kind) => {
+        if (!list.length) return [];
+        const mesh = new THREE.InstancedMesh(kinds[kind].geometry, kinds[kind].material, list.length);
+        list.forEach(({ at, small }, i) => {
+          const k = small ? 0.2 + ((i * 7919) % 100) / 330 : 0.55 + ((i * 7919) % 100) / 110, wide = (0.8 + ((i * 101) % 50) / 100) * (small && kind === 1 ? 1.5 : 1);
+          // A slight lean, more on the shrubs.
+          turn.setFromAxisAngle(up, i * 2.4).premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * (small ? 0.02 : 0.008), 0, (((i * 59) % 11) - 5) * (small ? 0.02 : 0.008))));
+          mesh.setMatrixAt(i, matrix.compose(at, turn, size.set(k * wide, k, k * wide)));
           const shade = 0.75 + ((i * 3571) % 100) / 200;
           mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
         });

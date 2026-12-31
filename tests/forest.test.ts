@@ -23,4 +23,9 @@ describe('forest', () => {
       expect(treeSpots(ground([...colour], grain))).toHaveLength(0);
     }
   });
+  it('plants more, inside the same square, when a wide tile asks for them', () => {
+    const one = treeSpots(ground([50, 85, 55], 10)), two = treeSpots(ground([50, 85, 55], 10), 1);
+    expect(two.length).toBe(one.length * 2);
+    for (const [u, v] of two) expect(u >= 0 && u < 1 && v >= 0 && v < 1).toBe(true);
+  });
 });

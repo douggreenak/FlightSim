@@ -36,3 +36,14 @@ test('grass keeps clear of mapped water and the margin the ground shader paints 
   expect(nearWater(fine, 294.5 / 512, 0.5)).toBe(true);
   expect(nearWater(fine, 285 / 512, 0.5)).toBe(false);
 });
+
+it('knows the middle of a building wider than a grid square', async () => {
+  const { builtOn } = await import('../src/terrain/buildings');
+  // The Chena warehouse: 263 m by 184 m, wider than the 220 m squares it is looked up in.
+  const on = builtOn([[64.84105, -147.83972, 263, 184, 0, 8]], 5);
+  const east = (m: number) => -147.83972 + m / (111320 * Math.cos((64.84105 * Math.PI) / 180));
+  const north = (m: number) => 64.84105 + m / 111320;
+  for (const dy of [-80, -40, 0, 40, 80]) for (const dx of [-120, -60, 0, 60, 120]) expect(on(north(dy), east(dx))).toBe(true);
+  expect(on(north(0), east(140))).toBe(false);
+  expect(on(north(100), east(0))).toBe(false);
+});
