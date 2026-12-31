@@ -107,7 +107,7 @@ async function main() {
   const wanted = new URLSearchParams(location.search).get('quality') ?? lookup('quality');
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
   let tier: Tier = choice === 'auto' ? startTier(hints, recall(lookup('quality-auto'), Date.now())) : choice;
-  const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: DETAIL[tier].msaa });
+  const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: DETAIL[tier].msaa, tier });
 
   const fai = airports.find(a => a.id === 'FAI')!;
   const main = fai.runways.find(r => r.id === '02L/20R')!;

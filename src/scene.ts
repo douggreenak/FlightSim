@@ -4,7 +4,8 @@ import { AERIAL } from './aerial';
 import { airFor, type AirKind, type AirState } from './atmos';
 import { createSkyLut, hazeShare } from './skyLut';
 import { createSkyBake } from './skyBake';
-import { createAircraft, setLampGlare, setLowDetail, type AircraftId, type Motion, parkedJet } from './aircraft3d';
+import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, textureUse, type AircraftId, type Motion, parkedJet } from './aircraft3d';
+import { TEXTURE_CAP } from './textureBudget';
 import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
 import { auroraFor, DEFAULT_KP } from './aurora';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
@@ -48,7 +49,7 @@ export interface Airport {
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
 /** `antialias` is fixed when the canvas is first used, so main.ts decides it from the tier it starts on. */
-export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean } = {}) {
+export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean; /** The tier it starts on, so that the aircraft's pictures are loaded at the right size the first time. */ tier?: keyof typeof DETAIL } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: options.antialias ?? true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -339,6 +340,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const sun = new THREE.DirectionalLight('#ffffff', 1.2);
   sun.position.set(-1, 2, 1);
   scene.add(sun);
+  if (options.tier) setTextureCap(TEXTURE_CAP[options.tier]);
   const aircraftFor = createAircraft(envMap, () => { setAircraft(flying); night(); });
   let flying: AircraftId = 'c172';
   let model = aircraftFor(flying);
@@ -363,6 +365,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   shadow.use(model.group, model.wheels);
   function setAircraft(id: AircraftId) {
     scene.remove(model.group, model.cockpit);
+    // The one leaving keeps its place in the list but gives its graphics memory back (the 737 holds about 350 MB of pictures).
+    if (flying !== id) releaseGpu(model.group, model.cockpit);
     flying = id;
     model = aircraftFor(id);
     model.setEffects(windowLayer);
@@ -637,6 +641,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The weather layer over the windscreen costs a window's worth of fill: not on Low.
     windowLayer = name !== 'low';
     setLowDetail(name === 'low');
+    setTextureCap(TEXTURE_CAP[name]);
     model.setEffects(windowLayer);
     lut.setAerial(name !== 'low');
     fullClouds = name !== 'low';
@@ -718,7 +723,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What the last frame cost to draw, and how much sits in graphics memory (to see a leak: these should stay level across aircraft swaps). */
   const cost = () => {
     const t = terrain.trees();
-    return `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures, `
+    const pictures = textureUse(texture => renderer.properties.has(texture));
+    return `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures (aircraft ${pictures.count}, about ${Math.round(pictures.megabytes)} MB), `
       + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit`;
   };
 

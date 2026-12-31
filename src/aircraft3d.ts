@@ -16,6 +16,7 @@ import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
 import { cabinLight, shadeCabin } from './cabinShade';
 import { buildDecor } from './jetDecor';
+import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
 
 export type AircraftId = 'c172' | 'b738max';
 
@@ -27,7 +28,88 @@ interface MaterialInfo { map: string | null; color: [number, number, number]; op
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
 const textures = new Map<string, THREE.Texture>();
-const loader = new THREE.TextureLoader();
+const imageLoader = new THREE.ImageLoader();
+/** Where each file picture came from and its size on disk, to draw it again at another size (see `setTextureCap`). */
+const sources = new Map<THREE.Texture, { url: string; width: number; height: number }>();
+let textureCap = TEXTURE_CAP.high;
+
+/**
+ * Fills `t` from a file, drawn no larger than the tier's cap. A picture that fits is used as it is (the browser may
+ * forget its pixels and decode it again, so it costs little memory off screen); a larger one is scaled by the
+ * browser as it goes, and the full-size copy is let go.
+ */
+function fill(t: THREE.Texture, url: string) {
+  // Only the newest request for a picture counts: the tier may change again while a file is still on its way.
+  const ticket = (t.userData.ticket = ((t.userData.ticket as number | undefined) ?? 0) + 1);
+  imageLoader.load(url, img => {
+    if (t.userData.ticket !== ticket) return;
+    const width = img.naturalWidth, height = img.naturalHeight, [w, h] = fitSize(width, height, textureCap);
+    sources.set(t, { url, width, height });
+    const current = t.image as { width: number; height: number } | undefined;
+    const set = (image: TexImageSource, flipped: boolean) => {
+      // A picture of another size needs a new GPU allocation.
+      if (current) t.dispose();
+      const old = t.image as unknown;
+      t.image = image;
+      if (old instanceof ImageBitmap && old !== image) old.close();
+      t.flipY = !flipped;
+      t.needsUpdate = true;
+    };
+    if (current && current.width === w && current.height === h) return;
+    if (w === width && h === height) set(img, false);
+    else {
+      createImageBitmap(img, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', imageOrientation: 'flipY', premultiplyAlpha: 'none' })
+        .then(bitmap => { if (t.userData.ticket === ticket) set(bitmap, true); else bitmap.close(); }, () => { if (t.userData.ticket === ticket) set(img, false); });
+    }
+  });
+}
+
+/** The tier's picture size limit changed: pictures already loaded are drawn again at the new size (the files come from the browser's cache). */
+export function setTextureCap(cap: number) {
+  if (cap === textureCap) return;
+  textureCap = cap;
+  for (const [t, { url, width, height }] of sources) {
+    const current = t.image as { width: number; height: number } | undefined, [w, h] = fitSize(width, height, cap);
+    if (current && (current.width !== w || current.height !== h)) fill(t, url);
+  }
+}
+
+/** How many pictures the aircraft hold in graphics memory, and roughly how much (8-bit colour with mipmaps), for the debug readout. */
+export function textureUse(uploaded: (t: THREE.Texture) => boolean) {
+  let count = 0, bytes = 0;
+  const seen = new Set<THREE.Texture>();
+  for (const t of textures.values()) {
+    const image = t.image as { width?: number; height?: number } | undefined;
+    if (seen.has(t) || !image?.width || !uploaded(t)) continue;
+    seen.add(t);
+    count++;
+    bytes += textureBytes(image.width, image.height!);
+  }
+  return { count, megabytes: bytes / 2 ** 20 };
+}
+
+/**
+ * Lets go of the graphics memory of an aircraft that is not on show: its pictures and its meshes. They go up again by
+ * themselves the next time it is drawn, so swapping back costs a moment and nothing else. The sky reflections and
+ * anything else drawn into by the renderer are left alone.
+ */
+export function releaseGpu(...roots: THREE.Object3D[]) {
+  const done = new Set<unknown>();
+  const free = (t: unknown) => {
+    const tex = t as THREE.Texture | null | undefined;
+    if (!tex?.isTexture || tex.isRenderTargetTexture || done.has(tex)) return;
+    done.add(tex);
+    tex.dispose();
+  };
+  for (const root of roots) root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (!done.has(mesh.geometry)) { done.add(mesh.geometry); mesh.geometry.dispose(); }
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      for (const value of Object.values(m)) free(value);
+    }
+  });
+}
 let clothGrain: THREE.Texture | undefined;
 /** Low graphics leaves out the normal maps and the grime: a phone or an old laptop has no memory to spare for them. */
 let lowDetail = (() => {
@@ -42,7 +124,8 @@ function dataTexture(name: string) {
   const key = `data:${name}`;
   let t = textures.get(key);
   if (!t) {
-    t = loader.load(`${base()}tex/${name}`);
+    t = new THREE.Texture();
+    fill(t, `${base()}tex/${name}`);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 8;
     textures.set(key, t);
@@ -54,7 +137,8 @@ function dataTexture(name: string) {
 function texture(name: string, lettering = false) {
   let t = textures.get(name);
   if (!t) {
-    t = loader.load(`${base()}tex/${name}`);
+    t = new THREE.Texture();
+    fill(t, `${base()}tex/${name}`);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.generateMipmaps = true;
@@ -102,10 +186,9 @@ function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: numb
     made.wrapS = made.wrapT = THREE.RepeatWrapping;
     made.anisotropy = 8;
     picture.onload = () => {
-      canvas.width = picture.naturalWidth;
-      canvas.height = picture.naturalHeight;
+      [canvas.width, canvas.height] = fitSize(picture.naturalWidth, picture.naturalHeight, textureCap);
       const g = canvas.getContext('2d')!;
-      g.drawImage(picture, 0, 0);
+      g.drawImage(picture, 0, 0, canvas.width, canvas.height);
       paint(g, canvas.width);
       made.needsUpdate = true;
     };
@@ -361,7 +444,11 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Gives each paint its picture in this model: which of the model's pictures are `part` of a livery is named by `kind`. */
   const repaint = (kinds: Record<string, string>) => list.forEach((info, i) => {
     const part = info.map?.match(/Liveries-N6575E-(fuselage|wing|tail|prop)\.webp$/)?.[1];
-    if (part && kinds[part]) materials[i].map = texture(kinds[part], !!info.decal);
+    if (!part || !kinds[part]) return;
+    const before = materials[i].map;
+    materials[i].map = texture(kinds[part], !!info.decal);
+    // A paint no longer worn gives its graphics memory back (about 70 MB for a Cessna livery); it goes up again if it is chosen again.
+    if (before && before !== materials[i].map) before.dispose();
   });
   return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, backlit, materials, list, windows, yaw, repaint };
 }
