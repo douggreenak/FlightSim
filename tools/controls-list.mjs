@@ -232,10 +232,16 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await keyUp('KeyR');
     let s = await state();
     check('full power from the runway reaches flying speed', s.ias > (jet ? 130 : 50) && s.throttle === 1, [s.ias, s.throttle]);
-    await keyDown('ArrowDown');
-    s = await until(x => x.alt > s.alt + 100, 60000);
-    await keyUp('ArrowDown');
-    check('pulling back takes off', !s.wreck, s.wreck);
+    // As a pilot would: ease off once the nose is up, or a slow machine holds the key long enough to strike the tail.
+    const ground = s.alt, end = Date.now() + 90000;
+    let held = false;
+    do {
+      s = await state();
+      const pull = s.pitch < 7;
+      if (pull !== held) await ((held = pull) ? keyDown : keyUp)('ArrowDown');
+    } while (s.alt < ground + 100 && !s.wreck && Date.now() < end);
+    if (held) await keyUp('ArrowDown');
+    check('pulling back takes off', !s.wreck && s.alt >= ground + 100, s.wreck || [s.alt, ground]);
     if (!jet) return;
     // A rejected take-off: power off and reverse.
     await open(`aircraft=${id}`);
