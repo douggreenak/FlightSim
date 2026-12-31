@@ -111,7 +111,7 @@ export function createSkyDome(air: Atmosphere) {
             vec3 face = across - moonDir * sqrt(1.0 - r);
             float light = smoothstep(-0.08, 0.15, dot(face, sunDir));
             float seas = 0.8 + 0.2 * smoothstep(0.35, 0.65, layers(across.xy * 2.3 + across.z * 1.7 + 4.0));
-            colour = mix(colour, vec3(0.93, 0.92, 0.86) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.55, daylight));
+            colour = mix(colour, mix(vec3(0.93, 0.92, 0.86), colour + 0.3, daylight * 0.8) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.6, daylight));
           }
         }
         colour += vec3(0.55, 0.6, 0.72) * pow(max(to, 0.0), 1500.0) * 0.12 * moonLit * clear * (1.0 - daylight) * step(0.0, moonDir.y);
@@ -134,7 +134,9 @@ export function createSkyDome(air: Atmosphere) {
         }
         vec3 cell = floor(d * 420.0);
         float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        colour += vec3(step(0.9985, star) * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 2.5);
+        // Round points, not the squares of the grid they are drawn from.
+        float round = smoothstep(0.55, 0.15, length(fract(d * 420.0) - 0.5));
+        colour += vec3(step(0.998, star) * round * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 5.0);
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
       }`,

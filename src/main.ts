@@ -1,7 +1,7 @@
 import moduleUrl from '@0x62/jsbsim-wasm/wasm/module?url';
 import wasmUrl from '@0x62/jsbsim-wasm/wasm/binary?url';
 import geomagnetism from 'geomagnetism';
-import { bearingTrue, destination, distanceNm, wrap360, type LatLon } from './nav/geo';
+import { bearing3, bearingTrue, destination, distanceNm, wrap360, type LatLon } from './nav/geo';
 import { buildChallenges } from './challenges';
 import { readAdf } from './nav/adf';
 import { gpsReading } from './nav/gps';
@@ -16,7 +16,7 @@ import { createTouch } from './ui/touch';
 import { nextScale } from './resolution';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
-import { markerOver, readVor, receives, type Navaid } from './nav/vor';
+import { hasAzimuth, markerOver, readVor, receives, type Navaid } from './nav/vor';
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation } from './sky';
@@ -62,7 +62,7 @@ async function main() {
   const aircraftSelect = $<HTMLSelectElement>('aircraft');
   Object.values(AIRCRAFT).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
   // The aircraft and the switches stay as you left them; a link's own choices still come first.
-  for (const id of ['aircraft', 'leveler', 'sounds', 'hsi', 'airways']) {
+  for (const id of ['aircraft', 'leveler', 'sounds', 'hsi', 'airways', 'autoQnh']) {
     const control = $<HTMLInputElement | HTMLSelectElement>(id);
     const box = control instanceof HTMLInputElement;
     try {
@@ -127,9 +127,12 @@ async function main() {
 
   const link = readLink(location.search);
   if (link.start) {
-    startSelect.add(new Option('Linked position', String(starts.length)));
+    const away = (a: Airport) => distanceNm(link.start!, a.runways[0].ends[0]);
+    const nearest = airports.reduce((best, a) => (away(a) < away(best) ? a : best));
+    const named = `Linked position, ${Math.round(away(nearest))} NM from ${nearest.id}`;
+    startSelect.add(new Option(named, String(starts.length)));
     startSelect.value = String(starts.length);
-    starts.push(['Linked position', link.start]);
+    starts.push([named, link.start]);
   }
   if (link.aircraft && link.aircraft in AIRCRAFT) aircraftSelect.value = link.aircraft;
   // Scenery can arrive after the flight has started.
@@ -150,7 +153,9 @@ async function main() {
   };
   const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state());
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
-  let challenges = buildChallenges(navaids);
+  const magnetic = geomagnetism.model(new Date());
+  const variationHere = () => magnetic.point([64.8, -147.86]).decl;
+  let challenges = buildChallenges(navaids, Math.random, variationHere());
   const challengeSelect = $<HTMLSelectElement>('challenge');
   challenges.forEach((c, i) => challengeSelect.add(new Option(c.title, String(i))));
   const challengePanel = createChallengePanel($('challengeBox'), () => {
@@ -195,7 +200,7 @@ async function main() {
   // (act is declared further down, and hoisted.)
   const touch = createTouch($('touch'), what => act(what));
   // Today's pressure, and what the altimeter and heading gyro have been set to.
-  let pressure = 29.92, gyroError = 0;
+  let pressure = 29.92, gyroError = 0, fieldTempC = 15;
   /** The real pressure, once live weather has been asked for. */
   let livePressure: number | null = null;
   const setting = $<HTMLInputElement>('setting');
@@ -275,6 +280,7 @@ async function main() {
     // Today's report has its own temperature and gusts; otherwise a usual day for the month and hour.
     const tempC = live?.tempC ?? usualTempC(+month.value, +hour.value);
     fdm.setAir(tempC);
+    fieldTempC = tempC;
     $('tempNote').textContent = `${Math.round(tempC)} °C at the field`;
     const [cover, baseFt] = clouds.value.split(' ').map(Number);
     const rough = roughness({
@@ -310,7 +316,6 @@ async function main() {
     } else return;
     $('surprise').textContent = secretWind ? 'Show wind' : 'Surprise wind';
   }
-  const magnetic = geomagnetism.model(new Date());
   // Line of sight is worked out twice a second for each station in use.
   const sight = new Map<string, { at: number; blocked: boolean }>();
   const blocked = (pos: { lat: number; lon: number; altFt: number }) => (s: Navaid) => {
@@ -341,9 +346,11 @@ async function main() {
     if (loading) return;
     loading = true;
     // A new set each time, so progress and random picks start over.
-    challenges = buildChallenges(navaids);
+    challenges = buildChallenges(navaids, Math.random, variationHere());
     const challenge = challengeSelect.value === '' ? null : challenges[+challengeSelect.value];
-    const start = from ?? challenge?.start ?? starts[+startSelect.value][1];
+    let start = from ?? challenge?.start ?? starts[+startSelect.value][1];
+    const under = start.altFt === undefined ? null : scene.farHeightAt(start);
+    if (under !== null && start.altFt! < under / 0.3048 + 500) start = { ...start, altFt: under / 0.3048 + 1000 };
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
@@ -352,7 +359,7 @@ async function main() {
     sight.clear();
     gyroError = 0;
     pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
-    setting.value = pressure.toFixed(2);
+    setting.value = ($<HTMLInputElement>('autoQnh').checked ? pressure : 29.92).toFixed(2);
     $('atis').textContent = `Field pressure ${pressure.toFixed(2)}`;
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
@@ -586,6 +593,11 @@ async function main() {
 
   const leveler = $<HTMLInputElement>('leveler');
   leveler.onchange = () => leveler.blur();
+  /** What the altimeter shows, and the pressure it is set to: the standard one in the jet high up. */
+  function readAltimeter(altFt: number) {
+    const set = aircraft.jet && indicatedAltitude(altFt, 29.92, pressure) >= 18000 ? 29.92 : +setting.value || pressure;
+    return { set, shown: indicatedAltitude(altFt, set, pressure) };
+  }
   /** One-shot actions, from either the keyboard or a joystick button. */
   function act(action: Action) {
     // Counted in notches, so that no rounding builds up.
@@ -763,7 +775,7 @@ async function main() {
         const route = gpsBox.following ? gpsBox.gps.update(state) : null;
         const nav1 = { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs };
         const gps = route && { reading: gpsReading(route), course: wrap360(route.track - variation) };
-        const c = autopilot.fly(controls, state, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
+        const c = autopilot.fly(controls, { ...state, altFt: readAltimeter(state.altFt).shown }, wrap360(state.headingTrue - variation), navSource(modes.app, nav1, gps), STEP);
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         // While the autopilot holds height, its pitch is left exactly as it commands it.
         fdm.apply(leveler.checked && !steering ? { ...fdm.assist(c), ...((modes.alt !== null || modes.app) && { elevator: c.elevator }) } : c);
@@ -851,16 +863,17 @@ async function main() {
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
     const headingTrue = s.headingTrue;
     const adf = readAdf(radios.ndb(), s, headingTrue);
-    const bearingTo = (t: (typeof tuned)[number]) => t.station && !t.station.ils && receives(t.station, s)
+    const bearingTo = (t: (typeof tuned)[number]) => t.station && hasAzimuth(t.station) && receives(t.station, s)
       ? wrap360(bearingTrue(s, t.station) - magnetic.point([s.lat, s.lon]).decl) : null;
     const gpsDrives = !!route && gpsBox.following && !(autopilot.modes.app && readings[0].reading.flag === 'LOC');
     // Miles from each receiver's DME.
     const miles = radios.units.map(u => (u.sample.id && !u.radio.mystery ? u.sample.nm : null));
     if (aircraft.jet) {
-      // High up every altimeter is set to the standard pressure.
-      const dialled = +setting.value || pressure, set = indicatedAltitude(s.altFt, 29.92, pressure) >= 18000 ? 29.92 : dialled;
+      const { set, shown } = readAltimeter(s.altFt);
       drawPanel737(panel, {
-        altFt: indicatedAltitude(s.altFt, set, pressure),
+        altFt: shown,
+        // Ram heating on top of the day's temperature, which falls two degrees each thousand feet up to the stratosphere.
+        tat: (fieldTempC - 0.00198 * (Math.min(s.altFt, 36089) - 439) + 273.15) * (1 + 0.2 * s.mach ** 2) - 273.15,
         marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,
         s, headingMag, flapsDeg, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
@@ -873,7 +886,7 @@ async function main() {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
-    const figure = (deg: number) => String(Math.round(wrap360(deg)) % 360).padStart(3, '0');
+    const figure = bearing3;
     scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
       // Course, speed, heading, altitude, vertical speed and the other course.
       ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
@@ -884,7 +897,7 @@ async function main() {
         lit.dme, '1200  ALT', `${$<HTMLSelectElement>('hour').value.padStart(2, '0')}:10`,
         [ap.app ? 'APR' : ap.nav ? 'NAV' : ap.hdg !== null ? 'HDG' : ap.alt !== null ? 'ROL' : '',
           ap.alt !== null ? `ALT ${ap.alt}` : ''].join('  ').trim()]);
-    mcp.update();
+    mcp.update(!!radios.tuned()[0].station?.ils);
     radios.update(s, paused || wreck ? 0 : dt);
     // Finishing brings the map back, to see the track flown.
     if (challengePanel.update(s, paused || wreck ? 0 : dt)) setMap(true);
@@ -908,7 +921,7 @@ async function main() {
     const hint = !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
     if (hint) {
       $('status').textContent = aircraft.jet
-        ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'press ] three times for flaps 5, hold R for full power, and pull back with the Down arrow'} at 140 knots.`
+        ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'tap ] until the flaps read 5, hold R for full power, and pull back with the Down arrow'} at about 145 knots.`
         : `To take off: ${fingers ? 'slide the throttle up, then drag the stick gently toward you' : 'hold R for full power, then pull back gently with the Down arrow'} at 55 knots.${fingers ? '' : ' Help lists every control.'}`;
     }
     const lost = unreachable();

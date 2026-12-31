@@ -1,5 +1,5 @@
 import type { Modes } from '../sim/autopilot';
-import { wrap360 } from '../nav/geo';
+import { bearing3, wrap360 } from '../nav/geo';
 
 /** The autopilot controls, for the 737 or the Cessna's KAP 140: each button holds the value in the box beside it. */
 export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMag: number; altFt: number; ias: number }) {
@@ -7,7 +7,9 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
     <span><button data-m="hdg">HDG</button> <input data-v="hdg" type="number" step="5" aria-label="Autopilot heading"></span>
     <span><button data-m="nav">VOR (NAV 1)</button> <button data-m="app">APP</button></span>
     <span><button data-m="alt">ALT</button> <input data-v="alt" type="number" step="500" min="0" max="41000" aria-label="Autopilot altitude"></span>
-    <span><button data-m="spd">SPD</button> <input data-v="spd" type="number" step="5" min="120" max="340" aria-label="Autopilot speed"></span>`;
+    <span><button data-m="spd">SPD</button> <input data-v="spd" type="number" step="5" min="120" max="340" aria-label="Autopilot speed"></span>
+    <button data-m="off" title="Disconnect the autopilot">OFF</button>
+    <span class="fma" role="status"></span>`;
   const button = (m: string) => box.querySelector<HTMLButtonElement>(`button[data-m=${m}]`)!;
   const input = (m: string) => box.querySelector<HTMLInputElement>(`input[data-v=${m}]`)!;
   const current = {
@@ -39,6 +41,11 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
     button('app').blur();
   };
 
+  button('off').onclick = () => {
+    Object.assign(modes, { hdg: null, nav: false, app: false, alt: null, spd: null });
+    button('off').blur();
+  };
+
   return {
     /** The value set in a window, whether or not it is being held. */
     selected: (m: 'hdg' | 'alt' | 'spd') => (input(m).value === '' ? null : +input(m).value),
@@ -57,7 +64,12 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
       for (const m of ['hdg', 'alt', 'spd']) input(m).value = '';
     },
     /** Keeps the lamps right when a mode is dropped by moving a control. */
-    update() {
+    update(localizer: boolean) {
+      const on = [modes.nav && 'VOR', modes.app && (localizer ? 'APP' : 'APP waiting: tune an ILS on NAV 1'), modes.hdg !== null && `HDG ${bearing3(modes.hdg)}`,
+        modes.alt !== null && `ALT ${modes.alt}`, modes.spd !== null && `SPD ${modes.spd}`].filter(Boolean);
+      const words = on.length ? `AP: ${on.join(' · ')}` : 'Autopilot off';
+      const fma = box.querySelector('.fma')!;
+      if (fma.textContent !== words) fma.textContent = words;
       button('hdg').ariaPressed = String(modes.hdg !== null);
       button('nav').ariaPressed = String(modes.nav);
       button('app').ariaPressed = String(modes.app);

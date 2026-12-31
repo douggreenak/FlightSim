@@ -357,7 +357,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const high = Math.max(0, Math.min(1, sunAt.elevation / 25));
     air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
     air.daylight.value = ground;
-    air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7));
+    // Far above any weather, so cloud hides it, and a soft show rather than a solid one.
+    air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7)) * (1 - (cloud?.cover ?? 0)) * 0.7;
     terrain.setSnow(snow);
     snowLying = snow;
     landmarks.setSnow(snow);

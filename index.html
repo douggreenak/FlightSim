@@ -38,33 +38,40 @@
     <button id="controller">Controller</button>
     <button id="panelToggle" title="Show or hide the radios and instruments (H)">Radios</button>
     <details id="settings"><summary>Weather and settings</summary><div>
-    <label>Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
+    <b class="group">Wind</b>
+    <label title="Degrees true, as weather reports give it: at Fairbanks about 14° more than the compass reads">Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
       at <input id="windKts" type="number" value="0" min="0" max="60"> kt</label>
     <label>Aloft <input id="aloftDir" type="number" min="0" max="359" step="10" placeholder="°T" aria-label="Wind aloft direction">
       at <input id="aloftKts" type="number" min="0" max="80" placeholder="kt" aria-label="Wind aloft speed"></label>
+    <b class="group">Flying</b>
     <label><input id="leveler" type="checkbox"> Easy handling (L)</label>
+    <b class="group">Time and weather</b>
     <select id="month" aria-label="Month"></select>
     <select id="hour" aria-label="Time of day"></select>
     <span id="tempNote"></span>
     <select id="visibility" aria-label="Visibility">
-      <option value="50">Clear</option><option value="10">Visibility 10 mi</option><option value="3">Visibility 3 mi</option><option value="1">Visibility 1 mi</option>
+      <option value="50">Clear</option><option value="20">Visibility 20 mi</option><option value="10">Visibility 10 mi</option><option value="6">Visibility 6 mi</option><option value="2">Visibility 2 mi</option><option value="3">Visibility 3 mi</option><option value="1">Visibility 1 mi</option>
     </select>
     <select id="clouds" aria-label="Cloud">
-      <option value="0">No cloud</option><option value="0.4 4000 5000">Scattered at 4,000 ft</option>
+      <option value="0">No cloud</option><option value="0.2 5000 6200">A few clouds at 5,000 ft</option><option value="0.4 4000 5000">Scattered at 4,000 ft</option>
+      <option value="0.7 4500 6500">Broken at 4,500 ft</option><option value="1 8000 10000">High overcast at 8,000 ft</option>
       <option value="1 3000 5000">Overcast 3,000 to 5,000 ft</option><option value="1 1400 3500">Low overcast 1,400 to 3,500 ft</option>
-      <option value="1 1800 6000 1">Snow or rain from 1,800 ft overcast</option>
+      <option value="1 1800 6000 1">Overcast from 1,800 ft with snow or rain</option>
     </select>
     <select id="bumps" aria-label="Turbulence">
       <option value="1">Natural air</option><option value="0">Smooth air</option><option value="2">Rough air</option>
     </select>
     <button id="surprise" title="Sets a wind you are not told">Surprise wind</button>
     <button id="live" title="Fairbanks airport's latest report, from the US National Weather Service">Live weather</button> <span id="liveNote"></span>
+    <b class="group">Instruments and map</b>
     <label><input id="hsi" type="checkbox"> HSI</label>
     <label><input id="airways" type="checkbox" checked> Airways on map</label>
     <label title="Your radial, and where TO and FROM lie for the course on the OBS"><input id="explain" type="checkbox"> Show on map how NAV 1 sees you</label>
     <label><input id="sounds" type="checkbox" checked> Sound</label>
     <label><span id="atis"></span> · set <input id="setting" type="number" step="0.01" min="28" max="31" aria-label="Altimeter setting"></label>
+    <label title="Off: the altimeter starts at 29.92 and you set it from the field pressure yourself"><input id="autoQnh" type="checkbox" checked> Set the altimeter for me</label>
     <label><input id="drift" type="checkbox"> Gyro drift</label> <button id="sync" title="Set the heading gyro to the compass">Align gyro</button>
+    <b class="group">Screen and sound</b>
     <select id="quality" aria-label="Graphics quality"><option value="low">Low graphics</option><option value="normal" selected>Normal graphics</option><option value="high">High graphics</option></select>
     </div></details>
   </header>
@@ -83,8 +90,10 @@
     <form method="dialog" class="closer"><button aria-label="Close help">✕</button></form>
     <h2>Controls</h2>
     <p><button type="button" id="toVorHelp">Finding your way with a VOR</button></p>
+    <h3>Keyboard</h3>
     <p>Arrows: pitch and roll (Down pulls the nose up)<br>To land: bring the power back, and just above the runway tap the Down arrow briefly to flare.<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
       I / K or Home / End: pitch trim nose down / up<br>[ / ]: flaps<br>Space or B: brakes (the parking brake comes off when you add power or tap the brakes)<br>9 / 0: mixture leaner or richer (Cessna)<br>Y: replay the last five minutes, from outside (V swaps between chase and fly-by)<br>Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again.<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view (cockpit, panel, outside, fly-by) · drag the picture to look around, wheel or pinch to zoom, C to look ahead · H: hide instruments · M: map · L: easy handling, off to start with (holds your heading when you let go, and limits bank and pitch so that held keys cannot roll over, dive or stall)</p>
+    <h3>Cockpit, touch and controllers</h3>
     <p>In the cockpit, scroll the mouse wheel over a dial to turn it: the VOR courses, the altimeter setting, the standby NAV frequency (click to swap it in), the Cessna's heading gyro and autopilot window and the 737 autopilot windows (click to hold). Shift turns in bigger steps.</p>
     <p>On a phone or tablet: drag the round stick (toward you to raise the nose), slide the throttle, and use the buttons for brakes, pitch trim and flaps, plus gear, spoilers and reverse thrust on the 737.</p>
     <p>Joysticks, yokes, throttle quadrants, pedals and gamepads all work, several at once. Set each stick, lever, button and hat switch just by moving or pressing it: <button type="button" id="toController">Set up your controller</button></p>
@@ -109,6 +118,18 @@
       <li><b>Airways.</b> The blue lines on the map (V444 and friends) are the real low-altitude routes, each one a radial. The number beside a station is what to set on the OBS to fly out along it. To fly one inbound, set the opposite number and look for <b>TO</b>.</li>
     </ol>
     <p>Right over the station the needle swings and the flag drops for a moment. That is normal: hold your heading. Look down as it does: the station is there on the ground, a white round deck on its hilltop or in its clearing.</p>
+    <p><b>Compass, radials and true north.</b> Everything you fly by is magnetic: the compass, the OBS, radials and the map. Winds are given from true north, which near Fairbanks is about 14° to the right of magnetic. A VOR's radials were lined up with magnetic north when it was last set, so a radial can differ by a few degrees from what the compass reads along it.</p>
+    <h3>ILS: down to the runway</h3>
+    <ol>
+      <li>Start from the list, or tune the localizer (Fairbanks 02L is 109.1 I-CNA; the others are on the map as orange feathers) and set its course on the OBS.</li>
+      <li>Join the course 10 or more miles out, at about 2,000 ft above the field. The needle is four times as sensitive as on a VOR: small turns.</li>
+      <li>The level needle is the glide slope. When it comes down to the middle, reduce power and descend about 500 ft a minute in the Cessna, 700 in the 737, keeping it there.</li>
+      <li>At about 200 ft, look up, and land on what you see. APP on the autopilot flies it for you down to there.</li>
+    </ol>
+    <h3>ADF and RMI: point at a beacon</h3>
+    <p>Tune an NDB in kilohertz. The ADF needle points to it, measured from the nose: straight up means dead ahead. The RMI shows the same needle (yellow) on a card that turns with your heading, so its tip reads the magnetic bearing to the beacon; its blue needle points to the NAV 2 VOR.</p>
+    <h3>GPS</h3>
+    <p>Type a station, airport or fix (ENN, PAFA), or several in order, and press Go. The first needle and the autopilot then follow the GPS line, full scale one mile, and are labelled GPS. Untick the box to go back to the radio.</p>
     <h3>Credits</h3>
     <p><small>Aircraft models and cockpits from FlightGear add-ons, GPL-2.0: the Cessna 172P by the <a href="https://github.com/c172p-team/c172p" target="_blank" rel="noopener">c172p team</a>; the 737 MAX by Israel Emmanuel (naviat), SP-NTX, Captain Jake, Semir Gebran (CaptB), Marsdolphin and <a href="https://github.com/REXO-77/737-MAX" target="_blank" rel="noopener">others</a>, from an original by omri_ha_muglob. <a href="models/CREDITS.txt" target="_blank">Details and licence</a>. Flight model: JSBSim.</small></p>
     <p><small>Live weather, when you ask for it: US National Weather Service.</small></p>

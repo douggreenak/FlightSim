@@ -4,7 +4,8 @@ const clamp = (v: number, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, v));
 
 /** Keys meant for a box being typed in, or for an open dialog, are not for flying. */
 export const typing = (e: Event) => (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox')
-  || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || !!document.querySelector('dialog[open]');
+  || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || !!document.querySelector('dialog[open]')
+  || (e instanceof KeyboardEvent && (e.ctrlKey || e.metaKey || e.altKey));
 
 export function createInput() {
   const held = new Set<string>();

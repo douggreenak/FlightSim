@@ -135,11 +135,11 @@ export function createEffects() {
         for (let i = 0; i < TRAIL_POINTS; i++) {
           const k = Math.min(i, line.length - 1), { at, born } = line[k], age = (clock - born) / TRAIL_LIFE_S;
           along.subVectors(line[Math.min(k + 1, line.length - 1)].at, line[Math.max(k - 1, 0)].at);
-          across.subVectors(at, eye).cross(along).normalize().multiplyScalar(0.8 + 14 * Math.sqrt(age));
+          across.subVectors(at, eye).cross(along).normalize().multiplyScalar(0.7 + 7 * Math.sqrt(age));
           trail.position.setXYZ(i * 2, at.x - across.x, at.y - across.y, at.z - across.z);
           trail.position.setXYZ(i * 2 + 1, at.x + across.x, at.y + across.y, at.z + across.z);
           // Thin where it has only just left the engine.
-          const alpha = 0.75 * (1 - age) * Math.min(1, 0.15 + (clock - born) * 2);
+          const alpha = 0.4 * (1 - age) * Math.min(1, 0.15 + (clock - born) * 2);
           trail.colour.setXYZW(i * 2, lit, lit, lit, alpha);
           trail.colour.setXYZW(i * 2 + 1, lit, lit, lit, alpha);
         }

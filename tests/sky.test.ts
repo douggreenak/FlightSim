@@ -22,7 +22,7 @@ describe('lighting', () => {
 });
 
 describe('winter and cloud', () => {
-  it('snows in winter only', () => expect([1, 4, 7, 12].map(snowFor)).toEqual([1, 0.5, 0, 1]));
+  it('snows in winter only', () => expect([1, 4, 7, 12].map(snowFor)).toEqual([1, 0.4, 0, 1]));
   it('cuts visibility inside an overcast layer and nowhere else', () => {
     const cloud = { cover: 1, baseFt: 3000, topFt: 5000 };
     expect(visibilityInCloud(cloud, 2000, 50)).toBe(50);

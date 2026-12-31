@@ -76,7 +76,7 @@ const OFF: VorReading = { flag: 'OFF', needle: 0, radial: null };
 
 /** Whether the station's signal, including its Morse identifier, can be heard. */
 export const receives = (s: Navaid, pos: Position) => (s.ils ? readIls(s, pos).flag === 'LOC'
-  : hasAzimuth(s) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s));
+  : (hasAzimuth(s) || hasDme(s)) && distanceNm(s, pos) <= receptionRangeNm(s, pos.altFt) && !pos.blocked?.(s));
 
 /** Localizer and glide slope. Only the front course is modelled. */
 export function readIls(station: Navaid, pos: Position): VorReading {
@@ -90,7 +90,7 @@ export function readIls(station: Navaid, pos: Position): VorReading {
     const out = distanceNm(ils.glide, pos);
     const angle = Math.atan2((pos.altFt - ils.glide.elevFt) / 6076.12, out) * 180 / Math.PI;
     const azimuth = angleDiff(bearingTrue(ils.glide, pos), ils.course + 180);
-    if (out <= GLIDE_RANGE_NM && Math.abs(azimuth) <= 8 && angle > ils.glide.angle * 0.3 && angle < ils.glide.angle * 1.9) {
+    if (out <= GLIDE_RANGE_NM && Math.abs(azimuth) <= 8 && angle > ils.glide.angle * 0.3) {
       glide = Math.max(-1, Math.min(1, (ils.glide.angle - angle) / GLIDE_FULL_SCALE_DEG));
     }
   }
@@ -120,7 +120,7 @@ export function readVor(station: Navaid | undefined, pos: Position, obs: number)
 export function readDme(station: Navaid | undefined, pos: Position): number | null {
   if (!station || !hasDme(station)) return null;
   const nm = distanceNm(station.ils?.dme ?? station, pos);
-  if (station.ils ? readIls(station, pos).flag !== 'LOC' : nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
+  if (station.ils ? nm > LOC_RANGE_NM || pos.blocked?.(station) : nm > receptionRangeNm(station, pos.altFt) || pos.blocked?.(station)) return null;
   if (isRestricted(parseRestrictions(station.remarks, 'DME'), radialFrom(station, pos), nm, pos.altFt)) return null;
   return Math.hypot(nm, (pos.altFt - (station.elevFt ?? 0)) / 6076.12);
 }

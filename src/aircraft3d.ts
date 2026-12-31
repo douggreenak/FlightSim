@@ -28,13 +28,15 @@ function texture(name: string) {
 }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
-async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glow?: { on: string; map: string } }) {
+async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glow?: { on: string; map: string };
+  /** Colours for surfaces the model left plain, by material number. */
+  trim?: Record<number, string> }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
   ]);
   const glows: THREE.MeshStandardMaterial[] = [];
-  const materials = list.map(info => {
+  const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
     const solid = info.glass && !!paint.solidGlass;
@@ -55,6 +57,11 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       // Cut-out parts of textures, without sorting trouble.
       alphaTest: info.map && !see ? 0.4 : info.decal ? 0.02 : 0,
     });
+    const trim = paint.trim?.[number];
+    if (trim) {
+      m.color.set(trim);
+      Object.assign(m, { roughness: 0.92, envMapIntensity: 0.15, metalness: 0 });
+    }
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
       m.emissive.set('#ffffff');
@@ -83,7 +90,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const p = parts.get(part);
     p?.node.quaternion.setFromAxisAngle(p.axis, angle);
   };
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows };
+  const reflect = materials.map(m => m.envMapIntensity);
+  /** The sky reflected in the paint goes out with the daylight. */
+  const darken = (dark: number) => materials.forEach((m, i) => (m.envMapIntensity = reflect[i] * (1 - 0.85 * dark)));
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -203,6 +213,7 @@ const GAUGES: [number, number, number, number][] = [
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
+  let darkness = 0;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
   const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
   let rudder: Step[] = [];
@@ -281,19 +292,24 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     dim(dark) {
       // Backlit and warm, but easy to read.
       for (const m of faces) m.color.setRGB(1 - 0.15 * dark, 1 - 0.28 * dark, 1 - 0.45 * dark);
+      darkness = dark;
+      outside?.darken(dark);
+      inside?.darken(dark);
     },
   };
 
   void Promise.all([
     load('c172', envMap, { roughness: 0.3, env: 0.8 }),
-    load('c172-cockpit', envMap, { roughness: 0.75, env: 0.35 }),
+    // Grey-beige mouldings and dark hardware, where the model is bare white.
+    load('c172-cockpit', envMap, { roughness: 0.75, env: 0.35, trim: { 2: '#7b766d', 11: '#8d877c', 15: '#7b766d', 23: '#8d877c' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    for (const model of [a, b]) model.darken(darkness);
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
     group.add(a.group);
-    cockpit.add(b.group);
+    cockpit.add(b.group, headliner());
     // The spinning blades are only a faint blur.
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
@@ -306,6 +322,18 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     onReady();
   });
   return aircraft;
+}
+
+/** The cabin ceiling, which the Cessna's model lacks: a shallow arch from the windscreen aft. */
+function headliner() {
+  const width = 1.04, shape = new THREE.PlaneGeometry(width, 1.5, 16, 6).rotateX(Math.PI / 2);
+  const at = shape.getAttribute('position');
+  for (let i = 0; i < at.count; i++) at.setY(i, -0.1 * (2 * at.getX(i) / width) ** 2);
+  shape.computeVertexNormals();
+  const roof = new THREE.Mesh(shape, new THREE.MeshLambertMaterial({ color: '#8d877c', emissive: '#24221e', side: THREE.DoubleSide }));
+  roof.position.set(0, 0.545, 0.52);
+  roof.receiveShadow = true;
+  return roof;
 }
 
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
@@ -403,6 +431,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       for (const m of faces) m.color.setScalar(1 - 0.12 * dark);
       darkness = dark;
       shine();
+      outside?.darken(dark);
+      inside?.darken(dark);
     },
   };
 
@@ -410,7 +440,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     load('max', envMap, {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
-    load('max-cockpit', envMap, { roughness: 0.7, env: 0.4 }),
+    // Boeing's flight deck brown-grey, for the plain lining.
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, trim: { 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -420,6 +451,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       return ((aileron?.userData.anim ?? []) as Step[]).filter(s => s.v.includes('wingflexer'));
     });
     shine();
+    for (const model of [a, b]) model.darken(darkness);
     body.add(a.group);
     cockpit.add(b.group);
     aircraft.ready = true;

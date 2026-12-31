@@ -112,7 +112,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
       float steep = 1.0 - smoothstep(0.62, 0.82, normalize(vSlope).y);
-      rich = mix(rich, white, snow * 0.95 * (1.0 - 0.7 * steep));
+      // Spring and autumn leave it in drifts, with bare ground between.
+      float drifts = grain(vAt.xz / 170.0) * 0.65 + grain(vAt.zx / 43.0) * 0.35;
+      float lying = mix(smoothstep(0.82 - snow, 1.18 - snow, drifts), 1.0, step(0.99, snow)) * step(0.001, snow);
+      rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
       // Shadows on snow come out a flat bright blue in the pictures; they are greyer than that.
       float bluish = smoothstep(0.02, 0.14, ground.b - ground.r);
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);

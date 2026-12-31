@@ -1,3 +1,4 @@
+import { bearing3 } from '../nav/geo';
 import type { FlightState } from '../sim/fdm';
 import type { VorReading } from '../nav/vor';
 
@@ -281,7 +282,7 @@ function headingIndicator(g: G, d: PanelData) {
     g.restore();
     if (reading.flag === 'OFF') { g.fillStyle = '#e8322a'; g.fillRect(14, 16, 30, 14); words(g, 'NAV', 29, 23, 10, '#fff', true); }
     words(g, d.gps ? 'GPS' : 'NAV 1', -30, 30, 9, d.gps ? '#e858e8' : '#5ce06a', true);
-    words(g, `CRS ${String(Math.round(obs) % 360).padStart(3, '0')}`, 28, 31, 9, '#5ce06a', true);
+    words(g, `CRS ${bearing3(obs)}`, 28, 31, 9, '#5ce06a', true);
     // Glide slope, down the right-hand side.
     if (reading.glide != null) {
       g.fillStyle = INK;
@@ -428,7 +429,7 @@ export function drawPanel(g: G, d: PanelData) {
   g.fillStyle = INK; g.font = `13px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
   g.fillText(`GS ${Math.round(d.s.groundKts)} kt`, 110, 336);
-  g.fillText(`Compass ${String(Math.round(d.headingMag) % 360).padStart(3, '0')}°`, 210, 336);
+  g.fillText(`Compass ${bearing3(d.headingMag)}°`, 210, 336);
   g.fillText(`Altitude ${Math.round(d.altFt / 10) * 10} ft`, 350, 336);
-  g.fillText(`Heading gyro ${String(Math.round(d.gyroHeading) % 360).padStart(3, '0')}°`, 490, 336);
+  g.fillText(`Heading gyro ${bearing3(d.gyroHeading)}°`, 490, 336);
 }

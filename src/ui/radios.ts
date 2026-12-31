@@ -1,4 +1,4 @@
-import { distanceNm, wrap360 } from '../nav/geo';
+import { bearing3, distanceNm, wrap360 } from '../nav/geo';
 import { morseText } from '../nav/morse';
 import { readDme, receives, type Navaid, type Position } from '../nav/vor';
 import { createIdent } from './audio';
@@ -34,7 +34,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
     box.innerHTML = `<div><b>NAV ${n}</b> <input class="freq" aria-label="NAV ${n} frequency" type="number" step="0.05" min="108" max="117.95">
         <button class="swap" title="Swap with standby">⇄</button> <input class="standby" aria-label="NAV ${n} standby" type="number" step="0.05" min="108" max="117.95"></div>
       <div>OBS <button data-d="-10">«</button><button data-d="-1">‹</button>
-        <input class="obs" aria-label="OBS ${n}" type="number" min="0" max="359">
+        <input class="obs" aria-label="OBS ${n}" type="number" min="0" max="360">
         <button data-d="1">›</button><button data-d="10">»</button> <button class="ident" aria-pressed="false">Ident</button></div>
       <div class="dme"></div>
       <details><summary></summary><div class="notes"></div></details>`;
@@ -51,7 +51,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
       show() {
         freq.value = radio.freq.toFixed(2);
         standby.value = radio.standby.toFixed(2);
-        obs.value = String(radio.obs);
+        obs.value = bearing3(radio.obs);
         freq.type = radio.mystery ? 'password' : 'number';
         standby.disabled = q<HTMLButtonElement>('.swap').disabled = radio.mystery;
         standby.type = radio.mystery ? 'password' : 'number';
@@ -59,7 +59,7 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
       },
       turn(delta: number) {
         radio.obs = wrap360(radio.obs + delta);
-        obs.value = String(radio.obs);
+        obs.value = bearing3(radio.obs);
       },
       /** Turns the standby frequency, in whole megahertz or in 50 kHz steps, within the VOR band. */
       tune(step: number, whole: boolean) {
@@ -73,6 +73,10 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
       },
     };
     freq.oninput = () => (radio.freq = +freq.value);
+    // On leaving a box, what was typed is brought to something the radio can show.
+    const channel = (v: number) => Math.round(Math.max(108, Math.min(117.95, v || 108)) * 20) / 20;
+    for (const [box, key] of [[freq, 'freq'], [standby, 'standby']] as const) box.addEventListener('change', () => { radio[key] = channel(+box.value); unit.show(); });
+    obs.addEventListener('change', () => unit.show());
     standby.oninput = () => (radio.standby = +standby.value);
     obs.oninput = () => (radio.obs = wrap360(+obs.value || 0));
     q('.swap').onclick = () => {
@@ -99,7 +103,9 @@ export function createRadios(container: HTMLElement, navaids: Navaid[]) {
   container.append(adfBox);
   const adfIdent = adfBox.querySelector('button')!;
   const ndb = () => navaids.find(n => isNdb(n) && n.freq === adf.freq);
-  adfBox.querySelector('input')!.oninput = e => (adf.freq = +(e.target as HTMLInputElement).value);
+  const adfInput = adfBox.querySelector('input')!;
+  adfInput.oninput = () => (adf.freq = +adfInput.value);
+  adfInput.onchange = () => { adf.freq = Math.round(Math.max(190, Math.min(535, +adfInput.value || 190))); adfInput.value = String(adf.freq); };
   adfIdent.onclick = () => {
     adf.listen = !adf.listen;
     listening = null;

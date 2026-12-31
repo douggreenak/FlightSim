@@ -1,4 +1,4 @@
-import { wrap360 } from '../nav/geo';
+import { bearing3 } from '../nav/geo';
 import { createGps, parseRoute, type GpsData } from '../nav/gps';
 import type { LatLon } from '../nav/geo';
 
@@ -41,10 +41,10 @@ export function createGpsBox(container: HTMLElement, find: (id: string) => LatLo
         out.textContent = message || 'No route';
         return;
       }
-      const degrees = (t: number) => String(Math.round(wrap360(t - variation)) % 360).padStart(3, '0') + '°';
+      const degrees = (t: number) => bearing3(t - variation) + '°';
       const time = groundKts > 30 ? ` · ${Math.round((data.distanceNm / groundKts) * 60)} min` : '';
       out.textContent = message || `→ ${data.to} ${data.distanceNm.toFixed(1)} NM${time} · DTK ${degrees(data.track)} · ` +
-        `${Math.abs(data.xtkNm).toFixed(2)} ${data.xtkNm > 0 ? 'right' : 'left'}`;
+        `${Math.abs(data.xtkNm).toFixed(2)} NM ${data.xtkNm > 0 ? 'right' : 'left'} of course`;
     },
   };
 }

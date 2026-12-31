@@ -149,4 +149,10 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   g.moveTo(6, h - 24); g.lineTo(6, h - 20); g.lineTo(6 + bar * px, h - 20); g.lineTo(6 + bar * px, h - 24); g.stroke();
   g.fillText(`${bar} NM`, 10 + bar * px, h - 18);
   g.fillText(`${Math.round(radiusNm)} NM · magnetic north up`, 6, h - 6);
+  // North arrow, and a key to the colours.
+  g.beginPath(); g.moveTo(w - 14, 8); g.lineTo(w - 9, 22); g.lineTo(w - 14, 18); g.lineTo(w - 19, 22); g.fill();
+  g.textAlign = 'center'; g.fillText('N', w - 14, 34); g.textAlign = 'left';
+  [['#6e6', 'VOR'], ['#d96', 'ILS'], ['#3d9bd0', 'Flown'], ['#fc0', 'OBS 1'], ['#c7f', 'OBS 2']].forEach(([colour, name], i) => {
+    g.fillStyle = colour; g.fillRect(w - 52, h - 66 + i * 12, 8, 3); g.fillText(name, w - 40, h - 61 + i * 12);
+  });
 }

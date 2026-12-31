@@ -21,6 +21,8 @@ export interface Panel737Data {
   adf: number | null;
   /** Autopilot lateral modes engaged. */
   vor: boolean; app: boolean;
+  /** Total air temperature, °C. */
+  tat: number;
   /** Altimeter setting, inches of mercury; 29.92 is shown as STD. */
   setting: number;
   /** What the altimeter shows. */
@@ -61,7 +63,7 @@ function roll(g: G, value: number, step: number, x: number, y: number, digits: n
   g.beginPath(); g.rect(x - digits * size * 0.35, y - size * 0.9, digits * size * 0.7, size * 1.8); g.clip();
   for (let k = -1; k <= 2; k++) {
     const shown = (((below + k) * step) % 10 ** digits + 10 ** digits) % 10 ** digits;
-    text(g, String(shown).padStart(digits, '0'), x, y - (k - part) * size * 0.95, size);
+    text(g, String(shown).padStart(digits, '0'), x, y - (k - part) * size * 1.15, size);
   }
   g.restore();
 }
@@ -333,7 +335,7 @@ function dial(g: G, x: number, y: number, r: number, value: number, max: number,
 
 export function drawEngines(g: G, d: Panel737Data) {
   const { s } = d;
-  text(g, 'TAT +9c', 8, 14, 13, CYAN, 'left');
+  text(g, `TAT ${d.tat > 0 ? '+' : ''}${Math.round(d.tat)}c`, 8, 14, 13, CYAN, 'left');
   text(g, d.s.onGround ? 'TO' : d.s.vsFpm > 500 ? 'CLB' : 'CRZ', 112, 14, 14, GREEN);
   const columns = [62, 172];
   // Estimates: the flight model reports fan and core speed and fuel flow only.

@@ -4,6 +4,8 @@ const deg = (r: number) => (r * 180) / Math.PI;
 
 export interface LatLon { lat: number; lon: number }
 
+/** A course or heading as it is spoken: 001 to 360. */
+export const bearing3 = (deg: number) => String(Math.round(wrap360(deg)) % 360 || 360).padStart(3, '0');
 export const wrap360 = (a: number) => ((a % 360) + 360) % 360;
 /** Smallest signed difference a - b, in (-180, 180]. */
 export const angleDiff = (a: number, b: number) => 180 - wrap360(180 - (a - b));

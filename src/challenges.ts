@@ -23,15 +23,14 @@ export interface Challenge {
 const HOLD_SECONDS = 60;
 const GROUND_FT = 439;
 
-export function buildChallenges(navaids: Navaid[], random: () => number = Math.random): Challenge[] {
+export function buildChallenges(navaids: Navaid[], random: () => number = Math.random, variation = 14.5): Challenge[] {
   const get = (id: string) => navaids.find(n => n.id === id && n.freq !== null && n.type.startsWith('VOR'))!;
   const fai = get('FAI'), enn = get('ENN'), big = get('BIG');
   const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)];
   /** A point on a station's magnetic radial. */
   const on = (s: Navaid, radial: number, nm: number): LatLon => destination(s, wrap360(radial + (s.declination ?? 0)), nm);
   const inAir = (at: LatLon, magHeading: number, altFt: number): Start =>
-    // Fairbanks magnetic variation is about 14.5 degrees east.
-    ({ ...at, headingTrue: wrap360(magHeading + 14.5), groundElevFt: GROUND_FT, altFt });
+    ({ ...at, headingTrue: wrap360(magHeading + variation), groundElevFt: GROUND_FT, altFt });
   const radio = (s: Navaid, obs = 0) => ({ freq: s.freq!, obs });
 
   /** Holding a course: needle within 2 degrees, right flag, heading roughly along it. */
@@ -39,7 +38,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     let held = 0;
     return (now: Aircraft, dt: number) => {
       const r = readVor(station, now, course);
-      const heading = now.headingTrue - 14.5;
+      const heading = now.headingTrue - variation;
       const good = r.flag === flag && Math.abs(r.needle) <= 0.2 && Math.abs(angleDiff(heading, course)) < 35 &&
         distanceNm(station, now) > beyondNm;
       held = good ? held + dt : 0;
@@ -56,13 +55,13 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
   const mystery = pick([fai, enn, big]);
   const fix = on(fai, 263, 18.6);
   const crossing = Math.round(radialFrom(enn, fix)) % 360;
-  const pad = (n: number) => String(n).padStart(3, '0');
+  const pad = (n: number) => String(n || 360).padStart(3, '0');
   let atFix = false;
   // Airway V444 leaves Fairbanks on the 107 radial; IMARE is the second intersection along it.
   const imare = on(fai, 106.67, 23.65);
   let joined = false, arrived = false;
   // Square across the 200 radial, from one side or the other.
-  const across = wrap360(200 + 14.5 + (random() < 0.5 ? 90 : -90));
+  const across = wrap360(200 + variation + (random() < 0.5 ? 90 : -90));
 
   return [
     {
@@ -131,7 +130,7 @@ export function buildChallenges(navaids: Navaid[], random: () => number = Math.r
     },
     {
       title: '7. Fly the airway',
-      brief: 'Follow airway V444 from Fairbanks out to IMARE, its second triangle to the south-east. Open the map (M) to see which radial it runs along, set that on NAV 1, join it near the station and stay within half a scale of it all the way.',
+      brief: 'Follow airway V444 from Fairbanks out to IMARE, its second triangle to the south-east. In the Cessna, open the map (M) to see which radial it runs along, set that on NAV 1, join it near the station and stay within half a scale of it all the way.',
       start: inAir(on(fai, 250, 7), 70, 5500),
       radios: [radio(fai), radio(enn)],
       fly: now => {
