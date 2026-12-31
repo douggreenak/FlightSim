@@ -213,6 +213,9 @@ header #start, header #aircraft { text-overflow: ellipsis; }
   #radioTabs button { flex: 1; padding: 6px 2px; font-size: 12px; }
   #radioTabs button[aria-selected=true] { background: #2e6b3a; }
   footer .radio:not(.tab-on), footer #mcp:not(.tab-on) { display: none; }
+  /* NAV 2 and the ADF fold into a line on a wide screen; here the tabs do that job. */
+  footer .more > summary, footer .more:not(:has(.tab-on)) { display: none; }
+  footer .more { width: auto; margin: 0; padding: 0; border: 0; }
   /* Wide enough for a whole frequency, and big enough for a finger. */
   .radio, #engine { width: 236px; }
   .radio input { width: 82px; padding: 5px 3px; font-size: 14px; }

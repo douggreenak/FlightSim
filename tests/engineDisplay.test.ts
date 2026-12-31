@@ -4,7 +4,7 @@ import { engineFigures, masterCaution, messages, wobble } from '../src/ui/engine
 const base = {
   fuelLbs: 21000, onGround: false, aglFt: 5000, gearPos: 0, flapsNorm: 0, ias: 250, alphaDeg: 3, parked: false,
   speedbrakePos: 0, groundSpoilerPos: 0,
-  engines: [{ n1: 60, n2: 85, fuelPph: 3000 }, { n1: 60, n2: 85, fuelPph: 3000 }],
+  engines: [{ n1: 60, n2: 85, fuelPph: 3000, egtC: 500 }, { n1: 60, n2: 85, fuelPph: 3000, egtC: 500 }],
 };
 
 describe('737 engine display messages', () => {
@@ -15,7 +15,7 @@ describe('737 engine display messages', () => {
 
   it('warns of low fuel, a failed engine, a stall and the wheels up for landing', () => {
     expect(messages({ ...base, fuelLbs: 1500 }).map(m => m.text)).toEqual(['LOW FUEL']);
-    expect(messages({ ...base, engines: [base.engines[0], { n1: 3, n2: 8, fuelPph: 0 }] }).map(m => m.text)).toEqual(['ENG 2 FAIL']);
+    expect(messages({ ...base, engines: [base.engines[0], { n1: 3, n2: 8, fuelPph: 0, egtC: 500 }] }).map(m => m.text)).toEqual(['ENG 2 FAIL']);
     expect(messages({ ...base, alphaDeg: 15 })[0]).toEqual({ text: 'STALL', level: 'warning' });
     const landing = messages({ ...base, aglFt: 400, flapsNorm: 0.75, ias: 140 });
     expect(landing.map(m => m.text)).toEqual(['CONFIG GEAR NOT DOWN']);
@@ -30,7 +30,7 @@ describe('737 engine display messages', () => {
   });
 
   it('does not call a failure on the ground with the engines off', () => {
-    expect(messages({ ...base, onGround: true, aglFt: 0, ias: 0, engines: [{ n1: 0, n2: 0, fuelPph: 0 }, { n1: 0, n2: 0, fuelPph: 0 }] })).toEqual([]);
+    expect(messages({ ...base, onGround: true, aglFt: 0, ias: 0, engines: [{ n1: 0, n2: 0, fuelPph: 0, egtC: 500 }, { n1: 0, n2: 0, fuelPph: 0, egtC: 500 }] })).toEqual([]);
   });
 });
 

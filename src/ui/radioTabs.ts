@@ -24,6 +24,8 @@ export function createRadioTabs(footer: HTMLElement, pages: TabPage[], first = 1
   function select(index: number) {
     pages.forEach((page, i) => {
       page.element.classList.toggle('tab-on', i === index);
+      // NAV 2 and the ADF sit in a fold on a wide screen; the tab is what opens it.
+      if (i === index) { const fold = page.element.closest('details.more'); if (fold) (fold as HTMLDetailsElement).open = true; }
       buttons[i].setAttribute('aria-selected', String(i === index));
     });
   }

@@ -456,7 +456,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) model.darken(darkness);
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
-    group.add(a.group, cabinSeenFromOutside(b), pilot());
+    group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
     cockpit.add(b.group, headliner());
     // The spinning blades are only a faint blur.
     for (const model of [a, b]) {
@@ -473,7 +473,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 }
 
 /** A pilot in the left seat, low-poly, in a headset: what shows through the windscreen from outside. */
-function pilot() {
+function cessnaPilot() {
   const g = new THREE.Group();
   const stuff = (color: string, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
   const skin = stuff('#c8977a'), shirt = stuff('#e8e6df'), trousers = stuff('#2f3540'), dark = stuff('#16171a', 0.5), strap = stuff('#202126');
