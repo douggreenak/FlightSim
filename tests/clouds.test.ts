@@ -19,6 +19,33 @@ describe('cumulus', () => {
     expect(new Set(all.map(p => p.kind)).size).toBe(8);
     expect(all.some(p => p.stretch < 0) && all.some(p => p.stretch > 0)).toBe(true);
   });
+  it('makes flat heaps, ordinary ones and towers, and turns and tones each puff', () => {
+    const heaps = cells.map(([i, j]) => heap(i, j, 1)!);
+    // Height over width of each heap, from the highest puff.
+    const shape = heaps.map(h => Math.max(...h.puffs.map(p => p.y)) / h.wide);
+    expect(Math.max(...shape) / Math.min(...shape)).toBeGreaterThan(2.5);
+    const puffs = heaps.flatMap(h => h.puffs);
+    expect(puffs.every(p => Math.abs(p.turn) <= 0.4 && p.tone >= 0.9 && p.tone <= 1.1)).toBe(true);
+    expect(new Set(puffs.map(p => Math.round(p.turn * 10))).size).toBeGreaterThan(6);
+    // Some small ragged puffs round the edge of a heap, much smaller than the heap.
+    expect(puffs.some((p, k) => p.size < heaps[Math.floor(k / 30) % heaps.length].wide * 0.3)).toBe(true);
+  });
+  it('gathers clouds in groups, so that the same cover leaves clear gaps and crowded patches', () => {
+    // Count the heaps in blocks of 4 by 4 cells: groups make the counts uneven.
+    const counts: number[] = [];
+    for (let bi = 0; bi < 12; bi++) {
+      for (let bj = 0; bj < 12; bj++) {
+        let n = 0;
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (heap(bi * 4 + i, bj * 4 + j, 0.4)) n++;
+        counts.push(n);
+      }
+    }
+    const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
+    const sd = Math.sqrt(counts.reduce((a, b) => a + (b - mean) ** 2, 0) / counts.length);
+    // Cells picked at random would have an sd near sqrt(16 * 0.4 * 0.6) = 1.96.
+    expect(sd).toBeGreaterThan(2.4);
+    expect(Math.min(...counts)).toBeLessThanOrEqual(1);
+  });
   it('fills about the share of cells the cover asks for', () => {
     const share = cells.filter(([i, j]) => heap(i, j, 0.4)).length / cells.length;
     expect(share).toBeGreaterThan(0.3);

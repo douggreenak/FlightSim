@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /** Half the side of the box of mist carried round the camera, in metres. */
 const REACH = 260;
-const WISPS = 420;
+const WISPS = 560;
 
 /**
  * Soft grey wisps that stream past the aircraft inside cloud. They give the eye something to judge
@@ -71,7 +71,7 @@ export function createMist() {
         float alpha = soft * vFade * amount * 0.95;
         if (alpha < 0.004) discard;
         // Some are darker grey, some brighter than the fog behind them.
-        vec3 colour = tint * mix(0.52, 1.02, vShade);
+        vec3 colour = tint * mix(0.42, 1.04, vShade);
         gl_FragColor = vec4(colour, alpha);
         #include <colorspace_fragment>
       }`,

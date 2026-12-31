@@ -215,13 +215,13 @@ export function createSkyDome(air: Atmosphere) {
             if (present <= 0.0) continue;
             float h = 120.0, wall = 0.0;
             // Where the ray meets the curtain depends on the curtain's folds, which depend on where it meets it: settled by a few damped steps.
-            for (int s = 0; s < 4; s++) {
+            for (int s = 0; s < 3; s++) {
               float east = h * k * along.x;
               // Big slow folds, and ripples along the curtain.
               wall = auroraAt.x + offset + (noise(vec2(east / 170.0 + j * 5.0, time * 0.008 + j)) - 0.5) * 100.0 * min(auroraAt.z, 1.3)
                    + (noise(vec2(east / 90.0 + j * 9.0, time * 0.03)) - 0.5) * 9.0
                    + (noise(vec2(east / 22.0 + j * 13.0, time * 0.06)) - 0.5) * 2.5;
-              h = mix(h, clamp(wall / den, 95.0, 260.0), 0.65);
+              h = mix(h, clamp(wall / den, 95.0, 260.0), 0.75);
             }
             // The stretch of height inside a sheet 10 km thick.
             float h1 = (wall - 5.0) / den, h2 = (wall + 5.0) / den;

@@ -155,7 +155,7 @@ export function heap(i: number, j: number, cover: number, second = false): Heap 
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let k = 0; k < 3; k++) random();
   // Clouds gather: a broad patchy noise makes some places thick with them and others nearly clear, at the same average cover.
-  const local = cover >= 0.99 ? 1 : Math.min(1, cover * (0.3 + 1.4 * clumping(i / 3.2, j / 3.2, second ? 1 : 0)));
+  const local = cover >= 0.99 ? 1 : Math.min(1, cover * (0.15 + 1.7 * clumping(i / 3.2, j / 3.2, second ? 1 : 0)));
   if (random() > local) return null;
   // Mostly small ones, with the occasional tower. Flat fair-weather heaps spread wide and low; towers are narrow and tall.
   const grown = random() ** 2, shape = random(), flat = shape < 0.32, tower = shape > 0.86 && grown > 0.12;
@@ -205,7 +205,9 @@ const LIGHTING = `
     vec3 sky = mix(horizon * 0.55, mix(horizon, zenith, 0.6) * 0.78, smoothstep(0.1, 0.9, up)) * mix(1.0, 0.8, thick);
     // With the sun low, the sky round it glows in its colour and fills the shade on that side.
     vec3 glow = cloudSun * 0.22 * (0.35 + 0.65 * clamp(seen * 0.5 + 0.5, 0.0, 1.0)) * (1.0 - smoothstep(0.08, 0.45, sunDir.y));
-    return sky * max(daylight, 0.07) + glow + cloudSun * (direct * phase * 0.78 + silver);
+    // Light scattered many times inside the cloud reaches every side of it, so that even the side turned from the sun is a pale grey and not charcoal.
+    float inner = 0.17 * mix(1.0, 0.65, thick);
+    return sky * max(daylight, 0.07) + glow + cloudSun * (direct * phase * 0.78 + silver + inner);
   }
 `;
 
