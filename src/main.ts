@@ -35,6 +35,7 @@ import { createChallengePanel } from './ui/challengePanel';
 import { teaching } from './ui/training';
 import { drawMap } from './ui/map';
 import { fetchWeather, type LiveWeather } from './weather';
+import { DEFAULT_KP, fetchKp } from './aurora';
 import { landingReport } from './sim/touchdown';
 import { createRecorder } from './replay';
 import { unreachable } from './terrain/source';
@@ -355,6 +356,26 @@ async function main() {
   if (link.clouds !== null) clouds.selectedIndex = link.clouds;
   if (link.visibility !== null) visibility.value = String(link.visibility);
   if (link.air && AIR_KINDS.includes(link.air as AirKind)) airKind.value = link.air;
+  // The northern lights follow NOAA's Kp index, asked for once when the sky is dark enough to show them; offline they show a usual night.
+  const auroraSelect = $<HTMLSelectElement>('aurora');
+  if (link.kp !== null) auroraSelect.value = String(Math.round(link.kp));
+  if (auroraSelect.selectedIndex < 0) auroraSelect.value = 'live';
+  let liveKp: number | null = null, askedKp = false;
+  const auroraKp = () => (auroraSelect.value === 'live' ? liveKp ?? DEFAULT_KP : +auroraSelect.value);
+  function updateAurora(lat = 64.815) {
+    const live = auroraSelect.options[0];
+    live.textContent = liveKp === null ? (askedKp ? `Northern lights: live (offline, Kp ${DEFAULT_KP})` : 'Northern lights: live') : `Northern lights: live (Kp ${liveKp.toFixed(1)})`;
+    scene.setAurora(auroraKp(), lat, magnetic.point([lat, -147.86]).decl);
+  }
+  let auroraTick = 0;
+  function askKp() {
+    askedKp = true;
+    void fetchKp().then(kp => {
+      liveKp = kp;
+      updateAurora(fdm.state().lat);
+    });
+  }
+  auroraSelect.onchange = () => { updateAurora(fdm.state().lat); auroraSelect.blur(); };
   function wind() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
@@ -606,7 +627,11 @@ async function main() {
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
       { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
-      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, +hour.value) });
+      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, +hour.value) }, when);
+    // The real Kp is asked for once, the first time it could matter: a dark sky.
+    // (A link that opens paused, as screenshots do, never asks, so that they are the same each time.)
+    if (sun < -6 && !askedKp && auroraSelect.value === 'live' && !link.paused) askKp();
+    updateAurora(fdm.state().lat);
     // (The moon takes today's day of the month, so that tonight's flight has tonight's moon.)
     scene.setAutumn(autumnFor(+month.value));
     // Cover, base and top in feet above sea level.
@@ -723,6 +748,7 @@ async function main() {
   if (link.zoom !== null) look.distance = link.zoom;
   if (link.lens !== null) Object.assign(look, { tele: link.lens });
   if (link.aim?.length === 3) Object.assign(look, { aim: link.aim });
+  if (link.sky?.length === 2) Object.assign(look, { sky: link.sky });
   $('zoomIn').onclick = () => (radius = Math.max(5, radius / 2));
   $('zoomOut').onclick = () => (radius = Math.min(160, radius * 2));
   // Keep Space for the brakes rather than re-pressing the last clicked button.
@@ -1104,6 +1130,7 @@ async function main() {
       const arrive = kind === 'roads' ? (d: number[][]) => scene.loadRoads(d, true) : kind === 'city' ? scene.loadCity : scene.loadBuildings;
       void scene.expect(json(file).then(arrive as (d: unknown) => void).catch(e => console.warn('No scenery', file, e)));
     }
+    if (++auroraTick % 120 === 0) updateAurora(s.lat);
     scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: shown ? played : paused || wreck ? 0 : dt, ...link.pose },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({

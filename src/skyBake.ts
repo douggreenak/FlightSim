@@ -97,7 +97,8 @@ export function createSkyBake(renderer: THREE.WebGLRenderer, air: Atmosphere) {
     /** Draws the picture again if it has gone stale; `now` in seconds. */
     update(now: number) {
       const seed = `${air.veilSeed.value.x},${air.veilSeed.value.y},${air.veilCover.value}`;
-      const showing = air.aurora.value > 0.001;
+      // The sky dome draws the northern lights itself (src/atmosphere.ts), so only the slow high cloud is kept fresh here.
+      const showing = false;
       const every = showing ? 1 / 12 : 4;
       if (seed === lastSeed && now - last < every && (showing || lastAurora === 0)) return;
       lastSeed = seed;

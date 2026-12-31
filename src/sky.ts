@@ -1,18 +1,56 @@
 const rad = Math.PI / 180;
 
-/** Sun height above the horizon in degrees, good to about a degree. */
-export function sunElevation(date: Date, lat: number, lon: number): number {
-  const day = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
-  const declination = -23.44 * Math.cos(rad * (360 / 365) * (day + 10));
-  const solarHours = date.getUTCHours() + date.getUTCMinutes() / 60 + lon / 15;
-  const hourAngle = (solarHours - 12) * 15;
-  return Math.asin(Math.sin(lat * rad) * Math.sin(declination * rad) +
-    Math.cos(lat * rad) * Math.cos(declination * rad) * Math.cos(hourAngle * rad)) / rad;
+const norm360 = (x: number) => ((x % 360) + 360) % 360;
+const julian = (date: Date) => date.getTime() / 86400000 + 2440587.5;
+
+/** Greenwich mean sidereal time in degrees. */
+export function siderealDegrees(date: Date): number {
+  const d = julian(date) - 2451545;
+  return norm360(280.46061837 + 360.98564736629 * d + 0.000387933 * (d / 36525) ** 2);
 }
+
+/** Bennett's refraction in degrees for a true height in degrees: the sun and moon look this much higher. */
+export function refraction(height: number): number {
+  if (height < -2) return 0;
+  const h = Math.max(height, -1);
+  const r = 1 / Math.tan((h + 7.31 / (h + 4.4)) * rad) / 60;
+  // Fade out over the last degree below the horizon, so that it never jumps.
+  return r * Math.min(1, (height + 2) / 1);
+}
+
+/** Right ascension and declination (degrees, of date) to height and compass bearing (degrees true) for an observer. */
+export function horizontal(ra: number, dec: number, date: Date, lat: number, lon: number): { elevation: number; azimuth: number } {
+  const hour = (siderealDegrees(date) + lon - ra) * rad;
+  const sinElevation = Math.sin(lat * rad) * Math.sin(dec * rad) + Math.cos(lat * rad) * Math.cos(dec * rad) * Math.cos(hour);
+  const azimuth = Math.atan2(Math.sin(hour), Math.cos(hour) * Math.sin(lat * rad) - Math.tan(dec * rad) * Math.cos(lat * rad)) / rad + 180;
+  return { elevation: Math.asin(Math.max(-1, Math.min(1, sinElevation))) / rad, azimuth: norm360(azimuth) };
+}
+
+/** The sun's apparent right ascension and declination of date, degrees (Meeus, chapter 25: about 0.01 degree). */
+export function sunEquatorial(date: Date): { ra: number; dec: number } {
+  const t = (julian(date) - 2451545) / 36525;
+  const mean = 280.46646 + 36000.76983 * t, anomaly = (357.52911 + 35999.05029 * t) * rad;
+  const centre = (1.914602 - 0.004817 * t) * Math.sin(anomaly) + (0.019993 - 0.000101 * t) * Math.sin(2 * anomaly) + 0.000289 * Math.sin(3 * anomaly);
+  const node = (125.04 - 1934.136 * t) * rad;
+  const lambda = (mean + centre - 0.00569 - 0.00478 * Math.sin(node)) * rad;
+  const tilt = (23.439291 - 0.0130042 * t + 0.00256 * Math.cos(node)) * rad;
+  return { ra: norm360(Math.atan2(Math.cos(tilt) * Math.sin(lambda), Math.cos(lambda)) / rad), dec: Math.asin(Math.sin(tilt) * Math.sin(lambda)) / rad };
+}
+
+/** Where the sun appears: height (with refraction) and compass bearing, degrees true. Good to a few hundredths of a degree. */
+export function sunAt(date: Date, lat: number, lon: number): { elevation: number; azimuth: number } {
+  const { ra, dec } = sunEquatorial(date);
+  const at = horizontal(ra, dec, date, lat, lon);
+  return { elevation: at.elevation + refraction(at.elevation), azimuth: at.azimuth };
+}
+
+/** Sun height above the horizon in degrees, as it looks (refracted). */
+export const sunElevation = (date: Date, lat: number, lon: number): number => sunAt(date, lat, lon).elevation;
 
 /** Fairbanks clock time, using Alaska standard or daylight time as US rules give it. */
 export function alaskaDate(month: number, hour: number, year = new Date().getFullYear()): Date {
-  const daylight = month > 3 && month < 11; // Close enough for lighting.
+  // Daylight time runs from the second Sunday of March to the first of November, so it holds on the 15th of March to October.
+  const daylight = month >= 3 && month <= 10;
   return new Date(Date.UTC(year, month - 1, 15, hour + (daylight ? 8 : 9)));
 }
 
@@ -80,14 +118,8 @@ export const sunlight = (dull: number) => 1 - 0.92 * Math.max(0, Math.min(1, dul
  */
 export const skylight = (dull: number, thick: number) => (1 + 0.1 * Math.max(0, Math.min(1, dull))) * (1 - 0.45 * Math.max(0, Math.min(1, thick)));
 
-/** Compass direction of the sun, degrees true, good to a few degrees. */
-export function sunAzimuth(date: Date, lat: number, lon: number): number {
-  const day = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
-  const declination = -23.44 * Math.cos(rad * (360 / 365) * (day + 10)) * rad;
-  const hourAngle = (date.getUTCHours() + date.getUTCMinutes() / 60 + lon / 15 - 12) * 15 * rad;
-  const az = Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat * rad) - Math.tan(declination) * Math.cos(lat * rad));
-  return (az / rad + 180 + 360) % 360;
-}
+/** Compass direction of the sun, degrees true. */
+export const sunAzimuth = (date: Date, lat: number, lon: number): number => sunAt(date, lat, lon).azimuth;
 
 export interface Moon {
   /** Degrees above the horizon. */
@@ -98,20 +130,87 @@ export interface Moon {
   lit: number;
 }
 
-/** Where the moon is, good to about a degree (the main terms of its orbit). */
+// The main periodic terms of the moon's longitude (sines, millionths of a degree) and distance (cosines, metres 1e-3 km)
+// as multiples of D, M, M' and F, and of its latitude, after Meeus, Astronomical Algorithms, table 47.A and 47.B.
+const MOON_LON: [number, number, number, number, number, number][] = [
+  [0, 0, 1, 0, 6288774, -20905355], [2, 0, -1, 0, 1274027, -3699111], [2, 0, 0, 0, 658314, -2955968], [0, 0, 2, 0, 213618, -569925],
+  [0, 1, 0, 0, -185116, 48888], [0, 0, 0, 2, -114332, -3149], [2, 0, -2, 0, 58793, 246158], [2, -1, -1, 0, 57066, -152138],
+  [2, 0, 1, 0, 53322, -170733], [2, -1, 0, 0, 45758, -204586], [0, 1, -1, 0, -40923, -129620], [1, 0, 0, 0, -34720, 108743],
+  [0, 1, 1, 0, -30383, 104755], [2, 0, 0, -2, 15327, 10321], [0, 0, 1, 2, -12528, 0], [0, 0, 1, -2, 10980, 79661],
+  [4, 0, -1, 0, 10675, -34782], [0, 0, 3, 0, 10034, -23210], [4, 0, -2, 0, 8548, -21636], [2, 1, -1, 0, -7888, 24208],
+  [2, 1, 0, 0, -6766, 30824], [1, 0, -1, 0, -5163, -8379], [1, 1, 0, 0, 4987, -16675], [2, -1, 1, 0, 4036, -12831],
+  [2, 0, 2, 0, 3994, -10445], [4, 0, 0, 0, 3861, -11650], [2, 0, -3, 0, 3665, 14403], [0, 1, -2, 0, -2689, -7003],
+  [2, 0, -1, 2, -2602, 0], [2, -1, -2, 0, 2390, 10056], [1, 0, 1, 0, -2348, 6322], [2, -2, 0, 0, 2236, -9884],
+];
+const MOON_LAT: [number, number, number, number, number][] = [
+  [0, 0, 0, 1, 5128122], [0, 0, 1, 1, 280602], [0, 0, 1, -1, 277693], [2, 0, 0, -1, 173237], [2, 0, -1, 1, 55413],
+  [2, 0, -1, -1, 46271], [2, 0, 0, 1, 32573], [0, 0, 2, 1, 17198], [2, 0, 1, -1, 9266], [0, 0, 2, -1, 8822],
+  [2, -1, 0, -1, 8216], [2, 0, -2, -1, 4324], [2, 0, 1, 1, 4200], [2, 1, 0, -1, -3359], [2, -1, -1, 1, 2463],
+  [2, -1, 0, 1, 2211], [2, -1, -1, -1, 2065], [0, 1, -1, -1, -1870], [4, 0, -1, -1, 1828], [0, 1, 0, 1, -1794],
+  [0, 0, 0, 3, -1749], [0, 1, -1, 1, -1565], [1, 0, 0, 1, -1491], [0, 1, 1, 1, -1475], [0, 1, 1, -1, -1410],
+  [0, 1, 0, -1, -1344], [1, 0, 0, -1, -1335], [0, 0, 3, 1, 1107], [4, 0, 0, -1, 1021], [4, 0, -1, 1, 833],
+];
+
+/** The moon's geocentric right ascension and declination (degrees, of date) and distance in km. */
+export function moonEquatorial(date: Date): { ra: number; dec: number; km: number; longitude: number; latitude: number } {
+  const t = (julian(date) - 2451545) / 36525;
+  const meanLongitude = norm360(218.3164477 + 481267.88123421 * t - 0.0015786 * t * t);
+  const D = norm360(297.8501921 + 445267.1114034 * t - 0.0018819 * t * t) * rad;
+  const M = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t * t) * rad;
+  const Mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t * t) * rad;
+  const F = norm360(93.272095 + 483202.0175233 * t - 0.0036539 * t * t) * rad;
+  const a1 = norm360(119.75 + 131.849 * t) * rad, a2 = norm360(53.09 + 479264.29 * t) * rad, a3 = norm360(313.45 + 481266.484 * t) * rad;
+  const lp = meanLongitude * rad;
+  const e = 1 - 0.002516 * t - 0.0000074 * t * t;
+  let l = 3958 * Math.sin(a1) + 1962 * Math.sin(lp - F) + 318 * Math.sin(a2), r = 0;
+  for (const [d, m, mp, f, sl, sr] of MOON_LON) {
+    const arg = d * D + m * M + mp * Mp + f * F, k = Math.abs(m) === 1 ? e : 1;
+    l += sl * k * Math.sin(arg);
+    r += sr * k * Math.cos(arg);
+  }
+  let b = -2235 * Math.sin(lp) + 382 * Math.sin(a3) + 175 * Math.sin(a1 - F) + 175 * Math.sin(a1 + F) + 127 * Math.sin(lp - Mp) - 115 * Math.sin(lp + Mp);
+  for (const [d, m, mp, f, sb] of MOON_LAT) b += sb * (Math.abs(m) === 1 ? e : 1) * Math.sin(d * D + m * M + mp * Mp + f * F);
+  const node = (125.04452 - 1934.136261 * t) * rad;
+  const longitude = (meanLongitude + l / 1e6 - 0.00478 * Math.sin(node)) * rad; // Nutation in longitude, to the apparent place.
+  const latitude = (b / 1e6) * rad;
+  const tilt = (23.439291 - 0.0130042 * t + 0.00256 * Math.cos(node)) * rad;
+  const ra = Math.atan2(Math.sin(longitude) * Math.cos(tilt) - Math.tan(latitude) * Math.sin(tilt), Math.cos(longitude));
+  const dec = Math.asin(Math.sin(latitude) * Math.cos(tilt) + Math.cos(latitude) * Math.sin(tilt) * Math.sin(longitude));
+  return { ra: norm360(ra / rad), dec: dec / rad, km: 385000.56 + r / 1000, longitude: longitude / rad, latitude: latitude / rad };
+}
+
+/** Where the moon is, as seen from the ground (parallax and refraction included): about a hundredth of a degree. */
 export function moonAt(date: Date, lat: number, lon: number): Moon {
-  const d = date.getTime() / 86400000 - 10957.5; // Days from noon on 1 January 2000.
-  const anomaly = (134.963 + 13.064993 * d) * rad;
-  const longitude = (218.316 + 13.176396 * d) * rad + 6.289 * rad * Math.sin(anomaly);
-  const latitude = 5.128 * rad * Math.sin((93.272 + 13.22935 * d) * rad);
-  const tilt = 23.439 * rad;
-  const ascension = Math.atan2(Math.sin(longitude) * Math.cos(tilt) - Math.tan(latitude) * Math.sin(tilt), Math.cos(longitude));
-  const declination = Math.asin(Math.sin(latitude) * Math.cos(tilt) + Math.cos(latitude) * Math.sin(tilt) * Math.sin(longitude));
-  const hourAngle = (280.46061837 + 360.98564736629 * d + lon) * rad - ascension;
-  const elevation = Math.asin(Math.sin(lat * rad) * Math.sin(declination) + Math.cos(lat * rad) * Math.cos(declination) * Math.cos(hourAngle)) / rad;
-  const azimuth = (Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat * rad) - Math.tan(declination) * Math.cos(lat * rad)) / rad + 540) % 360;
-  const sun = (280.459 + 0.98564736 * d) * rad + 1.915 * rad * Math.sin((357.529 + 0.98560028 * d) * rad);
-  return { elevation, azimuth, lit: (1 - Math.cos(longitude - sun) * Math.cos(latitude)) / 2 };
+  const m = moonEquatorial(date), sun = sunEquatorial(date);
+  const geometric = horizontal(m.ra, m.dec, date, lat, lon);
+  // Seen from the ground rather than the middle of the earth, the moon is up to a degree lower.
+  const parallax = Math.asin(6378.14 / m.km) / rad;
+  const elevation = geometric.elevation - parallax * Math.cos(geometric.elevation * rad);
+  const elongation = Math.acos(Math.sin(m.dec * rad) * Math.sin(sun.dec * rad) + Math.cos(m.dec * rad) * Math.cos(sun.dec * rad) * Math.cos((m.ra - sun.ra) * rad));
+  return { elevation: elevation + refraction(elevation), azimuth: geometric.azimuth, lit: (1 - Math.cos(elongation)) / 2 };
+}
+
+/**
+ * Right ascension and declination of a place in the sky (degrees, J2000: a star catalogue's own) turned into
+ * the scene's axes (x east, y up, z south) for an observer: the 3 by 3 matrix, by rows, for the date.
+ * It lets a star sit where it really is, and the sky turn through the night and the year.
+ */
+export function skyMatrix(date: Date, lat: number, lon: number): number[] {
+  const t = (julian(date) - 2451545) / 36525;
+  const zeta = (2306.2181 * t + 0.30188 * t * t + 0.017998 * t ** 3) / 3600 * rad;
+  const z = (2306.2181 * t + 1.09468 * t * t + 0.018203 * t ** 3) / 3600 * rad;
+  const theta = (2004.3109 * t - 0.42665 * t * t - 0.041833 * t ** 3) / 3600 * rad;
+  const rz = (a: number) => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+  const ry = (a: number) => [Math.cos(a), 0, -Math.sin(a), 0, 1, 0, Math.sin(a), 0, Math.cos(a)];
+  const mul = (a: number[], b: number[]) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
+  const precess = mul(rz(z), mul(ry(theta), rz(zeta)));
+  const th = (siderealDegrees(date) + lon) * rad, ph = lat * rad;
+  const local = [
+    -Math.sin(th), Math.cos(th), 0,
+    Math.cos(ph) * Math.cos(th), Math.cos(ph) * Math.sin(th), Math.sin(ph),
+    Math.sin(ph) * Math.cos(th), Math.sin(ph) * Math.sin(th), -Math.cos(ph),
+  ];
+  return mul(local, precess);
 }
 
 /**

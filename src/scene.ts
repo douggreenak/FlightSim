@@ -5,12 +5,13 @@ import { airFor, type AirKind, type AirState } from './atmos';
 import { createSkyLut, hazeShare } from './skyLut';
 import { createSkyBake } from './skyBake';
 import { createAircraft, setLampGlare, setLowDetail, type AircraftId, type Motion, parkedJet } from './aircraft3d';
-import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
+import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
+import { auroraFor, DEFAULT_KP } from './aurora';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports, lampReach } from './terrain/airport';
-import { type Moon, visibilityInCloud, sunlight, skylight, cloudSunlight, shadowSun, type Cloud } from './sky';
+import { type Moon, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
@@ -205,7 +206,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Milliseconds the CPU takes to hand a frame to the graphics card, smoothed. */
   let submit = 0;
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[] }, covered = 0) {
+    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[]; sky?: number[] }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
     // The fly-by camera zooms in as the aircraft draws away.
     // Outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
@@ -248,6 +249,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model.cockpit.quaternion.copy(turned);
     if (view === 'flyby') {
       flyby(p, pos, model.chase[0]);
+    } else if (view === 'outside' && look.sky) {
+      // A link asked to look at the sky: from the aircraft's place, at a bearing and height, the aircraft itself left out.
+      const az = (look.sky[0] * Math.PI) / 180, el = (look.sky[1] * Math.PI) / 180;
+      model.group.visible = false;
+      camera.lookAt(pos.clone().add(new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az))));
     } else if (view === 'outside') {
       // Dragging the view swings the camera round the aircraft.
       const h2 = p.headingTrue * rad + look.yaw, far = look.distance ?? 1, [back, up] = model.chase.map(v => v * far);
@@ -281,6 +287,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.lampDir.value.set(0, -0.09, -1).normalize().applyQuaternion(turned);
     air.time.value = (performance.now() / 1000) % 1000;
     bake.update(air.time.value);
+    air.starScale.value = renderer.getPixelRatio();
     // The aircraft's shadow falls away from the sun.
     // Above an overcast, it falls on the cloud tops instead.
     const ground = terrain.heightAt(p), sunUp = air.sunDir.value.y;
@@ -482,10 +489,65 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     }
   }
 
+  let lastSun = 30, kp = DEFAULT_KP, northLat = 64.8, skyLoading = false;
+  /** Turns the stars and the Milky Way to the date, hour and place. */
+  function turnSky(when: Date) {
+    const m = skyMatrix(when, 64.815, -147.856);
+    const [a, b, c, d, e, f, g, h, i] = m;
+    air.skyTurn.value.set(a, d, g, b, e, h, c, f, i); // The scene's axes back to the equatorial ones: the transpose.
+    air.skyPole.value.set(c, f, i);
+    if (stars) (stars.material as THREE.ShaderMaterial).uniforms.turn.value.set(a, b, c, d, e, f, g, h, i);
+  }
+  let stars: THREE.Points | null = null, lastWhen = new Date();
+  /** Fetches the catalogue, Milky Way and Moon pictures the first time the sky is dark enough to need them: about 150 KB. */
+  function loadSky() {
+    if (skyLoading) return;
+    skyLoading = true;
+    const base = import.meta.env.BASE_URL + 'data/sky/';
+    fetch(base + 'stars.bin').then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then(data => {
+      stars = createStars(air, readStars(data));
+      dome.add(stars);
+      turnSky(lastWhen);
+    }).catch(e => console.warn('No star catalogue: the sky stays plain', e));
+    const loader = new THREE.TextureLoader();
+    const picture = (name: string, done: (t: THREE.Texture) => void) => loader.load(base + name, t => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      t.wrapS = THREE.RepeatWrapping;
+      done(t);
+    }, undefined, () => console.warn('No ' + name));
+    picture('moon.jpg', t => { air.moonMap.value = t; air.moonMapOn.value = 1; });
+    if (air.skyDetail.value > 0.5) picture('milkyway.jpg', t => { air.milkyWay.value = t; air.milkyOn.value = 1; });
+  }
+  /** The northern lights follow the real Kp (or the default) and the latitude; they show only in a dark sky, and cloud hides them. */
+  function showAurora() {
+    const night = Math.max(0, Math.min(1, (-lastSun - 7) / 7));
+    const show = auroraFor(kp, northLat);
+    air.auroraAt.value.x = show.arcKm;
+    air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8;
+  }
+  /** Sets the planetary Kp index (0 to 9), the latitude of the aircraft and the magnetic declination (east positive), for the northern lights. */
+  function setAurora(newKp: number, latitude: number, declinationDeg: number) {
+    air.auroraAt.value.y = (declinationDeg * Math.PI) / 180;
+    if (newKp === kp && Math.abs(latitude - northLat) < 0.1) return;
+    kp = newKp;
+    northLat = latitude;
+    showAurora();
+  }
+
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
   function setConditions({ sky, ground }: { sky: [number, number, number]; ground: number }, visibilitySm: number, snow: number,
     sunAt: { elevation: number; azimuth: number }, moon: Moon, veil: { seed: [number, number]; cover: number } = { seed: [0, 0], cover: 0.6 },
-    weatherAir: { kind: AirKind; tempC: number } = { kind: 'auto', tempC: 10 }) {
+    weatherAir: { kind: AirKind; tempC: number } = { kind: 'auto', tempC: 10 },
+    when: Date = new Date()) {
+    // Stars show as the sky darkens; the moon's glare takes some of them.
+    const dusk = Math.max(0, Math.min(1, (0.35 - ground) / 0.27));
+    air.starShow.value = dusk * dusk * (3 - 2 * dusk);
+    lastWhen = when;
+    turnSky(when);
+    lastSun = sunAt.elevation;
+    if (sunAt.elevation < 2 || moon.elevation > -2) loadSky();
     air.veilSeed.value.set(veil.seed[0], veil.seed[1]);
     air.veilCover.value = veil.cover;
     const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
@@ -518,8 +580,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       air.sunDisc.value = 0.25 + 0.75 * hazeShare(sunAt.elevation, cameraAltM, airState.params);
     } else air.sunColor.value.set('#ff8a3c').lerp(new THREE.Color('#fff6e8'), high);
     air.daylight.value = ground;
-    // Far above any weather, so cloud hides it, and a soft show rather than a solid one.
-    air.aurora.value = Math.max(0, Math.min(1, (-sunAt.elevation - 7) / 7)) * (1 - (cloud?.cover ?? 0)) * 0.7;
+    showAurora();
     terrain.setSnow(snow);
     snowLying = snow;
     landmarks.setSnow(snow);
@@ -581,6 +642,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     post.enabled = name === 'high' && !software;
     sunShadow.resolution = name === 'high' ? 2048 : 1024;
     lightClouds();
+    air.skyDetail.value = name === 'low' ? 0 : 1;
     fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
     setScale(scale);
   }
@@ -668,5 +730,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);
-  }, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt, mapHeightAt: terrain.mapHeightAt };
+    // The water reads the wind it is blown by: toward, not from, in the scene's axes (x east, z south).
+    const toward = ((from + 180) * Math.PI) / 180, ms = kts * 0.5144;
+    air.wind.value.set(Math.sin(toward) * ms, -Math.cos(toward) * ms);
+  }, setAurora, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt, mapHeightAt: terrain.mapHeightAt };
 }

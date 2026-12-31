@@ -24,4 +24,9 @@ describe('links to a place', () => {
     expect(readLink('').paint).toBeNull();
     expect(readLink('').glass).toEqual({});
   });
+
+  it('reads the northern lights Kp and a look at the sky', () => {
+    expect(readLink('?kp=4&sky=72,19')).toMatchObject({ kp: 4, sky: [72, 19] });
+    expect(readLink('')).toMatchObject({ kp: null, sky: null });
+  });
 });

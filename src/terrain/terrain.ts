@@ -75,6 +75,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       ${lite ? '#define LITE\n#define BLUR3 blur3\n#define AROUND dot(blur3, vec3(0.299, 0.587, 0.114))' : '#define BLUR3 texture2D(map, vMapUv, 3.0).rgb\n#define AROUND dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114))'}
       uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM;
       uniform vec3 coarseGain;
+      uniform vec2 wind;
+      uniform vec3 moonDir;
+      uniform float moonLit, aurora;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
@@ -439,36 +442,71 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float depth = smoothstep(0.55, 0.95, inland);
       land *= 1.0 - 0.3 * smoothstep(0.03, 0.3, inland) * (1.0 - wet) * (1.0 - 0.6 * snow);
       if (wet > 0.0) {
-        // Ripples tip the surface; it mirrors the sky at a glancing angle and throws back the sun.
-        vec2 p = vAt.xz / 14.0;
+        // The wind decides how rough the water is. Cox and Munk (1954) measured the spread of wave slopes: it grows
+        // with the wind speed, and more along the wind than across it. That spread sets the width of the sun's glitter
+        // path (long and narrow on a calm lake, wide and ragged in a blow) and how well the surface mirrors the sky.
+        float blow = length(wind);
+        vec2 downwind = blow > 0.2 ? wind / blow : vec2(0.8, 0.6);
+        float rough = smoothstep(0.0, 9.0, blow);
+        float slopeAlong = 0.0015 + 0.00316 * blow, slopeAcross = 0.003 + 0.00192 * blow;
+        float alphaAlong = sqrt(2.0 * slopeAlong), alphaAcross = sqrt(2.0 * slopeAcross);
+        // Ripples tip the surface, running with the wind and finer in a blow.
+        vec2 p = vAt.xz / mix(14.0, 8.0, rough) - downwind * time * (0.15 + 0.05 * blow);
 #ifdef LITE
         vec2 ripple = vec2(grain(p + time * 0.6) - 0.5, grain(p.yx + time * 0.4) - 0.5);
 #else
         vec2 ripple = vec2(grain(p + time * 0.6) - grain(p * 1.7 - time * 0.5), grain(p.yx + time * 0.4) - grain(p * 2.3 + time * 0.7));
 #endif
         float calm = smoothstep(2000.0, 200.0, length(vAt - cameraPosition));
-        vec3 n = normalize(vec3(ripple.x * 0.12 * calm, 1.0, ripple.y * 0.12 * calm));
+        vec3 n = normalize(vec3(ripple.x * mix(0.03, 0.14, rough) * calm, 1.0, ripple.y * mix(0.03, 0.14, rough) * calm));
         vec3 eye = normalize(cameraPosition - vAt);
-        float glance = pow(1.0 - max(dot(n, eye), 0.0), 4.0);
+        // Schlick's Fresnel for water (index 1.33): 2 percent looking straight down, nearly all at a graze.
+        float facing = max(dot(n, eye), 0.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
         vec3 bounce = reflect(-eye, n);
         // Gusts roughen patches of the surface, which then mirror less of the sky.
         float gusts = grain(vAt.xz / 260.0 + time * 0.03) * 0.6 + grain(vAt.zx / 71.0) * 0.4;
         // With the sun low the banks are dim and the river shines with the sky, brightest up-sun.
         float low = (1.0 - smoothstep(0.06, 0.3, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
         // Only water on the map: the guessed ponds would glint like litter.
-        low *= smoothstep(0.35, 0.65, max(mapped.r, shore));
+        float charted = smoothstep(0.35, 0.65, max(mapped.r, shore));
+        low *= charted;
         float toward = max(dot(bounce, sunDir), 0.0);
         vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
+        // Green light from the northern lights, mirrored in open water.
+        sky += vec3(0.01, 0.07, 0.03) * aurora * (1.0 - snow) * max(bounce.y, 0.0);
         // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
         // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
         float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.6 + grain(vAt.zx / 640.0) * 0.4;
         float deep = smoothstep(0.55, 1.0, texture2D(waterMask, vMapUv, shallows).r) * known + (1.0 - known) * 0.15;
         vec3 bed = mix(vec3(0.006, 0.024, 0.045), vec3(0.016, 0.04, 0.034), smoothstep(0.35, 0.75, murk));
         bed += vec3(0.04, 0.055, 0.04) * (1.0 - deep) * (0.5 + murk);
-        vec3 open = mix(mix(vec3(light), rich, 0.5) * 0.35 + bed, sky, clamp((0.1 + 0.55 * glance + 0.45 * low) * (0.65 + 0.6 * gusts), 0.0, 0.95));
-        // Sharp sparkles close to; from higher up, where ripples cannot be made out, a broad soft sheen.
-        float near = smoothstep(900.0, 150.0, length(vAt - cameraPosition));
-        open += sunColor * pow(max(dot(bounce, sunDir), 0.0), mix(90.0, 600.0, near)) * mix(0.3, 1.1, near) * (1.0 - dull);
+        float mirror = clamp((0.05 + 0.95 * fresnel + 0.3 * low) * mix(1.0, 0.65 + 0.6 * gusts, smoothstep(1.0, 6.0, blow)) * mix(1.0, 0.85, rough), 0.0, 0.97);
+        vec3 open = mix(mix(vec3(light), rich, 0.5) * 0.35 + bed, sky, mirror);
+        // The sun's glitter. Far off it is the whole spread of slopes seen together (an anisotropic GGX lobe with
+        // the Cox and Munk widths); close to, the ripples themselves throw single flashes.
+        float far2 = length(vAt - cameraPosition);
+        float near = smoothstep(900.0, 150.0, far2);
+        float seen = max(eye.y, 0.03);
+        float meanAlpha = 0.5 * (alphaAlong + alphaAcross);
+        float shadowing = 2.0 * seen / (seen + sqrt(meanAlpha * meanAlpha + (1.0 - meanAlpha * meanAlpha) * seen * seen));
+        vec3 glints = vec3(0.0);
+        for (int i = 0; i < 2; i++) {
+          vec3 lit = i == 0 ? sunDir : moonDir;
+          float strength = i == 0 ? (1.0 - dull) : (1.0 - dull) * moonLit * 0.25 * (1.0 - smoothstep(0.1, 0.4, daylight)) * step(0.0, moonDir.y);
+          if (strength <= 0.0 || lit.y <= 0.0) continue;
+          vec3 colour = i == 0 ? sunColor : vec3(0.6, 0.68, 0.9);
+          vec3 halfway = normalize(eye + lit);
+          float hAlong = dot(halfway.xz, downwind), hAcross = dot(halfway.xz, vec2(-downwind.y, downwind.x));
+          float k = hAlong * hAlong / (alphaAlong * alphaAlong) + hAcross * hAcross / (alphaAcross * alphaAcross) + halfway.y * halfway.y;
+          float lobe = 1.0 / (3.14159 * alphaAlong * alphaAcross * k * k);
+          float reflected = 0.02 + 0.98 * pow(1.0 - max(dot(eye, halfway), 0.0), 5.0);
+          float lightShadow = 2.0 * lit.y / (lit.y + sqrt(meanAlpha * meanAlpha + (1.0 - meanAlpha * meanAlpha) * lit.y * lit.y));
+          float broad = lobe * reflected * lightShadow * shadowing / (4.0 * seen) * 0.35 * mix(1.0, 2.2, rough);
+          float sharp = pow(max(dot(bounce, lit), 0.0), mix(900.0, 180.0, rough)) * mix(0.3, 1.1, near);
+          glints += colour * strength * mix(min(broad, 12.0), sharp + min(broad, 12.0) * 0.4, near);
+        }
+        open += glints * charted * mix(0.6, 1.0, charted);
         // Snow lies on the ice in drifts, lit like the snow on the banks.
         vec3 ice = vec3(0.62, 0.66, 0.72) * (0.92 + 0.16 * grain(vAt.xz / 40.0)) * (0.9 + 0.2 * grain(vAt.xz / 260.0)) * warmth;
         // The wind combs it into long ridges and scours some ice bare.
@@ -511,6 +549,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         land *= mix(vec3(1.0), vec3(0.34, 0.41, 0.58), covered);
       }
       diffuseColor *= vec4(land, ground.a);
+      // Under the northern lights the snow, and the ice, takes on a faint green glow.
+      diffuseColor.rgb += vec3(0.003, 0.015, 0.007) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
       diffuseColor.rgb += rich * beam(vAt);
       // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
       if (alpenglow > 0.0 && sunShadowOn > 0.0) {

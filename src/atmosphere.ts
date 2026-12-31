@@ -17,6 +17,23 @@ export function createAtmosphere() {
     autumn: { value: 0 },
     /** How brightly the northern lights show: only in a properly dark sky. */
     aurora: { value: 0 },
+    /** Where the main arc lies: kilometres north of the observer along magnetic north, and the magnetic declination in radians. */
+    auroraAt: { value: new THREE.Vector2(200, 0.26) },
+    /** Surface wind for the water: x and z (the way it blows toward, scene axes) in metres per second. */
+    wind: { value: new THREE.Vector2(0, 0) },
+    /** 1 for the fuller sky, 0 on the Low tier: fewer aurora arcs and no Milky Way. */
+    skyDetail: { value: 1 },
+    /** The sky at night: the stars' turn (J2000 equatorial to scene), the Milky Way and Moon pictures and whether they have arrived. */
+    skyTurn: { value: new THREE.Matrix3() },
+    milkyWay: { value: null as THREE.Texture | null },
+    milkyOn: { value: 0 },
+    moonMap: { value: null as THREE.Texture | null },
+    moonMapOn: { value: 0 },
+    /** Toward the celestial north pole, to turn the Moon's picture as it is seen. */
+    skyPole: { value: new THREE.Vector3(0, 1, 0) },
+    /** How much the stars show, 0 to 1, and how many pixels per radian of the pointer's size. */
+    starShow: { value: 0 },
+    starScale: { value: 1 },
     time: { value: 0 },
     /** Where today's thin high cloud pattern sits, and how much of the sky it covers. */
     veilSeed: { value: new THREE.Vector2() },
@@ -88,7 +105,11 @@ export function createSkyDome(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc;
+      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc, skyDetail, milkyOn, moonMapOn, starShow;
+      uniform vec2 auroraAt;
+      uniform mat3 skyTurn;
+      uniform sampler2D milkyWay, moonMap;
+      uniform vec3 skyPole;
       uniform vec3 moonDir;
       uniform float moonLit;
       uniform float time;
@@ -135,11 +156,6 @@ export function createSkyDome(air: Atmosphere) {
           // Thin high cloud, lit by the sun and the sky.
           vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
           colour = mix(colour, lit, baked.a * clear * 0.6);
-          // The northern lights, over the northern sky.
-          if (aurora > 0.0) {
-            float north = smoothstep(-0.25, 0.75, -d.z);
-            colour += baked.rgb * (1.0 / 0.7) * aurora * north * clear * smoothstep(0.0, 0.07, d.y) * 0.62;
-          }
         }
         // Kept a warm yellow-orange when low, rather than blown out to white.
         colour = mix(colour, sunColor * 4.0 * sunDisc, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
@@ -152,16 +168,70 @@ export function createSkyDome(air: Atmosphere) {
             vec3 face = across - moonDir * sqrt(1.0 - r);
             float light = smoothstep(-0.08, 0.15, dot(face, sunDir));
             float seas = 0.8 + 0.2 * smoothstep(0.35, 0.65, layers(across.xy * 2.3 + across.z * 1.7 + 4.0));
+            if (moonMapOn > 0.5) {
+              // The near side as the camera sees it: north up as the sky has it, the map's east to the right.
+              vec3 north = normalize(skyPole - moonDir * dot(skyPole, moonDir));
+              vec3 right = cross(moonDir, north);
+              vec3 local = vec3(dot(face, right), dot(face, north), dot(face, -moonDir));
+              vec2 uv = vec2(0.5 + atan(local.x, local.z) / 6.2831853, 0.5 + asin(clamp(local.y, -1.0, 1.0)) / 3.14159265);
+              seas = dot(texture2D(moonMap, uv).rgb, vec3(0.299, 0.587, 0.114)) * 2.6;
+              vec3 tint = texture2D(moonMap, uv).rgb;
+              tint = tint / max(dot(tint, vec3(0.333)), 0.01);
+              colour = mix(colour, mix(vec3(0.93, 0.92, 0.86) * mix(vec3(1.0), tint, 0.5), colour + 0.3, daylight * 0.8) * seas,
+                max(light, 0.025 * (1.0 - daylight)) * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.6, daylight));
+            } else
             colour = mix(colour, mix(vec3(0.93, 0.92, 0.86), colour + 0.3, daylight * 0.8) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.6, daylight));
           }
         }
         colour += vec3(0.55, 0.6, 0.72) * pow(max(to, 0.0), 1500.0) * 0.12 * moonLit * clear * (1.0 - daylight) * step(0.0, moonDir.y);
-        if (d.y > 0.0) {
-          vec3 cell = floor(d * 420.0);
-          float star = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-          // Round points, not the squares of the grid they are drawn from.
-          float round = smoothstep(0.55, 0.15, length(fract(d * 420.0) - 0.5));
-          colour += vec3(step(0.998, star) * round * up * clear * clamp(0.35 - daylight, 0.0, 0.35) * 5.0);
+        // The Milky Way, from a picture of the sky made from star counts, turned with the stars.
+        if (milkyOn > 0.5 && skyDetail > 0.5 && d.y > 0.0) {
+          vec3 eq = skyTurn * d;
+          vec2 at = vec2(fract(atan(eq.y, eq.x) / 6.2831853), 0.5 + asin(clamp(eq.z, -1.0, 1.0)) / 3.14159265);
+          float dim = starShow * clear * (1.0 - 0.85 * moonLit * smoothstep(0.0, 0.35, moonDir.y)) * smoothstep(0.0, 0.25, d.y);
+          colour += texture2D(milkyWay, at).rgb * 0.3 * dim;
+        }
+        // The northern lights: thin curtains standing along the magnetic east-west line, seen from below. For each
+        // ray from the eye the stretch of its height that lies inside a curtain is found, and the glow of the air along
+        // that stretch (bright and green from 100 km, thinning upward, red above 200 km) is summed. The sharp
+        // lower edge, the glow growing toward the horizon where the sheet is seen edge-on, and the rays all follow.
+        if (aurora > 0.0 && d.y > 0.015) {
+          float k = length(d.xz) / d.y;            // Kilometres along the ground per kilometre of height.
+          float bearing = atan(d.x, -d.z) - auroraAt.y;
+          vec2 along = vec2(sin(bearing), cos(bearing)); // East and north in magnetic terms.
+          float den = k * along.y;
+          den = abs(den) < 1e-3 ? 1e-3 : den;
+          vec3 lights = vec3(0.0);
+          for (int i = 0; i < 3; i++) {
+            if (i > 0 && skyDetail < 0.5) break;
+            float j = float(i);
+            float offset = i == 0 ? 0.0 : i == 1 ? -48.0 : 62.0;
+            float h = 120.0, wall = 0.0;
+            for (int s = 0; s < 2; s++) {
+              float east = h * k * along.x;
+              wall = auroraAt.x + offset + (noise(vec2(east / 170.0 + j * 5.0, time * 0.008 + j)) - 0.5) * 100.0
+                   + (noise(vec2(east / 90.0 + j * 9.0, time * 0.03)) - 0.5) * 9.0;
+              h = clamp(wall / den, 95.0, 260.0);
+            }
+            // The stretch of height inside a sheet 8 km thick.
+            float h1 = (wall - 4.0) / den, h2 = (wall + 4.0) / den;
+            float lo = min(h1, h2), hi = max(h1, h2);
+            float gl = clamp(lo, 100.0, 260.0), gh = clamp(hi, 100.0, 260.0);
+            float green = 50.0 * (exp(-(gl - 112.0) / 50.0) - exp(-(gh - 112.0) / 50.0)) / 50.0 / 1.22;
+            float rl = clamp(lo, 200.0, 420.0), rh = clamp(hi, 200.0, 420.0);
+            float red = 0.4 * (exp(-(rl - 200.0) / 90.0) - exp(-(rh - 200.0) / 90.0));
+            float pink = 0.3 * (clamp(hi, 85.0, 100.0) - clamp(lo, 85.0, 100.0)) / 15.0;
+            float reach = h * k;                      // How far off it is, in kilometres.
+            float east = h * k * along.x;
+            float rays = 0.3 + 1.1 * pow(noise(vec2(east / 2.6 + j * 31.0, time * 0.25 + j * 3.0)), 2.0);
+            rays = mix(1.0, rays, 1.0 / (1.0 + reach / 350.0));
+            float pulse = 0.75 + 0.25 * sin(time * 0.35 + j * 2.0 + east * 0.02);
+            float clump = 0.35 + 0.65 * smoothstep(0.2, 0.7, noise(vec2(east / 240.0 - time * 0.006, j * 3.0)));
+            float far = 1.0 - smoothstep(700.0, 1100.0, reach);
+            vec3 hue = green * vec3(0.07, 0.9, 0.33) + red * vec3(0.7, 0.07, 0.2) + pink * vec3(0.55, 0.15, 0.6);
+            lights += hue * rays * pulse * clump * far * (1.0 - 0.3 * j);
+          }
+          colour += lights * aurora * clear * smoothstep(0.015, 0.05, d.y) * 0.8;
         }
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
@@ -171,6 +241,78 @@ export function createSkyDome(air: Atmosphere) {
   dome.renderOrder = 1000;
   dome.frustumCulled = false;
   return dome;
+}
+
+/** Number of bytes per star in public/data/sky/stars.bin: right ascension, declination, magnitude, colour. */
+const STAR_BYTES = 6;
+
+/** Reads the catalogue made by tools/make_sky_data.py into unit directions (J2000), magnitudes and B-V colours. */
+export function readStars(data: ArrayBuffer) {
+  const n = Math.floor(data.byteLength / STAR_BYTES), view = new DataView(data);
+  const direction = new Float32Array(n * 3), magnitude = new Float32Array(n), colour = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const ra = (view.getUint16(i * STAR_BYTES, true) / 65536) * 2 * Math.PI;
+    const dec = (view.getInt16(i * STAR_BYTES + 2, true) / 32767) * Math.PI / 2;
+    direction.set([Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)], i * 3);
+    magnitude[i] = view.getUint8(i * STAR_BYTES + 4) / 30 - 1.5;
+    colour[i] = view.getUint8(i * STAR_BYTES + 5) / 100 - 0.4;
+  }
+  return { direction, magnitude, colour, count: n };
+}
+
+/** Colour of a star from its B-V index: blue-white for small, orange for large (a blackbody's, roughly). */
+export function starColour(bv: number): [number, number, number] {
+  const t = Math.max(-0.3, Math.min(1.8, bv));
+  const r = t < 0.4 ? 0.62 + 0.38 * (t + 0.3) / 0.7 : 1;
+  const g = t < 0.6 ? 0.76 + 0.24 * (t + 0.3) / 0.9 : 1 - 0.28 * (t - 0.6) / 1.2;
+  const b = t < 0.4 ? 1 : Math.max(0.35, 1 - 0.65 * (t - 0.4) / 1.2);
+  return [r, g, b];
+}
+
+/** The catalogued stars as one batch of points, turned by `air.skyTurn`'s inverse: add it to the dome, which follows the camera. */
+export function createStars(air: Atmosphere, stars: ReturnType<typeof readStars>) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(stars.direction, 3));
+  const rgb = new Float32Array(stars.count * 3);
+  for (let i = 0; i < stars.count; i++) rgb.set(starColour(stars.colour[i]), i * 3);
+  geometry.setAttribute('tint', new THREE.BufferAttribute(rgb, 3));
+  geometry.setAttribute('mag', new THREE.BufferAttribute(stars.magnitude, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { turn: { value: new THREE.Matrix3() }, starShow: air.starShow, starScale: air.starScale, dull: air.dull, moonDir: air.moonDir, moonLit: air.moonLit },
+    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute vec3 tint;
+      attribute float mag;
+      uniform mat3 turn;
+      uniform float starShow, starScale, dull, moonLit;
+      uniform vec3 moonDir;
+      varying vec3 vTint;
+      varying float vLevel;
+      void main() {
+        vec3 d = turn * position;
+        // Brighter stars are larger and brighter; low ones are dimmed by the thick air along the way.
+        float horizon = smoothstep(0.0, 0.2, d.y) * (0.35 + 0.65 * smoothstep(0.05, 0.4, d.y));
+        float moon = 1.0 - 0.8 * moonLit * smoothstep(0.0, 0.35, moonDir.y) * (0.4 + 0.6 * smoothstep(0.9, 0.2, dot(d, moonDir)));
+        vLevel = clamp(1.3 * pow(10.0, -0.14 * (mag + 1.0)), 0.0, 1.0) * starShow * (1.0 - dull) * horizon * moon;
+        vTint = tint;
+        gl_PointSize = (1.6 + 1.5 * clamp(2.0 - 0.45 * mag, 0.0, 3.0)) * starScale;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(d * 900.0, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec3 vTint;
+      varying float vLevel;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float disc = smoothstep(1.0, 0.0, r);
+        gl_FragColor = vec4(vTint * vLevel * disc * disc * 1.3, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  points.renderOrder = -9;
+  return points;
 }
 
 /** A small picture of the sky and ground for glossy paint and glass to reflect. */

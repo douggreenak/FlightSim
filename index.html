@@ -63,6 +63,9 @@
       <option value="1 3000 5000">Overcast 3,000 to 5,000 ft</option><option value="1 1400 3500">Low overcast 1,400 to 3,500 ft</option>
       <option value="1 1800 6000 1">Overcast from 1,800 ft with snow or rain</option>
     </select>
+    <select id="aurora" aria-label="Northern lights" title="Live uses NOAA's current Kp index, when it can be reached">
+      <option value="live">Northern lights: live</option><option value="-1">Northern lights: off</option><option value="2">Quiet (Kp 2)</option><option value="4">Active (Kp 4)</option><option value="6">Strong (Kp 6)</option><option value="8">Storm (Kp 8)</option>
+    </select>
     <select id="bumps" aria-label="Turbulence">
       <option value="1">Natural air</option><option value="0">Smooth air</option><option value="2">Rough air</option>
     </select>
@@ -142,7 +145,8 @@
     <h3>Credits</h3>
     <p><small>Aircraft models and cockpits from FlightGear add-ons, GPL-2.0: the Cessna 172P by the <a href="https://github.com/c172p-team/c172p" target="_blank" rel="noopener">c172p team</a>; the 737 MAX by Israel Emmanuel (naviat), SP-NTX, Captain Jake, Semir Gebran (CaptB), Marsdolphin and <a href="https://github.com/REXO-77/737-MAX" target="_blank" rel="noopener">others</a>, from an original by omri_ha_muglob. <a href="models/CREDITS.txt" target="_blank">Details and licence</a>. Flight model: JSBSim.</small></p>
     <p><small>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (roads, water, railway, pipeline). Buildings: <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps Foundation</a> (© OpenStreetMap contributors, Microsoft Global ML Building Footprints, Esri Community Maps; heights from USGS 3DEP lidar), ODbL. Imagery: USDA, USGS The National Map; <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (contains modified Copernicus Sentinel data 2016 &amp; 2017). Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain tiles</a>. Forest type: USGS NLCD 2016; tree height: Meta and World Resources Institute Canopy Height Maps v2 (CC BY 4.0).</small></p>
-    <p><small>Live weather, when you ask for it: US National Weather Service. Sky: the scattering model of Hillaire (2020), "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", with new code and no third-party sky library.</small></p>
+    <p><small>Live weather, when you ask for it: US National Weather Service. Sky: the scattering model of Hillaire (2020), "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", with new code and no third-party sky library. Northern lights strength: planetary Kp index from the NOAA Space Weather Prediction Center, read in the browser on a dark night (US government data, public domain; a usual night is shown when it cannot be reached).</small></p>
+    <p><small>Night sky: stars from the Hipparcos Catalogue (ESA 1997); the Milky Way, from star counts in the Tycho-2 Catalogue (Høg et al. 2000), both through VizieR (CDS, Strasbourg); the Moon, from the LROC Wide Angle Camera colour mosaic, NASA/GSFC/ASU, as released by the NASA Scientific Visualization Studio (CGI Moon Kit).</small></p>
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
     <form method="dialog"><button>Close</button></form>
   </dialog>

@@ -17,13 +17,15 @@ export function readLink(search: string) {
   };
   return {
     start,
-    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'), air: q.get('air'),
+    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'), air: q.get('air'), kp: num('kp'),
     view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'), paint: q.get('paint'),
     /** For close looks outside: how far off the camera is (1 is usual), how long its lens is (under 1 is longer), and the part aimed at, aim=right,up,aft in metres. */
     zoom: num('zoom'), lens: num('lens'), aim: q.get('aim')?.split(',').map(Number).filter(Number.isFinite) ?? null,
     /** Holds the windscreen's weather where asked, to look at it: glass=rain:0.8,ice:0.3,snow:0,dirt:0.4 */
     glass: Object.fromEntries((q.get('glass') ?? '').split(',').map(p => p.split(':')).filter(p => ['rain', 'snow', 'ice', 'dirt'].includes(p[0]) && Number.isFinite(Number(p[1]))).map(([k, v]) => [k, Number(v)])) as Partial<Record<'rain' | 'snow' | 'ice' | 'dirt', number>>,
+    /** Looks out from the aircraft at a compass bearing and height, with the aircraft out of the picture, to look at the sky: sky=bearing,elevation in degrees. */
+    sky: q.get('sky')?.split(',').map(Number).filter(Number.isFinite) ?? null,
     /** Holds moving parts where asked, to look at them: pose=flaps:1,aileron:-1 */
     pose: Object.fromEntries((q.get('pose') ?? '').split(',').map(p => p.split(':')).filter(p => Number.isFinite(Number(p[1]))).map(([k, v]) => [k, Number(v)])),
   };
