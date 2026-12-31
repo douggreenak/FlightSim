@@ -338,6 +338,26 @@ function headliner() {
   return roof;
 }
 
+/** An airliner standing at a gate: the same Alaska 737, wheels down and engines still. */
+export async function parkedJet(envMap: THREE.Texture) {
+  const model = await load('max', envMap, {
+    roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
+  });
+  const still: Motion = { aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
+    gearLever: 1, gear: 1, throttle: 0, mixture: 0, trim: 0, reverser: 0, flex: 0, rpm: 0, fuelLbs: 0, clock: 12, dt: 0 };
+  model.drive(jetValues(still), 0);
+  return {
+    group: model.group,
+    /** How far the model's wheels are below its origin, in metres. */
+    height: 3.29,
+    night(dark: number) {
+      for (const m of model.glows) m.emissiveIntensity = dark;
+      model.darken(dark);
+    },
+  };
+}
+export type ParkedJet = Awaited<ReturnType<typeof parkedJet>>;
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.

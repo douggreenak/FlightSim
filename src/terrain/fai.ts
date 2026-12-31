@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ParkedJet } from '../aircraft3d';
 import { distanceNm, type LatLon } from '../nav/geo';
 
 /** Fairbanks International as built: tools/import_fai.py, from OpenStreetMap outlines. */
@@ -12,6 +13,8 @@ export interface FaiBuilding {
   hall?: [number, number][];
   blocks?: [number, number][][];
   bridges?: [number, number][][];
+  /** Which of those bridges have an aircraft at them. */
+  occupied?: number[];
   rows?: [number, number][][];
   /** Pavement: the car parks, and the concrete at the gates. */
   lots?: [number, number][][];
@@ -108,8 +111,27 @@ function gatherer() {
   };
 }
 
-export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
+export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, loadJet: () => Promise<ParkedJet>) {
   const group = new THREE.Group();
+  /** The airliners at the gates: fetched once, moved when the world's origin does. */
+  const gates = new THREE.Group();
+  let jets: ParkedJet | undefined, asked = false, darkness = 0;
+  group.add(gates);
+  /** Puts an aircraft nose-in at each occupied gate, its front left door at the end of the bridge. */
+  function park() {
+    const terminal_ = buildings.find(b => b.kind === 'terminal');
+    if (!jets || !built || gates.children.length || !terminal_?.bridges) return;
+    const y = heightAt({ lat: terminal_.box[0], lon: terminal_.box[1] });
+    if (y === null) return;
+    const nose = AIRSIDE.clone().negate().normalize(), left = new THREE.Vector3(nose.z, 0, -nose.x);
+    for (const i of terminal_.occupied ?? []) {
+      const [lat, lon] = terminal_.bridges[i][terminal_.bridges[i].length - 1];
+      const plane = i === terminal_.occupied![0] ? jets.group : jets.group.clone();
+      plane.position.copy(local({ lat, lon })).addScaledVector(nose, -13).addScaledVector(left, -3.4).setY(y + jets.height + 0.45);
+      plane.rotation.set(0, Math.atan2(-nose.x, -nose.z), 0);
+      gates.add(plane);
+    }
+  }
   let buildings: FaiBuilding[] = [], built = false;
   const solid = (colour: string, more: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color: colour, side: THREE.DoubleSide, ...more });
   const sheet = corrugated();
@@ -356,8 +378,13 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   }
 
   function clear() {
-    for (const child of group.children) (child as THREE.Mesh).geometry.dispose();
-    group.clear();
+    for (const child of [...group.children]) {
+      if (child === gates) continue;
+      (child as THREE.Mesh).geometry.dispose();
+      group.remove(child);
+    }
+    // The aircraft's shapes are shared and kept.
+    gates.clear();
     built = false;
   }
 
@@ -372,6 +399,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     setConditions(daylight: number, snow: number) {
       const night = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       glass.emissiveIntensity = night;
+      darkness = night;
+      jets?.night(night);
       porch.emissiveIntensity = night * 0.9;
       lamp.color.set(night > 0.3 ? '#ffd08a' : '#6b6558');
       roofs.forEach((r, i) => r.color.copy(roofColours[i]).lerp(new THREE.Color('#e9eef4'), snow * 0.9));
@@ -386,6 +415,11 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
         return;
       }
       if (!built) built = build();
+      if (built && !asked) {
+        asked = true;
+        void loadJet().then(loaded => { jets = loaded; jets.night(darkness); }).catch(e => console.warn('No aircraft at the gates', e));
+      }
+      park();
     },
   };
 }

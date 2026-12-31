@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createAircraft, setLampGlare, type AircraftId, type Motion } from './aircraft3d';
+import { createAircraft, setLampGlare, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { createAtmosphere, createReflections, createSkyDome } from './atmosphere';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
@@ -81,7 +81,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let snowLying = 0;
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
-  const fieldFai = createFai(local, terrain.heightAt);
+  const fieldFai = createFai(local, terrain.heightAt, () => parkedJet(envMap));
   scene.add(fieldFai.group);
   /** Its buildings, which the plain boxes of the town must leave out. */
   let faiList: FaiBuilding[] = [];
