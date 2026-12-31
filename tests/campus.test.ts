@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { extrude, heightOf, nearCampus, type CampusBuilding } from '../src/terrain/campus';
+import { areaOf, extrude, frameOf, heightOf, nearCampus, roofFaces, roofPlan, type CampusBuilding } from '../src/terrain/campus';
 
 const hall = (levels = 0, name = 'Hall', kind = 'university'): CampusBuilding => ({ name, kind, levels, ring: [64.85, -147.85, 64.85, -147.849, 64.851, -147.849, 64.851, -147.85] });
 
@@ -40,5 +40,45 @@ describe('campus', () => {
   it('knows where the plain box of a building stood', () => {
     expect(nearCampus([hall()], 64.8505, -147.8495)).toBe(true);
     expect(nearCampus([hall()], 64.86, -147.8495)).toBe(false);
+  });
+
+  describe('roofs', () => {
+    const block: [number, number][] = [[0, 0], [40, 0], [40, 16], [0, 16]];
+    const ell: [number, number][] = [[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]];
+    it('measures an outline', () => {
+      expect(areaOf(block)).toBeCloseTo(640);
+      const f = frameOf(block);
+      expect(f.u1 - f.u0).toBeCloseTo(40);
+      expect(f.v1 - f.v0).toBeCloseTo(16);
+    });
+    it('puts a hip on a dormitory block, a gable on the arena and peaks on the museum, and leaves an L flat', () => {
+      expect(roofPlan({ name: 'Walsh Hall', kind: 'dormitory' }, block).kind).toBe('hip');
+      expect(roofPlan({ name: 'Patty Ice Arena', kind: 'yes' }, block).kind).toBe('gable');
+      expect(roofPlan({ name: 'University of Alaska Museum of the North', kind: 'yes' }, block).kind).toBe('peaks');
+      expect(roofPlan({ name: 'Walsh Hall', kind: 'dormitory' }, ell).kind).toBe('flat');
+      expect(roofPlan({ name: 'Elvey', kind: 'university' }, block).kind).toBe('flat');
+      expect(roofPlan({ name: 'Walsh Hall', kind: 'dormitory' }, [[0, 0], [5, 0], [5, 5], [0, 5]]).kind).toBe('flat');
+    });
+    for (const kind of ['gable', 'hip', 'peaks'] as const) {
+      it(`${kind} faces point outwards and up, and its triangles agree with the stated normals`, () => {
+        const g = roofFaces({ kind, rise: 4 }, block, 10, 100);
+        expect(g.index.length).toBeGreaterThan(0);
+        for (let t = 0; t < g.index.length; t += 3) {
+          const p = [0, 1, 2].map(k => new THREE.Vector3().fromArray(g.position, (g.index[t + k] - 100) * 3));
+          const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0])).normalize();
+          const stated = new THREE.Vector3().fromArray(g.normal, (g.index[t] - 100) * 3);
+          expect(n.dot(stated)).toBeGreaterThan(0.99);
+          // Every face looks at least a little upwards or sideways away from the middle of the building, never down.
+          expect(stated.y).toBeGreaterThan(-1e-9);
+          for (const q of p) expect(q.y).toBeGreaterThanOrEqual(10 - 1e-9);
+        }
+      });
+    }
+    it('keeps a gable no higher than its rise', () => {
+      const g = roofFaces({ kind: 'gable', rise: 3 }, block, 10, 0);
+      let top = 0;
+      for (let k = 1; k < g.position.length; k += 3) top = Math.max(top, g.position[k]);
+      expect(top).toBeCloseTo(13);
+    });
   });
 });

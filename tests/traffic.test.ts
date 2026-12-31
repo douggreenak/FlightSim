@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { along, path } from '../src/terrain/traffic';
+import { along, laneOf, oneWay, path } from '../src/terrain/traffic';
 
 describe('traffic', () => {
   // North 100 m (negative z), then east 100 m.
@@ -33,5 +33,42 @@ describe('traffic', () => {
     const hill = path([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 10, -100)]);
     expect(along(hill, 50, 1, 0, at, heading)).toBeCloseTo(0.1);
     expect(along(hill, 50, -1, 0, at, heading)).toBeCloseTo(-0.1);
+  });
+  it('sends one-way cars only the way the road is drawn, in one of two right-hand lanes', () => {
+    const lanes = new Set<number>();
+    for (let roll = 0; roll < 1; roll += 0.05) {
+      const car = laneOf(true, 18, roll);
+      expect(car.direction).toBe(1);
+      expect(car.lane).toBeGreaterThan(0);
+      expect(car.lane).toBeLessThan(18 / 2 - 1);
+      lanes.add(car.lane);
+    }
+    expect(lanes.size).toBe(2);
+  });
+  it('sends cars both ways along other roads, 22 per cent of the width to the right', () => {
+    expect(laneOf(false, 7, 0.2)).toEqual({ direction: 1, lane: 7 * 0.22 });
+    expect(laneOf(false, 7, 0.8)).toEqual({ direction: -1, lane: 7 * 0.22 });
+  });
+  describe('divided roads', () => {
+    // Two carriageways 20 m apart, 300 m long: the one drawn north (x = +10) lies east of the other, drawn south (x = -10).
+    const north = [[10, 0], [10, -300]] as [number, number][], south = [[-10, -300], [-10, 0]] as [number, number][];
+    it('finds both carriageways of a divided road: each has the other on its left', () => {
+      // Northbound traffic keeps right, so the northbound carriageway is east and the southbound one west.
+      expect(oneWay([{ rank: 2, xz: north }, { rank: 2, xz: south }])).toEqual([true, true]);
+    });
+    it('leaves a lone road, a pair of different rank, and a pair too far apart as two-way', () => {
+      expect(oneWay([{ rank: 2, xz: north }])).toEqual([false]);
+      expect(oneWay([{ rank: 2, xz: north }, { rank: 3, xz: south }])).toEqual([false, false]);
+      expect(oneWay([{ rank: 2, xz: north }, { rank: 2, xz: south.map(([x, z]) => [x - 60, z] as [number, number]) }])).toEqual([false, false]);
+    });
+    it('does not take a parallel road running the same way, or a pair drawn for left-hand traffic, for a divided road', () => {
+      expect(oneWay([{ rank: 2, xz: north }, { rank: 2, xz: [[-10, 0], [-10, -300]] }])).toEqual([false, false]);
+      // Each has the other on its right, which is how left-hand traffic would be drawn: not trusted here.
+      expect(oneWay([{ rank: 2, xz: [[-10, 0], [-10, -300]] }, { rank: 2, xz: [[10, -300], [10, 0]] }])).toEqual([false, false]);
+    });
+    it('always treats a motorway as one-way, and never a residential street', () => {
+      expect(oneWay([{ rank: 0, xz: north }])).toEqual([true]);
+      expect(oneWay([{ rank: 5, xz: north }, { rank: 5, xz: south }])).toEqual([false, false]);
+    });
   });
 });

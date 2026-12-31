@@ -11,6 +11,66 @@ const MOST = 700, REACH_NM = 2.5, RENEW_NM = 0.6;
 /** Parked cars: how many at most, how far from the aircraft their lots count, and how much of a lot is full. */
 const MOST_PARKED = 1600, PARKED_NM = 1.2, FULL = 0.55, FULL_GRAVEL = 0.3;
 
+/**
+ * Cars keep to the right. On a one-way road (a motorway, or one carriageway of a divided road, see `oneWay`) they all go
+ * the way it is drawn, in one of two lanes to the right of its middle; on any other road they go both ways, 22 per cent of the width to the right.
+ */
+export function laneOf(oneWay: boolean, width: number, roll: number): { direction: number; lane: number } {
+  if (oneWay) return { direction: 1, lane: width * (roll < 0.5 ? 0.12 : 0.3) };
+  return { direction: roll < 0.5 ? 1 : -1, lane: width * 0.22 };
+}
+
+/**
+ * Which roads are one carriageway of a divided road. The data has no one-way tag, but OpenStreetMap draws a one-way way in
+ * the direction of traffic, so a road with another of the same rank 6 to 40 m away on its left, running the opposite
+ * way for at least half its length, is one carriageway of a divided road (each has the other on its left, as right-hand traffic is drawn) and is driven the way it is drawn. Motorways are one-way anyway.
+ * Lines are in metres (x east, z south); only roads of rank 3 or better are looked at.
+ */
+export function oneWay(lines: { rank: number; xz: [number, number][] }[]): boolean[] {
+  const CELL = 40, STEP = 12, MAX_RANK = 3;
+  interface Sample { line: number; x: number; z: number; dx: number; dz: number }
+  const sample = (xz: [number, number][], each: (x: number, z: number, dx: number, dz: number) => void) => {
+    for (let i = 1; i < xz.length; i++) {
+      const [ax, az] = xz[i - 1], [bx, bz] = xz[i], length = Math.hypot(bx - ax, bz - az);
+      if (length < 1e-6) continue;
+      const dx = (bx - ax) / length, dz = (bz - az) / length;
+      for (let t = STEP / 2; t < length; t += STEP) each(ax + dx * t, az + dz * t, dx, dz);
+    }
+  };
+  const grid = new Map<string, Sample[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+  lines.forEach((l, line) => {
+    if (l.rank > MAX_RANK) return;
+    sample(l.xz, (x, z, dx, dz) => {
+      const k = key(x, z);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k)!.push({ line, x, z, dx, dz });
+    });
+  });
+  return lines.map((l, line) => {
+    if (l.rank === 0) return true;
+    if (l.rank > MAX_RANK) return false;
+    let total = 0, divided = 0;
+    sample(l.xz, (x, z, dx, dz) => {
+      total++;
+      const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+      for (let i = -1; i <= 1; i++) {
+        for (let j = -1; j <= 1; j++) {
+          for (const o of grid.get(`${cx + i},${cz + j}`) ?? []) {
+            if (o.line === line || lines[o.line].rank !== l.rank) continue;
+            const d = Math.hypot(o.x - x, o.z - z);
+            // Opposite way, and on the left of this one (left of travel is (dz, -dx)).
+            if (d < 6 || d > 40 || dx * o.dx + dz * o.dz > -0.85 || (o.x - x) * dz - (o.z - z) * dx <= 0) continue;
+            divided++;
+            return;
+          }
+        }
+      }
+    });
+    return total > 0 && divided >= total * 0.5;
+  });
+}
+
 export interface Path { points: THREE.Vector3[]; at: number[]; length: number }
 
 /** A road as a line that can be travelled, with the distance to each of its corners. */
@@ -105,9 +165,12 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const near = roads.filter(r => Math.abs(r.points[0].lat - at.lat) < 0.06 && distanceNm(at, r.points[0]) < REACH_NM)
       .sort((a, b) => distanceNm(at, a.points[0]) - distanceNm(at, b.points[0])); // Nearest first.
+    // The lines first (the ground may still be loading), so that divided roads can be found among them.
+    const lines: { road: Road; line: Path }[] = [];
+    let expected = 0;
     for (const road of near) {
-      if (driving.length >= MOST) break;
       if (road.rank === TRACK || !PER_KM[road.rank]) continue;
+      if (expected >= MOST * 1.2) break;
       const points: THREE.Vector3[] = [];
       for (const p of road.points) {
         const h = heightAt(p);
@@ -118,12 +181,18 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         points.push(local(p).setY(h + 0.15));
       }
       const line = path(points);
+      expected += (line.length / 1000) * PER_KM[road.rank] * (road.unpaved ? 0.5 : 1);
+      lines.push({ road, line });
+    }
+    const one = oneWay(lines.map(({ road, line }) => ({ rank: road.rank, xz: line.points.map(p => [p.x, p.z] as [number, number]) })));
+    lines.forEach(({ road, line }, n) => {
+      if (driving.length >= MOST) return;
       const wanted = (line.length / 1000) * PER_KM[road.rank] * (road.unpaved ? 0.5 : 1);
       for (let k = Math.floor(wanted + random()); k > 0 && driving.length < MOST; k--) {
-        const direction = random() < 0.5 ? 1 : -1;
-        driving.push({ path: line, s: random() * line.length, direction, lane: roadWidth(road.rank, road.unpaved) * 0.22, speed: (road.unpaved ? 8 : road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) });
+        const { direction, lane } = laneOf(one[n], roadWidth(road.rank, road.unpaved), random());
+        driving.push({ path: line, s: random() * line.length, direction, lane, speed: (road.unpaved ? 8 : road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) });
       }
-    }
+    });
   }
 
   /** Fills the lots near the aircraft with parked cars. */

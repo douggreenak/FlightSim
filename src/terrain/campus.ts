@@ -90,6 +90,100 @@ export function extrude(points: [number, number][], ground: number[], roofY: num
   return { position, normal, uv, index, walls };
 }
 
+/** The roof a campus building wears over its flat top: none, a hip or gable, or the Museum of the North's row of white peaks. */
+export type RoofPlan = { kind: 'flat' } | { kind: 'gable' | 'hip' | 'peaks'; rise: number };
+
+/** The area of an outline in square metres. */
+export function areaOf(points: readonly (readonly [number, number])[]) {
+  let sum = 0;
+  points.forEach(([ax, az], i) => {
+    const [bx, bz] = points[(i + 1) % points.length];
+    sum += ax * bz - bx * az;
+  });
+  return Math.abs(sum) / 2;
+}
+
+/** The direction of the longest wall (radians, x east, z south) and the extents of the outline along it and across it. */
+export function frameOf(points: readonly (readonly [number, number])[]) {
+  let long = 0, angle = 0;
+  points.forEach(([x, z], i) => {
+    const [nx, nz] = points[(i + 1) % points.length], length = Math.hypot(nx - x, nz - z);
+    if (length > long) { long = length; angle = Math.atan2(nz - z, nx - x); }
+  });
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const u = points.map(([x, z]) => x * c + z * s), v = points.map(([x, z]) => -x * s + z * c);
+  return { angle, u0: Math.min(...u), u1: Math.max(...u), v0: Math.min(...v), v1: Math.max(...v) };
+}
+
+/**
+ * Which roof a building has, from its name, kind and shape. Roofs sit inside the box round the
+ * outline, so only buildings that nearly fill it get one; the others stay flat.
+ */
+export function roofPlan(b: Pick<CampusBuilding, 'name' | 'kind'>, points: readonly (readonly [number, number])[]): RoofPlan {
+  if (points.length < 3) return { kind: 'flat' };
+  const f = frameOf(points), length = f.u1 - f.u0, span = f.v1 - f.v0;
+  const fill = areaOf(points) / Math.max(1, length * span);
+  if (Math.min(length, span) < 8) return { kind: 'flat' };
+  if (/museum of the north/i.test(b.name)) return fill > 0.55 ? { kind: 'peaks', rise: 6 } : { kind: 'flat' };
+  if (fill < 0.8) return { kind: 'flat' };
+  if (b.kind === 'dormitory') return { kind: 'hip', rise: Math.min(span * 0.2, 3.2) };
+  if (/ice arena|recreation center|high school|hutchison/i.test(b.name)) return { kind: 'gable', rise: Math.min(span * 0.12, 4) };
+  return { kind: 'flat' };
+}
+
+/**
+ * The faces of a roof over the outline's box, standing at height y0, as positions, normals and indices
+ * (to be appended after a building's other faces; `first` is the number of vertices already there).
+ * A gable's ridge runs along the long side; peaks are gables across it, side by side, rising and falling.
+ */
+export function roofFaces(plan: RoofPlan, points: readonly (readonly [number, number])[], y0: number, first: number) {
+  const position: number[] = [], normal: number[] = [], index: number[] = [];
+  if (plan.kind === 'flat') return { position, normal, index };
+  const f = frameOf(points);
+  const face = (corners: [number, number, number][], inside: [number, number, number]) => {
+    const [a, b, c] = corners.map(p => new THREE.Vector3(...p));
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+    // Away from the heart of the roof.
+    const away = a.clone().sub(new THREE.Vector3(...inside));
+    const flip = n.dot(away) < 0;
+    const base = first + position.length / 3;
+    for (const p of corners) {
+      position.push(...p);
+      normal.push(flip ? -n.x : n.x, flip ? -n.y : n.y, flip ? -n.z : n.z);
+    }
+    // Counter-clockwise seen from outside: the cross product of the first two edges points out.
+    const order = flip ? [0, 2, 1] : [0, 1, 2];
+    index.push(...order.map(k => base + k));
+    if (corners.length === 4) index.push(...(flip ? [0, 3, 2] : [0, 2, 3]).map(k => base + k));
+  };
+  /** One prism, its ridge along `angle`, over the rectangle centred (cu, cv) in the outline's frame. */
+  const prism = (cu: number, cv: number, run: number, span: number, rise: number, hip: boolean, turned: boolean) => {
+    const c = Math.cos(f.angle), s = Math.sin(f.angle);
+    // (a, b) are the ridge's axis and the way across it; a is u or v in the outline's frame.
+    const at = (a: number, b: number, y: number): [number, number, number] => {
+      const u = turned ? cu + b : cu + a, v = turned ? cv + a : cv + b;
+      return [u * c - v * s, y, u * s + v * c];
+    };
+    const r = run / 2, w = span / 2, inset = hip ? Math.min(w, r * 0.9) : 0, top = y0 + rise;
+    const e1 = at(-r, -w, y0), e2 = at(r, -w, y0), e3 = at(r, w, y0), e4 = at(-r, w, y0);
+    const r1 = at(-r + inset, 0, top), r2 = at(r - inset, 0, top);
+    const heart = at(0, 0, y0 + rise * 0.3);
+    face([e1, e2, r2, r1], heart);
+    face([e3, e4, r1, r2], heart);
+    face([e4, e1, r1], heart);
+    face([e2, e3, r2], heart);
+  };
+  const length = f.u1 - f.u0, span = f.v1 - f.v0, mu = (f.u0 + f.u1) / 2, mv = (f.v0 + f.v1) / 2;
+  if (plan.kind === 'peaks') {
+    // Three peaks across the long side, the middle one the tallest.
+    const n = 3, each = length / n, heights = [0.75, 1, 0.85];
+    for (let k = 0; k < n; k++) prism(f.u0 + each * (k + 0.5), mv, span * 0.94, each * 0.98, plan.rise * heights[k], false, true);
+  } else {
+    prism(mu, mv, length + 0.6, span + 0.6, plan.rise, plan.kind === 'hip', false);
+  }
+  return { position, normal, index };
+}
+
 /** Draws the bigger campus buildings of the University of Alaska Fairbanks to their real outlines, a few at a time. */
 export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows) {
   const group = new THREE.Group();
@@ -138,6 +232,8 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
 
   const walls = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 0 });
   const roofs = new THREE.MeshLambertMaterial({ vertexColors: true });
+  /** The Museum's white peaks: lit like the roofs, but pale all year and not tinted by snow cover. */
+  const crowns = new THREE.MeshLambertMaterial({ vertexColors: true, color: '#e8ecef' });
   const bare = new THREE.Color('#7d8084');
   const snowy = new THREE.Color('#f4f8fc');
 
@@ -158,20 +254,33 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     const outline = spots.map(p => [p.x - origin.x, p.z - origin.z] as [number, number]);
     const roofY = Math.max(...heights) - low + heightOf(b);
     const shape = extrude(outline, heights.map(h => h - low - 0.5), roofY);
+    const plan = roofPlan(b, outline);
+    // A hip or gable roof is more of the roof; the Museum's peaks are white, in a material of their own.
+    const raised = roofFaces(plan, outline, roofY, shape.position.length / 3);
+    shape.position.push(...raised.position);
+    shape.normal.push(...raised.normal);
+    for (let k = 0; k < raised.position.length / 3; k++) shape.uv.push(0.5, 0.5);
+    const flatEnd = shape.index.length;
+    shape.index.push(...raised.index);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(shape.position, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(shape.normal, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(shape.uv, 2));
     const colour = new THREE.Color(paintOf(b)), tint: number[] = [];
     const roofColour = new THREE.Color('#ffffff');
-    const vertices = shape.position.length / 3, wallVertices = vertices - outline.length;
+    const vertices = shape.position.length / 3, wallVertices = vertices - outline.length - raised.position.length / 3;
     for (let v = 0; v < vertices; v++) tint.push(...(v < wallVertices ? colour : roofColour).toArray());
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
     geometry.setIndex(shape.index);
     geometry.addGroup(0, shape.walls, 0);
-    geometry.addGroup(shape.walls, shape.index.length - shape.walls, 1);
+    if (plan.kind === 'peaks') {
+      geometry.addGroup(shape.walls, flatEnd - shape.walls, 1);
+      geometry.addGroup(flatEnd, raised.index.length, 2);
+    } else {
+      geometry.addGroup(shape.walls, shape.index.length - shape.walls, 1);
+    }
     geometry.computeBoundingSphere();
-    const mesh = new THREE.InstancedMesh(geometry, [walls, roofs], 1);
+    const mesh = new THREE.InstancedMesh(geometry, [walls, roofs, crowns], 1);
     mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(origin.x, origin.y, origin.z));
     mesh.frustumCulled = true;
     const shade = shadows.of(mesh);
@@ -209,6 +318,7 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       roofs.color.copy(bare).lerp(snowy, snow * 0.95);
       // Snow is lit by the whole sky, so it stays white under a low orange sun.
       roofs.emissive.setRGB(0.24, 0.26, 0.28).multiplyScalar(snow * (1 - night.value));
+      crowns.emissive.setRGB(0.12, 0.13, 0.14).multiplyScalar(1 - night.value);
     },
     /** Call every frame. Builds at most one building each time. */
     update(at: LatLon, show: boolean) {

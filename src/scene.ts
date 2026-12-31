@@ -621,6 +621,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
+    buildings.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
     towns = DETAIL[name].towns;
     const size = DETAIL[name].shadowSize;

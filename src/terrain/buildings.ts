@@ -6,6 +6,7 @@ import { wallTint, type Rgb } from './roofs';
 /** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from Overture Maps (OpenStreetMap, Microsoft, Esri, 3DEP). */
 export type Building = [number, number, number, number, number, number];
 
+const fract = (x: number) => x - Math.floor(x);
 const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 5.5;
 
 /** Answers whether a place is on a building, or close enough for a tree there to grow into it. */
@@ -32,6 +33,19 @@ export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
     return Math.abs(east * Math.cos(a) + north * Math.sin(a)) < width / 2 + margin
       && Math.abs(north * Math.cos(a) - east * Math.sin(a)) < depth / 2 + margin;
   });
+}
+
+/** Houses get pitched roofs; large buildings stay flat. */
+const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
+/** About one house in four has its roof sloping at the ends too. */
+const hipped = ([, , width, depth, angle]: Building) => (Math.floor(width * 3 + depth * 7 + angle)) % 4 === 0;
+/** A third of the mid-sized low buildings (workshops, shops, halls) have a gentle gable roof of corrugated metal. */
+const shallow = (b: Building) => !pitched(b) && b[2] * b[3] >= 300 && b[2] * b[3] < 4500 && b[5] <= 10 && Math.min(b[2], b[3]) >= 8 && (Math.floor(b[2] * 5 + b[3] * 3 + b[4]) % 3) === 0;
+const roofed = (b: Building) => pitched(b) || shallow(b);
+
+/** The shape of a building's roof: a steep gable or hip on a house, a shallow gable on a hall, flat on the rest. */
+export function roofKind(b: Building): 'gable' | 'hip' | 'shallow' | 'flat' {
+  return pitched(b) ? (hipped(b) ? 'hip' : 'gable') : shallow(b) ? 'shallow' : 'flat';
 }
 
 /** Draws buildings as plain boxes, a neighbourhood at a time. */
@@ -83,24 +97,65 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         #include <color_fragment>
         snowy = 0.0;
         float along = abs(vSide.x) > 0.5 ? vMetres.z : vMetres.x;
-        vec2 cell = vec2(along / 3.2, (vMetres.y - 0.4) / 3.0);
+        float wall = step(abs(vSide.y), 0.5);
+        float area = vSize.x * vSize.z;
+        // What a building is, guessed from its size: houses, shops and flats, towers, sheds. Each has its own windows.
+        float kHouse = 0.0, kTower = 0.0, kShop = 0.0, wide = 0.0;
+        float shed = step(900.0, area) * step(vSize.y, 9.5);
+        float bayW = 3.2, floorH = 3.0;
+        #ifndef LITE
+        kHouse = step(area, 260.0) * step(vSize.y, 8.0);
+        kTower = (1.0 - kHouse) * step(22.0, vSize.y);
+        float rest = (1.0 - kHouse) * (1.0 - kTower) * (1.0 - shed);
+        // Some of the rest are shops with glass along the pavement; some have strips of glass instead of single windows.
+        kShop = rest * step(0.55, fract(vLot * 3.7)) * step(vSize.y, 13.0);
+        wide = max(kTower, rest * step(0.62, fract(vLot * 5.3)));
+        bayW = mix(mix(3.2 + 1.4 * fract(vLot * 7.0), 2.4 + 1.0 * fract(vLot * 7.0), kHouse), 1.9 + 0.5 * fract(vLot * 7.0), kTower);
+        floorH = mix(mix(3.0 + 0.6 * fract(vLot * 11.0), 2.8, kHouse), 3.9, kTower);
+        #endif
+        vec2 cell = vec2(along / bayW, (vMetres.y - 0.4) / floorH);
         vec2 f = fract(cell);
         // Fade the pattern out where it would only shimmer.
         float fine = 1.0 - smoothstep(0.25, 0.8, max(fwidth(cell.x), fwidth(cell.y)));
-        float pane = step(abs(vSide.y), 0.5) * step(0.3, f.x) * step(f.x, 0.72) * step(0.32, f.y) * step(f.y, 0.78) * step(0.0, cell.y);
+        vec2 lo = mix(vec2(0.3, 0.32), vec2(0.05, mix(0.3, 0.16, kTower)), wide);
+        vec2 hi = mix(vec2(0.72, 0.78), vec2(0.95, mix(0.72, 0.84, kTower)), wide);
+        float pane = wall * step(lo.x, f.x) * step(f.x, hi.x) * step(lo.y, f.y) * step(f.y, hi.y) * step(0.0, cell.y);
+        float front = 0.0;
+        #ifndef LITE
+        // A shop's ground floor is glass between piers, with a dark fascia above.
+        front = kShop * wall * step(0.15, vMetres.y) * step(vMetres.y, 3.0) * step(0.06, f.x) * step(f.x, 0.94);
+        pane = mix(pane, front, kShop * step(vMetres.y, 3.4));
+        diffuseColor.rgb *= 1.0 - 0.4 * kShop * wall * step(3.0, vMetres.y) * step(vMetres.y, 3.7);
+        // The parapet along the top of a flat-roofed building is a band of another shade.
+        diffuseColor.rgb *= 1.0 - 0.16 * wall * (1.0 - kHouse) * step(vSize.y - 0.55, vMetres.y);
+        // A house has one door at the foot of a wall.
+        float faceLen = abs(vSide.x) > 0.5 ? vSize.z : vSize.x;
+        float doorAt = (fract(vLot * 17.0) - 0.5) * max(0.0, faceLen - 3.0);
+        float door = kHouse * wall * step(0.5, vSide.z) * step(vMetres.y, 2.1) * step(abs(along - doorAt), 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.14, 0.11), door);
+        #endif
+        float prob = 0.38;
         float lit = step(0.62, fract(sin(dot(floor(cell) + floor(vLot * 64.0 + 0.5) * 1.5, vec2(12.9898, 78.233))) * 43758.5453));
+        #ifndef LITE
+        // Offices light whole floors, houses single windows, sheds almost none; shops are lit on the ground floor.
+        float rnd = fract(sin(dot(floor(cell) + floor(vLot * 64.0 + 0.5) * 1.5, vec2(12.9898, 78.233))) * 43758.5453);
+        float row = fract(sin(dot(vec2(floor(cell.y), floor(vLot * 64.0 + 0.5)), vec2(39.3, 17.7))) * 43758.5453);
+        prob = mix(mix(0.4, 0.55, kTower), 0.3, kHouse) * (1.0 - 0.9 * shed);
+        lit = step(1.0 - prob, mix(rnd, row, 0.6 * wide));
+        lit = max(lit, front * step(0.2, rnd));
+        #endif
         // Large low buildings are sheds and warehouses: ribbed metal, a few doors and no rows of windows.
-        float shed = step(900.0, vSize.x * vSize.z) * step(vSize.y, 9.5);
         pane *= 1.0 - shed;
-        float wall = step(abs(vSide.y), 0.5);
         float ribs = 1.0 - smoothstep(0.2, 0.7, fwidth(along / 0.9));
         diffuseColor.rgb *= 1.0 - shed * wall * ribs * 0.12 * step(0.5, fract(along / 0.9));
         vec2 bay = vec2(fract(along / 14.0 + vLot), vMetres.y / min(vSize.y, 4.5));
-        float door = shed * wall * step(0.3, bay.x) * step(bay.x, 0.62) * step(bay.y, 0.9);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, door);
+        float door2 = shed * wall * step(0.3, bay.x) * step(bay.x, 0.62) * step(bay.y, 0.9);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55, door2);
         // Glass gives back the sky, more in some panes than others; a pale frame and sill run round it.
-        float frame = pane * (1.0 - step(0.33, f.x) * step(f.x, 0.69) * step(0.36, f.y) * step(f.y, 0.75) * step(0.02, abs(f.x - 0.51)));
-        vec3 glass = mix(vec3(0.035, 0.05, 0.075), vec3(0.2, 0.3, 0.42), chance(floor(cell) + vLot * 40.0) * f.y);
+        float inner = step(lo.x + 0.03, f.x) * step(f.x, hi.x - 0.03) * step(lo.y + 0.04, f.y) * step(f.y, hi.y - 0.04) * step(0.02, abs(f.x - 0.51) + wide);
+        float frame = pane * (1.0 - mix(inner, 1.0, front));
+        vec3 skyGlass = mix(vec3(0.2, 0.3, 0.42), vec3(0.3, 0.44, 0.6), kTower);
+        vec3 glass = mix(vec3(0.035, 0.05, 0.075), skyGlass, chance(floor(cell) + vLot * 40.0) * f.y);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(glass, diffuseColor.rgb * 1.3, frame), pane * fine);
         diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - fine) * wall;
         // Shade gathers where walls meet the ground.
@@ -111,26 +166,41 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), drift * 0.95);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
         // Where the aerial picture showed the roof (the colour attribute is not negative), it has that colour.
-        vec3 roof = mix(mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0)), vRoof, step(0.0, vRoof.r));
+        vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
+        #ifndef LITE
+        // Without a picture of it, a flat roof is tar, gravel, white membrane, green metal or tan, a building at a time.
+        float pick = floor(fract(vLot * 23.0) * 5.0);
+        roof = pick < 1.0 ? vec3(0.1, 0.11, 0.12) : pick < 2.0 ? vec3(0.4, 0.39, 0.36) : pick < 3.0 ? vec3(0.64, 0.65, 0.62) : pick < 4.0 ? vec3(0.2, 0.28, 0.25) : vec3(0.46, 0.4, 0.32);
+        #endif
+        roof = mix(roof, vRoof, step(0.0, vRoof.r));
         // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
         vec2 q = vMetres.xz;
         // Fine gravel, and broad stains where water has stood.
         roof *= 1.0 + (speckle(q * 2.5) - 0.5) * 0.2 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
         roof *= 0.82 + 0.36 * speckle(q / 6.0 + vLot * 40.0);
         float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
-        // Rooftop plant: each building has its own spacing and share of boxes, and each box its own size, place and shade.
+        #ifndef LITE
+        // Rooftop plant: each building has its own spacing and share of boxes (one in five has none), and each box its own size, place, kind and shade.
         float spacing = 6.0 + 6.0 * fract(vLot * 13.0), dense = 0.55 + 0.35 * fract(vLot * 29.0);
         vec2 plot = floor(q / spacing), in_ = fract(q / spacing) * spacing;
         vec2 lot = plot + floor(vLot * 64.0 + 0.5) * 0.7;
         vec4 dice = vec4(chance(lot * 1.37 + 3.1), chance(lot * 2.11 + 7.7), chance(lot * 0.73 + 1.9), chance(lot * 1.91 + 5.3));
-        vec2 from = (0.08 + 0.3 * dice.xy) * spacing, wide = (0.2 + 0.3 * dice.zw) * spacing;
-        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(300.0, vSize.x * vSize.z) * step(2.0, edge);
-        vec2 inside = step(from, in_) * step(in_, from + wide);
+        // A few are long skylights or ducts instead of boxes.
+        float strip = step(0.82, dice.z);
+        vec2 from = (0.08 + 0.3 * dice.xy) * spacing, wideBox = (0.2 + 0.3 * dice.zw) * spacing;
+        wideBox = mix(wideBox, vec2(spacing * 0.6, spacing * 0.12 + 0.5), strip);
+        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(300.0, vSize.x * vSize.z) * step(2.0, edge) * step(0.2, fract(vLot * 19.0));
+        vec2 inside = step(from, in_) * step(in_, from + wideBox);
         float unit = there * inside.x * inside.y;
-        vec2 umbra = step(from + 0.5, in_) * step(in_, from + wide + 1.2);
+        vec2 umbra = step(from + 0.5, in_) * step(in_, from + wideBox + 1.2);
         float shadowed = there * umbra.x * umbra.y * (1.0 - unit);
         roof = mix(roof, roof * 0.55, shadowed);
-        roof = mix(roof, vec3(0.42, 0.44, 0.45) + 0.14 * dice.x + vec3(0.03, 0.0, -0.03) * (dice.w - 0.5), unit);
+        // Ducts and air handlers run from dark grey to bright zinc; a few are rust or weathered green.
+        vec3 plant = mix(vec3(0.24, 0.26, 0.28), vec3(0.66, 0.68, 0.7), dice.x * dice.x);
+        plant = mix(plant, vec3(0.5, 0.31, 0.24), step(0.93, dice.w));
+        plant = mix(plant, vec3(0.3, 0.42, 0.5), strip * 0.8);
+        roof = mix(roof, plant, unit);
+        #endif
         float rim = 1.0 - step(0.45, edge);
         roof = mix(roof, diffuseColor.rgb * 1.15, rim);
         roof *= 1.0 - 0.25 * step(0.45, edge) * (1.0 - smoothstep(0.45, 1.6, edge));
@@ -141,7 +211,9 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       `)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
-        totalEmissiveRadiance += vec3(1.0, 0.72, 0.35) * night * mix(0.08 * step(abs(vSide.y), 0.5), pane * lit, fine);
+        // Houses and shops glow warm, offices and flats are as often cold white.
+        vec3 lamp = mix(vec3(1.0, 0.72, 0.35), vec3(0.78, 0.86, 1.0), step(0.5, fract(vLot * 9.0)) * (1.0 - kHouse) * (1.0 - shed));
+        totalEmissiveRadiance += lamp * night * mix(0.08 * (prob / 0.38) * step(abs(vSide.y), 0.5), pane * lit, fine);
         totalEmissiveRadiance += vec3(0.6, 0.64, 0.7) * 0.4 * snowy * (1.0 - night);
       `);
   };
@@ -188,14 +260,12 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     `);
   };
   const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
-  /** Houses get pitched roofs; large buildings stay flat. */
-  const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
-  /** About one house in four has its roof sloping at the ends too. */
-  const hipped = ([, , width, depth, angle]: Building) => (Math.floor(width * 3 + depth * 7 + angle)) % 4 === 0;
   const colours = ['#b9b4a8', '#989ea3', '#a38b78', '#d6d3ca', '#7d8a94', '#8f6a60', '#c2b49a'].map(c => new THREE.Color(c));
 
   const paletteWall = (b: Building) => colours[(b[2] * 7 + b[3] * 3 + b[4]) % colours.length];
   const paletteRoof = (b: Building) => roofs[(b[2] + b[3] * 5 + b[4] * 3) % roofs.length];
+  /** No two neighbours quite alike: each building's wall is a little lighter or darker than the palette colour. */
+  const lightness = (b: Building) => 0.88 + 0.24 * fract(Math.sin(b[0] * 1289.898 + b[1] * 782.33) * 43758.5453);
   const tint = new THREE.Color(), base = new THREE.Color();
   const srgb = (c: Rgb) => tint.setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -209,7 +279,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       p.boxes.setColorAt(i, srgb(mixed));
     } else {
       p.roofColour.setXYZ(i, -1, -1, -1);
-      p.boxes.setColorAt(i, paletteWall(b));
+      p.boxes.setColorAt(i, tint.copy(paletteWall(b)).multiplyScalar(lightness(b)));
     }
     if (p.kind[i]) {
       const mesh = p.kind[i] === 2 ? p.hipTops : p.tops;
@@ -224,7 +294,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (h === null) return undefined; // Elevation still loading.
       ground.push(h);
     }
-    const houses = list.filter(b => pitched(b) && !hipped(b)).length, hips = list.filter(b => pitched(b) && hipped(b)).length;
+    const houses = list.filter(b => (pitched(b) && !hipped(b)) || shallow(b)).length, hips = list.filter(b => pitched(b) && hipped(b)).length;
     // Each cell has its own copy of the box, which carries the colour of every roof.
     const geometry = box.clone();
     const roofColour = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3).fill(-1), 3);
@@ -239,13 +309,15 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // Anticlockwise from east is a positive turn about the up axis.
       turn.setFromAxisAngle(up, (angle * Math.PI) / 180);
       boxes.setMatrixAt(i, matrix.compose(at, turn, size.set(width, height + 0.5, depth)));
-      if (pitched(b)) {
+      if (roofed(b)) {
         const across = width < depth;
         turn.setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
         at.y += height + 0.5;
         const span = Math.min(width, depth);
-        matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, span * 0.35, span + 0.6));
-        if (hipped(b)) {
+        // A house's roof is steep; a hall's is a shallow slope that never rises more than a few metres.
+        const rise = pitched(b) ? span * 0.35 : Math.min(span * 0.1, 3);
+        matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, rise, span + 0.6));
+        if (pitched(b) && hipped(b)) {
           hipTops.setMatrixAt(hipRoof, matrix);
           painting.kind[i] = 2;
           painting.slot[i] = hipRoof++;
@@ -316,6 +388,12 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     },
     /** Call when the origin of the world moves. */
     clear,
+    /** The Low tier keeps the plain window grid and roofs: no shop fronts, doors, rooftop plant or lit floors. */
+    setLite(lite: boolean) {
+      if (!!walls.defines?.LITE === lite) return;
+      walls.defines = lite ? { LITE: '' } : {};
+      walls.needsUpdate = true;
+    },
     /** Call when a picture of the ground arrives, with its bounds (degrees). */
     repaint,
     load(buildings: Building[]) {
