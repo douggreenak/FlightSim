@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { AERIAL, installAerial } from '../src/aerial';
 import { AERIAL_KM, AERIAL_SLICES } from '../src/atmos';
+import { nightFade } from '../src/skyLut';
 
 installAerial();
 
@@ -54,5 +55,22 @@ describe('the compile hook', () => {
     const g = () => 1;
     b.onBeforeCompile = g;
     expect(a.onBeforeCompile).not.toBe(b.onBeforeCompile);
+  });
+  it('knows whether it draws sRGB to the screen or linear light into post.ts\'s target', () => {
+    expect(AERIAL.aerLinear.value).toBe(0);
+    const chunks = THREE.ShaderChunk as Record<string, string>;
+    expect(chunks.fog_pars_fragment).toContain('uniform float aerLinear');
+    // Linear output is neither decoded on the way in nor encoded on the way out.
+    expect(chunks.fog_pars_fragment).toMatch(/aerLinear > 0\.5 \? max\(col/);
+    expect(chunks.fog_pars_fragment).toMatch(/aerLinear > 0\.5 \? aerSoft\(lin\)/);
+  });
+});
+
+describe('night fade of the baked light', () => {
+  it('is full by day and twilight, none well after dark, and never rises as the sun sinks', () => {
+    expect(nightFade(45)).toBe(1);
+    expect(nightFade(-6)).toBeGreaterThan(0.99);
+    expect(nightFade(-25)).toBe(0);
+    for (let e = 10; e > -30; e -= 1) expect(nightFade(e - 1)).toBeLessThanOrEqual(nightFade(e) + 1e-9);
   });
 });

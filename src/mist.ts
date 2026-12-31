@@ -29,14 +29,14 @@ export function createMist() {
   geometry.setAttribute('look', new THREE.InstancedBufferAttribute(look, 3));
   geometry.instanceCount = WISPS;
 
-  const uniforms = { camera: { value: new THREE.Vector3() }, tint: { value: new THREE.Color('#c9ced4') }, amount: { value: 0 }, clock: { value: 0 }, sight: { value: 300 } };
+  const uniforms = { camera: { value: new THREE.Vector3() }, tint: { value: new THREE.Color('#c9ced4') }, amount: { value: 0 }, clock: { value: 0 }, sight: { value: 300 }, speed: { value: 0 } };
   const material = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: false,
     vertexShader: `
       uniform vec3 camera;
-      uniform float clock, sight;
+      uniform float clock, sight, speed;
       attribute vec3 home, look;
       varying vec2 vUv;
       varying float vFade, vShade;
@@ -48,9 +48,12 @@ export function createMist() {
         vec3 at = mod(home - camera + vec3(2.5, 0.4, 1.5) * clock, side) - ${REACH.toFixed(1)};
         float away = length(at);
         vec4 view = viewMatrix * vec4(camera + at, 1.0);
-        float turn = look.z;
+        // Flying fast, the wisps stretch into streaks along the line out from the middle of the view, as the cloud rushes past.
+        float rush = clamp(speed / 70.0, 0.0, 1.0);
+        vec2 radial = view.xy + vec2(1e-3, 0.0);
+        float turn = mix(look.z, atan(radial.y, radial.x), rush);
         vec2 corner = position.xy * look.x;
-        view.xy += mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * corner * vec2(1.0, 0.6);
+        view.xy += mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * corner * vec2(1.0 + 3.2 * rush, 0.6 - 0.2 * rush);
         vUv = uv;
         vShade = look.y;
         vFade = smoothstep(18.0, 70.0, away) * (1.0 - smoothstep(${(REACH * 0.55).toFixed(1)}, ${REACH.toFixed(1)}, away)) * (1.0 - smoothstep(sight * 0.3, sight * 0.95, away));
@@ -80,7 +83,9 @@ export function createMist() {
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;
   mesh.visible = false;
-  let last = 0, clock = 0;
+  let last = 0, clock = 0, lastClock = 0;
+  const before = new THREE.Vector3();
+  let known = false;
   return {
     object: mesh,
     /** Call every frame: thick is 0 in clear air to 1 deep in cloud; fog is the colour of the murk and sight how far, in metres, one can see in it. */
@@ -88,6 +93,13 @@ export function createMist() {
       const now = performance.now();
       clock += Math.min(0.1, (now - last) / 1000);
       last = now;
+      // How fast the camera moves, smoothed: a jump (a new place) is not a speed.
+      const moved = known ? at.distanceTo(before) : 0;
+      before.copy(at);
+      known = true;
+      const rate = moved > 400 ? 0 : moved / Math.max(0.016, Math.min(0.1, clock - lastClock));
+      lastClock = clock;
+      uniforms.speed.value += (rate - uniforms.speed.value) * 0.15;
       mesh.visible = thick > 0.05;
       if (!mesh.visible) return;
       uniforms.camera.value.copy(at);

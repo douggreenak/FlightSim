@@ -19,9 +19,11 @@ import { AERIAL_KM, AERIAL_SLICES } from './atmos';
 export const AERIAL = {
   /** 0: old linear fog; 1: baked aerial perspective. */
   aerMode: { value: 0 },
+  /** 1 when the picture is drawn into a linear half-float target (High, through post.ts), where the shader's output is linear light; 0 when it goes to the screen already encoded as sRGB. */
+  aerLinear: { value: 0 },
   aerAtlas: { value: null as THREE.Texture | null },
-  /** x: unused, y: exposure of the baked light. */
-  aerCam: { value: new THREE.Vector4(0, 1, 0, 0) },
+  /** x: unused, y: exposure of the baked light, z: how much of the baked light is used (0 with the sun far below the horizon, where the table is only numerical noise that the exposure would blow up). */
+  aerCam: { value: new THREE.Vector4(0, 1, 1, 0) },
   /** Ground layer: extinction per metre, e-folding depth above its top, its top (metres above sea level), and a constant extinction per metre (cloud). */
   aerLayer: { value: new THREE.Vector4(0, 100, 0, 0) },
   aerSun: { value: new THREE.Vector3(0, 1, 0) },
@@ -57,6 +59,7 @@ const PARS_FRAGMENT = /* glsl */ `
     uniform float fogFar;
   #endif
   uniform float aerMode;
+  uniform float aerLinear;
   uniform sampler2D aerAtlas;
   uniform vec4 aerCam;
   uniform vec4 aerLayer;
@@ -102,7 +105,7 @@ const PARS_FRAGMENT = /* glsl */ `
       S = mix(texture2D(aerAtlas, vec2(xa, yS)).rgb, texture2D(aerAtlas, vec2(xb, yS)).rgb, f);
       T = mix(texture2D(aerAtlas, vec2(xa, yS + 0.5)).rgb, texture2D(aerAtlas, vec2(xb, yS + 0.5)).rgb, f);
     }
-    S *= aerCam.y;
+    S *= aerCam.y * aerCam.z;
     // Ice fog, inversion haze and cloud, in metres.
     float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * dist;
     if (od > 0.0) {
@@ -113,13 +116,15 @@ const PARS_FRAGMENT = /* glsl */ `
       S = S * tl + mix(T, vec3(1.0), cloudShare) * tint * (1.0 - tl);
       T *= tl;
     }
-    vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2)) * T + S;
+    // The colour arrives sRGB-encoded when drawing to the screen, and as linear light when drawing into post.ts's target (which encodes it afterwards).
+    vec3 lin = (aerLinear > 0.5 ? max(col, vec3(0.0)) : pow(max(col, vec3(0.0)), vec3(2.2))) * T + S;
     // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
     if (km > 100.0) {
       float xz = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
-      lin = mix(lin, texture2D(aerAtlas, vec2(xz, yS)).rgb * aerCam.y, smoothstep(100.0, 190.0, km) * 0.9 * exp(-od));
+      vec3 horizonFar = mix(vec3(0.0024, 0.0037, 0.0103), texture2D(aerAtlas, vec2(xz, yS)).rgb * aerCam.y, aerCam.z);
+      lin = mix(lin, horizonFar, smoothstep(100.0, 190.0, km) * 0.9 * exp(-od));
     }
-    return pow(aerSoft(lin), vec3(0.4545));
+    return aerLinear > 0.5 ? aerSoft(lin) : pow(aerSoft(lin), vec3(0.4545));
   }
 #endif
 `;

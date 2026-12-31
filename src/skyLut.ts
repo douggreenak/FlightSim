@@ -317,6 +317,8 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
     const exposure = measured > 1e-9 ? Math.min(Math.max((target * Math.pow(rel, 0.6)) / measured, 0.2), 3e4) : 1;
     air.exposure.value = exposure;
     AERIAL.aerCam.value.y = exposure;
+    // As in the sky dome: with the sun far below the horizon the table is dark noise, and a faint blue night takes over.
+    AERIAL.aerCam.value.z = nightFade(sunEl);
     const sun = sunColorFor(sunEl, altM, state.params, state.layer);
     found = {
       horizon: new THREE.Color().setRGB(horizon[0] * exposure, horizon[1] * exposure, horizon[2] * exposure, THREE.LinearSRGBColorSpace),
@@ -352,6 +354,12 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
 export function hazeShare(elevationDeg: number, altM: number, params: AirState['params']): number {
   const el = Math.max(elevationDeg, 1);
   return Math.min(1, sunStrength(el, altM, params) / Math.max(sunStrength(el, altM, airFor(50).params), 1e-9));
+}
+
+/** 0 with the sun well below the horizon (the baked sky is only noise there) to 1 from about 10 degrees under; the same ramp as the sky dome's. */
+export function nightFade(elevationDeg: number): number {
+  const s = Math.sin((elevationDeg * Math.PI) / 180), t = Math.max(0, Math.min(1, (s + 0.3) / 0.12));
+  return t * t * (3 - 2 * t);
 }
 
 /** sRGB bytes to linear light. */

@@ -61,6 +61,8 @@ export function createAtmosphere() {
     skyDull: { value: 0 },
     /** How bright the sun's disc is, less in smoke. */
     sunDisc: { value: 1 },
+    /** Inside a cloud layer: 0 in clear air to 1 near the layer's top, where the sun shows through as a soft glow in the murk. */
+    murkGlow: { value: 0 },
   };
 }
 
@@ -132,7 +134,7 @@ export function createSkyDome(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc, skyDetail, milkyOn, moonMapOn, starShow;
+      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc, murkGlow, skyDetail, milkyOn, moonMapOn, starShow;
       uniform vec3 auroraAt;
       uniform mat3 skyTurn;
       uniform sampler2D milkyWay, moonMap;
@@ -167,6 +169,13 @@ export function createSkyDome(air: Atmosphere) {
           colour = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
           // Under cloud or inside it the sky is the grey of the murk.
           colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull);
+          // The sun's forward-scattered glare: a wide soft halo round it (wider and brighter in haze and smoke, which scatter forward), more than the table's own narrow lobe.
+          float hazy = 1.0 + 2.2 * (1.0 - sunDisc);
+          float above = smoothstep(-0.03, 0.08, sunDir.y);
+          colour += sunColor * clear * above * hazy * skyDetail * (pow(near, 400.0) * 0.55 + pow(near, 64.0) * 0.07 + pow(near, 12.0) * 0.016) * (0.6 + 0.4 * smoothstep(-0.02, 0.2, d.y));
+          // Inside cloud the sun is a bright smear in the murk, and the ceiling is brighter above than at the horizon (which stays exactly the fog's colour, so that no seam shows).
+          float murkUp = smoothstep(0.0, 0.35, d.y);
+          colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.5 * pow(near, 14.0)) * min(daylight * 1.5, 1.0);
           // Ice fog or haze trapped near the ground, seen from inside it or from above.
           float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + d.y * 60000.0, 60000.0);
           if (od > 0.0) colour = mix(aerTint * (1.0 + 0.9 * pow(near, 8.0)), colour, exp(-od));
@@ -210,7 +219,9 @@ export function createSkyDome(air: Atmosphere) {
             colour = mix(colour, mix(vec3(0.93, 0.92, 0.86), colour + 0.3, daylight * 0.8) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.6, daylight));
           }
         }
-        colour += vec3(0.55, 0.6, 0.72) * pow(max(to, 0.0), 1500.0) * 0.12 * moonLit * clear * (1.0 - daylight) * step(0.0, moonDir.y);
+        // The moon's glow, weaker and bluer than the sun's, wider on a full moon.
+        float moonGlow = pow(max(to, 0.0), 1500.0) * 0.12 + pow(max(to, 0.0), 150.0) * 0.016 + pow(max(to, 0.0), 24.0) * 0.003;
+        colour += vec3(0.55, 0.6, 0.72) * mix(pow(max(to, 0.0), 1500.0) * 0.12, moonGlow, skyDetail) * moonLit * clear * (1.0 - daylight) * smoothstep(-0.03, 0.05, moonDir.y);
         // The Milky Way, from a picture of the sky made from star counts, turned with the stars.
         if (milkyOn > 0.5 && skyDetail > 0.5 && d.y > 0.0) {
           vec3 eq = skyTurn * d;

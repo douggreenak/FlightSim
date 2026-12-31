@@ -35,7 +35,7 @@ import { createShadows } from './terrain/shadows';
 import { createAircraftShadow, strength } from './aircraftShadow';
 import { createTerrain } from './terrain/terrain';
 import { createSunShadow, sunReaches } from './terrain/sunShadow';
-import { createPost } from './post';
+import { createPost, glareStrength } from './post';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
 import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
@@ -339,11 +339,22 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       model.windscreen({ ...glass, ...glassHeld, sun: air.sunDir.value, glare: sunVisible, light: Math.max(0.05, Math.min(1, daylight * 1.1)), kts: p.groundKts });
     }
     const began = performance.now();
-    if (post.enabled) post.render(motion.dt, daylight);
+    if (post.enabled) {
+      // Lens glare when the sun is in the picture (High only).
+      camera.updateMatrixWorld();
+      const forward = camera.getWorldDirection(glareAt), behind = forward.dot(air.sunDir.value) <= 0.05;
+      glareAt.copy(air.sunDir.value).multiplyScalar(1000).add(camera.position).project(camera);
+      const power = glareStrength(glareAt.x, glareAt.y, behind, sunElevation) * (1 - air.dull.value) * (0.4 + 0.6 * air.sunDisc.value);
+      glareTint.copy(air.sunColor.value);
+      glareTint.multiplyScalar(1 / Math.max(glareTint.r, glareTint.g, glareTint.b, 1e-3)).lerp(white, 0.3);
+      post.setSun(glareAt.x * 0.5 + 0.5, glareAt.y * 0.5 + 0.5, power, glareTint, camera.aspect);
+      post.render(motion.dt, daylight);
+    }
     else renderer.render(scene, camera);
     submit += (performance.now() - began - submit) * 0.05;
   }
 
+  const glareAt = new THREE.Vector3(), glareTint = new THREE.Color(), white = new THREE.Color(1, 1, 1);
   const hemisphere = new THREE.HemisphereLight('#ffffff', '#5c5e5e', 2.6);
   scene.add(hemisphere);
   const sun = new THREE.DirectionalLight('#ffffff', 1.2);
@@ -467,6 +478,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const murkLight = layers.reduce((product, c) => product * murkBrightness(c, altFt, performance.now() / 1000), 1);
     const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1) * (1 + (murkLight - 1) * thick));
     const under = layers.some(c => c.cover >= 0.9 && altFt < c.topFt);
+    // How far up its layer the aircraft is: the murk glows where the sun shows through the thinner top.
+    const within = layers.find(c => c.cover >= 0.9 && altFt >= c.baseFt && altFt <= c.topFt && c.topFt > c.baseFt);
+    air.murkGlow.value = within ? thick * (0.3 + 0.7 * ((altFt - within.baseFt) / (within.topFt - within.baseFt)) ** 1.3) : 0;
     air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
     cameraAltM = at.y;
     lut.update(cameraAltM);
@@ -509,6 +523,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     for (const [sheet, c] of [[deck, cloud], ...above.map(l => [l.deck, l.cloud] as const)] as const) {
       sheet.visible = !!c && c.cover >= 0.9 && thick < 1;
       if (!sheet.visible) continue;
+      sheet.setCover(c!.cover);
       const base = c!.baseFt * M_PER_FT, top = c!.topFt * M_PER_FT;
       sheet.position.set(at.x, altFt * M_PER_FT > (base + top) / 2 ? top : base, at.z);
     }
@@ -669,6 +684,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     fullClouds = name !== 'low';
     sunShadow.enabled = name !== 'low' && !software;
     post.enabled = name === 'high' && !software;
+    // Through post.ts the scene is drawn as linear light and encoded afterwards, so fogged materials must not decode it as sRGB.
+    AERIAL.aerLinear.value = post.enabled ? 1 : 0;
     sunShadow.resolution = name === 'high' ? 2048 : 1024;
     lightClouds();
     air.skyDetail.value = name === 'low' ? 0 : 1;

@@ -314,7 +314,10 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         }
         colour = min(colour, vec3(1.0));
         float away = distance(eye, vWorld);
-        colour = mix(colour, horizon, smoothstep(5000.0, ${(SPAN * 0.47).toFixed(1)}, away) * 0.75);
+        // Aerial perspective: far heaps lose contrast and take the horizon's colour (shade first, then the lit side), as the land does.
+        float haze = smoothstep(2500.0, ${(SPAN * 0.47).toFixed(1)}, away);
+        float dim = dot(colour, vec3(0.333));
+        colour = mix(colour, horizon * mix(0.85, 1.05, smoothstep(0.35, 0.95, dim)), haze * 0.82);
         gl_FragColor = vec4(colour, alpha * 0.93);
         #include <colorspace_fragment>
       }`,
@@ -472,8 +475,9 @@ export function createOvercast(air: Atmosphere) {
       #include <logdepthbuf_pars_fragment>
       // How high the cloud top billows at a place, 0 to 1; fine (0 to 1) brings in the small cauliflower lumps, which are only worth drawing near.
       float billow(vec2 p, float fine) {
-        float h = texture2D(noise, p / 21000.0).r * 0.55 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.3
-          + texture2D(noise, p / 1700.0 + 0.71).r * 0.15;
+        // A fourth, very broad pattern (the three smaller ones repeat every 21 km and less) so that the deck does not visibly tile toward the horizon.
+        float h = texture2D(noise, p / 21000.0).r * 0.43 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.26
+          + texture2D(noise, p / 1700.0 + 0.71).r * 0.13 + texture2D(noise, vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6) / 67000.0 + 0.23).r * 0.18;
         // Rolls and lumps a few hundred metres across, a little stretched (the way the wind runs), as a sheet of cumulus tops has them.
         float lumps = texture2D(noise, p * vec2(1.0, 1.7) / 640.0 + 0.19).r * 0.65 + texture2D(noise, p.yx / 230.0 + 0.53).r * 0.35;
         return h + (lumps - 0.5) * 0.2 * fine;
@@ -516,7 +520,10 @@ export function createOvercast(air: Atmosphere) {
           float sunlit = max(dot(n, sunDir), 0.0) * lit;
           // From above: blue-grey hollows and bright sunward slopes.
           // The sun's own colour: gold, pink or red when it is low, and still on the tops after the ground has lost it.
-          colour = vec3(0.30, 0.37, 0.50) + vec3(0.14) * smoothstep(0.3, 0.75, h);
+          // The hollows are the cloud's own shade, a grey with a little blue (not sky showing through), deeper where the surface is lower; the lumps are lit.
+          colour = mix(vec3(0.26, 0.31, 0.39), vec3(0.40, 0.45, 0.53), smoothstep(0.2, 0.55, h)) + vec3(0.14) * smoothstep(0.3, 0.75, h);
+          // Slopes turned from the sun are shaded and those toward it lit, so that the lumps read as billows and not as a printed pattern.
+          colour *= 0.8 + 0.3 * clamp(dot(n, sunDir) * 1.6 + 0.2, 0.0, 1.0) * lit;
           glow = cloudSun * sunlit * 0.6;
           // Looking toward the sun the thin tops glow (forward scattering), and the hollows keep a blue-white light from within.
           float toward = max(dot(ray, sunDir), 0.0);
@@ -529,15 +536,19 @@ export function createOvercast(air: Atmosphere) {
           glow = cloudSun * 0.16 * (1.0 - smoothstep(0.1, 0.45, sunDir.y)) * (1.0 - smoothstep(0.32, 0.6, h));
         }
         colour = min(colour * max(daylight, 0.1) + glow, vec3(1.0));
-        // Far off the deck brightens toward the haze at the horizon.
-        colour = mix(colour, horizon, smoothstep(9000.0, 55000.0, away));
+        // Far off the deck brightens toward the haze at the horizon, and more the shallower it is seen: the edge of the flat sheet melts into the sky and does not show as a line.
+        float seen = abs((vWorld.y - cameraPosition.y) / away);
+        float haze = max(smoothstep(9000.0, 55000.0, away), (1.0 - smoothstep(0.0, 0.16, seen)) * 0.8);
+        colour = mix(colour, horizon, haze);
         float thin = smoothstep(0.34, 0.48, h);
-        gl_FragColor = vec4(colour, min(1.0, mix(0.9, 1.0, thin) * smoothstep(0.0, 1.0, cover)));
+        // A full overcast has no holes: what lies below it never shows through.
+        float solid = smoothstep(0.96, 1.0, cover);
+        gl_FragColor = vec4(colour, min(1.0, mix(mix(0.9, 1.0, thin), 1.0, solid) * smoothstep(0.0, 1.0, cover)));
         #include <colorspace_fragment>
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(120000, 120000).rotateX(-Math.PI / 2), material);
   mesh.visible = false;
   mesh.renderOrder = 1;
-  return Object.assign(mesh, { setLight: (colour: THREE.Color) => uniforms.cloudSun.value.copy(colour) });
+  return Object.assign(mesh, { setLight: (colour: THREE.Color) => uniforms.cloudSun.value.copy(colour), setCover: (value: number) => { uniforms.cover.value = value; } });
 }
