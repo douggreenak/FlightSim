@@ -45,12 +45,19 @@ import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, N
 import { createTerrainOverlay } from './ui/terrainMap';
 import { masterCaution, messages } from './ui/engineDisplay';
 import { createMcp } from './ui/mcp';
-import { cduPages } from './ui/cdu';
+import { createCdu } from './ui/cdu';
+import { createCduPanel } from './ui/cduPanel';
+import { createFmc, type FmcAirport } from './nav/fmc';
 import { createRadios } from './ui/radios';
 import { createMapBase } from './ui/mapBase';
 import { decodeRoads } from './terrain/roads';
 import { createRadioTabs } from './ui/radioTabs';
 
+/** The date of the navigation data as a flight management computer writes it: 24DEC26. */
+const cycleText = (iso: string) => {
+  const [y, m, d] = iso.split('-');
+  return `${d}${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][Number(m) - 1] ?? ''}${(y ?? '').slice(2)}`;
+};
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const json = async (path: string) => {
   const res = await fetch(import.meta.env.BASE_URL + path);
@@ -182,6 +189,25 @@ async function main() {
     return fix && { lat: fix[0], lon: fix[1] };
   };
   const gpsBox = createGpsBox($('radios'), waypoint, () => fdm.state(), () => radios.showSecond(false));
+  // The flight management computer works on the GPS route; two control display units share it.
+  const fmc = createFmc({
+    gps: gpsBox.gps, find: waypoint, airports: airports as unknown as FmcAirport[], ils: navaids.filter(n => n.ils), airways: victor.legs,
+    cycle: cycleText(fixData.cycle), onExecute: () => gpsBox.adopt(true),
+    tuneIls: ({ freq, course }) => radios.set(0, { freq, obs: Math.round(course) % 360 }),
+  });
+  const cduRadios = {
+    read: () => radios.tuned().map((t, i) => ({ freq: radios.units[i].radio.freq, obs: t.obs, id: t.mystery ? null : t.station?.id ?? null })),
+    set: (i: number, v: { freq?: number; obs?: number }) => radios.set(i, v),
+  };
+  const cdus = [createCdu(fmc, 'pos', cduRadios), createCdu(fmc, 'prog', cduRadios)];
+  const cduPanel = createCduPanel(cdus);
+  const cduButton = document.createElement('button');
+  cduButton.id = 'cduOpen';
+  cduButton.textContent = 'CDU';
+  cduButton.title = 'The 737 flight management computer: route, legs, progress, performance';
+  cduButton.hidden = true;
+  cduButton.onclick = () => cduPanel.toggle();
+  $('radios').append(cduButton);
   // A phone held upright shows one radio at a time, picked from a row of tabs.
   createRadioTabs(document.querySelector('footer')!, [
     { name: 'AP', element: $('mcp') }, { name: 'NAV 1', element: radios.units[0].box }, { name: 'NAV 2', element: radios.units[1].box },
@@ -838,6 +864,21 @@ async function main() {
       focusOn(look, name, facing(m.eye, at, m.down, 0.34 / m.lens));
     },
   }));
+  // The control display units: a screen to look closely at, and the keys of the keypad.
+  const cduDials = (): Dial[] => scene.cockpit().cdus.flatMap((unit, i) => [{
+    at: unit.screen, radius: 0.045,
+    tip: () => `CDU ${i + 1} · click to ${look.focus === `CDU ${i + 1}` ? 'go back' : 'look closely'} · the CDU button opens a larger keypad`,
+    press: () => {
+      const m = scene.cockpit(), n = unit.keys.find(k => k.key === 'N');
+      // The middle of the unit: halfway from the screen's centre to the middle of the letters.
+      const mid = (n ? [0, 1, 2].map(k => (unit.screen[k] + n.at[k]) / 2) : unit.screen) as [number, number, number];
+      focusOn(look, `CDU ${i + 1}`, facing(m.eye, mid, m.down, 0.17 / m.lens));
+    },
+  } as Dial, ...unit.keys.map((k): Dial => ({
+    at: k.at, radius: 0.0045,
+    tip: () => `CDU ${i + 1} · ${k.label}`,
+    press: () => cdus[i].press(k.key),
+  }))]);
   // The navigation display's range and mode, worked at the foot of its glass.
   const ndName = () => (nd.map ? `MAP ${ndRange()} NM` : 'VOR');
   jetDials.push({
@@ -891,7 +932,7 @@ async function main() {
       : mins ? 'Radio minimums: click for the next setting' : foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
     flatPanel.style.cursor = foot || mins ? 'pointer' : '';
   });
-  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens()] : cessnaDials), scene.project);
+  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials()] : cessnaDials), scene.project);
 
   function frame(now: number) {
     if (loading) {
@@ -1053,6 +1094,11 @@ async function main() {
     const variation = magnetic.point([s.lat, s.lon]).decl;
     const route = gpsBox.gps.update(s);
     gpsBox.show(route, s.groundKts, variation);
+    cduButton.hidden = !aircraft.jet;
+    if (aircraft.jet) {
+      fmc.update({ lat: s.lat, lon: s.lon, groundKts: s.groundKts, altFt: s.altFt, headingMag: wrap360(s.headingTrue - variation), fuelLbs: s.fuelLbs, weightLbs: s.weightLbs, variation, onGround: s.onGround, data: route });
+      cduPanel.update();
+    } else cduPanel.box.hidden = true;
     // With GPS following, the first indicator shows the GPS course.
     if (route && gpsBox.following && !(autopilot.modes.app && isFrontLoc(readings[0].reading))) readings[0] = { obs: Math.round(wrap360(route.track - variation)), reading: gpsReading(route) };
     const flapsDeg = aircraft.flaps[Math.round(s.flapsNorm * (aircraft.flaps.length - 1))];
@@ -1103,7 +1149,8 @@ async function main() {
         // The pedestal's radios, left column then right, each as active and standby: the communication radios are only for show.
         '118.30', '121.50', ...lit.nav[0], lit.adf, lit.adf, '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
         // The two display units.
-        ...cduPages({ lat: s.lat, lon: s.lon, groundKts: s.groundKts, altFt: s.altFt, headingMag, route: route && { to: route.to, distanceNm: route.distanceNm, bearingMag: wrap360(route.bearing - variation) } })]
+        // Drawn only when the cockpit is in view.
+        ...cdus.map(c => (view === 'cockpit' ? JSON.stringify(c.screen()) : ''))]
       // Tower and ground on the communication radios, which are only for show.
       // Then the DME, a transponder squawking visual flight, and the time of day chosen.
       : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,

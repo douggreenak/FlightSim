@@ -37,3 +37,5 @@ Aircraft names, logos and airline colours are trademarks of their owners. This
 project is not connected with or endorsed by any of them.
 
 The 737 is relettered as N823AK, its paint colours and the finish of its wings, tail, windscreen and intake lips are matched to photographs, and window blinds are added (tools/convert_models.py, tools/tail_paint.py, tools/night_glow.py). Relettering uses the URW Nimbus Sans Bold font.
+
+The control display unit pages and keys (src/nav/fmc.ts, src/ui/cdu.ts) follow the layout and ideas of the 737-800 flight management computer in FlightGear, https://github.com/zakalawe/737-800 (Systems/CDUPages, GPL-2.0), by Michael Soitanen and contributors. The code is a new implementation in TypeScript, not a copy.

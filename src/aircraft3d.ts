@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { SHARP } from './ui/panel';
+import { paintCdu } from './ui/cduDraw';
+import { CDU_SCREEN, CDU_UNIT_X, cduKeyPlaces, keyName } from './ui/cduModel';
+import type { CduScreen } from './ui/cdu';
 import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
 import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
@@ -318,7 +321,7 @@ function lcd(parent: THREE.Group, at: [number, number, number], width: number, h
   }, { plane });
 }
 
-/** A control display unit's screen: a title and rows of a small label over a value, in green on black. */
+/** A control display unit's screen: the page it is sent as JSON (see ui/cduDraw.ts), drawn only when it changes. */
 function cduScreen(parent: THREE.Group, width: number, height: number) {
   const canvas = document.createElement('canvas');
   canvas.width = 448;
@@ -329,28 +332,18 @@ function cduScreen(parent: THREE.Group, width: number, height: number) {
   map.anisotropy = 8;
   const plane = face(new THREE.PlaneGeometry(width, height), map, [0, 0, 0]);
   parent.add(plane);
-  let shown: string | undefined;
+  let shown: string | undefined, last = 0;
   return Object.assign((page: string) => {
     if (page === shown) return;
+    // Figures that creep (position, distance to go) are redrawn a few times a second, not every frame.
+    const now = performance.now();
+    if (shown && now - last < 200) return;
+    last = now;
     shown = page;
-    const [title, ...rows] = page.split('\n');
-    g.fillStyle = '#040605';
-    g.fillRect(0, 0, canvas.width, canvas.height);
-    g.textBaseline = 'middle';
-    g.font = 'bold 34px "B612 Mono", "DejaVu Sans Mono", monospace';
-    g.fillStyle = '#f2f4f0';
-    g.textAlign = 'center';
-    g.fillText(title ?? '', canvas.width / 2, 24);
-    const step = (canvas.height - 40) / Math.max(1, rows.length / 2);
-    for (let i = 0; i + 1 < rows.length; i += 2) {
-      const y = 50 + (i / 2) * step;
-      g.textAlign = 'left';
-      g.font = '22px "B612 Mono", "DejaVu Sans Mono", monospace';
-      g.fillStyle = '#c9d2c6';
-      g.fillText(rows[i], 14, y + 8);
-      g.font = 'bold 32px "B612 Mono", "DejaVu Sans Mono", monospace';
-      g.fillStyle = '#4cf06a';
-      g.fillText(rows[i + 1], 14, y + 36, canvas.width - 28);
+    if (page) paintCdu(g, canvas.width, canvas.height, JSON.parse(page) as CduScreen);
+    else {
+      g.fillStyle = '#040605';
+      g.fillRect(0, 0, canvas.width, canvas.height);
     }
     map.needsUpdate = true;
   }, { plane });
@@ -461,6 +454,8 @@ export interface Aircraft3D {
   lens: number;
   /** Displays that can be clicked to look closely at, where each is in the cockpit. */
   displays: { name: string; at: [number, number, number] }[];
+  /** The 737's control display units: where each screen is and where each key of its keypad is (filled in once the model is loaded). */
+  cdus: { screen: [number, number, number]; keys: { key: string; label: string; at: [number, number, number] }[] }[];
   /** Lamps that light the cockpit after dark: where, and how bright at full dark. */
   lamps: { at: [number, number, number]; power: number }[];
   animate(m: Motion, inside: boolean): void;
@@ -577,7 +572,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ];
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.295, 0.13], down: 0.265, lens: 1, displays: [],
+    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.295, 0.13], down: 0.265, lens: 1, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
@@ -1038,12 +1033,14 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     return show;
   })));
   // The two control display units on the front of the pedestal, tilted back towards the pilot.
-  const units = [-0.186, 0.172].map(x => ({ x, show: cduScreen(cockpit, 0.1, 0.047) }));
+  const units = CDU_UNIT_X.map(x => ({ x, show: cduScreen(cockpit, CDU_SCREEN.width, CDU_SCREEN.height) }));
   const slope = new THREE.Vector3(0, 0.022, -0.053).normalize();
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
 
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, lens: 0.85, ready: false,
+    // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
+    cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
     displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
     // One over the panel, and one low over the pedestal, where the throttles and trim wheels are.
@@ -1127,7 +1124,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       if (y !== undefined) show.plane.position.y = y + 0.0008;
     }
     for (const { x, show } of units) {
-      const z = -0.676, y = top(x, z, -0.1);
+      const z = CDU_SCREEN.z, y = top(x, z, -0.1);
       show.plane.position.set(x, (y ?? -0.256) + 0.0014 * faceUp.y, z - 0.0014 * -faceUp.z);
       show.plane.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), slope, faceUp));
     }

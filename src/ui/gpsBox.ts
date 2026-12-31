@@ -42,6 +42,12 @@ export function createGpsBox(container: HTMLElement, find: (id: string) => LatLo
     gps,
     box,
     get following() { return follow.checked && gps.route.length > 1; },
+    /** A route made on a control display unit: the box shows its waypoints and the needle and autopilot follow it. */
+    adopt(on: boolean) {
+      message = '';
+      input.value = gps.route.filter(p => p.id !== 'HERE').map(p => p.id).join(' ');
+      follow.checked = on && gps.route.length > 1;
+    },
     show(data: GpsData | null, groundKts: number, variation: number) {
       if (!data) {
         out.textContent = message || 'No route';

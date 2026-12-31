@@ -487,6 +487,35 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   };
 }
 
+/** The 737 flight management computer, on its pop-up keypad: a route made on the pages is flown by the GPS. */
+GROUPS['737 CDU and route'] = async t => {
+  const { open, check, click, run, sleep, text } = t;
+  await open(`aircraft=b738max&${AIR}`);
+  await sleep(1000);
+  check('the CDU button shows for the 737', await run("!document.getElementById('cduOpen').hidden"));
+  check('the CDU pad starts shut', await run("document.getElementById('cdu').hidden"));
+  await click('#cduOpen');
+  check('the CDU button opens the pad', await run("!document.getElementById('cdu').hidden"));
+  const press = async (...keys) => { for (const k of keys) await click(`#cdu [data-cdu="${k}"]`); };
+  const screen = () => run("JSON.stringify([...document.querySelectorAll('#cdu .lsk button')].length)");
+  check('the pad has six line keys a side', (await screen()) === '12', await screen());
+  await press('RTE', 'P', 'A', 'F', 'A', 'L1', 'P', 'A', 'N', 'C', 'R1');
+  check('a route being made lights EXEC', await run("document.querySelector('#cdu [data-cdu=\"EXEC\"]').classList.contains('lit')"));
+  check('nothing is flown before EXEC', (await text('.radio .out')) === 'No route', await text('.radio .out'));
+  await press('EXEC');
+  await sleep(500);
+  check('EXEC gives the GPS the route', /→ PANC/.test(await text('.radio .out')), await text('.radio .out'));
+  check('and the needle follows it', await run("document.querySelector('.route').closest('details').querySelector('input[type=checkbox]').checked"));
+  await press('LEGS');
+  await press('DIR INTC', 'E', 'N', 'N', 'L1');
+  check('a direct-to waits for EXEC too', await run("document.querySelector('#cdu [data-cdu=\"EXEC\"]').classList.contains('lit')"));
+  await press('EXEC');
+  await sleep(500);
+  check('and then flies to the fix', /→ ENN/.test(await text('.radio .out')), await text('.radio .out'));
+  await click('#cdu .close');
+  check('✕ shuts the pad', await run("document.getElementById('cdu').hidden"));
+};
+
 GROUPS['challenges'] = async t => {
   const { open, state, until, check, click, enter, text, run, sleep } = t;
   await open('aircraft=c172');

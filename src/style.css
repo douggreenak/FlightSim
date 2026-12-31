@@ -235,3 +235,21 @@ header #start, header #aircraft { text-overflow: ellipsis; }
   .radio input.obs { width: 70px; }
   .radio input.route { width: 60%; }
 }
+
+/* The 737 control display unit pop-up (src/ui/cduPanel.ts). */
+#cdu { position: fixed; left: 10px; bottom: 10px; z-index: 6; width: 372px; max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); overflow: auto; box-sizing: border-box;
+  padding: 6px; border: 1px solid #555; border-radius: 8px; background: #1b1d1f; color: #ddd; font-size: 12px; box-shadow: 0 4px 18px #000a; }
+#cdu[hidden] { display: none; }
+#cdu header { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+#cdu header .kb { width: 74px; margin-left: auto; font-size: 11px; }
+#cdu .body { display: flex; align-items: stretch; gap: 3px; }
+#cdu canvas { flex: 1; min-width: 0; width: 100%; height: auto; aspect-ratio: 360 / 308; border: 2px solid #000; border-radius: 4px; background: #040605; }
+#cdu .lsk { display: grid; grid-template-rows: 1fr repeat(6, 2fr) 1fr; }
+#cdu .lsk button:first-child { grid-row: 2; }
+#cdu .lsk button { width: 26px; padding: 0; font-size: 10px; margin: 1px 0; }
+#cdu .keys { display: grid; gap: 3px; margin-top: 5px; }
+#cdu .keys button { padding: 5px 0; font-size: 12px; min-height: 28px; }
+#cdu .keys button.mode { font-size: 9px; background: #34383c; }
+#cdu .keys button.lit { background: #3fae56; color: #031; }
+#cdu button[aria-pressed=true] { background: #2e6b3a; }
+@media (max-width: 480px), (max-height: 600px) { #cdu { left: 4px; top: 4px; bottom: auto; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); } }

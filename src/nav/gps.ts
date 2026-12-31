@@ -37,7 +37,14 @@ export function createGps() {
       route = points.length === 1 ? [{ id: 'HERE', lat: from.lat, lon: from.lon }, points[0]] : points;
       leg = 1;
     },
-    clear() { route = []; },
+    /** The waypoint the aircraft is flying to: an index into `route`, at least 1. */
+    get leg() { return leg; },
+    /** Replaces the whole route, flying to waypoint `to` (1 flies the first leg). Used by the flight management computer. */
+    set(points: Waypoint[], to = 1) {
+      route = points.map(p => ({ ...p }));
+      leg = Math.max(1, Math.min(to, route.length - 1));
+    },
+    clear() { route = []; leg = 1; },
     update(pos: LatLon): GpsData | null {
       if (route.length < 2) return null;
       for (;;) {

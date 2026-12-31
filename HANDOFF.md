@@ -30,9 +30,9 @@ Questions waiting on the owner: the name of the simulator (#232).
 | `src/atmos.ts`, `skyLut.ts`, `aerial.ts`, `skyBake.ts` | Physical sky: air presets and CPU physics; Hillaire lookup tables baked on the GPU; the rewritten three.js fog chunks (aerial perspective) and the Material.onBeforeCompile hook that feeds them (import `aerial.ts` first); the high-cloud and aurora picture redrawn now and then |
 | `src/aircraft3d.ts` | Aircraft models, moving surfaces, cockpits, parked jets |
 | `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes |
-| `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking |
+| `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking; `fmc.ts` is the 737 flight management computer's route model |
 | `src/terrain/` | Tiles, airports, buildings (`fai.ts` for Fairbanks), trees, water, roads |
-| `src/ui/` | `panel.ts` (Cessna), `panel737.ts`, radios, map, controller setup, touch |
+| `src/ui/` | `panel.ts` (Cessna), `panel737.ts`, radios, map, controller setup, touch; `cdu.ts` (pages), `cduKeys.ts`, `cduDraw.ts`, `cduPanel.ts` (the 737 CDU: pages, keys, screen, pop-up keypad) |
 | `public/data/` | Navigation and map data, made by the `tools/import_*.py` scripts |
 | `tests/` | Unit tests (Vitest) |
 | `tools/controls-list.mjs` | The browser tests; `controls.mjs` runs them |
@@ -64,6 +64,8 @@ Old `assets/index-*` files from uploads made by hand are still on the server. Th
 **University campus.** `public/data/campus.json` holds the real outlines of the University of Alaska Fairbanks buildings that are not plain rectangles, drawn by `src/terrain/campus.ts` in place of the shader boxes. Make it with `python3 tools/import_campus.py .cache/uaf.json`; the script's notes give the Overpass query. The boxes of the same buildings are left out of the town by `nearCampus`.
 
 **Snow on buildings.** Snow is white albedo plus a small emissive lift (not lit by the low orange winter sun alone, which turned it peach). Pitched roofs, wall banks and flat roofs in `src/terrain/buildings.ts` and campus roofs in `campus.ts` all do this. To photograph cars, note that traffic keeps moving while the sim is paused.
+
+**The 737 CDU** edits the GPS route (`createGps().set/leg`), so the map, navigation display and autopilot follow what the pages show. Changes are drafts until EXEC (`createFmc().modify/execute`). The 3D keypad's keys are `Dial`s built in `main.ts` (`cduDials`) from positions `aircraft3d.ts` computes after the model loads. Not done: SID/STAR (no procedure data), VNAV pages, holds, thrust derate effect.
 
 ## Not verified
 
