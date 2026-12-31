@@ -54,7 +54,10 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `
   navigator.getGamepads = () => [window.pad];
 ` });
 
-const state = async () => JSON.parse((await run('document.body.dataset.controls')) || 'null');
+// A slow machine may take longer over a frame than a press lasts: wait until two have been drawn.
+const frames = () => run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+const state = async () => (await frames(), JSON.parse((await run('document.body.dataset.controls')) || 'null'));
+const pause = async ms => (await sleep(ms), await frames());
 /** Waits until the state satisfies `test`, and returns it; after `ms` returns whatever it is. */
 async function until(test, ms = 6000) {
   const end = Date.now() + ms;
@@ -89,7 +92,7 @@ async function key(code, ms = 120, shift = false) {
   await sleep(ms);
   const s = await state();
   await keyUp(code);
-  await sleep(150);
+  await pause(150);
   return s;
 }
 const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...extra });
@@ -104,7 +107,7 @@ async function click(selector) {
   if (at.covered) throw new Error(`${selector} is covered by ${at.covered}`);
   await mouse('mousePressed', at.x, at.y);
   await mouse('mouseReleased', at.x, at.y);
-  await sleep(150);
+  await pause(150);
 }
 /** Picks from a list, or types into a box, as the page hears it. */
 const enter = (selector, value) => run(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.value = ${JSON.stringify(String(value))};
@@ -121,7 +124,7 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${group}: ${name}${ok || detail === '' ? '' : ` -> ${JSON.stringify(detail)}`}`);
 }
 
-export const sim = { send, run, state, until, open, key, keyDown, keyUp, mouse, spot, click, enter, text, value, check, sleep, errors };
+export const sim = { send, run, state, until, open, key, keyDown, keyUp, mouse, spot, click, enter, text, value, check, sleep: pause, errors };
 const only = process.argv.slice(2);
 const { GROUPS } = await import('./controls-list.mjs');
 const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number);
