@@ -19,9 +19,9 @@ input, select, button { background: #2b3036; color: inherit; border: 1px solid #
 input[type=number] { width: 62px; }
 /* Firefox's arrows sit over the digits of a frequency; the radios have buttons and the wheel for turning. */
 .radio input[type=number] { appearance: textfield; -moz-appearance: textfield; }
-.radio { border: 1px solid #444; border-radius: 6px; padding: 5px; margin-bottom: 5px; width: 250px; }
+.radio { border: 1px solid #444; border-radius: 6px; padding: 5px; margin-bottom: 5px; width: 268px; }
 .radio > div { margin-bottom: 3px; }
-.radio input { width: 68px; }
+.radio input { width: 78px; }
 .radio input.obs { width: 56px; }
 .radio button { padding: 2px 5px; }
 .radio button[aria-pressed=true] { background: #2e6b3a; }

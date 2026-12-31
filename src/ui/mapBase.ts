@@ -61,7 +61,7 @@ export function createMapBase() {
         drawnVersion = version;
       }
       const [ox, oy] = project(own, anchor);
-      g.drawImage(spare, Math.round(ox - w / 2), Math.round(oy - h / 2), w, h, 0, 0, w, h);
+      g.drawImage(spare, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
     },
   };
 
