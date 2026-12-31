@@ -48,20 +48,24 @@ export function createShadows(air: Atmosphere) {
       // Birches lose their leaves.
       for (const [leaf, material] of cut) material.map = leaf.map;
     },
-    /** The shadows of every copy in an instanced mesh. */
-    of(mesh: THREE.InstancedMesh, foot = 0) {
-      const leaf = mesh.material as THREE.MeshLambertMaterial;
+    /** The shadow material for things drawn with this material, whose origin is this many metres above the ground. */
+    material(leaf: THREE.Material, foot = 0) {
       let material = solid;
       if (foot) {
         material = raised.get(foot) ?? cast(foot);
         raised.set(foot, material);
-      } else if (leaf.alphaTest > 0) {
-        material = cut.get(leaf) ?? cast();
-        material.map = leaf.map;
+      } else if ((leaf as THREE.MeshLambertMaterial).alphaTest > 0) {
+        const cutout = leaf as THREE.MeshLambertMaterial;
+        material = cut.get(cutout) ?? cast();
+        material.map = cutout.map;
         material.alphaTest = 0.1; // Below the faintness of the shadow itself.
-        cut.set(leaf, material);
+        cut.set(cutout, material);
       }
-      const shadow = new THREE.InstancedMesh(mesh.geometry, material, mesh.count);
+      return material;
+    },
+    /** The shadows of every copy in an instanced mesh. */
+    of(mesh: THREE.InstancedMesh, foot = 0) {
+      const shadow = new THREE.InstancedMesh(mesh.geometry, this.material(mesh.material as THREE.Material, foot), mesh.count);
       shadow.instanceMatrix = mesh.instanceMatrix;
       shadow.boundingSphere = mesh.boundingSphere;
       return shadow;

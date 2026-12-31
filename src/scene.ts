@@ -190,6 +190,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     camera.lookAt(pos);
   }
 
+  /** Milliseconds the CPU takes to hand a frame to the graphics card, smoothed. */
+  let submit = 0;
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
     motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[] }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
@@ -271,7 +273,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const floor = onDeck ? cloud!.topFt * M_PER_FT - 80 : ground;
     shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside);
     sceneryShadows.update();
-    terrain.update(p, p.aglFt * M_PER_FT);
+    terrain.update(p, p.aglFt * M_PER_FT, camera);
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
     buildings.update(p, towns);
@@ -292,7 +294,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     precipitation.update(camera.position, cloud?.falling && p.altFt < cloud.topFt ? 1 : 0, (envMap.userData.snow as number) >= 0.5, daylight);
+    const began = performance.now();
     renderer.render(scene, camera);
+    submit += (performance.now() - began - submit) * 0.05;
   }
 
   const hemisphere = new THREE.HemisphereLight('#ffffff', '#5c5e5e', 2.6);
@@ -541,7 +545,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
 
   /** What the last frame cost to draw, and how much sits in graphics memory (to see a leak: these should stay level across aircraft swaps). */
-  const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures`;
+  const cost = () => {
+    const t = terrain.trees();
+    return `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures, `
+      + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit`;
+  };
 
   return { project, cost, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;

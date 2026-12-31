@@ -8,6 +8,7 @@ import { noiseTexture } from './noise';
 import { relief } from './relief';
 import type { Shadows } from './shadows';
 import { createTreeKinds } from './trees';
+import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
 import { createWater, type Water } from './water';
@@ -22,7 +23,7 @@ const NEAR_TREES_M = 600;
 /** The finest tiles that carry stands of cheap trees, not single ones; one level coarser carries them too. */
 const RING_ZOOM = MAX_ZOOM - 1;
 
-interface Node { mesh?: THREE.Mesh; built?: number; loading?: boolean; failed?: number; used: number }
+interface Node { mesh?: THREE.Mesh; stand?: Stand; built?: number; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
@@ -499,6 +500,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     `);
   };
   const forest = createTreeKinds(shadows, treeReach, ringReach);
+  group.add(forest.group);
+  /** Tiles on show this frame that have trees. */
+  let shown: Shown[] = [];
   let paved = within([]);
   const sampler = new OffscreenCanvas(GRID, GRID).getContext('2d', { willReadFrequently: true })!;
 
@@ -570,7 +574,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       places.push(new THREE.Vector3(at.x - centre.x, height, at.z - centre.z));
     }
     // Each tree stands for more ground the wider the tile, so it is drawn bigger.
-    return wide ? forest.plantRing(places, t.z === RING_ZOOM ? 1.4 : 2.2) : forest.plant(places);
+    return wide ? forest.plantRing(places, t.z === RING_ZOOM ? 1.4 : 2.2, centre) : forest.plant(places, centre);
   }
 
   /** Darkens the imagery at dusk and night. */
@@ -662,18 +666,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
       mesh.position.set(centre.x, 0, centre.z);
+      let stand: Stand | null = null;
       if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline);
       // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
       const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
       if (roofs) mesh.userData.roofs = roofPicture(image);
       if (t.z === MAX_ZOOM || ringTile) {
-        const trees = plant(t, dem, image, centre, outline);
-        if (trees.length) mesh.add(...trees);
+        stand = plant(t, dem, image, centre, outline);
       }
       mesh.visible = false;
       // The tile it replaces stayed on screen until now.
       dispose(node);
       node.mesh = mesh;
+      node.stand = stand ?? undefined;
       node.built = from;
       group.add(mesh);
       if (roofs) {
@@ -692,7 +697,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   function dispose(node: Node) {
     if (!node.mesh) return;
     group.remove(node.mesh);
-    node.mesh.children.forEach(c => (c as THREE.InstancedMesh).dispose());
+    node.stand = undefined;
     const material = node.mesh.material as THREE.MeshBasicMaterial;
     (material.map!.image as ImageBitmap).close();
     material.map!.dispose();
@@ -728,8 +733,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     request(t, n);
     if (n.mesh) {
       n.mesh.visible = true;
-      const close = tileDistanceM(t, at, heightM) < NEAR_TREES_M;
-      n.mesh.children.forEach(c => (c.visible = detail.scenery && c.userData.near === close));
+      const distance = tileDistanceM(t, at, heightM);
+      if (n.stand && detail.scenery) {
+        const close = distance < NEAR_TREES_M;
+        shown.push({ stand: n.stand, close, distance, ground: close ? tileDistanceM(t, at, 0) : distance });
+      }
     }
   }
 
@@ -745,6 +753,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     /** Tiles still on their way. */
     get pending() { return pending; },
+    /** Trees drawn now per layer, for the debug readout. */
+    trees: () => forest.stats(),
     setDetail(value: Detail) {
       // Tiles drawn with the other shader, or without their trees, are rebuilt (the old ones stay up until the new ones arrive).
       if (value.lite !== detail.lite || value.scenery !== detail.scenery) version++;
@@ -799,21 +809,34 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Coarser heights (about 260 m a pixel) for long radio paths, to limit downloads. */
     farHeightAt: (p: LatLon) => elevation.heightAt(p, 8),
     /** Call every frame; heightM is the height above the ground. */
-    update(at: LatLon, heightM: number) {
+    update(at: LatLon, heightM: number, camera: THREE.Camera | null = null) {
       frame++;
+      shown = [];
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
       const roots = rootTiles(at);
       // The coarse tiles go first, so that there is ground out to the horizon while the fine ones load.
       for (const root of roots) if (!node(root).mesh) request(root, node(root));
       for (const root of roots) show(root, at, Math.max(0, heightM));
-      if (frame % 300 === 0) {
+      if (frame % 60 === 0) {
         for (const [key, n] of nodes) {
           if (frame - n.used > 600 && !n.loading) {
             dispose(n);
             nodes.delete(key);
           }
         }
+        // Over the tier's memory budget, the tiles longest out of view go first; none in view are dropped.
+        const built = [...nodes].filter(([, n]) => n.mesh && frame - n.used > 60).sort((a, b) => a[1].used - b[1].used);
+        let tiles = 0, held = 0;
+        for (const n of nodes.values()) if (n.mesh) { tiles++; held += n.stand?.total ?? 0; }
+        for (const [key, n] of built) {
+          if (tiles <= detail.tiles && held <= detail.trees.held) break;
+          tiles--;
+          held -= n.stand?.total ?? 0;
+          dispose(n);
+          nodes.delete(key);
+        }
       }
+      forest.update(detail.scenery ? shown : [], camera, detail.trees);
     },
     /** Drop everything built around the old origin. */
     clear() {

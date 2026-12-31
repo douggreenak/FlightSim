@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Shadows } from './shadows';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { choose, createPool, makeStand, type Planting, type Shown, type Stand, type TreeBudget } from './batches';
 
 /** Colours a geometry from dark at the bottom to light at the top. */
 function graded(geometry: THREE.BufferGeometry, height: number) {
@@ -183,6 +184,17 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   };
   season();
 
+  // One pool per kind and layer: single trees, their shadows, cones for further off, and the wide tiles' stands.
+  const group = new THREE.Group();
+  const pools = (['near', 'shadow', 'far', 'ring'] as const).flatMap(layer => kinds.map(k => {
+    const geometry = layer === 'near' || layer === 'shadow' ? k.geometry : k.far;
+    const material = layer === 'near' ? k.material : layer === 'shadow' ? shadows.material(k.material) : layer === 'far' ? k.distant : k.ring;
+    const pool = createPool(geometry, material, layer !== 'shadow');
+    group.add(pool.object);
+    return { layer, pool };
+  }));
+  const frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere();
+
   return {
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
@@ -193,30 +205,29 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
       autumn = amount;
       season();
     },
+    /** One mesh per kind and layer for the whole scene, in place of six per tile. */
+    group,
     /**
      * Stands of cheap trees on the wider tiles, past where single trees are planted. Each is bigger than a
      * close one, since the places are further apart, and all shrink away at the edge of `ringReach`.
      */
-    plantRing(places: THREE.Vector3[], scale: number): THREE.InstancedMesh[] {
+    plantRing(places: THREE.Vector3[], scale: number, origin: THREE.Vector3): Stand | null {
       const chosen: THREE.Vector3[][] = [[], []];
       places.forEach((at, i) => chosen[Math.sin(at.x / 300) * Math.cos(at.z / 230) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push(at));
       const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-      return chosen.flatMap((list, kind) => {
-        if (!list.length) return [];
-        const mesh = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].ring, list.length);
+      return makeStand(origin, chosen.map((list): Planting => {
+        const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
         list.forEach((at, i) => {
           const k = (0.6 + ((i * 7919) % 100) / 100) * scale, wide = 0.8 + ((i * 101) % 50) / 100;
-          mesh.setMatrixAt(i, matrix.compose(at, turn.setFromAxisAngle(up, i * 2.4), size.set(k * wide, k, k * wide)));
+          matrix.compose(at, turn.setFromAxisAngle(up, i * 2.4), size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
           const shade = 0.75 + ((i * 3571) % 100) / 200;
-          mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
+          tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95).toArray(colours, i * 3);
         });
-        mesh.computeBoundingSphere();
-        mesh.userData.near = false;
-        return [mesh];
-      });
+        return { count: list.length, matrices, colours };
+      }), true);
     },
-    /** For each kind of tree at these places: a detailed mesh with shadows and a cheap one for far off. */
-    plant(places: THREE.Vector3[]): THREE.InstancedMesh[] {
+    /** The trees of a close tile, with their tints. */
+    plant(places: THREE.Vector3[], origin: THREE.Vector3): Stand | null {
       const chosen: { at: THREE.Vector3; small?: boolean }[][] = [[], []];
       // Birches grow in stands, so pick them by neighbourhood with a little mixing.
       places.forEach((at, i) => chosen[Math.sin(at.x / 70) * Math.cos(at.z / 55) + ((i * 31) % 10) / 14 > 0.75 ? 1 : 0].push({ at }));
@@ -227,27 +238,41 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
         chosen[i % 9 ? 1 : 0].push({ at: new THREE.Vector3(at.x + Math.cos(turn) * away, at.y - 0.15, at.z + Math.sin(turn) * away), small: true });
       });
       const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color();
-      return chosen.flatMap((list, kind) => {
-        if (!list.length) return [];
-        const mesh = new THREE.InstancedMesh(kinds[kind].geometry, kinds[kind].material, list.length);
+      return makeStand(origin, chosen.map((list, kind): Planting => {
+        const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
         list.forEach(({ at, small }, i) => {
           const k = small ? 0.2 + ((i * 7919) % 100) / 330 : 0.55 + ((i * 7919) % 100) / 110, wide = (0.8 + ((i * 101) % 50) / 100) * (small && kind === 1 ? 1.5 : 1);
           // A slight lean, more on the shrubs.
           turn.setFromAxisAngle(up, i * 2.4).premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * (small ? 0.02 : 0.008), 0, (((i * 59) % 11) - 5) * (small ? 0.02 : 0.008))));
-          mesh.setMatrixAt(i, matrix.compose(at, turn, size.set(k * wide, k, k * wide)));
+          matrix.compose(at, turn, size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
           const shade = 0.75 + ((i * 3571) % 100) / 200;
-          mesh.setColorAt(i, tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95));
+          tint.setRGB(shade * (0.92 + ((i * 17) % 10) / 60), shade, shade * 0.95).toArray(colours, i * 3);
         });
-        mesh.computeBoundingSphere();
-        const far = new THREE.InstancedMesh(kinds[kind].far, kinds[kind].distant, list.length);
-        far.instanceMatrix = mesh.instanceMatrix;
-        far.instanceColor = mesh.instanceColor;
-        far.boundingSphere = mesh.boundingSphere;
-        const shadow = shadows.of(mesh);
-        mesh.userData.near = shadow.userData.near = true;
-        far.userData.near = false;
-        return [mesh, shadow, far];
-      });
+        return { count: list.length, matrices, colours };
+      }), false);
+    },
+    /**
+     * Fills the shared meshes with the trees of the tiles on show this frame: detailed trees with shadows close to,
+     * cones further off, and the wide tiles' stands. Rewrites a buffer only when its set of tiles changes.
+     */
+    update(shown: Shown[], camera: THREE.Camera | null, budget: TreeBudget) {
+      let inView = (_: Stand, _pad: number) => true;
+      if (camera) {
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        inView = (s, pad) => {
+          ball.set(s.sphere.center, s.sphere.radius + pad);
+          return frustum.intersectsSphere(ball);
+        };
+      }
+      const set = choose(shown, budget, inView);
+      pools.forEach((p, i) => p.pool.set(set[p.layer], i % kinds.length));
+      return set;
+    },
+    /** What is drawn now: instances per layer, and the graphics memory held for them. */
+    stats() {
+      const sum = (layer: string) => pools.filter(p => p.layer === layer).reduce((n, p) => n + p.pool.count, 0);
+      return { near: sum('near'), shadow: sum('shadow'), far: sum('far'), ring: sum('ring'), slots: pools.reduce((n, p) => n + p.pool.capacity, 0) };
     },
   };
 }
