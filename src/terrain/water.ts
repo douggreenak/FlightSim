@@ -87,9 +87,49 @@ export function curveLine(g: Pick<CanvasPath, 'moveTo' | 'lineTo' | 'quadraticCu
 /** Gravel roads go down first, so that the paved road that crosses one lies over it; then the lesser roads, so that the greater lie over them. */
 export const paintOrder = (a: Road, b: Road) => +!!b.unpaved - +!!a.unpaved || b.rank - a.rank;
 
+/** Whether the point (lon, lat) lies inside the ring (lat, lon, lat, lon, ...). */
+function inside(x: number, y: number, ring: number[]): boolean {
+  let c = false;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const xi = ring[i + 1], yi = ring[i], xj = ring[j + 1], yj = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+/**
+ * Which rings of one body of water are islands (holes) and which are shore. A ring lying wholly within an odd number
+ * of the others is an island. Rings that only overlap one another are both water: filling them even-odd would
+ * punch a translucent wedge out of the river wherever two outlines run over each other.
+ */
+export function islands(rings: number[][]): boolean[] {
+  if (rings.length < 2) return rings.map(() => false);
+  // Most rings lie far from one another: the boxes rule those out cheaply.
+  const boxes = rings.map(ring => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < ring.length; k += 2) {
+      x0 = Math.min(x0, ring[k + 1]); x1 = Math.max(x1, ring[k + 1]); y0 = Math.min(y0, ring[k]); y1 = Math.max(y1, ring[k]);
+    }
+    return [x0, x1, y0, y1];
+  });
+  return rings.map((ring, i) => {
+    const step = Math.max(1, Math.floor(ring.length / 2 / 12));
+    let depth = 0;
+    for (let j = 0; j < rings.length; j++) {
+      if (j === i) continue;
+      const a = boxes[i], b = boxes[j];
+      if (a[0] < b[0] || a[1] > b[1] || a[2] < b[2] || a[3] > b[3]) continue;
+      let within = 0, tried = 0;
+      for (let k = 0; k < ring.length; k += step * 2, tried++) if (inside(ring[k + 1], ring[k], rings[j])) within++;
+      if (within === tried) depth++;
+    }
+    return depth % 2 === 1;
+  });
+}
+
 /** Draws rivers and lakes into a mask for one map tile. */
 export function createWater() {
-  let bodies: { rings: number[][]; s: number; n: number; w: number; e: number }[] = [];
+  let bodies: { rings: number[][]; holes: boolean[]; s: number; n: number; w: number; e: number }[] = [];
 
   let buildings: [number, number][] = [];
   // Roads by each zoom-12 map tile they pass through.
@@ -133,7 +173,7 @@ export function createWater() {
       bodies = data.map(rings => {
         const lats = rings.flatMap(r => r.filter((_, i) => i % 2 === 0)), lons = rings.flatMap(r => r.filter((_, i) => i % 2));
         return {
-          rings, s: lats.reduce((a, b) => Math.min(a, b)), n: lats.reduce((a, b) => Math.max(a, b)),
+          rings, holes: islands(rings), s: lats.reduce((a, b) => Math.min(a, b)), n: lats.reduce((a, b) => Math.max(a, b)),
           w: lons.reduce((a, b) => Math.min(a, b)), e: lons.reduce((a, b) => Math.max(a, b)),
         };
       });
@@ -203,27 +243,61 @@ export function createWater() {
       g.setLineDash([]);
       g.globalCompositeOperation = 'lighter';
       g.fillStyle = '#f00';
-      for (const body of here) {
-        g.beginPath();
-        for (const ring of body.rings) {
-          const flat: number[] = [];
-          for (let i = 0; i < ring.length; i += 2) {
-            const p = tileXY({ lat: ring[i], lon: ring[i + 1] }, tile.z);
-            flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
-          }
-          // A ring that repeats its first point would leave that corner sharp.
-          const n = flat.length;
-          if (n > 4 && flat[0] === flat[n - 2] && flat[1] === flat[n - 1]) flat.length -= 2;
-          bends(flat, (BEND_M / tileWidthM(tile)) * SIZE).forEach((bend, i) => {
-            const x = flat[i * 2], y = flat[i * 2 + 1];
-            const [ax, ay] = bend ?? [x, y];
-            if (i) g.lineTo(ax, ay);
-            else g.moveTo(ax, ay);
-            if (bend) g.quadraticCurveTo(x, y, bend[2], bend[3]);
-          });
-          g.closePath();
+      // One ring as a closed path, its corners rounded.
+      const trace = (target: Pick<CanvasPath, 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'closePath'>, ring: number[]) => {
+        const flat: number[] = [];
+        for (let i = 0; i < ring.length; i += 2) {
+          const p = tileXY({ lat: ring[i], lon: ring[i + 1] }, tile.z);
+          flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
         }
-        g.fill('evenodd'); // Islands are the inner rings.
+        // A ring that repeats its first point would leave that corner sharp.
+        const n = flat.length;
+        if (n > 4 && flat[0] === flat[n - 2] && flat[1] === flat[n - 1]) flat.length -= 2;
+        bends(flat, (BEND_M / tileWidthM(tile)) * SIZE).forEach((bend, i) => {
+          const x = flat[i * 2], y = flat[i * 2 + 1];
+          const [ax, ay] = bend ?? [x, y];
+          if (i) target.lineTo(ax, ay);
+          else target.moveTo(ax, ay);
+          if (bend) target.quadraticCurveTo(x, y, bend[2], bend[3]);
+        });
+        target.closePath();
+      };
+      let scratch: OffscreenCanvas | null = null;
+      for (const body of here) {
+        const holes = body.holes;
+        if (!holes.some(Boolean)) {
+          // Overlapping rivers and bends add up to full water, never to a gap.
+          for (const ring of body.rings) {
+            const path = new Path2D();
+            trace(path, ring);
+            g.fill(path);
+          }
+          continue;
+        }
+        // Islands are cut out of this body alone, not out of the water of its neighbours.
+        if (!scratch) scratch = new OffscreenCanvas(SIZE * fine, SIZE * fine);
+        const s = scratch.getContext('2d')!;
+        s.setTransform(fine, 0, 0, fine, 0, 0);
+        s.globalCompositeOperation = 'source-over';
+        s.clearRect(0, 0, SIZE, SIZE);
+        s.fillStyle = '#f00';
+        body.rings.forEach((ring, i) => {
+          if (holes[i]) return;
+          const path = new Path2D();
+          trace(path, ring);
+          s.fill(path);
+        });
+        s.globalCompositeOperation = 'destination-out';
+        body.rings.forEach((ring, i) => {
+          if (!holes[i]) return;
+          const path = new Path2D();
+          trace(path, ring);
+          s.fill(path);
+        });
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(scratch, 0, 0);
+        g.restore();
       }
       g.fillStyle = '#0f0';
       const r = (TOWN_M / tileWidthM(tile)) * SIZE;

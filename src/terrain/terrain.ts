@@ -280,7 +280,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Bare gravel and concrete glare in the pictures, and in summer look like frost.
       float most = max(ground.r, max(ground.g, ground.b)), least = min(ground.r, min(ground.g, ground.b));
       float pale = smoothstep(0.16, 0.45, light) * (1.0 - smoothstep(0.15, 0.4, (most - least) / max(most, 0.001)));
-      rich *= mix(vec3(1.0), vec3(0.74, 0.71, 0.65), pale * (1.0 - snow) * (1.0 - alpine));
+      // Keep the picture's own cast (warm sand here, grey stone there) and only take the glare off its brightness.
+      float glare = pale * (1.0 - snow) * (1.0 - alpine);
+      vec3 hue = rich - vec3(dot(rich, vec3(0.299, 0.587, 0.114)));
+      rich = (rich + hue * 1.1 * glare) * mix(vec3(1.0), vec3(0.76, 0.735, 0.69), glare);
       // Gravel bars and sandbars are not one flat colour: patches of finer sand and coarser stones, some wet-dark,
       // with stones scattered over them. The noise fades out with distance, where the picture says enough.
       float bare = pale * (1.0 - snow) * (1.0 - alpine);
@@ -594,12 +597,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         sky += vec3(0.01, 0.07, 0.03) * aurora * (1.0 - snow) * max(bounce.y, 0.0);
         // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
         // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
-        float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.6 + grain(vAt.zx / 640.0) * 0.4;
+        // Ponds a few hundred metres apart differ too: the third term turns on a scale of single small bodies.
+        float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.45 + grain(vAt.zx / 640.0) * 0.3 + grain(vAt.xz / 140.0 + 9.1) * 0.25;
         float deep = smoothstep(0.55, 1.0, texture2D(waterMask, vMapUv, shallows).r) * known + (1.0 - known) * 0.15;
         vec3 bed = mix(vec3(0.006, 0.024, 0.045), vec3(0.016, 0.04, 0.034), smoothstep(0.35, 0.75, murk));
         bed += vec3(0.04, 0.055, 0.04) * (1.0 - deep) * (0.5 + murk);
         float mirror = clamp((0.05 + 0.95 * fresnel + 0.3 * low) * mix(1.0, 0.65 + 0.6 * gusts, smoothstep(1.0, 6.0, blow)) * mix(1.0, 0.85, rough), 0.0, 0.97);
         vec3 open = mix(mix(vec3(light), rich, 0.5) * 0.35 + bed, sky, mirror);
+        // Toward the shore the bottom shows through: the picture's own colour takes over from the mirrored sky, so the
+        // water meets the bank in one tone instead of ending in a dark outline. Guessed ponds, with no shore known, keep the picture.
+        float margin = (1.0 - deep) * (1.0 - fresnel);
+        open = mix(open, rich * vec3(0.78, 0.86, 0.8) + vec3(0.0, 0.012, 0.01), clamp(margin * 0.5 + (1.0 - known) * 0.25, 0.0, 0.6) * (1.0 - 0.5 * mirror));
         // The sun's glitter. Far off it is the whole spread of slopes seen together (an anisotropic GGX lobe with
         // the Cox and Munk widths); close to, the ripples themselves throw single flashes.
         float far2 = length(vAt - cameraPosition);
