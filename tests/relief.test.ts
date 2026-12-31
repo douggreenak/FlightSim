@@ -66,5 +66,34 @@ describe('relief', () => {
       const steep = (q: { lat: number; lon: number }) => 3000 + (q.lat - 63) * 111320 * 0.9;
       expect(spread(run(flat))).toBeLessThan(spread(run(steep)));
     });
+
+    describe('whatever the mesh spacing', () => {
+      type P = { lat: number; lon: number };
+      /** A face rising 1 m for each metre north, with a slow swell so that it is not a plane. */
+      const face = (q: P) => 2600 + (q.lat - 63) * 111320 * 1.0 + 40 * Math.sin(q.lon * 9000);
+      const sweep = (spacing: number, f: (q: P) => number = face) =>
+        Array.from({ length: 600 }, (_, i) => { const q = { lat: 63 + i * 0.00009, lon: -151 + i * 0.00003 }; return relief(q, f(q), spacing, f); });
+      it('is bounded on tiles from 17 m to 3 km a step', () => {
+        for (const spacing of [17, 40, 60, 400, 3000]) {
+          const r = sweep(spacing);
+          expect(Math.max(...r.map(Math.abs)), `spacing ${spacing}`).toBeLessThanOrEqual(60);
+        }
+        // Coarse tiles keep nothing but a little ridge noise: no sawtooth that grows with the grid.
+        for (const spacing of [400, 3000]) expect(Math.max(...sweep(spacing).map(Math.abs))).toBeLessThanOrEqual(30);
+      });
+      it('adds the same height on a steep face at spacing 17 and 40 (the aircraft sees the drawn ground)', () => {
+        const a = sweep(17), b = sweep(40);
+        // Only the finest ridge layer (6 m tall) is left out at 40 m; everything else is the same function of position.
+        for (let i = 0; i < a.length; i++) expect(Math.abs(a[i] - b[i])).toBeLessThanOrEqual(6.5);
+        const mean = a.reduce((m, v, i) => m + Math.abs(v - b[i]), 0) / a.length;
+        expect(mean).toBeLessThan(3);
+      });
+      it('has the same erosion terms at every spacing below the fade', () => {
+        const q = { lat: 63.0123, lon: -151.0007 };
+        const eroded = (sp: number) => relief(q, face(q), sp, face) - relief(q, face(q), sp);
+        expect(eroded(17)).toBeCloseTo(eroded(40), 6);
+        expect(eroded(3000)).toBe(0);
+      });
+    });
   });
 });
