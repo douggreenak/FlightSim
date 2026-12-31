@@ -516,6 +516,43 @@ GROUPS['737 CDU and route'] = async t => {
   check('✕ shuts the pad', await run("document.getElementById('cdu').hidden"));
 };
 
+/** The 737 systems layer: the ordinary start is untouched; cold and dark starts from the battery. */
+GROUPS['737 systems'] = async t => {
+  const { open, state, until, check, click, run, sleep, text } = t;
+  await open('aircraft=b738max');
+  await sleep(800);
+  let s = await state();
+  check('the ordinary start has power and both engines running', s.systems.main && s.systems.engines.every(e => e === 'run'), s.systems);
+  check('the Systems button shows for the 737', await run("!document.getElementById('systemsOpen').hidden"));
+  check('the Systems pad starts shut', await run("document.getElementById('systems').hidden"));
+  await click('#systemsOpen');
+  check('the button opens the pad', await run("!document.getElementById('systems').hidden"));
+  check('the pad says both engines are running', /Both engines are running/.test(await text('#systems .hint')), await text('#systems .hint'));
+  await click('#systems .page');
+  check('the display button turns to the engines', /engines/.test(await text('#systems .page')), await text('#systems .page'));
+  await click('#systems .page');
+  await click('#systems .down');
+  s = await until(x => x.systems.engines.every(e => e !== 'run'), 8000);
+  check('Shut down stops both engines', s.systems.engines.every(e => e !== 'run'), s.systems.engines);
+  await click('#systems .close');
+  check('✕ shuts the pad', await run("document.getElementById('systems').hidden"));
+  // Cold and dark.
+  await open('aircraft=b738max&cold=1');
+  await sleep(800);
+  s = await state();
+  check('cold and dark has no power and stopped engines', !s.systems.main && !s.systems.lamps && s.systems.engines.every(e => e === 'off'), s.systems);
+  check('with the setting showing cold and dark', (await run("document.getElementById('startState').value")) === 'cold');
+  await click('#systemsOpen');
+  check('the pad says to switch the battery on', /battery/i.test(await text('#systems .hint')), await text('#systems .hint'));
+  await click('#systems [data-row="0:0"]');
+  s = await until(x => x.systems.lamps, 4000);
+  check('the battery gives lamps and standby power, not the big displays', s.systems.lamps && s.systems.standby && !s.systems.main, s.systems);
+  check('and the hint moves on to the APU', /APU/.test(await text('#systems .hint')), await text('#systems .hint'));
+  await click('#systems [data-row="1:0"]');
+  s = await until(x => x.systems.apuRpm > 20, 40000);
+  check('starting the APU spins it up', s.systems.apuRpm > 20, s.systems.apuRpm);
+};
+
 GROUPS['challenges'] = async t => {
   const { open, state, until, check, click, enter, text, run, sleep } = t;
   await open('aircraft=c172');

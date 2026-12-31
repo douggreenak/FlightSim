@@ -35,7 +35,7 @@ export interface CduRow { ll?: string; l?: string; rl?: string; r?: string; lt?:
 /** What a unit's screen shows. */
 export interface CduScreen { title: string; page: string; rows: CduRow[]; scratch: string; message: string; exec: boolean }
 
-export type PageId = 'index' | 'ident' | 'pos' | 'perf' | 'takeoff' | 'approach' | 'n1' | 'rte' | 'legs' | 'depidx' | 'dep' | 'arr' | 'prog' | 'dirto' | 'navrad' | 'fix' | 'menu';
+export type PageId = 'index' | 'ident' | 'pos' | 'perf' | 'takeoff' | 'approach' | 'n1' | 'rte' | 'legs' | 'depidx' | 'dep' | 'arr' | 'prog' | 'dirto' | 'navrad' | 'fix' | 'menu' | 'crz';
 
 /** Radios the NAV RAD page can read and tune. */
 export interface CduRadios {
@@ -44,6 +44,8 @@ export interface CduRadios {
 }
 
 const BOX = (n: number) => '□'.repeat(n);
+/** The magnetic course of a localizer: published with the station's own declination, as the radios and the map use it. */
+const ilsCourse = (n: { ils?: { course: number }; declination?: number | null }, variation: number) => wrap360((n.ils?.course ?? 0) - (n.declination ?? variation));
 const klb = (lbs: number) => (lbs / 1000).toFixed(1);
 const alt = (ft: number) => (ft >= 18000 ? `FL${String(Math.round(ft / 100)).padStart(3, '0')}` : `${Math.round(ft)}`);
 const deg = (v: number) => `${bearing3(v)}°`;
@@ -332,7 +334,7 @@ export function createCdu(fmc: Fmc, start: PageId, radios?: CduRadios) {
         const count = Math.max(1, Math.ceil(ends.length / ROWS));
         const first = Math.min(index, count - 1) * ROWS;
         const rows = ends.slice(first, first + ROWS).map((e, k): CduRow => ({
-          ll: k === 0 && first === 0 ? 'RUNWAYS' : '', l: `<RW${e.id}`, r: p0?.rw === e.id ? '<SEL>' : `${e.lengthFt}FT`, rt: p0?.rw === e.id ? 'g' : 'w',
+          ll: `MAG ${deg(wrap360(bearingTrue(e, e.other) - variation()))}`, l: `<RW${e.id}`, r: p0?.rw === e.id ? '<SEL>' : `${e.lengthFt}FT`, rt: p0?.rw === e.id ? 'g' : 'w',
         }));
         if (rows[0] && first === 0) rows[0].rl = 'SIDS';
         return view(`${orig ? airportCode(orig) : ''} DEPARTURES`, six(rows, modRow({ l: '<DEP/ARR' }, { r: 'ROUTE>' })), (side, row) => {
@@ -355,7 +357,7 @@ export function createCdu(fmc: Fmc, start: PageId, radios?: CduRadios) {
         for (let k = 0; k < ROWS; k++) {
           const n = ils[first + k], e = ends[first + k];
           rows.push({
-            ll: n ? `${n.freq!.toFixed(2)} / ${bearing3(n.ils!.course - variation())}°` : '', l: n ? `<ILS${n.ils!.runway}` : '', lt: n && pEnd?.ils === n.id ? 'g' : 'w',
+            ll: n ? `${n.freq!.toFixed(2)} / ${bearing3(ilsCourse(n, variation()))}°` : '', l: n ? `<ILS${n.ils!.runway}` : '', lt: n && pEnd?.ils === n.id ? 'g' : 'w',
             rl: e ? `${e.lengthFt}FT` : '', r: e ? `RW${e.id}${pEnd?.rw === e.id && !pEnd.ils ? ' <SEL>' : '>'}` : '',
           });
         }
@@ -369,7 +371,7 @@ export function createCdu(fmc: Fmc, start: PageId, radios?: CduRadios) {
             const n = ils[k];
             if (!n) return none();
             const bad = fmc.setRunway('dest', n.ils!.runway, n.id);
-            if (!bad) fmc.deps.tuneIls?.({ freq: n.freq!, course: wrap360(n.ils!.course - variation()) });
+            if (!bad) fmc.deps.tuneIls?.({ freq: n.freq!, course: ilsCourse(n, variation()) });
             return bad ?? undefined;
           }
           return ends[k] ? fmc.setRunway('dest', ends[k].id) ?? undefined : none();
@@ -394,6 +396,32 @@ export function createCdu(fmc: Fmc, start: PageId, radios?: CduRadios) {
           { ll: 'DEST', l: last && last.role === 'dest' ? last.id : '------', rl: 'DTG  ETE', r: last?.role === 'dest' ? dtg(wp.length - 1) : '---NM --+--' },
           { ll: 'XTK ERROR', l: xtk, rl: 'DTK', r: d ? deg(d.track - variation()) : '---°' },
         ], { ll: 'GS', l: `${Math.round(snap.groundKts)}KT`, rl: 'FUEL', r: klb(snap.fuelLbs) }), () => none());
+      }
+
+      case 'crz': {
+        // The route's own numbers: where to start down on a 3 degree path (about 3 NM for every 1000 ft), and what is left to fly.
+        const wp = plan.wpts, d = snap.data;
+        let togo: number | null = null;
+        if (d && !modified && wp.length > 1) {
+          togo = d.distanceNm;
+          for (let k = plan.leg + 1; k < wp.length; k++) togo += distanceNm(wp[k - 1], wp[k]);
+        }
+        const destElev = dest?.elevFt ?? null;
+        const down = destElev === null ? null : (Math.max(0, snap.altFt - destElev) / 1000) * 3;
+        const top = togo !== null && down !== null ? togo - down : null;
+        return view('CRZ', six([
+          { ll: 'CRZ ALT', l: perf.cruiseFt === null ? BOX(5) : alt(perf.cruiseFt), rl: 'ALTITUDE', r: `${Math.round(snap.altFt)}FT` },
+          { ll: 'DEST', l: dest ? airportCode(dest) : '----', rl: 'DEST ELEV', r: destElev === null ? '-----' : `${Math.round(destElev)}FT` },
+          { ll: 'TO GO', l: togo === null ? '---NM' : `${Math.round(togo)}NM`, rl: 'ETE', r: togo === null ? '--+--' : timeToGo(togo, snap.groundKts) },
+          { ll: 'T/D', l: top === null ? '---NM' : top > 0 ? `${Math.round(top)}NM TO GO` : 'DESCEND NOW', rl: 'PATH', r: '3.0°' },
+        ]), (side, row, text) => {
+          if (row === 6) return side === 'L' ? go('index') : none();
+          if (side === 'L' && row === 1) {
+            const a = text === 'DELETE' ? null : parseAltitude(text);
+            if (text !== 'DELETE' && a === null) return none();
+            perf.cruiseFt = a;
+          } else return none();
+        });
       }
 
       case 'fix': {
@@ -472,7 +500,8 @@ export function createCdu(fmc: Fmc, start: PageId, radios?: CduRadios) {
       case 'NAV RAD': return go('navrad');
       case 'FIX': return go('fix');
       case 'MENU': return go('menu');
-      case 'CLB': case 'CRZ': case 'DES': case 'HOLD': message = 'NOT AVAILABLE'; return;
+      case 'CLB': case 'DES': case 'CRZ': return go('crz');
+      case 'HOLD': message = 'NOT AVAILABLE'; return;
       case 'PREV': case 'NEXT': {
         const view = build();
         index = Math.max(0, Math.min(view.count - 1, index + (key === 'NEXT' ? 1 : -1)));

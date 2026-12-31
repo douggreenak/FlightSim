@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { SHARP } from './ui/panel';
 import { paintCdu } from './ui/cduDraw';
+import { LENSES } from './ui/lampSpots';
+import { FUEL_LEVERS, FUEL_SWITCHES } from './ui/overheadSwitches';
+import { LAMP_LENSES } from './ui/lampMap';
+import { LAMP_COLOUR, type LampName } from './sim/systems737';
 import { CDU_SCREEN, CDU_UNIT_X, cduKeyPlaces, keyName } from './ui/cduModel';
 import type { CduScreen } from './ui/cdu';
 import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
@@ -589,6 +593,8 @@ export interface Aircraft3D {
   displays: { name: string; at: [number, number, number] }[];
   /** The 737's control display units: where each screen is and where each key of its keypad is (filled in once the model is loaded). */
   cdus: { screen: [number, number, number]; keys: { key: string; label: string; at: [number, number, number] }[] }[];
+  /** The 737's pedestal radio windows, left column then right, each as active and standby, three rows: communication, navigation, ADF (where they are, once the model is loaded). */
+  radioWindows?: () => [number, number, number][];
   /** Lamps that light the cockpit after dark: where, and how bright at full dark. */
   lamps: { at: [number, number, number]; power: number }[];
   animate(m: Motion, inside: boolean): void;
@@ -1075,6 +1081,57 @@ const BACKLIT: Record<string, string | true> = (() => {
   };
 })();
 
+/** The overhead's annunciator lenses: small glowing squares laid over the model's own dark lenses, lit by name. */
+function lampLayer(parent: THREE.Group) {
+  const COLOURS = { amber: '#ffa21a', blue: '#4aa8ff', red: '#ff3020' };
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  const lensOf = new Map<number, LampName>();
+  for (const [name, list] of Object.entries(LAMP_LENSES)) for (const i of list) lensOf.set(i, name as LampName);
+  const lenses = LENSES.map((l, i) => {
+    const name = lensOf.get(i), blue = !!l[11];
+    // An amber lens is dark in the model and is lit by an additive square laid over it; a blue lens is always lit in the model, so it is covered with a dark square unless its lamp is on.
+    const material = blue
+      ? new THREE.MeshBasicMaterial({ color: '#04070d', side: THREE.DoubleSide, toneMapped: false })
+      : new THREE.MeshBasicMaterial({ color: COLOURS[name ? LAMP_COLOUR[name] : 'amber'], transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(geometry, material);
+    const n = new THREE.Vector3(l[3], l[4], l[5]), a = new THREE.Vector3(l[6], l[7], l[8]), b = new THREE.Vector3().crossVectors(n, a);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, b, n));
+    mesh.scale.set(l[9] * (blue ? 1.05 : 0.8), l[10] * (blue ? 1.1 : 0.8), 1);
+    mesh.position.set(l[0], l[1], l[2]).addScaledVector(n, blue ? 0.0015 : 0.006);
+    mesh.renderOrder = 4;
+    mesh.visible = blue;
+    parent.add(mesh);
+    return { mesh, material, name, blue };
+  });
+  // Green marks where the clickable switches are, shown only with every lamp lit (to check them by eye).
+  const marks = [...FUEL_SWITCHES, ...FUEL_LEVERS].map(({ at }) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 6), new THREE.MeshBasicMaterial({ color: '#30ff50', depthTest: false, toneMapped: false }));
+    mesh.position.set(...at);
+    mesh.renderOrder = 6;
+    mesh.visible = false;
+    parent.add(mesh);
+    return mesh;
+  });
+  let key = '';
+  return {
+    /** Lights the lamps by name (all of them with `all`), at brightness 0 to 1. */
+    show(on: readonly LampName[], level: number, all = false) {
+      const next = `${on.join(',')}|${level.toFixed(2)}|${all}`;
+      if (next === key) return;
+      key = next;
+      for (const mark of marks) mark.visible = all;
+      for (const { mesh, material, name, blue } of lenses) {
+        const lit = all || (name !== undefined && on.includes(name));
+        if (blue) mesh.visible = !lit;
+        else {
+          mesh.visible = lit;
+          material.opacity = lit ? 0.85 * level : 0;
+        }
+      }
+    },
+  };
+}
+
 /** The four large displays of the 737's panel, captain's flight display first. */
 const DISPLAYS = ([
   ['Captain\'s flight display', -0.567, 0], ['Navigation display', -0.227, 1], ['Engine display', 0.208, 2], ['First officer\'s flight display', 0.548, 0],
@@ -1117,6 +1174,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   /** The master caution and fire warning lenses, drawn dark unless the master caution is on. */
   let lenses: ReturnType<typeof warningLenses> | undefined;
   let master = false;
+  /** The panels' backlighting follows the electrics: dark with no power. */
+  let powered = true;
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
   // The dome over the Wi-Fi aerial, on the roof behind the wing: the model lacks it.
@@ -1237,6 +1296,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     return show;
   })));
   // The two control display units on the front of the pedestal, tilted back towards the pilot.
+  const overhead = lampLayer(cockpit);
   const units = CDU_UNIT_X.map(x => ({ x, show: cduScreen(cockpit, CDU_SCREEN.width, CDU_SCREEN.height) }));
   const slope = new THREE.Vector3(0, 0.022, -0.053).normalize();
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
@@ -1247,6 +1307,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
     displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
+    radioWindows: () => radios.map(show => show.plane.position.toArray() as [number, number, number]),
     // One over the panel, and one low over the pedestal, where the throttles and trim wheels are.
     lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }],
     animate(m, within) {
@@ -1255,6 +1316,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       if (!model) return;
       if (within) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
       if (!!m.master !== master) lenses?.show(master = !!m.master);
+      if ((m.powered !== false) !== powered) {
+        powered = m.powered !== false;
+        inside?.backlit(powered ? darkness : 0);
+      }
+      overhead.show(m.lamps ?? [], 1, !!m.lampsAll);
       // Down for gear down, as the wheels go.
       gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
       const values = jetValues(m);
@@ -1288,7 +1354,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       shine();
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
-      inside?.backlit(dark);
+      inside?.backlit(powered ? dark : 0);
       reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(dark, murkiness));
     },
     murk(amount) {
@@ -1324,7 +1390,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     });
     shine();
     for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
-    b.backlit(darkness);
+    b.backlit(powered ? darkness : 0);
     body.add(a.group);
     cockpit.add(b.group);
     for (const pane of b.windows) weatherOn.add(pane);

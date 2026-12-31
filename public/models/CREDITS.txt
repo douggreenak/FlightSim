@@ -43,4 +43,6 @@ The 737 is relettered as N823AK, its paint colours and the finish of its wings, 
 
 The control display unit pages and keys (src/nav/fmc.ts, src/ui/cdu.ts) follow the layout and ideas of the 737-800 flight management computer in FlightGear, https://github.com/zakalawe/737-800 (Systems/CDUPages, GPL-2.0), by Michael Soitanen and contributors. The code is a new implementation in TypeScript, not a copy.
 
+The 737 systems layer (src/sim/systems737.ts, src/ui/systemsPanel.ts) is written for this simulator. Its list of switches and annunciators follows the outline of the 737NG overhead as it appears in the REXO-77/737-MAX model (GPL-2.0, https://github.com/REXO-77/737-MAX) and the FlightGear 737 systems; no code or data is copied. The positions of the overhead's annunciator lenses are read from that model by tools/make_lamp_spots.py.
+
 The cockpit displays are drawn in B612 and B612 Mono (Airbus and the Enac, SIL Open Font License 1.1): see public/fonts/OFL.txt.

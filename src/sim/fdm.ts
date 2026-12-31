@@ -14,6 +14,8 @@ export interface Start {
   altFt?: number;
   /** Start configured for landing. */
   approach?: boolean;
+  /** Jet on the ground: leave the engines shut down (cold and dark). */
+  cold?: boolean;
 }
 
 /** Positive means: nose down (elevator and trim alike), roll right, yaw right, more throttle or flap, as in JSBSim. */
@@ -99,7 +101,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     apply(c);
     set('fcs/mixture-cmd-norm', c.mixture);
     sdk.runIc();
-    set('propulsion/set-running', -1);
+    // A cold and dark jet keeps its engines off; JSBSim loads them stopped.
+    if (!(start.cold && aircraft.jet && !air)) set('propulsion/set-running', -1);
     // Engines start at full power and take seconds to slow to the throttle's setting,
     // so let them, then put the aircraft back where it began.
     if (aircraft.jet || !air) {
@@ -108,6 +111,30 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     }
     parked = !air;
     return c;
+  }
+
+  /**
+   * One engine on or off (the jet's start sequence and fuel lever are the systems layer's: it calls this when
+   * an engine lights up and when it is shut down). Switching on is instant at idle; the displays are drawn
+   * by the systems layer while an engine starts, so there is no jump.
+   */
+  function engine(i: number, on: boolean) {
+    if (!aircraft.jet) return;
+    set('propulsion/active_engine', i);
+    if (on) {
+      set('propulsion/cutoff_cmd', 0);
+      set('propulsion/set-running', i);
+      // JSBSim starts a running engine with its N1 high and lets it settle; start it at idle, where the displays left it.
+      set(`propulsion/engine[${i}]/n1`, 22);
+      set(`propulsion/engine[${i}]/n2`, 58.5);
+    } else set('propulsion/cutoff_cmd', 1);
+    set('propulsion/active_engine', -1);
+  }
+
+  /** The auxiliary power unit burns fuel from the left tank. */
+  function burn(lbs: number) {
+    if (!aircraft.jet || lbs <= 0) return;
+    set('propulsion/tank[0]/contents-lbs', Math.max(0, get('propulsion/tank[0]/contents-lbs') - lbs));
   }
 
   /** The parking brake holds a new flight on the ground until power is added or the brakes are tapped. */
@@ -263,6 +290,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       return { n1: get(`propulsion/engine[${i}]/n1`), n2, fuelPph: pps * 3600, egtC: egtC(n2, pps, get('position/h-sl-ft'), get('propulsion/tat-c')) };
     }) : [],
     fuelLbs: get('propulsion/total-fuel-lbs'),
+    /** Left wing, right wing and centre tank (the 737 only). */
+    tanks: (aircraft.jet ? [0, 1, 2].map(i => get(`propulsion/tank[${i}]/contents-lbs`)) : [0, 0, 0]) as [number, number, number],
     weightLbs: get('inertia/weight-lbs'),
     mach: get('velocities/mach'),
     flapsNorm: get('fcs/flap-pos-norm'),
@@ -281,7 +310,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, setWind, setAir, setRoughness, setGround, state, assist, crash, get, set };
+  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, state, assist, crash, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

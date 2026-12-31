@@ -29,4 +29,12 @@ describe('links to a place', () => {
     expect(readLink('?kp=4&sky=72,19')).toMatchObject({ kp: 4, sky: [72, 19] });
     expect(readLink('')).toMatchObject({ kp: null, sky: null });
   });
+
+  it('reads the 737 start state, and ordinary links stay ready to fly', () => {
+    expect(readLink('?aircraft=b738max').cold).toBe(false);
+    expect(readLink('?cold=0').cold).toBe(false);
+    expect(readLink('?cold=1')).toMatchObject({ cold: true, coldStage: null });
+    expect(readLink('?cold=battery')).toMatchObject({ cold: true, coldStage: 'battery' });
+    expect(readLink('?cold=apu&eicas=sys')).toMatchObject({ cold: true, coldStage: 'apu', eicas: true });
+  });
 });

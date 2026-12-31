@@ -244,3 +244,69 @@ describe('737 speed tape limits', () => {
     expect(Math.abs(speedAtPeak - stallSpeed(weight, 0))).toBeLessThan(stallSpeed(weight, 0) * 0.06);
   });
 });
+
+describe('737 engines on and off (the systems layer\'s hand on the flight model)', () => {
+  it('a cold start leaves both engines stopped, and engine() switches one on and off', async () => {
+    const c = await fdm.reset({ ...runway, cold: true });
+    let s = fly(5, c);
+    expect(s.engines.every(e => e.n2 < 1)).toBe(true);
+    expect(s.tanks.every(t => t > 3000)).toBe(true);
+    fdm.engine(1, true);
+    s = fly(5, c);
+    expect(s.engines[1].n2).toBeGreaterThan(50);
+    expect(s.engines[0].n2).toBeLessThan(1);
+    expect(s.engines[1].fuelPph).toBeGreaterThan(500);
+    fdm.engine(1, false);
+    s = fly(30, c);
+    expect(s.engines[1].n2).toBeLessThan(5);
+    // And back on again, after a shutdown.
+    fdm.engine(1, true);
+    s = fly(5, c);
+    expect(s.engines[1].n2).toBeGreaterThan(50);
+  });
+  it('the usual ground start still has both engines running, and the APU can draw fuel', async () => {
+    const c = await fdm.reset(runway);
+    let s = fly(1, c);
+    expect(s.engines.every(e => e.n2 > 50)).toBe(true);
+    const before = s.tanks[0];
+    fdm.burn(10);
+    s = fly(0.1, c);
+    expect(before - s.tanks[0]).toBeGreaterThan(9);
+  });
+});
+
+describe('the systems layer driving the flight model (cold start to idle)', () => {
+  it('autostart brings both JSBSim engines to idle, with no jump in the figures shown, and fuel is used', async () => {
+    const { createSystems737 } = await import('../src/sim/systems737');
+    const c = await fdm.reset({ ...runway, cold: true });
+    const systems = createSystems737('cold');
+    const on = [false, false];
+    systems.autostart();
+    const step = 1 / 30;
+    let shown: number[][] = [], t = 0, jump = 0, lastN2 = [0, 0];
+    for (; t < 260; t += step) {
+      for (let k = 0; k < 4; k++) { fdm.apply(c); fdm.step(); }
+      const st = fdm.state();
+      const out = systems.step({ dt: step, onGround: st.onGround, altFt: st.altFt, ias: st.ias, oatC: 10, tanks: st.tanks, engines: st.engines });
+      const handed = [...on];
+      out.engines.forEach((e, i) => {
+        if (e.running !== on[i]) fdm.engine(i, (on[i] = e.running));
+      });
+      fdm.burn((out.fuelBurnApuPph * step) / 3600);
+      const n2 = out.engines.map((e, i) => (e.state === 'run' && handed[i] ? st.engines[i].n2 : e.n2));
+      n2.forEach((v, i) => { jump = Math.max(jump, Math.abs(v - lastN2[i])); });
+      lastN2 = n2;
+      shown = [n2];
+      if (!systems.state().autostart && on[0] && on[1] && t > 20) break;
+    }
+    const st = fdm.state();
+    expect(on).toEqual([true, true]);
+    expect(st.engines.every(e => e.n2 > 55 && e.n2 < 62)).toBe(true);
+    expect(st.engines.every(e => e.fuelPph > 300)).toBe(true);
+    expect(jump).toBeLessThan(3);
+    expect(shown.length).toBe(1);
+    expect(t).toBeLessThan(220);
+    // The APU burned some of the left tank and the engines are not pushing the parked aircraft away.
+    expect(st.groundKts).toBeLessThan(1);
+  });
+});

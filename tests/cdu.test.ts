@@ -258,7 +258,8 @@ describe('control display unit', () => {
   });
 
   it('chooses a departure runway and an ILS, tunes NAV 1 and puts the threshold on the route', () => {
-    const { left, fmc, gps, tuned } = setup(14);
+    // The aircraft's own magnetic variation (9) differs from the station's published declination (14): the course uses the station's, as the radios do.
+    const { left, fmc, gps, tuned } = setup(9);
     type(left, 'PAFA');
     left.press('L1');
     type(left, 'PANC');
@@ -266,6 +267,10 @@ describe('control display unit', () => {
     left.go('dep');
     const first = left.screen().rows[0].l!;
     expect(first.startsWith('<RW')).toBe(true);
+    // Each runway shows its magnetic heading, from the runway ends in the data.
+    const row = left.screen().rows[0];
+    const e = airports.find(a => a.icao === 'PAFA')!.runways.flatMap(r => r.ends.map((x, i) => ({ ...x, other: r.ends[1 - i] }))).find(x => 'RW' + x.id === first.slice(1))!;
+    expect(row.ll).toBe(`MAG ${String(Math.round(wrap360(bearingTrue(e, e.other) - 9)) || 360).padStart(3, '0')}°`);
     left.press('L1');
     expect(fmc.plan().wpts[0].id).toBe(first.slice(1));
     // The threshold is the data's own.
@@ -278,6 +283,7 @@ describe('control display unit', () => {
     expect(rows[ilsRow].ll).toBe('109.90 / 076°');
     left.press('L' + (ilsRow + 1));
     expect(tuned).toEqual([{ freq: 109.9, course: wrap360(89.88 - 14) }]);
+    expect(left.screen().rows[ilsRow].ll).toBe('109.90 / 076°');
     expect(fmc.plan().wpts.at(-1)).toMatchObject({ id: 'RW07L', rw: '07L', ils: 'I-TGN' });
     left.press('EXEC');
     expect(gps.route.map(p => p.id)).toEqual([first.slice(1), 'RW07L']);
@@ -305,8 +311,32 @@ describe('control display unit', () => {
     const row = rowsOf(left)[1];
     expect(row.ll).toBe('RAD / DIS');
     expect(row.l).toBe(`${String(Math.round(wrap360(bearingTrue(enn, here) - 14)) || 360).padStart(3, '0')}° / ${distanceNm(enn, here).toFixed(1)}NM`);
-    left.press('CLB');
+    left.press('HOLD');
     expect(left.screen().message).toBe('NOT AVAILABLE');
+  });
+
+  it('the CRZ page gives the distance to go and where a 3 degree descent to the destination starts', () => {
+    const { gps, left, fmc } = setup();
+    type(left, 'PAFA');
+    left.press('L1');
+    type(left, 'PANC');
+    left.press('R1');
+    left.press('EXEC');
+    const wp = gps.route;
+    const data = gps.update({ lat: wp[0].lat, lon: wp[0].lon });
+    fmc.update({ ...fmc.snap, groundKts: 300, altFt: 30000, data });
+    left.press('CRZ');
+    expect(left.screen().title).toBe('CRZ');
+    type(left, 'FL350');
+    left.press('L1');
+    const rows = rowsOf(left);
+    expect(rows[0].l).toBe('FL350');
+    const total = wp.slice(1).reduce((s, w, i) => s + distanceNm(wp[i], w), 0);
+    const anc = airports.find(a => a.icao === 'PANC')!;
+    expect(rows[2].l).toBe(`${Math.round(total)}NM`);
+    const down = ((30000 - anc.elevFt) / 1000) * 3;
+    expect(rows[3].l).toBe(`${Math.round(total - down)}NM TO GO`);
+    expect(rows[2].r).toBe(timeToGo(total, 300));
   });
 
   it('shows dashes with no route', () => {

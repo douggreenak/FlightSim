@@ -240,6 +240,21 @@ header #start, header #aircraft { text-overflow: ellipsis; }
 #cdu { position: fixed; left: 10px; bottom: 10px; z-index: 6; width: 372px; max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); overflow: auto; box-sizing: border-box;
   padding: 6px; border: 1px solid #555; border-radius: 8px; background: #1b1d1f; color: #ddd; font-size: 12px; box-shadow: 0 4px 18px #000a; }
 #cdu[hidden] { display: none; }
+/* The 737 systems pop-up (src/ui/systemsPanel.ts). */
+#systems { position: fixed; left: 10px; bottom: 10px; z-index: 6; width: 400px; max-width: calc(100vw - 20px); max-height: calc(100vh - 20px); overflow: auto; box-sizing: border-box;
+  padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1b1d1f; color: #ddd; font-size: 12px; box-shadow: 0 4px 18px #000a; }
+#systems[hidden] { display: none; }
+#systems header { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#systems header .close { margin-left: auto; }
+#systems .hint { margin: 6px 0 2px; color: #9fe0a9; font-size: 13px; }
+#systems .read { margin: 2px 0 6px; color: #aaa; }
+#systems .groups { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+#systems fieldset { margin: 0; padding: 2px 4px 4px; border: 1px solid #3a3d40; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 3px; }
+#systems legend { color: #8aa; padding: 0 3px; }
+#systems fieldset button { flex: 1 1 45%; padding: 3px 4px; font-size: 11px; }
+#systems button[aria-pressed=true] { background: #2e6b3a; }
+#systems .cold { display: block; margin-top: 6px; color: #aaa; }
+@media (max-width: 480px), (max-height: 600px) { #systems { left: 4px; top: 4px; bottom: auto; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); } #systems .groups { grid-template-columns: 1fr; } }
 #cdu header { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
 #cdu header .kb { width: 74px; margin-left: auto; font-size: 11px; }
 #cdu .body { display: flex; align-items: stretch; gap: 3px; }

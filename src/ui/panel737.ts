@@ -1,7 +1,8 @@
 import { angleDiff, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, isFrontLoc, type Navaid, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
-import { engineFigures, messages, wobble } from './engineDisplay';
+import { allMessages, engineFigures, wobble, type Message } from './engineDisplay';
+import type { SysSnapshot } from '../sim/systems737';
 import { flightDirector, vSpeeds } from '../sim/vspeeds';
 import { SHARP } from './panel';
 import { maxSpeed, stallSpeed, turnLoad } from '../sim/speeds';
@@ -50,7 +51,12 @@ export interface Panel737Data {
   alert?: AltAlert;
   /** Decision height on the radio altimeter, feet; null when no minimums are set. */
   minimums?: number | null;
+  /** The aircraft's systems: what has power, the pressures and quantities, and the messages they raise. Without it the displays are always powered. */
+  sys?: { snap: SysSnapshot; messages: Message[] };
 }
+
+/** Which page the engine display shows: the engine figures, or the systems. */
+export const eicas = { page: 'eng' as 'eng' | 'sys' };
 
 /** The chart behind the navigation display's MAP mode. */
 export interface NdMap {
@@ -726,6 +732,7 @@ function dial(g: G, x: number, y: number, r: number, value: number, max: number,
 }
 
 export function drawEngines(g: G, d: Panel737Data) {
+  if (eicas.page === 'sys' && d.sys) return drawSystems(g, d, d.sys);
   const { s } = d, t = d.t ?? 0;
   text(g, `TAT ${d.tat > 0 ? '+' : ''}${Math.round(d.tat)}c`, 8, 14, 13, CYAN, 'left');
   text(g, d.s.onGround ? 'TO' : d.s.vsFpm > 500 ? 'CLB' : 'CRZ', 112, 14, 14, GREEN);
@@ -784,9 +791,69 @@ export function drawEngines(g: G, d: Panel737Data) {
   text(g, String(d.flapsDeg), cx, cy + 48, 18, GREEN);
 
   // Hydraulic systems A and B, each driven by its own engine, then the messages.
-  const hyd = s.engines.map(e => engineFigures(e.n1, e.n2).hydPsi);
+  const hyd = d.sys ? d.sys.snap.hyd.map(p => Math.round(p / 10) * 10) : s.engines.map(e => engineFigures(e.n1, e.n2).hydPsi);
   text(g, `HYD A ${hyd[0]}  B ${hyd[1]} PSI`, 340, 276, 12, hyd.every(p => p > 2000) ? GREEN : AMBER);
-  messages(s).slice(0, 4).forEach(({ text: line, level }, i) => text(g, line, 340, 292 + i * 15, 13, level === 'advisory' ? CYAN : level === 'caution' ? AMBER : RED));
+  allMessages(s, d.sys?.messages).slice(0, 4).forEach(({ text: line, level }, i) => text(g, line, 340, 292 + i * 15, 13, level === 'advisory' ? CYAN : level === 'caution' ? AMBER : RED));
+}
+
+/** The engine display's second page: electrics, fuel, hydraulics and air at a glance. */
+function drawSystems(g: G, d: Panel737Data, sys: NonNullable<Panel737Data['sys']>) {
+  const { snap } = sys, s = d.s;
+  const sw = snap.switches;
+  text(g, 'SYSTEMS', 224, 14, 14, CYAN);
+  const heading = (name: string, x: number, y: number) => { text(g, name, x, y, 12, CYAN, 'left'); line(g, x, y + 9, x + 200, y + 9, GREY, 1); };
+  const lamp = (ok: boolean, name: string, x: number, y: number, bad = AMBER) => text(g, name, x, y, 12, ok ? GREEN : bad, 'left');
+  // Electrics.
+  heading('ELEC', 12, 38);
+  text(g, `BAT ${Math.round(snap.battery.pct)}%  ${snap.battery.volts.toFixed(1)}V`, 12, 58, 13, !sw.battery ? GREY : snap.battery.pct < 25 ? AMBER : INK, 'left');
+  const src = (i: number) => (snap.buses.ac[i] ? (sw.gen[i] && snap.engines[i].state === 'run' && snap.engines[i].n2 >= 50 ? `GEN ${i + 1}` : sw.extPower ? 'EXT' : 'APU') : '---');
+  text(g, `AC 1 ${src(0)}`, 12, 76, 13, snap.buses.ac[0] ? GREEN : AMBER, 'left');
+  text(g, `AC 2 ${src(1)}`, 112, 76, 13, snap.buses.ac[1] ? GREEN : AMBER, 'left');
+  text(g, `STBY ${snap.buses.standby ? 'ON' : 'OFF'}`, 12, 94, 13, snap.buses.standby ? GREEN : AMBER, 'left');
+  text(g, `APU ${snap.apu.running || snap.apu.rpm > 5 ? Math.round(snap.apu.rpm) + '%' : 'OFF'}${snap.apu.rpm > 5 ? '  EGT ' + Math.round(snap.apu.egtC) : ''}`, 112, 94, 13, snap.apu.ready ? GREEN : snap.apu.rpm > 5 ? AMBER : GREY, 'left');
+  // Hydraulics.
+  heading('HYD', 232, 38);
+  snap.hyd.forEach((psi, i) => {
+    const y = 58 + i * 18;
+    text(g, i ? 'B' : 'A', 232, y, 13, INK, 'left');
+    g.fillStyle = '#1c1f24'; g.fillRect(250, y - 6, 120, 12);
+    g.fillStyle = psi > 2500 ? GREEN : psi > 1200 ? AMBER : RED; g.fillRect(250, y - 6, 120 * Math.min(1, psi / 3000), 12);
+    text(g, String(Math.round(psi / 10) * 10), 440, y, 13, psi > 2500 ? INK : AMBER, 'right');
+  });
+  // Fuel: the three tanks, the pumps and the crossfeed.
+  heading('FUEL', 12, 124);
+  const tanks = s.tanks;
+  const caps = [10200, 10200, 15000];
+  // Left, centre, right, as on the panel (the flight model counts left, right, centre).
+  const order = [0, 2, 1] as const;
+  order.forEach((tank, k) => {
+    const x = 12 + k * 72, label = ['L', 'R', 'CTR'][tank];
+    const h = 70, v = Math.max(0, Math.min(1, tanks[tank] / caps[tank]));
+    g.strokeStyle = GREY; g.lineWidth = 1.2; g.strokeRect(x, 150, 56, h);
+    g.fillStyle = '#1e5fa8'; g.fillRect(x + 1, 150 + h - v * h + 1, 54, v * h - 1);
+    text(g, label, x + 28, 143, 12, CYAN);
+    text(g, (tanks[tank] / 1000).toFixed(1), x + 28, 150 + h / 2, 14, INK);
+  });
+  text(g, 'x1000 LBS', 12, 232, 11, CYAN, 'left');
+  const pumps = snap.fuel.pumps;
+  const names = ['L FWD', 'L AFT', 'R FWD', 'R AFT', 'CTR L', 'CTR R'];
+  names.forEach((n, i) => {
+    const x = 232 + (i % 2) * 100, y = 142 + Math.floor(i / 2) * 18;
+    text(g, `${n} ${pumps[i] ? 'ON' : sw.pumps[i] ? 'LOW' : 'OFF'}`, x, y, 12, pumps[i] ? GREEN : sw.pumps[i] ? AMBER : GREY, 'left');
+  });
+  text(g, `X-FEED ${sw.crossfeed ? 'OPEN' : 'CLOSED'}`, 232, 198, 12, sw.crossfeed ? AMBER : INK, 'left');
+  text(g, `FEED  ENG 1 ${snap.fuel.fed[0] ? 'OK' : '--'}   ENG 2 ${snap.fuel.fed[1] ? 'OK' : '--'}`, 232, 216, 12, snap.fuel.fed.every(Boolean) ? GREEN : AMBER, 'left');
+  // Air.
+  heading('AIR', 12, 252);
+  text(g, `DUCT L ${Math.round(snap.bleed.duct[0])}  R ${Math.round(snap.bleed.duct[1])} PSI`, 12, 272, 13, INK, 'left');
+  lamp(snap.bleed.packs[0], 'PACK 1', 12, 290);
+  lamp(snap.bleed.packs[1], 'PACK 2', 80, 290);
+  text(g, `APU BLD ${snap.bleed.apu ? 'ON' : 'OFF'}`, 140, 290, 12, snap.bleed.apu ? GREEN : GREY, 'left');
+  heading('CABIN', 232, 252);
+  text(g, `ALT ${Math.round(snap.cab.altFt / 10) * 10} FT`, 232, 272, 13, snap.cab.altFt >= 10000 ? RED : GREEN, 'left');
+  text(g, `DIFF ${snap.cab.diffPsi.toFixed(1)} PSI`, 232, 290, 13, INK, 'left');
+  text(g, `RATE ${Math.round(snap.cab.rateFpm / 50) * 50} FPM`, 340, 290, 13, INK, 'left');
+  allMessages(s, sys.messages).slice(0, 3).forEach(({ text: line, level }, i) => text(g, line, 12, 316 + i * 14, 12, level === 'advisory' ? CYAN : level === 'caution' ? AMBER : RED, 'left'));
 }
 
 /** Lays the displays side by side on one canvas, as many as it has room for. */
@@ -794,13 +861,15 @@ export function drawPanel737(g: G, d: Panel737Data) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#050607';
   g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  // With no power on the transfer buses the three large displays are dark.
+  const lit = !d.sys || d.sys.snap.power.main;
   [drawPfd, drawNd, drawEngines].forEach((draw, i) => {
-    if ((i + 1) * SCREEN_W * SHARP > g.canvas.width) return;
+    if (!lit || (i + 1) * SCREEN_W * SHARP > g.canvas.width) return;
     g.setTransform(SHARP, 0, 0, SHARP, i * SCREEN_W * SHARP, 0);
     g.save(); draw(g, d); g.restore();
   });
   // The standby instrument is painted to the right of the three large displays, when there is room.
-  if (g.canvas.width >= (3 * SCREEN_W + STANDBY_W) * SHARP) {
+  if (g.canvas.width >= (3 * SCREEN_W + STANDBY_W) * SHARP && (!d.sys || d.sys.snap.power.standby)) {
     g.setTransform(SHARP, 0, 0, SHARP, 3 * SCREEN_W * SHARP, 0);
     g.save(); drawStandby(g, d); g.restore();
   }

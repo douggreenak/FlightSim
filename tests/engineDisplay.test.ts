@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { engineFigures, masterCaution, messages, wobble } from '../src/ui/engineDisplay';
+import { allMessages, engineFigures, masterCaution, messages, wobble } from '../src/ui/engineDisplay';
 
 const base = {
   fuelLbs: 21000, onGround: false, aglFt: 5000, gearPos: 0, flapsNorm: 0, ias: 250, alphaDeg: 3, parked: false,
@@ -48,5 +48,16 @@ describe('engine figures', () => {
     expect(idle.hydPsi).toBe(3000);
     const off = engineFigures(0, 0);
     expect([off.oilPsi, off.vib, off.hydPsi]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('systems messages on the engine display', () => {
+  it('adds the systems layer\'s messages, most urgent first, without repeats', () => {
+    const extra = [{ text: 'HYD PRESS SYS A', level: 'caution' as const }, { text: 'CABIN ALTITUDE', level: 'warning' as const }, { text: 'LOW FUEL', level: 'caution' as const }];
+    const list = allMessages({ ...base, fuelLbs: 1500 }, extra).map(m => m.text);
+    expect(list).toEqual(['CABIN ALTITUDE', 'LOW FUEL', 'HYD PRESS SYS A']);
+    expect(allMessages(base, [])).toEqual(messages(base));
+    expect(masterCaution(allMessages(base, [{ text: 'GEN 1 OFF BUS', level: 'caution' }]))).toBe(true);
+    expect(masterCaution(allMessages(base, [{ text: 'APU GEN OFF BUS', level: 'advisory' }]))).toBe(false);
   });
 });

@@ -29,6 +29,15 @@ export function messages(s: Inputs): Message[] {
   return out;
 }
 
+const ORDER = { warning: 0, caution: 1, advisory: 2 };
+
+/** The flight model's messages and those of the systems layer together, most urgent first (stable within a level). */
+export function allMessages(s: Inputs, extra: Message[] = []): Message[] {
+  if (!extra.length) return messages(s);
+  const seen = new Set<string>();
+  return [...messages(s), ...extra].filter(m => !seen.has(m.text) && seen.add(m.text)).sort((a, b) => ORDER[a.level] - ORDER[b.level]);
+}
+
 /** Whether the master caution is lit. */
 export const masterCaution = (list: Message[]) => list.some(m => m.level !== 'advisory');
 

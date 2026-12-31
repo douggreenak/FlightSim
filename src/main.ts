@@ -42,9 +42,12 @@ import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, createAltAlert, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
+import { eicas, SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, createAltAlert, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
 import { createTerrainOverlay } from './ui/terrainMap';
-import { masterCaution, messages } from './ui/engineDisplay';
+import { allMessages, masterCaution } from './ui/engineDisplay';
+import { createSystems737, LAMPS } from './sim/systems737';
+import { FUEL_LEVERS, FUEL_SWITCHES } from './ui/overheadSwitches';
+import { createSystemsPanel } from './ui/systemsPanel';
 import { createMcp } from './ui/mcp';
 import { createCdu } from './ui/cdu';
 import { createCduPanel } from './ui/cduPanel';
@@ -209,6 +212,21 @@ async function main() {
   cduButton.hidden = true;
   cduButton.onclick = () => cduPanel.toggle();
   $('radios').append(cduButton);
+  // The 737's systems: the ordinary start leaves everything on and running; cold and dark starts from the battery.
+  const systems = createSystems737('ready');
+  /** Whether each engine is running in the flight model: the systems layer starts and stops them. */
+  let engineOn = [true, true];
+  const startState = $<HTMLSelectElement>('startState');
+  if (link.cold) startState.value = 'cold';
+  const systemsPanel = createSystemsPanel(() => systems, { cold: () => startState.value === 'cold', setCold: on => (startState.value = on ? 'cold' : 'ready') });
+  if (link.eicas) eicas.page = 'sys';
+  const systemsButton = document.createElement('button');
+  systemsButton.id = 'systemsOpen';
+  systemsButton.textContent = 'Systems';
+  systemsButton.title = 'The 737 electrics, APU, engine start, fuel, hydraulics and air: switches, an Autostart, and what to do next';
+  systemsButton.hidden = true;
+  systemsButton.onclick = () => systemsPanel.toggle();
+  $('radios').append(systemsButton);
   // A phone held upright shows one radio at a time, picked from a row of tabs.
   createRadioTabs(document.querySelector('footer')!, [
     { name: 'AP', element: $('mcp') }, { name: 'NAV 1', element: radios.units[0].box }, { name: 'NAV 2', element: radios.units[1].box },
@@ -479,7 +497,12 @@ async function main() {
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
-    controls = await fdm.reset(start);
+    // The 737 starts cold and dark only on the ground, by choice, and never in a challenge.
+    const cold = aircraft.jet && !challenge && start.altFt === undefined && !start.approach && startState.value === 'cold';
+    controls = await fdm.reset(cold ? { ...start, cold: true } : start);
+    systems.reset(cold ? 'cold' : 'ready');
+    if (cold && link.coldStage) systems.pose(link.coldStage);
+    engineOn = [!cold, !cold];
     fromRunway = start.altFt === undefined && !start.approach;
     hintSince = 0;
     flownS = 0;
@@ -560,6 +583,8 @@ async function main() {
       aircraft = next;
       fdm = model;
       controls = await fdm.reset(start);
+      systems.reset('ready');
+      engineOn = [true, true];
       fromRunway = start.altFt === undefined;
       autopilot.reset(aircraft.jet ? 'jet' : 'light');
       if (start.altFt !== undefined) Object.assign(autopilot.modes, { hdg, alt, nav, app });
@@ -620,6 +645,7 @@ async function main() {
   // In a replay the pause key stops and starts the playing instead.
   const togglePause = () => (replay ? replayPlay.click() : void (paused = !paused));
   $('reset').onclick = () => void restart();
+  startState.onchange = () => { void restart(); startState.blur(); };
   startSelect.onchange = () => { challengeSelect.value = ''; void restart(); startSelect.blur(); };
   challengeSelect.onchange = () => { void restart(); challengeSelect.blur(); };
   aircraftSelect.onchange = () => { void swap(); aircraftSelect.blur(); };
@@ -943,6 +969,35 @@ async function main() {
     tip: () => `CDU ${i + 1} · ${k.label}`,
     press: () => cdus[i].press(k.key),
   }))]);
+  // The fuel panel's switches on the overhead and the fuel levers on the pedestal.
+  const switchDials = (): Dial[] => {
+    const sw = systems.switches, flip = (name: 'pumps' | 'lever', i: number) => systems.setAt(name, i, !systems.switches[name][i]);
+    const state = (on: boolean) => (on ? 'on' : 'off');
+    return [
+      ...FUEL_SWITCHES.filter(s => s.name.startsWith('pump')).map((s, i): Dial => ({ at: s.at, radius: 0.012, tip: () => `${s.label} is ${state(sw.pumps[i])} · click to switch it ${state(!sw.pumps[i])}`, press: () => flip('pumps', i) })),
+      ...FUEL_SWITCHES.filter(s => s.name === 'crossfeed').map((s): Dial => ({ at: s.at, radius: 0.015, tip: () => `Fuel crossfeed is ${sw.crossfeed ? 'open' : 'closed'} · click to ${sw.crossfeed ? 'close' : 'open'} it`, press: () => systems.set('crossfeed', !systems.switches.crossfeed) })),
+      ...FUEL_LEVERS.map((s, i): Dial => ({ at: s.at, radius: 0.012, tip: () => `${s.label} is at ${sw.lever[i] ? 'IDLE' : 'CUTOFF'} · click to move it`, press: () => flip('lever', i) })),
+    ];
+  };
+  // The pedestal's navigation radios: dial the standby window, click to swap, as on the real radio.
+  const pedestalRadios = (): Dial[] => {
+    const w = scene.cockpit().radioWindows?.() ?? [];
+    return [0, 1].flatMap(i => {
+      const active = w[i * 6 + 2], standby = w[i * 6 + 3];
+      if (!active || !standby) return [];
+      const hidden = () => radios.units[i].radio.mystery;
+      return [{
+        at: standby, radius: 0.02,
+        tip: () => (hidden() ? `NAV ${i + 1} is hidden in this challenge` : `NAV ${i + 1} standby ${radios.units[i].radio.standby.toFixed(2)} · scroll to tune (Shift: MHz), click to swap`),
+        turn: (step, big) => radios.units[i].tune(step, big),
+        press: () => radios.units[i].swap(),
+      } as Dial, {
+        at: active, radius: 0.02,
+        tip: () => (hidden() ? `NAV ${i + 1} is hidden in this challenge` : `NAV ${i + 1} in use ${radios.units[i].radio.freq.toFixed(2)} · click to swap with standby`),
+        press: () => radios.units[i].swap(),
+      } as Dial];
+    });
+  };
   // The navigation display's range and mode, worked at the foot of its glass.
   const ndName = () => (nd.map ? `MAP ${ndRange()} NM` : 'VOR');
   jetDials.push({
@@ -996,7 +1051,7 @@ async function main() {
       : mins ? 'Radio minimums: click for the next setting' : foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
     flatPanel.style.cursor = foot || mins ? 'pointer' : '';
   });
-  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials()] : cessnaDials), scene.project);
+  createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials(), ...pedestalRadios(), ...switchDials()] : cessnaDials), scene.project);
 
   function frame(now: number) {
     if (loading) {
@@ -1089,7 +1144,28 @@ async function main() {
       }
     }
     const state = fdm.state();
-    const s = { ...state, blocked: blocked(state) };
+    // The 737's systems run beside the flight model: they start and stop its engines and say what has power.
+    let sys: ReturnType<typeof systems.state> | null = null, sysMessages: ReturnType<typeof systems.messages> = [];
+    let shownEngines = state.engines;
+    if (aircraft.jet) {
+      const live = !paused && !wreck;
+      const out = systems.step({
+        dt: live ? dt : 0, onGround: state.onGround, altFt: state.altFt, ias: state.ias,
+        oatC: fieldTempC - 0.00198 * (Math.min(state.altFt, 36089) - 439), tanks: state.tanks, engines: state.engines,
+      });
+      // The flight model's own figures are right only from the frame after it was told to run.
+      const handed = [...engineOn];
+      out.engines.forEach((e, i) => {
+        if (e.running !== engineOn[i]) fdm.engine(i, (engineOn[i] = e.running));
+      });
+      if (live) fdm.burn((out.fuelBurnApuPph * dt) / 3600);
+      sys = systems.state(state);
+      sysMessages = systems.messages(state);
+      // While an engine is not running on its own the displays show the systems layer's figures.
+      shownEngines = state.engines.map((e, i) => (out.engines[i].state === 'run' && handed[i] ? e : { ...e, n1: out.engines[i].n1, n2: out.engines[i].n2, egtC: out.engines[i].egtC, fuelPph: out.engines[i].fuelPph }));
+      systemsPanel.update();
+    }
+    const s = { ...state, blocked: blocked(state), engines: shownEngines, n1: shownEngines[0]?.n1 ?? state.n1 };
     if (!paused && !wreck) {
       // Wind layers change with height; a drifting gyro wanders about a degree a minute.
       wind();
@@ -1114,7 +1190,9 @@ async function main() {
       flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
       gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm,
-      master: aircraft.jet && !wreck && masterCaution(messages(s)),
+      master: aircraft.jet && !wreck && !!sys?.power.lamps && masterCaution(allMessages(s, sysMessages)),
+      powered: sys ? sys.power.lamps : true,
+      lamps: sys ? LAMPS.filter(n => sys!.lamps(n)) : [],
     };
     if (!paused && !wreck) {
       recorder.add(dt, () => ({
@@ -1159,7 +1237,8 @@ async function main() {
     const variation = magnetic.point([s.lat, s.lon]).decl;
     const route = gpsBox.gps.update(s);
     gpsBox.show(route, s.groundKts, variation);
-    cduButton.hidden = !aircraft.jet;
+    cduButton.hidden = systemsButton.hidden = !aircraft.jet;
+    if (!aircraft.jet) systemsPanel.box.hidden = true;
     if (aircraft.jet) {
       fmc.update({ lat: s.lat, lon: s.lon, groundKts: s.groundKts, altFt: s.altFt, headingMag: wrap360(s.headingTrue - variation), fuelLbs: s.fuelLbs, weightLbs: s.weightLbs, variation, onGround: s.onGround, data: route });
       cduPanel.update();
@@ -1193,6 +1272,7 @@ async function main() {
           course: !gpsDrives && !tuned[0].mystery && tuned[0].station && hasAzimuth(tuned[0].station)
             ? { lat: tuned[0].station.lat, lon: tuned[0].station.lon, bearing: wrap360(tuned[0].obs + (tuned[0].station.declination ?? 0)), ils: !!tuned[0].station.ils } : null,
         },
+        sys: sys ? { snap: sys, messages: sysMessages } : undefined,
         s, headingMag, flapsDeg, command: autopilot.command, bug: autopilot.modes.hdg, altBug: autopilot.modes.alt, spdBug: autopilot.modes.spd,
         nav: readings.map((r, i) => {
           const { station, mystery } = tuned[i];
@@ -1205,17 +1285,19 @@ async function main() {
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, flownS,
       clock: +$<HTMLSelectElement>('hour').value + 0.17, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
+    // With no power on the transfer buses the autopilot panel, radios and control display units are blank.
+    const dark = (figures: string[]) => (sys && !sys.power.main ? figures.map(() => '') : figures);
     const figure = bearing3;
     // The jet's glass is only copied to its screens when it has been redrawn, and only if the cockpit is in view.
     if (!aircraft.jet || (glassDue && view === 'cockpit')) scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
       // Course, speed, heading, altitude, vertical speed and the other course.
-      ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
+      ? dark([figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
         String(Math.round((ap.alt ?? mcp.selected('alt') ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs),
         // The pedestal's radios, left column then right, each as active and standby: the communication radios are only for show.
         '118.30', '121.50', ...lit.nav[0], lit.adf, lit.adf, '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
         // The two display units.
         // Drawn only when the cockpit is in view.
-        ...cdus.map(c => (view === 'cockpit' ? JSON.stringify(c.screen()) : ''))]
+        ...cdus.map(c => (view === 'cockpit' ? JSON.stringify(c.screen()) : ''))])
       // Tower and ground on the communication radios, which are only for show.
       // Then the DME, a transponder squawking visual flight, and the time of day chosen.
       : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
@@ -1236,6 +1318,7 @@ async function main() {
     // And lets them check what every control does (tools/controls.mjs).
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
+      systems: sys && { engines: sys.engines.map(e => e.state), apuRpm: Math.round(sys.apu.rpm), main: sys.power.main, standby: sys.power.standby, lamps: sys.power.lamps, ac: sys.buses.ac, battery: Math.round(sys.battery.pct), pumps: sys.switches.pumps, hyd: sys.hyd.map(Math.round) },
       lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, pitch: s.pitch, roll: s.roll, wreck, gyroError, radius, look, replay });
     if (scene.busy() === 0) uncover();
     // In a replay the map follows the aircraft being watched.

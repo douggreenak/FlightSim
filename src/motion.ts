@@ -2,6 +2,8 @@ import type { Values } from './rig';
 import { spoilerAngles } from './sim/spoilers';
 
 /** Everything that moves on the drawn aircraft. */
+import type { LampName } from './sim/systems737';
+
 export interface Motion {
   /** The marker beacon overhead while its signal is keyed on. */
   marker?: 'OM' | 'MM' | 'IM' | null;
@@ -21,6 +23,12 @@ export interface Motion {
   fuelLbs: number; clock: number;
   /** The master caution light, which lights with a caution on the engine display. */
   master?: boolean;
+  /** The 737's panels have power (they are lit from behind after dark only then); undefined means yes. */
+  powered?: boolean;
+  /** The overhead annunciators that are lit. */
+  lamps?: readonly LampName[];
+  /** Lights every annunciator, to look at where they are (pose=lampsAll:1). */
+  lampsAll?: number;
   dt: number;
 }
 
