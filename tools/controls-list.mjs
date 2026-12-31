@@ -232,15 +232,22 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await keyUp('KeyR');
     let s = await state();
     check('full power from the runway reaches flying speed', s.ias > (jet ? 130 : 50) && s.throttle === 1, [s.ias, s.throttle]);
-    // As a pilot would: ease off once the nose is up, or a slow machine holds the key long enough to strike the tail.
-    const ground = s.alt, end = Date.now() + 90000;
-    let held = false;
-    do {
-      s = await state();
-      const pull = s.pitch < 7;
-      if (pull !== held) await ((held = pull) ? keyDown : keyUp)('ArrowDown');
-    } while (s.alt < ground + 100 && !s.wreck && Date.now() < end);
-    if (held) await keyUp('ArrowDown');
+    // A pilot inside the page, who looks at every frame: pulls until the nose is up, then eases off.
+    // From out here a slow machine would leave the key down, or up, for far too long.
+    const ground = s.alt;
+    s = JSON.parse(await t.run(`new Promise(done => {
+      const press = type => document.body.dispatchEvent(new KeyboardEvent(type, { code: 'ArrowDown', key: 'ArrowDown', bubbles: true }));
+      const end = Date.now() + 90000;
+      let held = false;
+      const look = () => {
+        const s = JSON.parse(document.body.dataset.controls);
+        if (s.wreck || s.alt >= ${ground} + 100 || Date.now() > end) { press('keyup'); return done(document.body.dataset.controls); }
+        const pull = s.pitch < 7;
+        if (pull !== held) press((held = pull) ? 'keydown' : 'keyup');
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    })`));
     check('pulling back takes off', !s.wreck && s.alt >= ground + 100, s.wreck || [s.alt, ground]);
     if (!jet) return;
     // A rejected take-off: power off and reverse.

@@ -83,7 +83,8 @@ async function main() {
   const main = fai.runways.find(r => r.id === '02L/20R')!;
   const [south, north] = main.ends;
   const starts: [string, Start][] = [
-    ['Fairbanks, runway 02L', { lat: south.lat + (north.lat - south.lat) * 0.04, lon: south.lon + (north.lon - south.lon) * 0.04, headingTrue: 38, groundElevFt: fai.elevFt }],
+    ['Fairbanks, runway 02L', { lat: south.lat + (north.lat - south.lat) * 0.04, lon: south.lon + (north.lon - south.lon) * 0.04, headingTrue: 38,
+      groundElevFt: (south.elevFt ?? fai.elevFt) + ((north.elevFt ?? fai.elevFt) - (south.elevFt ?? fai.elevFt)) * 0.04 }],
     ['In the air, south of Fairbanks, 4500 ft', { lat: 64.6, lon: -147.9, headingTrue: 0, groundElevFt: fai.elevFt, altFt: 4500 }],
     ['In the air, toward Nenana, 5500 ft', { lat: 64.7, lon: -148.4, headingTrue: 240, groundElevFt: fai.elevFt, altFt: 5500 }],
   ];
@@ -106,7 +107,8 @@ async function main() {
   const far = eielson?.runways[0]?.ends.find(e => e.id === '32');
   if (eielson && threshold && far) {
     const heading = bearingTrue(threshold, far);
-    starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.17), headingTrue: heading, groundElevFt: threshold.elevFt ?? eielson.elevFt }]);
+    starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.17), headingTrue: heading,
+      groundElevFt: (threshold.elevFt ?? eielson.elevFt) + ((far.elevFt ?? eielson.elevFt) - (threshold.elevFt ?? eielson.elevFt)) * (0.17 / distanceNm(threshold, far)) }]);
     approach('ILS approach to Eielson runway 14, 8 miles out', 'I-EIL', threshold, eielson.elevFt);
   }
   // Other fields with a VOR close by, each on its longest runway, facing the way the first end does.
@@ -117,7 +119,9 @@ async function main() {
     if (!field || !longest) continue;
     const [a, b] = longest.ends, heading = bearingTrue(a, b);
     // Past the numbers, or a sixth of the way along a strip too short for that.
-    const start: Start = { ...destination(a, heading, Math.min(0.14, distanceNm(a, b) / 6)), headingTrue: heading, groundElevFt: a.elevFt ?? field.elevFt };
+    const nm = Math.min(0.14, distanceNm(a, b) / 6), from = a.elevFt ?? field.elevFt;
+    // At the height of that spot: a sloping strip would otherwise drop the aircraft onto itself.
+    const start: Start = { ...destination(a, heading, nm), headingTrue: heading, groundElevFt: from + ((b.elevFt ?? field.elevFt) - from) * (nm / distanceNm(a, b)) };
     const vor = navaids.find(n => n.id === id && n.type.startsWith('VOR'));
     if (vor) localStation.set(start, vor);
     starts.push([`${name}, runway ${a.id}`, start]);
