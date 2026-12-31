@@ -34,7 +34,7 @@ import { createRecorder } from './replay';
 import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
-import { drawPanel, PANEL_HEIGHT, SHARP } from './ui/panel';
+import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
@@ -225,8 +225,8 @@ async function main() {
   function sizePanel() {
     const canvas = $<HTMLCanvasElement>('panel');
     // The 737's standby instrument is only needed on the screens in the 3D cockpit.
-    const width = aircraft.jet ? 3 * SCREEN_W + (view === 'cockpit' ? STANDBY_W : 0) : 800;
-    canvas.classList.toggle('wide', aircraft.jet);
+    const width = aircraft.jet ? 3 * SCREEN_W + (view === 'cockpit' ? STANDBY_W : 0) : view === 'cockpit' ? 800 : FLAT_WIDTH;
+    canvas.classList.toggle('wide', aircraft.jet || view !== 'cockpit');
     canvas.width = width * SHARP;
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;
@@ -347,7 +347,7 @@ async function main() {
   try { flown = localStorage.getItem('flown') === '1'; } catch { /* storage disabled */ }
   const fingers = matchMedia('(pointer: coarse)').matches;
   // Only a takeoff counts: starting in the air teaches nothing about leaving the ground.
-  let fromRunway = false, hintSince = 0;
+  let fromRunway = false, hintSince = 0, flownS = 0;
   // When a map server was first found to be out of reach: the warning shows for half a minute.
   let cutOff = 0;
   async function restart(from?: Start) {
@@ -365,6 +365,7 @@ async function main() {
     controls = await fdm.reset(start);
     fromRunway = start.altFt === undefined && !start.approach;
     hintSince = 0;
+    flownS = 0;
     sight.clear();
     gyroError = 0;
     pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
@@ -815,6 +816,7 @@ async function main() {
       if ($<HTMLInputElement>('drift').checked) gyroError += dt / 60;
     }
     const headingMag = wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl);
+    if (!paused && !wreck && !state.onGround) flownS += dt;
     if (!paused && !wreck && (sinceTrack += dt) > 2) {
       sinceTrack = 0;
       track.push({ lat: s.lat, lon: s.lon });
@@ -893,7 +895,8 @@ async function main() {
       });
     } else drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
-      gyroHeading: wrap360(headingMag + gyroError), s, headingMag, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
+      gyroHeading: wrap360(headingMag + gyroError), s, headingMag, flownS,
+      clock: +$<HTMLSelectElement>('hour').value + 0.17, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
     const figure = bearing3;
     scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet

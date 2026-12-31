@@ -19,6 +19,8 @@ export interface PanelData {
   gps?: boolean;
   /** The heading the autopilot is set to, magnetic. */
   bug?: number | null;
+  /** The time of day in hours, and seconds flown since this flight began, for the flat panel's clock. */
+  clock: number; flownS: number;
 }
 
 /** The canvas holds the flight instruments, then a tachometer used by the 3D cockpit. */
@@ -412,6 +414,31 @@ function tachometer(g: G, d: PanelData) {
   close(g);
 }
 
+/** The flat panel's extra column is this far along, in layout units. */
+export const FLAT_WIDTH = 960;
+
+/** A clock with a flight timer, for flying by time, over the two fuel gauges. */
+function clockAndFuel(g: G, d: PanelData) {
+  face(g, [880, 240]);
+  const two = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  words(g, 'TIME', 0, -52, 9);
+  words(g, `${two(d.clock % 24)}:${two((d.clock * 60) % 60)}`, 0, -37, 18, INK, true);
+  words(g, 'FLOWN', 0, -19, 9);
+  words(g, `${two(d.flownS / 60)}:${two(d.flownS % 60)}`, 0, -4, 18, '#5ce06a', true);
+  // Each wing tank holds 26.5 gallons of gasoline at six pounds a gallon.
+  const full = 26.5, gallons = d.s.fuelLbs / 12;
+  words(g, 'FUEL US GAL', 0, 17, 9);
+  for (const [x, name] of [[-22, 'L'], [22, 'R']] as const) {
+    g.strokeStyle = INK; g.lineWidth = 1; g.strokeRect(x - 7, 25, 14, 30);
+    const share = Math.max(0, Math.min(1, gallons / 2 / full));
+    g.fillStyle = share < 0.15 ? AMBER : '#2fae46';
+    g.fillRect(x - 6, 54 - 28 * share, 12, 28 * share);
+    words(g, name, x - 13, 40, 9);
+  }
+  words(g, String(Math.round(gallons)), 0, 62, 13, INK, true);
+  close(g);
+}
+
 export function drawPanel(g: G, d: PanelData) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
@@ -427,8 +454,12 @@ export function drawPanel(g: G, d: PanelData) {
   courseIndicator(g, d, 1);
   adf(g, d);
   radioMagnetic(g, d);
-  // The flat panel has no room for it, and shows the figure instead.
+  // The 3D cockpit takes its tachometer from below; the flat panel has a column of its own.
   if (g.canvas.height >= PANEL_HEIGHT * SHARP) tachometer(g, d);
+  else if (g.canvas.width >= FLAT_WIDTH * SHARP) {
+    g.save(); g.translate(880 - DIALS.tach[0], 80 - DIALS.tach[1]); tachometer(g, d); g.restore();
+    clockAndFuel(g, d);
+  }
 
   g.fillStyle = INK; g.font = `13px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillText(`RPM ${Math.round(d.s.rpm)}`, 8, 336);
