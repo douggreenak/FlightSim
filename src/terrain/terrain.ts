@@ -850,8 +850,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // only part of a cover of snow, more so on the black spruce of the bogs. The sunlit side of a crown is a little paler.
       float conifer = min(gWhite + gBlack + gMixed * 0.6, 1.0) * vSure;
       float underSnow = snow * woods * (1.0 - standing);
-      float mottle = (0.12 + 0.75 * specks) * (1.0 + 0.5 * conifer + 0.4 * gBlack * vSure) * (1.0 - 0.25 * crown.y * crownAA);
-      rich = mix(rich, vec3(0.045, 0.062, 0.055), clamp(underSnow * mottle, 0.0, 0.78));
+      float snowMottle = (0.12 + 0.75 * specks) * (1.0 + 0.5 * conifer + 0.4 * gBlack * vSure) * (1.0 - 0.25 * crown.y * crownAA);
+      rich = mix(rich, vec3(0.045, 0.062, 0.055), clamp(underSnow * snowMottle, 0.0, 0.78));
       // The gaps between crowns and the shaded side of each lie in the blue of the sky.
       rich *= mix(vec3(1.0), vec3(0.9, 0.97, 1.1), underSnow * 0.6 * (1.0 - smoothstep(0.0, 0.5, specks)) * (1.0 - smoothstep(6000.0, 20000.0, far)));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
