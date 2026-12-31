@@ -10,7 +10,8 @@ import type { CduScreen } from './ui/cdu';
 import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
 import { pose, rig, type Step } from './rig';
 import { cessnaValues, jetValues, type Motion } from './motion';
-import { cloth, dress, splitByKind, type Facet, type Look } from './cabin';
+import { cloth, dress, dropSlivers, splitByKind, type Facet, type Look } from './cabin';
+import { cabinFittings, lettering as labelSheet, pedalFittings, seatBelts, windscreenFrame, type CabinKit, type Label } from './cessnaCabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
@@ -282,6 +283,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   lined?: number[];
   /** A flight deck's own light and detail (see cabinShade.ts): which materials also get the stipple and mottling. */
   cabin?: { detail: number[] };
+  /** Materials whose hairline triangles (long edges with no width, which draw as stray dotted lines) are taken out of the model's body. */
+  slivers?: number[];
   /** Materials whose parts are too small to throw a shadow that is seen (switches, knobs, sockets): left out of the shadow picture, which saves drawing them twice. */
   noShadow?: number[];
   /** Parts whose picture matches this are out of the sun's shadow picture altogether (neither cast nor receive): the overhead sits under the roof, in its shade, and the shadow picture speckles on its small curved parts. */
@@ -292,6 +295,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   retouch?: Record<string, (g: CanvasRenderingContext2D, size: number) => void>;
   /** Panels that are backlit after dark: the texture, and the one that shows how they look lit (or true for itself). */
   lit?: Record<string, string | true>;
+  /** The colour of that backlight (a cockpit's red post lighting, or the 737's warm white). */
+  glowColour?: string;
   /** Metalness and roughness for a material, by what it wears or its number: knobs and bezels are metal, glareshields matte. */
   finish?: (info: MaterialInfo, number: number) => [metal: number, rough: number] | undefined;
   /** What matte parts reflect in place of the sky: a cockpit is a dim room with bright windows. */
@@ -372,16 +377,55 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       m.normalScale.setScalar(0.7);
     }
     if (info.dirt && !lowDetail) {
-      // Gravel and dust, where the paint is old, tiled over the picture.
+      // Gravel and dust, where the paint is old, tiled over the picture; and weathering made in the shader from the position on
+      // the aircraft (so it needs no texture coordinates): panel seams with rivets, shade where the surface turns down or near the
+      // ground, and sooty exhaust and oil streaks along the belly behind the engine.
       const dust = texture('c172p-Models-dirt.webp');
+      m.color.multiplyScalar(0.88);
+      m.userData.gloss = true;
       m.onBeforeCompile = shader => {
         shader.uniforms.dust = { value: dust };
         shader.uniforms.dustAmount = grime;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vSkin;\nvarying vec3 vSkinN;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = position;\nvSkinN = normal;');
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform sampler2D dust;\nuniform float dustAmount;')
+          .replace('#include <common>', `#include <common>
+          uniform sampler2D dust;
+          uniform float dustAmount;
+          varying vec3 vSkin;
+          varying vec3 vSkinN;
+          float skinHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+          float skinNoise(vec2 p) {
+            vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(skinHash(i), skinHash(i + vec2(1, 0)), f.x), mix(skinHash(i + vec2(0, 1)), skinHash(i + vec2(1, 1)), f.x), f.y);
+          }`)
           .replace('#include <map_fragment>', `#include <map_fragment>
           vec4 grit = texture2D(dust, vMapUv * 7.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, grit.rgb * 1.3, grit.a * dustAmount);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, grit.rgb * 1.3, grit.a * dustAmount);
+          {
+            vec3 sn = normalize(vSkinN), an = abs(sn);
+            float near = 1.0 - smoothstep(5.0, 16.0, length(vViewPosition));
+            // Coordinates across the surface the part mostly faces: top and bottom by (x, z), sides by (z, y), ends by (x, y).
+            vec2 uv2 = an.y >= an.x && an.y >= an.z ? vSkin.xz : an.x >= an.z ? vSkin.zy : vSkin.xy;
+            vec2 cell = vec2(0.62, 0.43), g = uv2 / cell;
+            vec2 d = abs(fract(g + 0.5) - 0.5) * cell;
+            float fw = max(fwidth(uv2.x), fwidth(uv2.y));
+            float seam = 1.0 - smoothstep(0.0006, 0.0006 + 1.2 * fw, min(d.x, d.y));
+            // Rivets in a row a centimetre and a half either side of the long seams.
+            float along = uv2.y, across = abs(d.x - 0.014);
+            float rivet = 1.0 - smoothstep(0.0016, 0.0016 + 1.2 * fw, length(vec2((fract(along / 0.045) - 0.5) * 0.045, across)));
+            diffuseColor.rgb *= 1.0 - near * (0.2 * seam + 0.28 * rivet);
+            // Shade: surfaces that look down, and the lowest parts (wheel pants, strut roots) near the ground.
+            float ao = mix(0.7, 1.0, smoothstep(-0.9, 0.35, sn.y)) * mix(0.78, 1.0, smoothstep(-1.36, -0.85, vSkin.y));
+            diffuseColor.rgb *= ao;
+            // Exhaust soot along the belly behind the engine, a little to the right; oil under the cowl.
+            float belly = 1.0 - smoothstep(-0.6, 0.0, sn.y);
+            float streak = skinNoise(vec2(vSkin.x * 14.0, vSkin.z * 2.2)) * 0.6 + skinNoise(vec2(vSkin.x * 40.0, vSkin.z * 5.0)) * 0.4;
+            float soot = belly * smoothstep(-1.15, -0.8, vSkin.z) * (1.0 - smoothstep(0.0, 1.4, vSkin.z)) * exp(-((vSkin.x - 0.16) / 0.3) * ((vSkin.x - 0.16) / 0.3));
+            float oil = belly * smoothstep(-1.5, -1.0, vSkin.z) * (1.0 - smoothstep(-0.8, -0.5, vSkin.z)) * exp(-((vSkin.x + 0.05) / 0.25) * ((vSkin.x + 0.05) / 0.25));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.14, 0.12), clamp(soot * (0.25 + 0.75 * streak) * 0.55 + oil * streak * 0.35, 0.0, 0.7));
+          }`);
       };
     }
     const trim = paint.trim?.[number];
@@ -407,7 +451,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     // Panel lettering and switches lit from behind: seen after dark by their own glow, not the flood lamps.
     const backlight = info.glow ?? (info.map && paint.lit?.[info.map]);
     if (backlight) {
-      m.emissive.set('#ffe2c0');
+      m.emissive.set(paint.glowColour ?? '#ffe2c0');
       m.emissiveMap = backlight === true ? m.map : texture(backlight);
       m.emissiveIntensity = 0;
       lit.push(m);
@@ -447,9 +491,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       if (paint.panes?.includes(Number((o.material as THREE.Material).name))) windows.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
       const material = materials[Number((o.material as THREE.Material).name)];
       const number = Number((o.material as THREE.Material).name), rule = paint.furnish?.[number];
+      let node: THREE.Object3D = o;
+      while (node.parent && node.parent !== gltf.scene) node = node.parent;
+      if (paint.slivers?.includes(number)) o.geometry = dropSlivers(o.geometry, 0.08, 0.0015);
       if (rule) {
-        let node: THREE.Object3D = o;
-        while (node.parent && node.parent !== gltf.scene) node = node.parent;
         o.geometry = dress(o.geometry, f => rule(f, node.name), paint.texels);
       }
       // Cockpits carry their soft shade in the vertex colours.
@@ -490,7 +535,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** The sky reflected in the paint goes out with the daylight. */
   const darken = (dark: number) => [...materials, ...derived].forEach(m => {
     if (!reflect.has(m)) reflect.set(m, m.envMapIntensity);
-    m.envMapIntensity = reflect.get(m)! * (1 - 0.85 * dark);
+    // Lacquered paint keeps more of its shine after dark: lamps and the moon still glint off it.
+    m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);
     if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
   });
   /** Backlit panels come up as it gets dark. */
@@ -851,18 +897,20 @@ export function cabinLook(f: Facet): Look | undefined {
   const { centre: c, normal: n, piece } = f, big = size(f);
   if (piece.tris < 1000) {
     // Door sills and arm rests are long and thin and sit against the side walls: vinyl, darker than the lining.
-    if (Math.min(big.x, big.y, big.z) < 0.1 && Math.abs(c.x) > 0.38 && Math.max(big.x, big.y, big.z) > 0.2) return { colour: '#8f7d65', kind: 'vinyl' };
+    if (Math.min(big.x, big.y, big.z) < 0.1 && Math.abs(c.x) > 0.38 && Math.max(big.x, big.y, big.z) > 0.2) return { colour: '#8f7d65', kind: 'kick' };
     // Seats are broad; what is left is hardware.
     return Math.max(big.x, big.y, big.z) > 0.3 ? { colour: '#c0aa86', flat: 0.3, kind: 'seat' } : { colour: '#2d2d30', kind: 'hard' };
   }
   // Floor carpet: one even shade and a level normal, or its triangle fans show as spikes.
   if (n.y > 0.4 && c.y < -0.45) return { colour: '#a39888', flat: 1, level: true, kind: 'carpet' };
   if (c.y < -0.6 || (c.z < -0.3 && c.y < -0.3)) return { colour: '#857b6e', flat: 1, kind: 'carpet' };
+  // Below the door sill the lining is a carpeted kick panel; above it, fine-grained vinyl.
+  if (Math.abs(c.x) > 0.38 && c.y < -0.21 && c.z < 1.2) return { colour: '#c4bba8', kind: 'kick' };
   return { colour: '#c4bba8', kind: 'vinyl' };
 }
 
 /** How big one repeat of each cabin surface's picture is, in metres. */
-export const CABIN_TEXELS = { seat: 0.09, carpet: 0.16, vinyl: 0.3, hard: 0.2 };
+export const CABIN_TEXELS = { seat: 0.09, carpet: 0.16, vinyl: 0.24, kick: 0.3, hard: 0.2 };
 
 /** Adds `across` (where a corner lies over its piece's width) and the position in the model, for the cabin shaders below. */
 function cabinVertex(vertex: string) {
@@ -915,7 +963,8 @@ function wallShader(shader: { vertexShader: string; fragmentShader: string }) {
 const CABIN_SURFACES: Record<string, Surface> = {
   seat: { map: 'cabin-tweed.webp', normal: 'cabin-tweed-normal.webp', normalScale: 1, rough: 0.95, env: 0.12, shader: seatShader },
   carpet: { map: 'cabin-carpet.webp', normal: 'cabin-carpet-normal.webp', normalScale: 1.2, rough: 0.98, env: 0.06 },
-  vinyl: { map: 'cabin-vinyl.webp', normal: 'cabin-vinyl-normal.webp', normalScale: 0.7, rough: 0.58, env: 0.3, shader: wallShader },
+  vinyl: { map: 'cabin-vinyl.webp', normal: 'cabin-vinyl-normal.webp', normalScale: 0.45, rough: 0.58, env: 0.3, shader: wallShader },
+  kick: { map: 'cabin-kick.webp', normal: 'cabin-kick-normal.webp', normalScale: 0.7, rough: 0.7, env: 0.2, shader: wallShader },
   hard: { rough: 0.55, env: 0.3 },
 };
 
@@ -936,16 +985,34 @@ export function hardwareLook(f: Facet, part: string): Look | undefined {
   if (part === 'anim13') return { colour: '#b02424' }; // Mixture: red.
   if (part === 'anim14') return { colour: '#1c1c1e' }; // Throttle: black.
   if (part === 'anim15') return { colour: '#34343a' }; // Trim wheel.
+  // The heel panel beside the pilot's pedals: a carpeted kick panel like the rest of the lower wall, not bare plastic.
+  if (part === 'body' && f.piece.max.x < -0.38 && big.y > 0.1 && big.z > 0.15) return { colour: '#8f7d65', kind: 'kick' };
+  if (part === 'body') {
+    const mid = f.piece.min.clone().add(f.piece.max).multiplyScalar(0.5);
+    // Carb heat (yellow), left of the throttle, and the primer (black), at the pilot's far left, are pulls on shafts through the panel.
+    if (Math.abs(mid.x + 0.085) < 0.015 && Math.abs(mid.y + 0.205) < 0.02 && big.z > 0.005) return { colour: '#d9a81c' };
+    if (Math.abs(mid.x + 0.445) < 0.02 && Math.abs(mid.y + 0.245) < 0.02 && big.z > 0.05) return { colour: '#1b1b1d' };
+  }
   if (Math.max(big.x, big.y, big.z) > 0.15) return { colour: '#b9b2a4' };
   // Cabin air and cabin heat, low on the right of the panel.
   if (part === 'body' && c.x > 0.25 && c.x < 0.32) return c.y > -0.225 ? { colour: '#3a69b5' } : c.y > -0.28 ? { colour: '#b02424' } : { colour: '#2d2d30' };
   return { colour: '#35353a' };
 }
 
+/** Lettering on the Cessna's lower panel and pedestal: a label under each knob the model's pictures leave bare (the lower panel face is at z -0.369, the pedestal's front face about -0.355; the cabin air and heat knobs already have a plate that says so). */
+const CESSNA_LABELS: Label[] = [
+  { text: 'CARB HEAT', at: [-0.085, -0.2425, -0.3665], width: 0.056, height: 0.009 },
+  { text: 'THROTTLE', at: [0, -0.2425, -0.3665], width: 0.056, height: 0.009 },
+  { text: 'MIXTURE', at: [0.09, -0.2425, -0.3665], width: 0.056, height: 0.009 },
+  { text: 'PRIMER', at: [-0.446, -0.2765, -0.3565], width: 0.05, height: 0.009 },
+  { text: 'ELEV TRIM', at: [-0.06, -0.318, -0.3555], width: 0.07, height: 0.011 },
+  { text: 'TAKE-OFF', at: [-0.06, -0.334, -0.3545], width: 0.07, height: 0.011 },
+];
+
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
-  let darkness = 0, murkiness = 0, lettering: ReturnType<typeof placards> | undefined;
+  let darkness = 0, murkiness = 0, lettering: ReturnType<typeof placards> | undefined, domeLight: THREE.MeshStandardMaterial | undefined;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
   const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
   const probe = cabinProbe(), glass = glassOver(probe), weatherOn = createWindscreen(), heading = new THREE.Euler();
@@ -978,6 +1045,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     const gauge = face(shape, panel, [x, y, -0.352]);
     faces.push(gauge.material);
     cockpit.add(gauge, glass.over(new THREE.CircleGeometry(0.0415, 32), gauge, 0.0006));
+    // A post lamp over each dial: a small red glare, there only after dark (`setLampGlare` brings it up).
+    const post = halo('#ff4a22');
+    post.position.set(x, y + 0.056, -0.343);
+    cockpit.add(post);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0425, 0.003, 8, 40), bezel);
     ring.position.set(x, y, -0.351);
     cockpit.add(ring);
@@ -1021,7 +1092,9 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ];
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.295, 0.13], down: 0.265, lens: 1, displays: [], cdus: [],
+    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13],
+    // A little wider and less tilted down than the 737's, so that the windscreen pillar and the header frame the forward view.
+    down: 0.14, lens: 1.1, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
@@ -1054,7 +1127,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     },
     dim(dark) {
       // Backlit and warm, but easy to read.
-      for (const m of faces) m.color.setRGB(1 - 0.15 * dark, 1 - 0.28 * dark, 1 - 0.45 * dark);
+      // Red post lighting: the dials are dimmer and warmer than by day, still easy to read.
+      for (const m of faces) m.color.setRGB(1 - 0.22 * dark, 1 - 0.46 * dark, 1 - 0.64 * dark);
       darkness = dark;
       lettering?.material.color.setScalar(0.74 * (1 - 0.8 * dark));
       outside?.darken(Math.max(dark, murkiness));
@@ -1082,8 +1156,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     load('c172', envMap, { roughness: 0.3, env: 0.8, albedo: 0.9, tinted: 0.5, glass: '#27333d', panes: [9] }),
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, {
-      roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
-      furnish: { 11: hardwareLook, 12: cabinLook }, texels: CABIN_TEXELS, surfaces: { 12: CABIN_SURFACES, 11: { '': { rough: 0.42, env: 0.5 } } }, grain: [12], clear: [1, 16],
+      roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, glowColour: '#ff6a3c', trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
+      furnish: { 11: hardwareLook, 12: cabinLook }, texels: CABIN_TEXELS, surfaces: { 12: CABIN_SURFACES, 11: { '': { rough: 0.42, env: 0.5 }, kick: { ...CABIN_SURFACES.kick, shader: undefined } } }, grain: [12], clear: [1, 16], slivers: [0, 3, 11, 12, 14, 33, 36],
       retouch: { 'c172p-Models-Interior-Panel-Instruments-kap140-kap140.webp': kap140Face },
     }),
   ]).then(([a, b]) => {
@@ -1099,7 +1173,19 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
     lettering = placards();
     lettering.material.color.setScalar(0.74 * (1 - 0.8 * darkness));
-    cockpit.add(b.group, headliner(probe), seatBelts(probe), lettering.group);
+    cockpit.add(b.group, headliner(probe));
+    // Fittings the model lacks, placed by rays against the model's own surfaces.
+    const solids: THREE.Object3D[] = [];
+    b.group.traverse(o => { if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material as THREE.Material).transparent) solids.push(o); });
+    const kit: CabinKit = {
+      texture: name => texture(name), dataTexture, probe, low: lowDetail, fonts: loadCockpitFonts(),
+      cast: (from, to) => castLocal(cockpit, solids, from, to),
+    };
+    cockpit.updateWorldMatrix(true, true);
+    const fittings = cabinFittings(kit);
+    domeLight = fittings.domeLight;
+    cockpit.add(seatBelts(kit), windscreenFrame(kit), fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
+    pedalFittings(kit, ['anim31', 'anim32'].flatMap(n => { const node = b.parts.get(n)?.node; return node ? [node] : []; }));
     // The spinning blades are only a faint blur.
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
@@ -1244,49 +1330,6 @@ function placards() {
   group.add(plate);
   group.userData.noShadow = true;
   return { group, material };
-}
-
-/**
- * Lap belts for both front seats, lying across the cushion: webbing in strips from the floor beside each seat's rear corners to a
- * latch at its middle. (Shoulder straps are left out: from the pilot's eye they hang across the window.) Seat positions are those
- * of the Cessna model, -0.23 and 0.22 across.
- */
-function seatBelts(probe: THREE.Texture) {
-  const g = new THREE.Group();
-  const webbing = new THREE.MeshStandardMaterial({ color: '#4a4d55', roughness: 0.92, metalness: 0, bumpMap: liner(), bumpScale: 1.2, envMap: probe, envMapIntensity: 0.15 });
-  const metal = new THREE.MeshStandardMaterial({ color: '#8d9097', roughness: 0.4, metalness: 0.9, envMap: probe, envMapIntensity: 0.5 });
-  const plastic = new THREE.MeshStandardMaterial({ color: '#17181b', roughness: 0.55, metalness: 0, envMap: probe, envMapIntensity: 0.3 });
-  /** A flat strap between two points, `wide` across, with its flat face toward `face`. */
-  const strap = (from: THREE.Vector3, to: THREE.Vector3, wide = 0.036, material = webbing, face = new THREE.Vector3(0, 1, 0)) => {
-    const v = to.clone().sub(from), len = v.length(), z = v.clone().normalize();
-    const x = new THREE.Vector3().crossVectors(face, z);
-    if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
-    x.normalize();
-    const y = new THREE.Vector3().crossVectors(z, x);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(wide, 0.004, len), material);
-    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-    mesh.position.copy(from).add(to).multiplyScalar(0.5);
-    mesh.castShadow = true;
-    g.add(mesh);
-    return mesh;
-  };
-  const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  for (const cx of [-0.23, 0.22]) {
-    const out = Math.sign(cx);
-    // Lap belt: from the floor beside the seat's rear corners, over the cushion, to the buckle on the right of the middle.
-    const o = [point(cx + out * 0.245, -0.52, 0.36), point(cx + out * 0.2, -0.385, 0.27), point(cx + out * 0.05, -0.375, 0.13)];
-    const i = [point(cx - out * 0.245, -0.52, 0.36), point(cx - out * 0.2, -0.385, 0.27), point(cx - out * 0.03, -0.375, 0.13)];
-    for (const line of [o, i]) for (let k = 0; k < 2; k++) strap(line[k], line[k + 1]);
-    // Buckle and latch plate, where the straps meet.
-    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.01, 0.06), metal);
-    latch.position.set(cx - out * 0.005, -0.372, 0.115);
-    latch.rotation.y = out * 0.1;
-    const cover = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.014, 0.034), plastic);
-    cover.position.set(cx - out * 0.005, -0.37, 0.15);
-    g.add(latch, cover);
-  }
-  g.userData.noShadow = true;
-  return g;
 }
 
 /** The cabin ceiling, which the Cessna's model lacks: a shallow arch from the windscreen aft, in felt-lined cloth, darker toward the sides. */

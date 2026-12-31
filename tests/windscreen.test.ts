@@ -38,11 +38,11 @@ describe('windscreen panes', () => {
     expect([e.getX(0), e.getY(0), e.getX(6), e.getY(6)]).toEqual([0, 0, 0, 0]);
     expect([e.getX(8), e.getY(8)]).toEqual([1, 1]);
   });
-  it('is hidden until there is something on the glass or sun in it', () => {
+  it('is drawn whenever it is on (clean glass has a tint and a sheen), and never when it is off', () => {
     const layer = createWindscreen();
     const view = { rain: 0, snow: 0, ice: 0, dirt: 0, sun: new THREE.Vector3(0, 1, 0), glare: 0, light: 1, kts: 0 };
     layer.update(view);
-    expect(layer.group.visible).toBe(false);
+    expect(layer.group.visible).toBe(true);
     layer.update({ ...view, rain: 0.5 });
     expect(layer.group.visible).toBe(true);
     layer.enable(false);

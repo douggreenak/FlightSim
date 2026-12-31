@@ -10,7 +10,7 @@ carry no licence of their own beyond the project's. For each surface it writes
  * public/models/tex/cabin-<name>.webp          the grey colour (tinted in the simulator by the cabin's colours)
  * public/models/tex/cabin-<name>-normal.webp   a tangent-space normal map of the same weave or grain
 
-at 256 pixels (about 20 KB and 40 KB each). src/aircraft3d.ts (`CABIN_SURFACES`) says which wears which.
+at 256 pixels (webbing 128; about 20 KB and 40 KB each). src/aircraft3d.ts (`CABIN_SURFACES`) says which wears which.
 """
 import os
 import sys
@@ -94,9 +94,11 @@ def carpet():
     save("carpet", grey(albedo), height, 3.0)
 
 
-def vinyl():
-    """Moulded vinyl and leatherette: a pebble grain of cells with creased edges."""
-    pts = rng.random((2600, 2)) * N
+def pebble(name="vinyl", cells=2600, creases=True):
+    """Moulded vinyl and leatherette: a pebble grain of cells with creased edges (the kick panels, `creases`),
+    or the same grain at a quarter of the size with the creases left out, so that it reads as a fine
+    orange-peel finish from arm's length instead of cracked mud (the lining)."""
+    pts = rng.random((cells, 2)) * N
     y, x = np.mgrid[0:N, 0:N].astype(np.float32)
     d1 = np.full((N, N), 1e9, np.float32)
     d2 = np.full((N, N), 1e9, np.float32)
@@ -108,10 +110,37 @@ def vinyl():
         d = np.sqrt(dx * dx + dy * dy)
         d2 = np.minimum(d2, np.maximum(d1, d))
         d1 = np.minimum(d1, d)
-    edge = np.clip((d2 - d1) / 1.6, 0, 1)  # 0 on a crease, 1 in the middle of a cell
-    height = norm01(edge ** 0.6 + 0.12 * noise(1.0))
-    albedo = 0.86 + 0.06 * (edge - 0.5) + 0.02 * noise(14) - 0.05 * (1 - edge) ** 2
-    save("vinyl", grey(albedo), height, 1.6)
+    if creases:
+        edge = np.clip((d2 - d1) / 1.6, 0, 1)  # 0 on a crease, 1 in the middle of a cell
+        height = norm01(edge ** 0.6 + 0.12 * noise(1.0))
+        albedo = 0.86 + 0.06 * (edge - 0.5) + 0.02 * noise(14) - 0.05 * (1 - edge) ** 2
+        save(name, grey(albedo), height, 1.6)
+    else:
+        # Soft domes, one per cell, with no dark seam between them: only a faint darkening in the hollows.
+        dome = np.clip(1 - d1 / np.maximum(d2 * 0.5 + 0.5, 1.0), 0, 1)
+        height = norm01(dome ** 0.8 + 0.25 * noise(0.8) + 0.1 * noise(2.5))
+        albedo = 0.88 + 0.035 * (height - 0.5) + 0.02 * noise(12)
+        save(name, grey(albedo), height, 0.9)
+
+
+def webbing():
+    """Seat-belt webbing: a fine diagonal twill with a slightly raised, darker selvedge along each edge. The picture is
+    128 across the belt (u) and tiles along it (v)."""
+    n = 128
+    y, x = np.mgrid[0:n, 0:n]
+    # Twill: threads run at 45 degrees, 2 over 2.
+    twill = (((x + y) // 2) % 2).astype(float)
+    ribs = 0.5 + 0.5 * np.sin((x + y) * np.pi / 2)
+    fine = 0.12 * rng.standard_normal((n, n))
+    height = 0.55 * ribs + 0.25 * twill + 0.2 * fine
+    edge = np.minimum(x, n - 1 - x) / n
+    selvedge = np.clip(1 - edge / 0.06, 0, 1)
+    height = height * (1 - 0.3 * selvedge) + 0.35 * selvedge
+    albedo = 0.80 + 0.14 * (ribs - 0.5) + 0.06 * (twill - 0.5) + 0.05 * fine - 0.12 * selvedge
+    for suffix, array, q in (("", grey(albedo), 82), ("-normal", normal_map(norm01(height), 3.0), 90)):
+        path = os.path.join(TEX, f"cabin-webbing{suffix}.webp")
+        img.write(array, path, q)
+        print(f"{os.path.basename(path)}: {os.path.getsize(path) / 1024:.0f} KB")
 
 
 def headliner():
@@ -128,7 +157,15 @@ def headliner():
 
 if __name__ == "__main__":
     os.makedirs(TEX, exist_ok=True)
-    tweed()
-    carpet()
-    vinyl()
-    headliner()
+    jobs = {
+        "tweed": tweed,
+        "carpet": carpet,
+        "kick": lambda: pebble("kick", 1400, True),
+        "vinyl": lambda: pebble("vinyl", 9000, False),
+        "webbing": webbing,
+        "headliner": headliner,
+    }
+    # `python3 tools/cabin_textures.py vinyl webbing` draws just those (the pictures share one random stream, so a partial
+    # run gives other grain than a full one, which is fine for a surface that is only ever seen as a tile).
+    for name in sys.argv[1:] or jobs:
+        jobs[name]()

@@ -1,0 +1,427 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/**
+ * The small fittings of the Cessna's cabin that its model leaves out or draws as plain slabs: seat belts with
+ * buckles and anchors, the windscreen's pillars and header, map pockets, door pulls, sun visors, a dome light,
+ * brake pads on the rudder pedals and the lettering beside the knobs. Everything is built from a few boxes and
+ * ribbons, in the cockpit's own metres (x right, y up, -z forward), and shares a handful of materials.
+ */
+export interface CabinKit {
+  /** A colour picture from models/tex, and a picture of numbers (a normal map). */
+  texture(name: string): THREE.Texture;
+  dataTexture(name: string): THREE.Texture;
+  /** The first surface of the cabin a ray meets, in the cockpit group's own space. */
+  cast(from: THREE.Vector3, to: THREE.Vector3): { point: THREE.Vector3; normal: THREE.Vector3 } | undefined;
+  /** What matte parts reflect: a dim room with bright windows. */
+  probe: THREE.Texture;
+  /** The Low tier leaves out normal maps. */
+  low: boolean;
+  /** Resolves when the cockpit fonts are in, so lettering can be drawn again with them. */
+  fonts: Promise<unknown>;
+}
+
+const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+/**
+ * A flat strip along a curve: `width` across, its face turned toward `face` (kept square to the curve), with texture coordinates
+ * running 0 to 1 across and one unit every `repeat` metres along. Seen from both sides, so it needs no thickness.
+ */
+export function ribbon(curve: THREE.Curve<THREE.Vector3>, face: THREE.Vector3, width: number, segments = 24, repeat = 0.1): THREE.BufferGeometry {
+  const position: number[] = [], normal: number[] = [], uv: number[] = [], index: number[] = [];
+  const length = curve.getLength();
+  const tangent = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments, p = curve.getPointAt(t);
+    curve.getTangentAt(t, tangent);
+    // The face direction, made square to the way the strip runs.
+    up.copy(face).addScaledVector(tangent, -face.dot(tangent));
+    if (up.lengthSq() < 1e-8) up.set(0, 1, 0).addScaledVector(tangent, -tangent.y);
+    up.normalize();
+    side.crossVectors(tangent, up).normalize();
+    for (const s of [-1, 1]) {
+      position.push(p.x + (side.x * s * width) / 2, p.y + (side.y * s * width) / 2, p.z + (side.z * s * width) / 2);
+      normal.push(up.x, up.y, up.z);
+      uv.push(s < 0 ? 0 : 1, (t * length) / repeat);
+    }
+    if (i < segments) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+}
+
+/** A box laid between two points, `across` wide in the direction nearest `face` and `thick` the other way. */
+function beam(from: THREE.Vector3, to: THREE.Vector3, across: number, thick: number, material: THREE.Material, face = v3(0, 1, 0)) {
+  const v = to.clone().sub(from), z = v.clone().normalize();
+  const y = face.clone().addScaledVector(z, -face.dot(z));
+  if (y.lengthSq() < 1e-8) y.set(0, 1, 0);
+  y.normalize();
+  const x = new THREE.Vector3().crossVectors(y, z).normalize();
+  const mesh = new THREE.Mesh(tiledBox(across, thick, v.length()), material);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  mesh.position.copy(from).add(to).multiplyScalar(0.5);
+  mesh.castShadow = false;
+  return mesh;
+}
+
+/** A small picture drawn once, as a texture. */
+function drawn(width: number, height: number, paint: (g: CanvasRenderingContext2D) => void) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  paint(canvas.getContext('2d')!);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Vinyl trim in the lining's colour: shared by the pillars, pockets and visors. */
+function trimMaterial(kit: CabinKit, colour: string) {
+  const m = new THREE.MeshStandardMaterial({ color: colour, map: kit.texture('cabin-vinyl.webp'), roughness: 0.62, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  if (!kit.low) {
+    m.normalMap = kit.dataTexture('cabin-vinyl-normal.webp');
+    m.normalScale.setScalar(0.5);
+  }
+  return m;
+}
+
+/** A box whose texture coordinates are in metres over `texel` (one repeat of the grain picture), so that thin and long boxes show the same fine grain. */
+function tiledBox(w: number, h: number, d: number, texel = 0.24) {
+  const g = new THREE.BoxGeometry(w, h, d), uv = g.getAttribute('uv');
+  const k = Math.max(w, h, d) / texel;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k, uv.getY(i) * k);
+  return g;
+}
+
+/** An X-in-a-box stitch patch, drawn once. */
+function stitchPatch() {
+  return drawn(64, 64, g => {
+    g.strokeStyle = 'rgba(214,208,190,0.95)';
+    g.lineWidth = 3;
+    g.setLineDash([5, 4]);
+    g.strokeRect(8, 8, 48, 48);
+    g.beginPath();
+    g.moveTo(8, 8);
+    g.lineTo(56, 56);
+    g.moveTo(56, 8);
+    g.lineTo(8, 56);
+    g.stroke();
+  });
+}
+
+/**
+ * Lap belts and shoulder belts for both front seats (the pilot's is at x -0.23, the co-pilot's at 0.22). The webbing is a ribbon
+ * along a curve that follows the seat: up the outer side of the cushion from its floor anchor, across the cushion to the buckle, and
+ * the shoulder belt from the roof rail behind, over the seat-back and hanging down its front with its latch plate at the end.
+ * The seat's own surfaces are found by casting rays, so the belts rest on the cloth instead of floating over it or sinking in.
+ */
+export function seatBelts(kit: CabinKit) {
+  const g = new THREE.Group();
+  const webbing = new THREE.MeshStandardMaterial({ color: '#5d6472', roughness: 0.9, metalness: 0, side: THREE.DoubleSide, envMap: kit.probe, envMapIntensity: 0.15 });
+  webbing.map = kit.texture('cabin-webbing.webp');
+  if (!kit.low) {
+    webbing.normalMap = kit.dataTexture('cabin-webbing-normal.webp');
+    webbing.normalScale.setScalar(0.8);
+  }
+  const metal = new THREE.MeshStandardMaterial({ color: '#a5a8ae', roughness: 0.32, metalness: 0.95, envMap: kit.probe, envMapIntensity: 0.7 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#1b1c20', roughness: 0.5, metalness: 0.3, envMap: kit.probe, envMapIntensity: 0.4 });
+  const red = new THREE.MeshStandardMaterial({ color: '#b3231e', roughness: 0.45, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  const stitching = new THREE.MeshBasicMaterial({ map: stitchPatch(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: '#9a9484' });
+
+  const strap = (points: THREE.Vector3[], face: THREE.Vector3, width = 0.046, patches: number[] = [0.07]) => {
+    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+    const mesh = new THREE.Mesh(ribbon(curve, face, width, 28, 0.06), webbing);
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    // Box stitching where the webbing is sewn round its fitting (left out on Low).
+    for (const t of kit.low ? [] : patches) {
+      const at = curve.getPointAt(t), tangent = curve.getTangentAt(t);
+      const patch = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.8, width * 0.8), stitching);
+      const up = face.clone().addScaledVector(tangent, -face.dot(tangent)).normalize();
+      const x = new THREE.Vector3().crossVectors(up, tangent).normalize();
+      patch.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, tangent, up));
+      patch.position.copy(at).addScaledVector(up, 0.0015);
+      g.add(patch);
+    }
+    return curve;
+  };
+
+  /** A latch plate (with its slot) or a buckle (with a red button), lying along `direction` on a surface facing `up`. */
+  const fitting = (kind: 'tongue' | 'buckle', at: THREE.Vector3, direction: THREE.Vector3, up: THREE.Vector3) => {
+    const piece = new THREE.Group();
+    if (kind === 'tongue') {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.003, 0.068), metal);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.0035, 0.007), dark);
+      slot.position.z = -0.01;
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.0045, 0.012), metal);
+      grip.position.z = 0.03;
+      piece.add(plate, slot, grip);
+    } else {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.018, 0.06), dark);
+      const button = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.004, 0.016), red);
+      button.position.set(0, 0.0115, -0.006);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.043, 0.006, 0.01), metal);
+      cap.position.set(0, 0.002, 0.036);
+      piece.add(body, button, cap);
+    }
+    const z = direction.clone().addScaledVector(up, -direction.dot(up)).normalize();
+    const x = new THREE.Vector3().crossVectors(up, z).normalize();
+    piece.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, up.clone().normalize(), z));
+    piece.position.copy(at);
+    piece.traverse(o => { (o as THREE.Mesh).castShadow = false; });
+    g.add(piece);
+  };
+
+  /** A floor or frame anchor: a steel plate and a bolt head with the webbing looped through. */
+  const anchor = (at: THREE.Vector3, normal: THREE.Vector3) => {
+    if (kit.low) return;
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.004, 0.032), metal);
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.006, 8), dark);
+    bolt.position.y = 0.004;
+    const part = new THREE.Group();
+    part.add(plate, bolt);
+    part.quaternion.setFromUnitVectors(v3(0, 1, 0), normal.clone().normalize());
+    part.position.copy(at);
+    g.add(part);
+  };
+
+  for (const cx of [-0.23, 0.22]) {
+    const out = Math.sign(cx);
+    // Where this seat's cushion top is, and where the front of its back is at a few heights.
+    const top = kit.cast(v3(cx, 0.1, 0.12), v3(0, -1, 0))?.point.y ?? -0.385;
+    const backZ = (y: number, side = 0.17) => (kit.cast(v3(cx + out * side, y, -0.05), v3(0, 0, 1))?.point.z ?? 0.27 + (y + 0.3) * 0.15) - 0.006;
+    const lay = top + 0.004;
+    // Lap belt, outer half: up the side of the cushion from its anchor and over its edge toward the buckle.
+    const outer = [v3(cx + out * 0.225, top - 0.16, 0.33), v3(cx + out * 0.218, top - 0.04, 0.29), v3(cx + out * 0.19, lay + 0.003, 0.25), v3(cx + out * 0.11, lay, 0.19), v3(cx + out * 0.05, lay, 0.15)];
+    const o = strap(outer, v3(out * 0.6, 1, 0.3), 0.046, [0.1]);
+    anchor(outer[0].clone().add(v3(out * 0.004, -0.02, 0.0)), v3(out, 0, 0));
+    // The latch plate rides on the end of that half.
+    fitting('tongue', v3(cx + out * 0.035, lay + 0.0035, 0.135), o.getTangentAt(1), v3(0, 1, 0));
+    // The inner half is shorter, ends in the buckle and lies the other way.
+    const inner = [v3(cx - out * 0.225, top - 0.16, 0.33), v3(cx - out * 0.218, top - 0.04, 0.29), v3(cx - out * 0.19, lay + 0.003, 0.25), v3(cx - out * 0.1, lay, 0.185), v3(cx - out * 0.03, lay, 0.155)];
+    const n = strap(inner, v3(-out * 0.6, 1, 0.3), 0.046, [0.1]);
+    anchor(inner[0].clone().add(v3(-out * 0.004, -0.02, 0.0)), v3(-out, 0, 0));
+    fitting('buckle', v3(cx - out * 0.005, lay + 0.011, 0.142), n.getTangentAt(1), v3(0, 1, 0));
+    // Shoulder belt, stowed: from the roof rail behind the seat, down the back of the seat-back, ending in its latch plate. (Hung
+    // in front of the seat it would cross the pilot's side window.)
+    const wall = kit.cast(v3(cx + out * 0.2, 0.36, 0.52), v3(out, 0, 0))?.point.x ?? out * 0.5;
+    const hang = [v3(wall - out * 0.012, 0.44, 0.5), v3(wall - out * 0.07, 0.28, 0.58), v3(cx + out * 0.17, 0.14, 0.585), v3(cx + out * 0.17, -0.02, 0.565), v3(cx + out * 0.17, -0.16, 0.56), v3(cx + out * 0.17, -0.2, 0.558)];
+    strap(hang, v3(0, 0.1, 1), 0.05, [0.04, 0.9]);
+    fitting('tongue', hang[5].clone().add(v3(0, -0.03, 0.004)), v3(0, -1, 0), v3(0, 0, 1));
+    anchor(hang[0].clone().add(v3(out * 0.004, 0, -0.001)), v3(-out, 0, 0));
+  }
+  g.userData.noShadow = true;
+  return g;
+}
+
+/**
+ * The windscreen's frame, which the cockpit model lacks: an A-pillar each side leaning back from the glareshield to the roof,
+ * and a header across the top, in the cabin's vinyl. Placed to follow the glass of the exterior model (its front pane runs from
+ * y 0.19, z -0.62 up to y 0.53, z -0.18). They are what frames the forward view from the pilot's seat.
+ */
+export function windscreenFrame(kit: CabinKit) {
+  const g = new THREE.Group();
+  const trim = trimMaterial(kit, '#b7ab93');
+  const seal = new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.85, metalness: 0 });
+  for (const side of [-1, 1]) {
+    // The pillar leans back and in a little as it rises; its inner face is toward the pilot.
+    const foot = v3(side * 0.505, 0.2, -0.6), head = v3(side * 0.498, 0.53, -0.19);
+    const pillar = beam(foot.clone().add(v3(-side * 0.024, 0, 0.018)), head.clone().add(v3(-side * 0.024, 0, 0.018)), 0.044, 0.03, trim, v3(-side, 0, 0.55));
+    // A thin dark rubber seal where the glass meets it.
+    const rubber = beam(foot.clone().add(v3(-side * 0.0, 0, 0.002)), head.clone().add(v3(-side * 0.0, 0, 0.002)), 0.012, 0.014, seal, v3(-side, 0, 0.55));
+    g.add(pillar, rubber);
+  }
+  // The header: a shallow arch from pillar top to pillar top, built from short straight lengths.
+  const arch = (x: number) => v3(x, 0.495 + 0.02 * (1 - (x / 0.5) ** 2), -0.19 + 0.012 * (x / 0.5) ** 2);
+  const steps = 12;
+  for (let i = 0; i < steps; i++) {
+    const a = arch(-0.5 + i / steps), b = arch(-0.5 + (i + 1) / steps);
+    const part = beam(a.clone().add(v3(0, -0.0, 0.02)), b.clone().add(v3(0, -0.0, 0.02)), 0.09, 0.034, trim, v3(0, -0.3, 1));
+    g.add(part);
+  }
+  const top = beam(arch(-0.5).add(v3(0, -0.04, 0.002)), arch(0.5).add(v3(0, -0.04, 0.002)), 0.012, 0.012, seal, v3(0, -0.3, 1));
+  g.add(top);
+  g.userData.noShadow = true;
+  return g;
+}
+
+/**
+ * Map pockets on the lower doors, a pull strap on each door, sun visors over the windscreen and a dome light.
+ * The doors' own inner faces are found with rays, so each fitting sits on the panel.
+ */
+export function cabinFittings(kit: CabinKit) {
+  const g = new THREE.Group();
+  const vinyl = trimMaterial(kit, '#9a8a6f');
+  const strapMaterial = trimMaterial(kit, '#2a2724');
+  const metal = new THREE.MeshStandardMaterial({ color: '#a5a8ae', roughness: 0.35, metalness: 0.9, envMap: kit.probe, envMapIntensity: 0.6 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.8, metalness: 0 });
+  const lens = new THREE.MeshStandardMaterial({ color: '#d7d3c4', roughness: 0.4, metalness: 0, emissive: '#fff1d0', emissiveIntensity: 0 });
+
+  for (const side of [-1, 1]) {
+    /** The door panel's face at a height and a place along the cabin, and the way it faces. */
+    const wall = (y: number, z: number) => kit.cast(v3(0, y, z), v3(side, 0, 0));
+    // A map pocket under the arm rest: an open bag of vinyl on a stiff frame.
+    const hit = wall(-0.455, 0.12);
+    if (hit) {
+      const pocket = new THREE.Group();
+      const body = new THREE.Mesh(tiledBox(0.028, 0.115, 0.27), vinyl);
+      body.position.set(-side * 0.014, 0, 0);
+      const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.255, 0.02).rotateY(-side * Math.PI / 2), dark);
+      mouth.position.set(-side * 0.0285, 0.0525, 0);
+      const rim = new THREE.Mesh(tiledBox(0.032, 0.008, 0.276), strapMaterial);
+      rim.position.set(-side * 0.0145, 0.0575, 0);
+      pocket.add(body, mouth, rim);
+      pocket.position.copy(hit.point);
+      pocket.position.x = hit.point.x - side * 0.002;
+      pocket.scale.x = -1;
+      pocket.position.z = 0.12;
+      g.add(pocket);
+    }
+    // A pull strap: a loop of black webbing on two screws, ahead of the door's own arm-rest slot.
+    const pullAt = wall(-0.05, 0.1);
+    if (pullAt) {
+      const x = pullAt.point.x - side * 0.003, inward = -side;
+      const loop = new THREE.CatmullRomCurve3([v3(x, -0.03, 0.02), v3(x + inward * 0.03, -0.035, 0.045), v3(x + inward * 0.032, -0.045, 0.1), v3(x + inward * 0.03, -0.05, 0.155), v3(x, -0.052, 0.18)], false, 'centripetal');
+      const pull = new THREE.Mesh(ribbon(loop, v3(0, 1, 0), 0.028, 18, 0.05), strapMaterial);
+      pull.material = new THREE.MeshStandardMaterial({ color: '#25232a', roughness: 0.85, side: THREE.DoubleSide });
+      g.add(pull);
+      for (const z of [0.02, 0.18]) {
+        const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.004, 10).rotateZ(Math.PI / 2), metal);
+        screw.position.set(x - inward * 0.0, z === 0.02 ? -0.03 : -0.052, z);
+        g.add(screw);
+      }
+    }
+  }
+
+  // Sun visors: a padded vinyl panel on the header at each side, stitched round its edge, folded up against the roof.
+  const stitch = drawn(128, 80, c => {
+    c.fillStyle = 'rgba(0,0,0,0)';
+    c.clearRect(0, 0, 128, 80);
+    c.strokeStyle = 'rgba(30,26,20,0.75)';
+    c.lineWidth = 2;
+    c.setLineDash([6, 4]);
+    c.strokeRect(8, 8, 112, 64);
+  });
+  const stitched = new THREE.MeshBasicMaterial({ map: stitch, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (const side of [-1, 1]) {
+    const visor = new THREE.Group();
+    const pad = new THREE.Mesh(tiledBox(0.26, 0.012, 0.17), vinyl);
+    const under = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.17).rotateX(Math.PI / 2), stitched);
+    under.position.y = -0.0075;
+    // The pivot rod along the header, and the clip at the other end.
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.12, 8).rotateZ(Math.PI / 2), metal);
+    rod.position.set(-side * 0.04, 0.012, -0.1);
+    const clip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.022), dark);
+    clip.position.set(side * 0.13, 0.012, 0.05);
+    visor.add(pad, under, rod, clip);
+    // The headliner sags toward its edges (see `headliner`): tilt the visor to lie on it.
+    const x = side * 0.27;
+    const roofY = 0.545 - 0.1 * ((2 * x) / 1.04) ** 2;
+    visor.position.set(x, roofY - 0.012, -0.115);
+    visor.rotation.z = side * -0.2;
+    g.add(visor);
+  }
+
+  // The dome light over the middle of the cabin: an oval lens in a plastic bezel, dark unless switched on.
+  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.062, 0.008, 24), dark);
+  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.006, 24), lens);
+  bezel.scale.z = lamp.scale.z = 1.5;
+  bezel.position.set(0, 0.541, 0.66);
+  lamp.position.set(0, 0.5375, 0.66);
+  g.add(bezel, lamp);
+  g.userData.noShadow = true;
+  return { group: g, domeLight: lens };
+}
+
+/**
+ * Brake pads on the rudder pedals' toe plates, with the master-cylinder rods behind them, as children of the pedal parts so
+ * that they slide with the rudder. `parts` holds the two pedal nodes (`anim31`, `anim32`); each carries two pedals.
+ */
+export function pedalFittings(kit: CabinKit, pedals: THREE.Object3D[]) {
+  const rubber = new THREE.MeshStandardMaterial({ color: '#17171a', roughness: 0.9, metalness: 0, envMap: kit.probe, envMapIntensity: 0.15 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#7d8087', roughness: 0.4, metalness: 0.9, envMap: kit.probe, envMapIntensity: 0.6 });
+  // Each pedal plate: its middle in x, as read from the model.
+  const centres: Record<string, number[]> = { anim31: [-0.328, 0.152], anim32: [-0.153, 0.327] };
+  for (const node of pedals) {
+    for (const x of centres[node.name] ?? []) {
+      // The plate's face, found by a ray from the pilot's side: the pad sits on it and leans with it.
+      const hit = kit.cast(v3(x, -0.555, -0.46), v3(0, 0, -1));
+      const normal = hit?.normal.clone() ?? v3(0, 0.25, 1);
+      if (normal.z < 0) normal.negate();
+      normal.normalize();
+      const z = hit?.point.z ?? -0.52;
+      // The pad and its ribs are one mesh (a draw call each, not eight).
+      const parts = [new THREE.BoxGeometry(0.1, 0.05, 0.007)];
+      for (let i = -3; i <= 3; i++) parts.push(new THREE.BoxGeometry(0.094, 0.0035, 0.0045).translate(0, i * 0.0068, 0.0055));
+      const pad = new THREE.Mesh(mergeGeometries(parts)!, rubber);
+      pad.quaternion.setFromUnitVectors(v3(0, 0, 1), normal);
+      pad.position.set(x, -0.55, z).addScaledVector(normal, 0.0045);
+      node.add(pad);
+      // The master cylinder's rod: from the plate's back, forward through the firewall.
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.16, 8).rotateX(Math.PI / 2), steel);
+      rod.position.set(x, -0.585, -0.63);
+      const clevis = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.018, 0.02), steel);
+      clevis.position.set(x, -0.585, -0.575);
+      node.add(rod, clevis);
+    }
+  }
+}
+
+/** One piece of lettering: its text, where on the panel it goes (its middle, in metres), its size, and the way it faces. */
+export interface Label { text: string; at: [number, number, number]; width: number; height: number; facing?: 'front' | 'left' | 'top'; size?: number }
+
+/**
+ * Engraved lettering beside the knobs: all drawn on one small sheet and placed on flat planes (one mesh, one draw), redrawn when
+ * the cockpit fonts arrive. Light grey on dark, like the placards of the real panel.
+ */
+export function lettering(kit: CabinKit, labels: Label[]) {
+  const group = new THREE.Group();
+  const cell = { w: 256, h: 40 };
+  const canvas = document.createElement('canvas');
+  canvas.width = cell.w * 2;
+  canvas.height = cell.h * Math.ceil(labels.length / 2);
+  const g = canvas.getContext('2d')!, map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const draw = () => {
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = '#ece6d6';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    labels.forEach((label, i) => {
+      g.font = `700 ${label.size ?? 26}px "B612", "DejaVu Sans", sans-serif`;
+      g.fillText(label.text, (i % 2) * cell.w + cell.w / 2, Math.floor(i / 2) * cell.h + cell.h / 2, cell.w - 8);
+    });
+    map.needsUpdate = true;
+  };
+  draw();
+  void kit.fonts.then(draw);
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, color: '#a8a392' });
+  const position: number[] = [], uv: number[] = [], index: number[] = [];
+  const rows = Math.ceil(labels.length / 2);
+  labels.forEach((label, i) => {
+    const [x, y, z] = label.at, w = label.width / 2, h = label.height / 2;
+    const [a, b, c, d] = label.facing === 'left' ? [[x, y - h, z + w], [x, y - h, z - w], [x, y + h, z - w], [x, y + h, z + w]]
+      : label.facing === 'top' ? [[x - w, y, z + h], [x + w, y, z + h], [x + w, y, z - h], [x - w, y, z - h]]
+        : [[x - w, y - h, z], [x + w, y - h, z], [x + w, y + h, z], [x - w, y + h, z]];
+    const u0 = (i % 2) / 2, u1 = u0 + 0.5, v1 = 1 - Math.floor(i / 2) / rows, v0 = v1 - 1 / rows;
+    const k = position.length / 3;
+    position.push(...a, ...b, ...c, ...d);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    index.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  });
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  shape.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  shape.setIndex(index);
+  const mesh = new THREE.Mesh(shape, material);
+  mesh.renderOrder = 1;
+  group.add(mesh);
+  group.userData.noShadow = true;
+  return { group, material };
+}

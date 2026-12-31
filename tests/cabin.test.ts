@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { dress, pieces, splitByKind } from '../src/cabin';
+import { dress, dropSlivers, pieces, splitByKind } from '../src/cabin';
 import { cast, strength } from '../src/aircraftShadow';
 
 /** A floor quad fanned from one corner, with uneven baked shade, beside a separate wall triangle. */
@@ -74,6 +74,30 @@ describe('cabin surfaces', () => {
     const parts = splitByKind(dress(room(), () => undefined));
     expect([...parts.keys()]).toEqual(['']);
     expect(parts.get('')!.getAttribute('position').count).toBe(9);
+  });
+});
+
+describe('hairline triangles', () => {
+  /** A broad quad and a one-metre line of a triangle with almost no width. */
+  const withSliver = (indexed: boolean) => {
+    const g = new THREE.BufferGeometry();
+    const p = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, /* sliver */ 3, 0, 0, 4, 0, 0, 4, 0.0004, 0];
+    g.setAttribute('position', new THREE.Float32BufferAttribute(indexed ? p : [...p.slice(0, 9), ...p.slice(0, 3), ...p.slice(6, 12), ...p.slice(12)], 3));
+    if (indexed) g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6]);
+    return g;
+  };
+
+  it('drops long, almost-zero-width triangles and keeps real ones', () => {
+    const out = dropSlivers(withSliver(true));
+    expect(out.index!.count).toBe(6);
+    expect(out.getAttribute('position').count).toBe(7);
+  });
+
+  it('works on a mesh without an index, and leaves a clean mesh alone', () => {
+    const out = dropSlivers(withSliver(false));
+    expect(out.getAttribute('position').count).toBe(6);
+    const clean = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    expect(dropSlivers(clean)).toBe(clean);
   });
 });
 

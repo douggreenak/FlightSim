@@ -130,10 +130,11 @@ vec4 drops(vec2 p, float size, float amount, float streak, float seed) {
   vec3 nrm = normalize(vec3(n, lens + 0.25));
   float shine = pow(max(dot(nrm, normalize(vec3(-0.3, 0.6, 0.75))), 0.0), 18.0);
   float rim = smoothstep(0.55, 1.0, length(n));
-  // A drop bends the bright world behind it: lighter low down, dark at the rim.
-  float body = 0.28 + 0.22 * (0.5 - n.y);
-  vec3 colour = vec3(0.8, 0.88, 1.0) * body * (0.4 + 0.6 * light) + vec3(shine);
-  float a = inside * (0.18 + 0.35 * rim + 0.35 * shine);
+  // A drop is a little lens: it turns the world upside down, so it is bright low down (the sky it gathers) and dark high up
+  // and at its rim, with a small hard highlight. Without that dark edge a drop vanishes against the sky.
+  vec3 refr = mix(vec3(0.05, 0.065, 0.08), vec3(0.78, 0.86, 0.95) * (0.3 + 0.7 * light), smoothstep(-0.5, 0.7, -n.y));
+  vec3 colour = mix(refr, vec3(0.03, 0.035, 0.04), rim * 0.55) + vec3(shine) * 1.4;
+  float a = inside * (0.42 + 0.4 * rim + 0.3 * shine);
   float trail = streak > 0.05 ? smoothstep(0.03, 0.0, abs(f.x - centre.x)) * step(f.y, centre.y) * smoothstep(0.0, 0.25, centre.y - f.y) * (1.0 - smoothstep(0.1, 0.6, (centre.y - f.y) / (0.1 + streak * 0.2))) * 0.07 : 0.0;
   return vec4(colour * a + vec3(trail) * 0.5, a + trail);
 }
@@ -189,6 +190,13 @@ void main() {
     alpha += d;
   }
 
+  // Clean glass is not invisible: a faint cool tint, the dash and glareshield mirrored low in each pane, and the sky brighter toward the frame.
+  float low = 1.0 - smoothstep(0.0, 0.45, vEdge.y);
+  float frame = 1.0 - smoothstep(0.0, 0.1, min(min(vEdge.x, 1.0 - vEdge.x), 1.0 - vEdge.y));
+  vec3 sheen = vec3(0.5, 0.49, 0.46) * low * 0.07 + vec3(0.55, 0.68, 0.8) * frame * 0.04;
+  colour += (vec3(0.006, 0.014, 0.02) + sheen) * (0.15 + 0.85 * light);
+  alpha += 0.04 + low * 0.03;
+
   // The sun's light scatters from anything on the glass; a clean pane has only a faint bloom.
   vec3 ray = normalize(vWorld - cameraPosition);
   float c = max(dot(ray, sunDir), 0.0);
@@ -235,8 +243,9 @@ export function createWindscreen() {
       u.kts.value = s.kts; u.glare.value = s.glare; u.light.value = s.light;
       u.time.value = (performance.now() / 1000) % 1000;
       u.sunDir.value.copy(s.sun);
-      quiet = s.rain + s.snow + s.ice + s.dirt < 0.01 && s.glare < 0.01;
-      group.visible = enabled && !quiet;
+      // The glass has a tint and a sheen of its own, so it is drawn whenever the layer is on (never on Low).
+      quiet = false;
+      group.visible = enabled;
     },
   };
 }

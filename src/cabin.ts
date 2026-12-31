@@ -188,3 +188,39 @@ export function cloth(size = 128, seed = 7) {
   map.anisotropy = 8;
   return map;
 }
+
+/**
+ * Takes out the hairline triangles a model leaves along its edges (a long edge, almost no width). They have no
+ * surface to light, so they only draw as black or sparkling dotted lines across a carpet or a panel.
+ * `minLength` and `maxWidth` are in the model's metres.
+ */
+export function dropSlivers(source: THREE.BufferGeometry, minLength = 0.08, maxWidth = 0.0015): THREE.BufferGeometry {
+  const index = source.index, at = source.getAttribute('position');
+  const triangles = index ? index.count / 3 : at.count / 3;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  const keep: number[] = [];
+  for (let t = 0; t < triangles; t++) {
+    const corner = (k: number) => (index ? index.getX(t * 3 + k) : t * 3 + k);
+    a.fromBufferAttribute(at, corner(0));
+    b.fromBufferAttribute(at, corner(1));
+    c.fromBufferAttribute(at, corner(2));
+    const longest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
+    const area = ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() / 2;
+    // The width is the height over the longest side: twice the area over that side.
+    if (longest > minLength && (2 * area) / longest < maxWidth) continue;
+    keep.push(corner(0), corner(1), corner(2));
+  }
+  if (keep.length === triangles * 3) return source;
+  const out = source.clone();
+  if (index) out.setIndex(keep);
+  else {
+    // Without an index, copy the kept corners of every attribute.
+    for (const name of Object.keys(source.attributes)) {
+      const from = source.getAttribute(name) as THREE.BufferAttribute, size = from.itemSize;
+      const data = new (from.array.constructor as new (n: number) => Float32Array)(keep.length * size);
+      keep.forEach((corner, i) => { for (let k = 0; k < size; k++) data[i * size + k] = from.array[corner * size + k]; });
+      out.setAttribute(name, new THREE.BufferAttribute(data, size, from.normalized));
+    }
+  }
+  return out;
+}
