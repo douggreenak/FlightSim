@@ -13,6 +13,17 @@ function graded(geometry: THREE.BufferGeometry, height: number) {
   return geometry;
 }
 
+/**
+ * One tree's own tint (a multiplier on its kind's colour): its brightness varies little, its tone is more yellow-green the
+ * higher `tone` is, and its own spread of green runs against red, so that in autumn a stand is a mix of lemon, gold and
+ * rust and not one flat orange (and in summer of greens).
+ */
+export function treeTint(i: number, tone: number, into = new THREE.Color()) {
+  const shade = 0.86 + ((i * 3571) % 100) / 400;
+  const own = ((i * 7919) % 101) / 100;
+  return into.setRGB(shade * (0.88 + 0.22 * tone) * (1.06 - 0.12 * own), shade * (0.97 + 0.08 * tone) * (0.88 + 0.24 * own), shade * (0.97 - 0.2 * tone));
+}
+
 /** A repeatable stream of numbers from 0 to 1, so every visit grows the same trees. */
 function numbers(seed: number) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -224,11 +235,11 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   // `turns` is how much of the autumn colour the species takes (spruce none), `shed` whether it loses its leaves.
   const kinds = [
     { geometry: spruce, far: spruceFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#41603a'), winter: new THREE.Color('#76877f'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.45 },
-    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#8c8683'), autumnColour: new THREE.Color('#b8922c'), turns: 1, shed: true, lift: 1.4 },
+    { geometry: birch, far: birchFar, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#58733a'), winter: new THREE.Color('#8c8683'), autumnColour: new THREE.Color('#b69a38'), turns: 1, shed: true, lift: 1.4 },
     // Black spruce is darker, browner and greyer than white spruce, and keeps its colour in the cold.
     { geometry: blackSpruce, far: blackFar, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#3a4f30'), winter: new THREE.Color('#5c6b62'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.4 },
     // Tundra and bog shrubs turn rust-red and orange, a week before the birches go yellow.
-    { geometry: bush, far: bushFar, material: cut(leaves), distant: solid(buried), ring: solid(buried, ringReach), summer: new THREE.Color('#4e6a35'), winter: new THREE.Color('#8f8985'), autumnColour: new THREE.Color('#b5612a'), turns: 1, shed: true, lift: 1.15 },
+    { geometry: bush, far: bushFar, material: cut(leaves), distant: solid(buried), ring: solid(buried, ringReach), summer: new THREE.Color('#4e6a35'), winter: new THREE.Color('#8f8985'), autumnColour: new THREE.Color('#b8862e'), turns: 1, shed: true, lift: 1.15 },
   ];
   console.assert(kinds.length === SPECIES_COUNT && SPECIES.shrub === 3);
   const colour = (amount: number, autumn: number) => kinds.forEach(k => {
@@ -266,15 +277,14 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   const planting = (list: Placed[], kind: number, grow: number, tall: number, leaning: number): Planting => {
     const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
     list.forEach(({ at, height, tone }, i) => {
-      const k = (height / DESIGN[kind]) * tall;
+      // A willow clump is never much bigger than a house, however tall the canopy data says it is.
+      const k = Math.min(height / DESIGN[kind], kind === SPECIES.shrub ? 1 : Infinity) * tall;
       // Spruce is slim when tall; the others are as wide as they are by nature, with some variation.
-      const wide = (0.85 + ((i * 101) % 50) / 100) * grow * (kind === SPECIES.spruce ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.3 : 1);
+      const wide = (0.9 + ((i * 101) % 50) / 160) * grow * (kind === SPECIES.spruce ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.0 : 1);
       turn.setFromAxisAngle(up, i * 2.4);
       if (leaning) turn.premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * leaning, 0, (((i * 59) % 11) - 5) * leaning)));
       matrix.compose(at, turn, size.set(k * wide, k, k * wide)).toArray(matrices, i * 16);
-      const shade = 0.75 + ((i * 3571) % 100) / 200;
-      // Each tree's own tone: more yellow-green the higher it is.
-      tint.setRGB(shade * (0.88 + 0.22 * tone), shade * (0.97 + 0.08 * tone), shade * (0.97 - 0.2 * tone)).toArray(colours, i * 3);
+      treeTint(i, tone, tint).toArray(colours, i * 3);
     });
     return { count: list.length, matrices, colours };
   };
