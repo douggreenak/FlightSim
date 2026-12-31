@@ -347,10 +347,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // they count when greener than red by a margin and the picture is very smooth over a wide blur, which warm or neutral gravel,
       // sand and concrete are not.
       float excess = ground.g - max(ground.r, ground.b);
-      float calmWide = 1.0 - smoothstep(0.008, 0.02, abs(light - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114))));
-      float greenish = max(smoothstep(0.004, 0.018, excess), 0.85 * smoothstep(0.02, 0.05, ground.g - ground.r) * calmWide * (1.0 - smoothstep(0.65, 0.8, light)));
+      float calmWide = 1.0 - smoothstep(0.014, 0.034, abs(light - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114))));
+      float greenish = max(smoothstep(0.004, 0.018, excess), 0.85 * smoothstep(0.02, 0.05, ground.g - ground.r) * calmWide * (1.0 - smoothstep(0.85, 0.95, light)));
       float crop = evenness * greenish * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.78, 0.92, light));
-      crop = max(crop * 0.8, gCrop * vSure);
+      // Hay and pasture that the picture shows as pale grey-green: smooth, middling bright, not warm (sand, dry gravel) and not blue,
+      // flat ground, and not forest or bare ground where the data says what grows.
+      float neutralCrop = evenness * calmWide * smoothstep(0.25, 0.35, light) * (1.0 - smoothstep(0.62, 0.74, light))
+        * (1.0 - smoothstep(0.012, 0.03, ground.r - ground.g)) * (1.0 - smoothstep(0.03, 0.06, ground.b - ground.g))
+        * smoothstep(0.97, 0.99, normalize(vSlope).y) * (1.0 - vSure * max(vForest, step(abs(vg - 10.0), 0.5)));
+      crop = max(max(crop * 0.8, neutralCrop * 0.95), gCrop * vSure);
       crop *= (1.0 - mapped.g) * (1.0 - snow) * (1.0 - smoothstep(500.0, 700.0, vAt.y));
 #endif
       if (crop > 0.0) {
@@ -387,7 +392,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float hedge = (1.0 - smoothstep(0.8, 2.6, abs(edgeD - 2.0))) * hedged * (1.0 - smoothstep(0.3, 0.9, fwidth(edgeD) / 2.0));
         // Pale, hazy fields in the pictures are darker and more saturated on the ground.
         float washed = smoothstep(0.42, 0.7, light);
-        vec3 field = rich * tint * lum * (1.0 + rowed * 0.2 + mowed * 0.12 + swaths * 0.3) * (1.0 - 0.32 * washed);
+        vec3 field = rich * tint * lum * (1.0 + rowed * 0.3 + mowed * 0.18 + swaths * 0.5) * (1.0 - 0.32 * washed);
         field = mix(field, vec3(dot(field, vec3(0.299, 0.587, 0.114))) + (field - vec3(dot(field, vec3(0.299, 0.587, 0.114)))) * 1.5, washed * 0.6);
         field = mix(field, rich * vec3(0.92, 1.05, 0.78), strip);
         field = mix(field, rich * vec3(0.5, 0.68, 0.42), hedge * 0.75);
