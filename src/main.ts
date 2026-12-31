@@ -12,6 +12,7 @@ import { createGpsBox } from './ui/gpsBox';
 import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
+import { safeStartAlt } from './sim/crash';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
 import { afterWarmup, fresh, isChoice, median, NAMES, recall, slowAdvice, startTier, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
@@ -388,6 +389,8 @@ async function main() {
   hour.value = String(link.hour ?? 14);
   if (link.clouds !== null) clouds.selectedIndex = link.clouds;
   if (link.visibility !== null) visibility.value = String(link.visibility);
+  // Whatever a link asked for, no list is left empty (an empty visibility would draw the ground black).
+  for (const [list, usual] of [[month, 5], [hour, 14], [clouds, 0], [visibility, 0]] as const) if (list.selectedIndex < 0) list.selectedIndex = usual;
   if (link.air && AIR_KINDS.includes(link.air as AirKind)) airKind.value = link.air;
   // The northern lights follow NOAA's Kp index, asked for once when the sky is dark enough to show them; offline they show a usual night.
   const auroraSelect = $<HTMLSelectElement>('aurora');
@@ -507,8 +510,9 @@ async function main() {
     const chosen = teaching(training.checked, challengeSelect.value, false).challenge;
     const challenge = chosen === '' ? null : challenges[+chosen];
     let start = from ?? challenge?.start ?? starts[+startSelect.value][1];
-    const under = start.altFt === undefined ? null : scene.farHeightAt(start);
-    if (under !== null && start.altFt! < under / 0.3048 + 500) start = { ...start, altFt: under / 0.3048 + 1000 };
+    // The first look at the ground starts the elevation tile loading and finds nothing, so wait for it (briefly).
+    const under = start.altFt === undefined ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, 2000);
+    if (under !== null) start = { ...start, altFt: safeStartAlt(start.altFt!, under / 0.3048) };
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);

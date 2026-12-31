@@ -147,5 +147,19 @@ export function createElevation() {
     return null;
   }
 
-  return { load, sample, heightAt };
+  /** Like heightAt, but waits for the tile (up to a limit, in ms); null if it will not come, as when offline. */
+  async function heightReady(p: LatLon, z = DEM_ZOOM, limitMs = 2000): Promise<number | null> {
+    const xy = tileXY(p, z);
+    const tile = { z, x: Math.floor(xy.x), y: Math.floor(xy.y) };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>(done => { timer = setTimeout(() => done(null), limitMs); });
+    try {
+      const dem = await Promise.race([load(tile).catch(() => null), late]);
+      return dem ? sample(dem, p) : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { load, sample, heightAt, heightReady };
 }

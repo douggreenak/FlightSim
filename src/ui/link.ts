@@ -1,5 +1,15 @@
 import type { Start } from '../sim/fdm';
 
+/** The visibility choices in the page's list, miles. */
+export const VISIBILITY_MILES = [50, 20, 10, 6, 3, 2, 1];
+/** How many cloud choices the page's list has. */
+export const CLOUD_CHOICES = 8;
+
+/** The listed value nearest to a number (vis=60 is Clear, vis=16 is 20 mi), so a select is never left empty. */
+export function nearestChoice(value: number, choices: readonly number[]): number {
+  return choices.reduce((best, c) => (Math.abs(c - value) < Math.abs(best - value) ? c : best));
+}
+
 /**
  * A link can open the simulator at a chosen place and time, for sharing and for screenshots:
  * ?lat=64.8&lon=-147.8&alt=2000&hdg=90&aircraft=b738max&month=1&hour=13&clouds=2&view=outside&paused=1
@@ -10,14 +20,21 @@ export function readLink(search: string) {
     const v = q.get(name);
     return v === null || v.trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v);
   };
+  /** A whole number inside a range, or null; month=13 and hour=-3 give the nearest end instead of an empty list. */
+  const within = (name: string, lo: number, hi: number) => {
+    const v = num(name);
+    return v === null ? null : Math.min(hi, Math.max(lo, Math.round(v)));
+  };
+  const vis = num('vis');
   const lat = num('lat'), lon = num('lon'), alt = num('alt');
-  const start: Start | null = lat === null || lon === null ? null : {
+  const start: Start | null = lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180 ? null : {
     lat, lon, headingTrue: num('hdg') ?? 0, groundElevFt: num('elev') ?? 439,
     ...(alt === null ? {} : { altFt: alt }), ...(q.has('approach') ? { approach: true } : {}),
   };
   return {
     start,
-    aircraft: q.get('aircraft'), month: num('month'), hour: num('hour'), clouds: num('clouds'), visibility: num('vis'), air: q.get('air'), kp: num('kp'),
+    aircraft: q.get('aircraft'), month: within('month', 1, 12), hour: within('hour', 0, 23), clouds: within('clouds', 0, CLOUD_CHOICES - 1),
+    visibility: vis === null ? null : nearestChoice(vis, VISIBILITY_MILES), air: q.get('air'), kp: num('kp'),
     /** The 737 starts cold and dark (ground starts only): cold=1 */
     cold: q.get('cold') !== null && q.get('cold') !== '0',
     /** With cold=battery or cold=apu: the cold and dark aircraft part way through its start, to look at it. */

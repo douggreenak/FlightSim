@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readLink } from '../src/ui/link';
+import { readLink, VISIBILITY_MILES } from '../src/ui/link';
 
 describe('links to a place', () => {
   it('reads a position, time and view', () => {
@@ -42,5 +42,33 @@ describe('links to a place', () => {
     expect(readLink('?radios=all').allRadios).toBe(true);
     expect(readLink('?radios=tabs').allRadios).toBe(false);
     expect(readLink('').allRadios).toBe(false);
+  });
+
+  it('turns a visibility the list lacks into the nearest one it has (vis=60, vis=16)', () => {
+    expect(readLink('?vis=60').visibility).toBe(50);
+    expect(readLink('?vis=16').visibility).toBe(20);
+    expect(readLink('?vis=4').visibility).toBe(3);
+    expect(readLink('?vis=0').visibility).toBe(1);
+    expect(readLink('?vis=-5').visibility).toBe(1);
+    expect(readLink('?vis=6').visibility).toBe(6);
+    expect(readLink('?vis=x').visibility).toBeNull();
+    expect(readLink('').visibility).toBeNull();
+  });
+
+  it('keeps month, hour and cloud inside their lists', () => {
+    expect(readLink('?month=13&hour=30&clouds=99')).toMatchObject({ month: 12, hour: 23, clouds: 7 });
+    expect(readLink('?month=0&hour=-3&clouds=-1')).toMatchObject({ month: 1, hour: 0, clouds: 0 });
+    expect(readLink('?month=1.4&hour=13.6')).toMatchObject({ month: 1, hour: 14 });
+    expect(readLink('?month=6&hour=14&clouds=2')).toMatchObject({ month: 6, hour: 14, clouds: 2 });
+  });
+
+  it('every visibility the page lists is read back unchanged', () => {
+    for (const v of VISIBILITY_MILES) expect(readLink(`?vis=${v}`).visibility).toBe(v);
+  });
+
+  it('ignores a position off the globe', () => {
+    expect(readLink('?lat=95&lon=10').start).toBeNull();
+    expect(readLink('?lat=10&lon=-200').start).toBeNull();
+    expect(readLink('?lat=63.85&lon=-148.95&alt=2000').start).toMatchObject({ lat: 63.85, altFt: 2000 });
   });
 });
