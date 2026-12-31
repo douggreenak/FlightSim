@@ -9,6 +9,8 @@ export function between<T>(a: T, b: T, share: number, key = ''): T {
     const change = ANGLES.has(key) ? ((((b - a) % 360) + 540) % 360) - 180 : b - a;
     return (a + change * share) as T;
   }
+  // Lists stay lists (lamp names, per-engine figures); a list of another length holds.
+  if (Array.isArray(a)) return (Array.isArray(b) && b.length === a.length ? a.map((v, i) => between(v, b[i], share, key)) : a) as T;
   if (a && typeof a === 'object') {
     return Object.fromEntries(Object.entries(a).map(([k, v]) => [k, between(v, (b as Record<string, unknown>)[k], share, k)])) as T;
   }

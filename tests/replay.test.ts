@@ -7,6 +7,12 @@ describe('the flight recorder', () => {
     expect(mid).toEqual({ headingTrue: 360, alt: 150, onGround: true });
   });
 
+  it('keeps lists as lists, sliding numbers and holding names', () => {
+    expect(between({ lamps: ['A', 'B'] }, { lamps: ['C'] }, 0.5).lamps).toEqual(['A', 'B']);
+    expect(between({ hyd: [0, 100] }, { hyd: [100, 200] }, 0.5).hyd).toEqual([50, 150]);
+    expect(Array.isArray(between({ lamps: [] as string[] }, { lamps: [] as string[] }, 0.5).lamps)).toBe(true);
+  });
+
   it('keeps ten samples a second whatever the frame rate, and forgets the oldest', () => {
     const tape = createRecorder<{ t: number }>(2);
     let t = 0;
