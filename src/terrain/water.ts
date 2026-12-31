@@ -5,6 +5,21 @@ import { tileWidthM, tileXY, type Tile } from './tiles';
 export type Water = number[][][];
 
 const SIZE = 256, BUCKET = 12;
+/**
+ * How the shader reads the mask, in metres rather than texels. A tile's mask is 256 pixels (four times that near roads)
+ * whatever its size, so a reach of "a few texels" was 7 m on one tile and 30 m on the next, and the shore band ended in
+ * a straight line wherever tiles of two sizes met (#210). Both numbers are for the texture as drawn: `width` is its pixels across.
+ */
+export function maskReach(metres: number, tileM: number, width: number) {
+  const texelM = tileM / width;
+  return {
+    /** The mip level whose blur is about `metres` wide, from 0 (as drawn) to 7. */
+    lod: Math.min(7, Math.max(0, Math.log2(metres / texelM))),
+    /** The step, in picture coordinates, that reaches `metres` out (never less than most of a texel, so that it still reads something new). */
+    step: Math.max(metres, texelM * 0.75) / tileM,
+  };
+}
+
 /** How far round a building the ground counts as built up, metres. */
 const TOWN_M = 90;
 

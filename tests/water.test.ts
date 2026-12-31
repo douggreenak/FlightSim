@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import data from '../public/data/water.json';
-import { bends, curveLine, islands } from '../src/terrain/water';
+import { bends, curveLine, islands, maskReach } from '../src/terrain/water';
+import { tileWidthM, tileXY } from '../src/terrain/tiles';
 
 describe('water outlines', () => {
   it('include the Tanana and Chena near Fairbanks as closed rings', () => {
@@ -68,5 +69,33 @@ describe('islands', () => {
   });
   it('keeps separate rings as water', () => {
     expect(islands([square(0, 0, 1), square(5, 5, 1)])).toEqual([false, false]);
+  });
+});
+
+describe('the shore band beside mapped water (#210)', () => {
+  // The Chena at Fairbanks, at every zoom a tile of it is drawn at.
+  const at = (z: number) => {
+    const p = tileXY({ lat: 64.84, lon: -147.7 }, z);
+    return tileWidthM({ z, x: Math.floor(p.x), y: Math.floor(p.y) });
+  };
+  it('reaches the same number of metres whatever the tile size, until a texel is wider than that', () => {
+    for (const z of [15, 14]) {
+      const { step } = maskReach(4.5, at(z), 256);
+      expect(step * at(z)).toBeCloseTo(Math.max(4.5, (at(z) / 256) * 0.75), 6);
+    }
+    // At zoom 16 and the four times finer mask near roads, the reach is the asked one.
+    expect(maskReach(4.5, at(16), 1024).step * at(16)).toBeCloseTo(4.5, 6);
+    // The old reach, three and a half texels, was seven times wider on a zoom-13 tile than on a zoom-16 one.
+    const old = (z: number) => 3.5 * (at(z) / 256);
+    expect(old(13) / old(16)).toBeCloseTo(8);
+    const now = (z: number) => maskReach(4.5, at(z), 256).step * at(z);
+    expect(now(13) / now(16)).toBeLessThan(old(13) / old(16) / 2);
+  });
+  it('blurs to the same width in metres on masks of any size', () => {
+    const width = (z: number, px: number) => (at(z) / px) * 2 ** maskReach(14, at(z), px).lod;
+    expect(width(16, 256)).toBeCloseTo(14, 3);
+    expect(width(15, 1024)).toBeCloseTo(14, 3);
+    // A coarse tile cannot be blurred less than it was drawn.
+    expect(maskReach(5, at(13), 256).lod).toBe(0);
   });
 });

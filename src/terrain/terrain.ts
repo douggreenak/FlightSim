@@ -12,7 +12,7 @@ import { createTreeKinds, type Placed } from './trees';
 import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
-import { createWater, type Water } from './water';
+import { createWater, maskReach, type Water } from './water';
 import { SUN_SHADOW_GLSL, TERRAIN_LAYER } from './sunShadow';
 import { createElevation, download, imagery, type Dem } from './source';
 import { GROUP, remoteVegetation, type Slice } from './vegetation';
@@ -81,8 +81,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
+  const dress = (mask: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    const drawn = (mask.image as { width?: number } | null)?.width ?? 1, width = drawn > 1 ? drawn : 256;
+    const reach = (metres: number) => maskReach(metres, tileM, width);
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: reach(25).lod }, bankLod: { value: reach(14).lod }, softLod: { value: reach(5).lod }, shoreStep: { value: reach(4.5).step } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -91,7 +93,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // The lite variant leaves out the finest layers of noise and most of the extra texture reads, for weak graphics chips.
     shader.fragmentShader = `
       ${lite ? '#define LITE\n#define BLUR3 blur3\n#define AROUND dot(blur3, vec3(0.299, 0.587, 0.114))' : '#define BLUR3 texture2D(map, vMapUv, 3.0).rgb\n#define AROUND dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114))'}
-      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM, meshM;
+      uniform float shallows, bankLod, softLod, shoreStep, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM, meshM;
       uniform vec3 coarseGain;
       // The curve that takes the Sentinel pictures to the look of the USGS ones (see match.ts).
       const float CURVE[${KNOT_COUNT + 1}] = float[${KNOT_COUNT + 1}](${CURVE_KNOTS.map(k => k.toFixed(3)).join(', ')});
@@ -219,27 +221,40 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (townMask > 0.0) {
         float avg = dot(texture2D(map, vMapUv, 2.5).rgb, vec3(0.299, 0.587, 0.114));
         vec2 wob = vAt.xz + (vec2(grain(vAt.xz / 31.0), grain(vAt.zx / 29.0)) - 0.5) * 12.0;
-        vec2 lotAt = floor(wob / 17.0);
+        // Lots are not all one size: each 72 m block is one big lot, or is split into two, three or four ways, its grid
+        // shifted so that the lines of neighbouring blocks do not run on into one another.
+        vec2 blockAt = floor(wob / 72.0);
+        float split = speck(blockAt + 41.0);
+        float cell = split < 0.22 ? 72.0 : split < 0.5 ? 36.0 : split < 0.78 ? 24.0 : 18.0;
+        vec2 shift = vec2(speck(blockAt + 5.0), speck(blockAt + 9.0)) * cell;
+        vec2 inCell = (wob + shift) / cell;
+        vec2 lotAt = floor(inCell) + blockAt * 31.0;
         float kind = speck(lotAt + 3.0);
         float keep = smoothstep(0.05, 0.1, avg) * (1.0 - smoothstep(0.46, 0.62, avg));
-        float scale = 0.6 + 2.0 * min(avg, 0.4);
+        // The photo's brightness is kept; a lot only turns it a little lighter or darker, so cells do not stand out as squares.
+        float scale = 0.7 + 1.3 * min(avg, 0.4);
         // Parking: dark asphalt, stalls painted across the middle of the lot, aisles either side.
-        vec2 inLot = fract(wob / 17.0);
+        vec2 inLot = fract(inCell);
         float stalls = 1.0 - smoothstep(0.0, 0.06, min(fract(wob.x / 2.7), 1.0 - fract(wob.x / 2.7)));
         stalls *= step(0.2, inLot.y) * step(inLot.y, 0.8) * (1.0 - smoothstep(0.3, 0.9, fwidth(wob.x / 2.7))) * (1.0 - smoothstep(30.0, 250.0, length(vAt - cameraPosition)));
         vec3 lot = vec3(0.15, 0.155, 0.16) * (0.8 + 0.45 * grain(vAt.xz / 2.3)) * scale;
         lot = mix(lot, vec3(0.55, 0.55, 0.52), stalls * 0.5);
         // Lawns, cut in stripes and speckled with clover and dry blades; some yards are dry grass or bare gravel.
         float mow = (fract(dot(wob, vec2(0.7, 0.45)) / 4.5) < 0.5 ? 1.0 : -1.0) * (1.0 - smoothstep(0.1, 0.4, fwidth(dot(wob, vec2(0.7, 0.45)) / 4.5)));
-        vec3 lawn = vec3(0.15, 0.19, 0.075) * (0.7 + 0.5 * grain(vAt.xz / 5.0) + 0.25 * grain(vAt.xz / 1.3)) * scale * (1.0 + 0.07 * mow);
-        vec3 yard = mix(vec3(0.3, 0.27, 0.17), vec3(0.34, 0.32, 0.27), step(0.5, speck(lotAt + 11.0))) * (0.75 + 0.4 * grain(vAt.xz / 1.7) + 0.3 * grain(vAt.xz / 6.0)) * (0.7 + 1.0 * min(avg, 0.4));
+        vec3 lawn = vec3(0.145, 0.17, 0.085) * (0.7 + 0.5 * grain(vAt.xz / 5.0) + 0.25 * grain(vAt.xz / 1.3)) * scale * (1.0 + 0.07 * mow);
+        vec3 yard = mix(vec3(0.27, 0.25, 0.19), vec3(0.31, 0.3, 0.27), step(0.5, speck(lotAt + 11.0))) * (0.75 + 0.4 * grain(vAt.xz / 1.7) + 0.3 * grain(vAt.xz / 6.0)) * (0.7 + 0.8 * min(avg, 0.4));
         vec3 made = kind < 0.28 ? lot : kind < 0.62 ? lawn : yard;
+        // Less saturated and not further from the photo's brightness than a lot's own paving or grass would be.
+        float madeLight = dot(made, vec3(0.299, 0.587, 0.114));
+        made = mix(vec3(madeLight), made, 0.7);
+        made *= mix(1.0, clamp(avg / max(madeLight, 0.02), 0.6, 1.7), 0.35);
         // Fences and kerbs between the lots: a thin darker line, left out where it is too fine for the screen.
-        vec2 toEdge = min(inLot, 1.0 - inLot) * 17.0;
-        float fence = (1.0 - smoothstep(0.25, 0.6, min(toEdge.x, toEdge.y))) * (1.0 - smoothstep(0.3, 0.9, fwidth(wob.x / 17.0) * 17.0)) * 0.22;
+        vec2 toEdge = min(inLot, 1.0 - inLot) * cell;
+        float fence = (1.0 - smoothstep(0.25, 0.6, min(toEdge.x, toEdge.y))) * (1.0 - smoothstep(0.3, 0.9, fwidth(wob.x / cell) * cell)) * 0.16;
         made *= 1.0 - fence;
         float chosen = step(kind, 0.84);
-        ground.rgb = mix(ground.rgb, made, townMask * chosen * keep * 0.92);
+        // Half of the photo's own colour is kept: it holds the real shapes of the lots and lawns, only smeared.
+        ground.rgb = mix(ground.rgb, made, townMask * chosen * keep * 0.5);
         light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       }
 #endif
@@ -328,28 +343,54 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float crop = 0.0;
 #else
       float evenness = 1.0 - smoothstep(0.01, 0.035, abs(light - dot(texture2D(map, vMapUv, 2.0).rgb, vec3(0.299, 0.587, 0.114))));
-      float crop = evenness * smoothstep(0.004, 0.018, ground.g - max(ground.r, ground.b)) * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.5, 0.7, light));
+      // Hazy, pale fields in the pictures are bluish grey-green (haze lifts the blue, so green is not above both of the others);
+      // they count when greener than red by a margin and the picture is very smooth over a wide blur, which warm or neutral gravel,
+      // sand and concrete are not.
+      float excess = ground.g - max(ground.r, ground.b);
+      float calmWide = 1.0 - smoothstep(0.008, 0.02, abs(light - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114))));
+      float greenish = max(smoothstep(0.004, 0.018, excess), 0.85 * smoothstep(0.02, 0.05, ground.g - ground.r) * calmWide * (1.0 - smoothstep(0.65, 0.8, light)));
+      float crop = evenness * greenish * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.78, 0.92, light));
       crop = max(crop * 0.8, gCrop * vSure);
       crop *= (1.0 - mapped.g) * (1.0 - snow) * (1.0 - smoothstep(500.0, 700.0, vAt.y));
 #endif
       if (crop > 0.0) {
-        vec2 fieldAt = vAt.xz / vec2(430.0, 310.0) + 0.37;
+        // The edges of the fields wander a little, as ploughed and fenced land does, instead of running as ruled lines.
+        vec2 farmAt = vAt.xz + (vec2(texture2D(detailMap, vAt.xz / 210.0).r, texture2D(detailMap, vAt.zx / 175.0 + 0.2).r) - 0.5) * 34.0
+          + (vec2(texture2D(detailMap, vAt.xz / 47.0).r, texture2D(detailMap, vAt.zx / 53.0 + 0.5).r) - 0.5) * 7.0;
+        vec2 fieldAt = farmAt / vec2(430.0, 310.0) + 0.37;
         vec2 fid = floor(fieldAt), fin = fract(fieldAt);
         float kind = speck(fid + 21.0), across = step(0.5, speck(fid + 3.0));
+        // The far half of some fields has another crop (a second tint), cut off along a wavering line.
+        float second = step(0.62, speck(fid + 33.0)) * smoothstep(-0.03, 0.03, (across > 0.5 ? fin.x : fin.y) - (0.35 + 0.3 * speck(fid + 37.0)) + (grain(farmAt / 55.0) - 0.5) * 0.05);
+        float kind2 = mix(kind, speck(fid + 51.0), second);
         // Green crop or hay, ripe or cut straw, and tilled earth.
-        vec3 tint = kind < 0.42 ? vec3(0.9, 1.22, 0.72) : kind < 0.72 ? vec3(1.3, 1.14, 0.66) : vec3(1.12, 0.94, 0.78);
-        float spacing = (kind < 0.42 ? 3.0 : kind < 0.72 ? 6.0 : 1.6) + speck(fid + 9.0) * 2.0;
-        float rows = (across > 0.5 ? vAt.x : vAt.z) / spacing;
+        vec3 tint = kind2 < 0.42 ? vec3(0.9, 1.22, 0.72) : kind2 < 0.72 ? vec3(1.3, 1.14, 0.66) : vec3(1.12, 0.94, 0.78);
+        float spacing = (kind2 < 0.42 ? 3.0 : kind2 < 0.72 ? 6.0 : 1.6) + speck(fid + 9.0) * 2.0;
+        // Rows run across or along the field, a little off square.
+        float lean = (speck(fid + 61.0) - 0.5) * 0.12;
+        vec2 along = across > 0.5 ? vec2(1.0, lean) : vec2(lean, 1.0);
+        float rows = dot(farmAt, normalize(along)) / spacing;
         float rowed = (abs(fract(rows) - 0.5) * 4.0 - 1.0) * (1.0 - smoothstep(0.3, 0.8, fwidth(rows)));
         // Mown fields show broad light and dark stripes, as the mower went up and down.
-        float mowed = (fract(rows / 3.0) < 0.5 ? 1.0 : -1.0) * step(0.42, kind) * step(kind, 0.72) * (1.0 - smoothstep(0.1, 0.35, fwidth(rows / 3.0)));
+        float mowed = (fract(rows / 3.0) < 0.5 ? 1.0 : -1.0) * step(0.42, kind2) * step(kind2, 0.72) * (1.0 - smoothstep(0.1, 0.35, fwidth(rows / 3.0)));
+        // Row by row the drill passes are too fine to see from a few hundred feet up, but the machine's swaths (about 12 rows
+        // wide, some of them a shade different where it overlapped or skipped) still are, to a few kilometres.
+        float swathAt = rows / 12.0;
+        float swaths = (speck(vec2(floor(swathAt), fid.x * 7.0 + fid.y)) - 0.5) * (1.0 - smoothstep(0.15, 0.6, fwidth(swathAt)));
         float far0 = 1.0 - smoothstep(3000.0, 9000.0, far);
-        float lum = 1.0 + (speck(fid + 7.0) - 0.5) * 0.5 + (grain(vAt.xz / 70.0) - 0.5) * 0.3 * far0;
-        // The strip of grass and a track round each field.
+        float lum = 1.0 + (speck(fid + 7.0) - 0.5) * 0.5 + (grain(farmAt / 70.0) - 0.5) * 0.3 * far0 + (grain(farmAt / 18.0) - 0.5) * 0.12 * far0;
+        // The strip of grass and a track round each field, and on some sides a hedge or a fence line of shrubs.
         vec2 edgeM = min(fin, 1.0 - fin) * vec2(430.0, 310.0);
-        float strip = 1.0 - smoothstep(2.0, 6.0, min(edgeM.x, edgeM.y));
-        vec3 field = rich * tint * lum * (1.0 + rowed * 0.16 + mowed * 0.1);
+        float edgeD = min(edgeM.x, edgeM.y);
+        float strip = 1.0 - smoothstep(2.0, 6.0, edgeD);
+        float hedged = step(0.4, speck(fid + 71.0));
+        float hedge = (1.0 - smoothstep(0.8, 2.6, abs(edgeD - 2.0))) * hedged * (1.0 - smoothstep(0.3, 0.9, fwidth(edgeD) / 2.0));
+        // Pale, hazy fields in the pictures are darker and more saturated on the ground.
+        float washed = smoothstep(0.42, 0.7, light);
+        vec3 field = rich * tint * lum * (1.0 + rowed * 0.2 + mowed * 0.12 + swaths * 0.3) * (1.0 - 0.32 * washed);
+        field = mix(field, vec3(dot(field, vec3(0.299, 0.587, 0.114))) + (field - vec3(dot(field, vec3(0.299, 0.587, 0.114)))) * 1.5, washed * 0.6);
         field = mix(field, rich * vec3(0.92, 1.05, 0.78), strip);
+        field = mix(field, rich * vec3(0.5, 0.68, 0.42), hedge * 0.75);
         rich = mix(rich, field, crop * 0.85);
       }
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
@@ -629,7 +670,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
       // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
       land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), (1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8);
-      float wet = smoothstep(0.25, 0.75, mapped.r);
+      // The edge of mapped water is a short gradient (a few metres whatever the tile's size), not one pixel wide.
+      float wet = smoothstep(0.2, 0.8, mix(mapped.r, texture2D(waterMask, vMapUv, softLod).r, 0.6));
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, track, gravel, asphalt, painted lines.
       float road = smoothstep(0.44, 0.5, mapped.b);
@@ -674,11 +716,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Only nearby: far off, the coarse pictures turn dark forest into sheets of false lake.
       float close = 1.0 - smoothstep(7000.0, 14000.0, length(vAt - cameraPosition));
       // Not among buildings, where dark patches are their shadows.
-      wet = max(wet, level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.012, 0.026, around)) * (1.0 - smoothstep(0.014, 0.026, broad)));
+      // Pond weed and reflections make a few bright specks in a dark pond; the wider tone decides, so a pond is not sprinkled with land.
+      float pondTone = mix(around, broad, 0.5);
+      float guessed = level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.014, 0.03, pondTone)) * (1.0 - smoothstep(0.014, 0.026, broad));
+      guessed = clamp(guessed * 1.5, 0.0, 1.0);
+      wet = max(wet, guessed);
       // The picture's water often reaches past the mapped shore, and would show as a dark rim.
-      vec2 texel = vec2(3.5 / 256.0, 0.0);
+      vec2 texel = vec2(shoreStep, 0.0);
 #ifdef LITE
-      float shore = max(mapped.r, texture2D(waterMask, vMapUv, 1.6).r * 1.6);
+      float shore = max(mapped.r, texture2D(waterMask, vMapUv, softLod).r * 1.6);
 #else
       float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
         max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
@@ -699,7 +745,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Its true colour, without the warming meant for grass and brush.
       rich = mix(rich, vec3(light) * vec3(1.06, 1.0, 0.9), silt);
       // Mapped water: the bank is dark and wet just outside it, and the water is shallow and greener inside it.
-      float inland = texture2D(waterMask, vMapUv, 2.5).r;
+      float inland = texture2D(waterMask, vMapUv, bankLod).r;
       float depth = smoothstep(0.55, 0.95, inland);
       land *= 1.0 - 0.3 * smoothstep(0.03, 0.3, inland) * (1.0 - wet) * (1.0 - 0.6 * snow);
       if (wet > 0.0) {
@@ -741,14 +787,27 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Ponds a few hundred metres apart differ too: the third term turns on a scale of single small bodies.
         float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.45 + grain(vAt.zx / 640.0) * 0.3 + grain(vAt.xz / 140.0 + 9.1) * 0.25;
         float deep = smoothstep(0.55, 1.0, texture2D(waterMask, vMapUv, shallows).r) * known + (1.0 - known) * 0.15;
+        // Where the picture is dark flooded ground on both sides of the mapped outline, there is no shallows band to show: it
+        // would end at the outline in a ruled line.
+        deep = mix(deep, 1.0, guessed * 0.85);
         vec3 bed = mix(vec3(0.006, 0.024, 0.045), vec3(0.016, 0.04, 0.034), smoothstep(0.35, 0.75, murk));
-        bed += vec3(0.04, 0.055, 0.04) * (1.0 - deep) * (0.5 + murk);
+        // Shallows are lighter and warmer, and show the bottom.
+        bed += vec3(0.05, 0.066, 0.048) * (1.0 - deep) * (0.5 + murk);
+        // What the water shows of the picture is its broad tone only: grass blades, shadows and speckle the noise
+        // added to the ground above are not on the water, and a lake is not black with yellow dots.
+        vec3 tone = clamp(BLUR3, vec3(0.012), vec3(0.26));
+        float toneLight = dot(tone, vec3(0.299, 0.587, 0.114));
+        vec3 underwater = vec3(toneLight) * vec3(0.9, 1.0, 0.95) + (tone - toneLight) * 0.4;
         float mirror = clamp((0.05 + 0.95 * fresnel + 0.3 * low) * mix(1.0, 0.65 + 0.6 * gusts, smoothstep(1.0, 6.0, blow)) * mix(1.0, 0.85, rough), 0.0, 0.97);
-        vec3 open = mix(mix(vec3(light), rich, 0.5) * 0.35 + bed, sky, mirror);
+        vec3 open = mix(underwater * 0.38 + bed, sky, mirror);
         // Toward the shore the bottom shows through: the picture's own colour takes over from the mirrored sky, so the
         // water meets the bank in one tone instead of ending in a dark outline. Guessed ponds, with no shore known, keep the picture.
         float margin = (1.0 - deep) * (1.0 - fresnel);
-        open = mix(open, rich * vec3(0.78, 0.86, 0.8) + vec3(0.0, 0.012, 0.01), clamp(margin * 0.5 + (1.0 - known) * 0.25, 0.0, 0.6) * (1.0 - 0.5 * mirror));
+        open = mix(open, mix(rich, underwater * 1.5, 0.45) * vec3(0.8, 0.88, 0.8) + vec3(0.0, 0.014, 0.012), clamp(margin * 0.6 + (1.0 - known) * 0.25, 0.0, 0.65) * (1.0 - 0.5 * mirror));
+        // Right at the mapped edge the water takes the bank's own tone, and turns to water over a few metres: where the
+        // picture beside the outline is dark (flooded wood, shadow) a light shallows band would end in a ruled line.
+        float atEdge = (1.0 - smoothstep(0.55, 0.95, texture2D(waterMask, vMapUv, softLod).r)) * known * (1.0 - guessed);
+        open = mix(open, land * max(diffuse, vec3(0.25)) * 0.92, atEdge * (1.0 - mirror * 0.4) * 0.85);
         // The sun's glitter. Far off it is the whole spread of slopes seen together (an anisotropic GGX lobe with
         // the Cox and Munk widths); close to, the ripples themselves throw single flashes.
         float far2 = length(vAt - cameraPosition);
@@ -790,7 +849,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // After dark the water is hardly lighter than the land: the sky colours meant for dusk would make it glow.
         open *= mix(1.0, 0.4, 1.0 - smoothstep(-0.22, -0.07, sunDir.y));
         // The tint applied to the ground at dusk is already in the sky colours.
-        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet * mix(0.75, 1.0, known));
+        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet * mix(0.88, 1.0, known));
       }
       // Sand and gravel at the water's edge is wet, and darker for it.
       land *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * smoothstep(0.35, 0.65, shore) * (1.0 - wet));
@@ -1026,7 +1085,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
       const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
+      material.onBeforeCompile = dress(wet ?? dry, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
