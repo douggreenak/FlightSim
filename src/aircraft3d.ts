@@ -28,7 +28,7 @@ function texture(name: string) {
 }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
-async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glass?: string; glow?: { on: string; map: string };
+async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glass?: string; albedo?: number; glow?: { on: string; map: string };
   /** Colours for surfaces the model left plain, by material number. */
   trim?: Record<number, string> }) {
   const [gltf, list] = await Promise.all([
@@ -41,7 +41,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
     const solid = info.glass && !!paint.solidGlass;
     const see = !solid && (info.glass || info.opacity < 1 || !!info.decal);
-    const m = new THREE.MeshStandardMaterial({
+    // Glass and paint get a clear coat; the glass also catches light at grazing angles (below).
+    const Standard = solid || (paint.albedo && !info.map && !info.glass) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+    const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
       map: info.map ? texture(info.map) : null,
       envMap,
@@ -59,6 +61,30 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     });
     // The Cessna's glass is painted green in its file: tinted windows are a dark blue grey.
     if (solid && paint.glass) m.color.set(paint.glass);
+    if (solid) {
+      const glass = m as THREE.MeshPhysicalMaterial;
+      glass.clearcoat = 1;
+      glass.clearcoatRoughness = 0.04;
+      glass.envMapIntensity = 1.5;
+      // Flat dark glass reads as a decal: lighten it toward the edges of each pane, where a real one reflects the sky.
+      const fresnel = { value: 1 };
+      m.userData.fresnel = fresnel;
+      m.onBeforeCompile = shader => {
+        shader.uniforms.fresnel = fresnel;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float fresnel;')
+          .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+          float rim = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
+          gl_FragColor.rgb += fresnel * (0.05 + 0.4 * pow(rim, 3.0)) * vec3(0.55, 0.68, 0.8);`);
+      };
+    }
+    // Pure white paint is blown out in full sun, and flat; a touch grey with a clear coat gives it depth.
+    else if (paint.albedo && !info.map && !info.glass && info.color.every(c => c > 0.8)) {
+      m.color.multiplyScalar(paint.albedo);
+      const coat = m as THREE.MeshPhysicalMaterial;
+      coat.clearcoat = 0.6;
+      coat.clearcoatRoughness = 0.12;
+    }
     const trim = paint.trim?.[number];
     if (trim) {
       m.color.set(trim);
@@ -94,7 +120,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   };
   const reflect = materials.map(m => m.envMapIntensity);
   /** The sky reflected in the paint goes out with the daylight. */
-  const darken = (dark: number) => materials.forEach((m, i) => (m.envMapIntensity = reflect[i] * (1 - 0.85 * dark)));
+  const darken = (dark: number) => materials.forEach((m, i) => {
+    m.envMapIntensity = reflect[i] * (1 - 0.85 * dark);
+    if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
+  });
   return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken };
 }
 
@@ -124,19 +153,24 @@ function halo(colour: string) {
 /** How dark it is, 0 to 1: glare shows far more at night. */
 export function setLampGlare(dark: number) {
   for (const material of halos) material.opacity = 0.02 + 0.95 * dark;
+  // By day a lamp is a tinted lens that takes the sun's shading; it glows of itself only as the light goes.
+  for (const material of lenses) material.emissiveIntensity = 0.12 + 0.88 * dark;
 }
+const lenses: THREE.MeshStandardMaterial[] = [];
 
 /** Red and green wingtips, a white tail light and a flashing beacon. */
 function lamps(group: THREE.Group, tip: [number, number, number], tail: [number, number, number], top: [number, number, number], size: number) {
   const lamp = (colour: string, at: [number, number, number], r = size) => {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: colour }));
+    const lens = new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).multiplyScalar(0.5), emissive: colour, emissiveIntensity: 1, roughness: 0.25, metalness: 0 });
+    lenses.push(lens);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), lens);
     mesh.position.set(...at);
     mesh.add(halo(colour));
     group.add(mesh);
     return mesh;
   };
-  const red = lamp('#ff2020', [-tip[0], tip[1], tip[2]]);
-  const green = lamp('#20ff50', tip);
+  const red = lamp('#ff2020', [-tip[0], tip[1], tip[2]], size * 0.7);
+  const green = lamp('#20ff50', tip, size * 0.7);
   // The tail lamp is a far smaller lens than those at the tips.
   const stern = lamp('#ffffff', tail, size * 0.5);
   const strobes = [-1, 1].map(side => lamp('#eef4ff', [side * tip[0], tip[1], tip[2] + size * 2.5], size * 1.6));
@@ -301,7 +335,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   };
 
   void Promise.all([
-    load('c172', envMap, { roughness: 0.3, env: 0.8, solidGlass: true, glass: '#27333d' }),
+    load('c172', envMap, { roughness: 0.3, env: 0.8, albedo: 0.9, solidGlass: true, glass: '#27333d' }),
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, { roughness: 0.75, env: 0.35, trim: { 2: '#7b766d', 11: '#8d877c', 15: '#7b766d', 23: '#8d877c' } }),
   ]).then(([a, b]) => {
