@@ -21,8 +21,9 @@ describe('tiles', () => {
     expect(children(home)).toHaveLength(4);
   });
   it('shares elevation tiles between map tiles', () => {
-    expect(demTile({ z: 15, x: 2925, y: 8567 })).toEqual({ z: 11, x: 182, y: 535 });
+    expect(demTile({ z: 15, x: 2925, y: 8567 })).toEqual({ z: 12, x: 365, y: 1070 });
     expect(demTile({ z: 8, x: 22, y: 66 })).toEqual({ z: 6, x: 5, y: 16 });
+    expect(demTile({ z: 13, x: 731, y: 2141 })).toEqual({ z: 11, x: 182, y: 535 });
   });
   it('decodes elevation', () => expect(decodeHeight(128, 133, 128)).toBe(133.5));
 });

@@ -4,8 +4,8 @@ export interface Tile { z: number; x: number; y: number }
 
 export const MIN_ZOOM = 8;
 export const MAX_ZOOM = 15;
-/** Finest elevation used (about 33 m a pixel near Fairbanks), to limit downloads. */
-export const DEM_ZOOM = 11;
+/** Finest elevation used (about 17 m a pixel in interior Alaska), to limit downloads. */
+export const DEM_ZOOM = 12;
 
 /** The elevation tile used for a map tile: one covers at least 16, to limit downloads. */
 export function demTile({ z, x, y }: Tile): Tile {
