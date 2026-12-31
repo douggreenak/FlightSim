@@ -52,6 +52,9 @@ export function circuit(runwayM: number) {
 }
 
 /** Other people's Cessnas flying touch-and-goes at Fairbanks, into the wind. */
+/** Another aircraft, as the navigation display's traffic overlay shows it. */
+export interface Traffic { lat: number; lon: number; altFt: number; climbFpm: number }
+
 export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Airport[], wheelsBelow: number) {
   const group = new THREE.Group();
   const field = airports.find(a => a.id === 'FAI');
@@ -75,9 +78,12 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
     return { body, light, share };
   });
   let windFrom = 38, loaded = false;
+  /** Where the circuit aircraft are now, for the 737's traffic display: only while they are drawn. */
+  const traffic: Traffic[] = [];
 
   return {
     group,
+    traffic,
     setWind(from: number, kts: number) {
       windFrom = kts > 3 ? from : 38;
     },
@@ -87,6 +93,7 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
       loaded = true;
     },
     update(at: LatLon, show: boolean) {
+      traffic.length = 0;
       group.visible = show && loaded && !!small && !!main && distanceNm(at, small.ends[0]) < SHOW_NM;
       if (!group.visible) return;
       // Land on whichever end faces the wind, and keep the circuit away from the main runway.
@@ -108,6 +115,9 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
         body.position.y = ground + p.h + wheelsBelow;
         // A little nose-up in the air, level when rolling.
         body.rotation.set(Math.atan(p.climb) + (p.h > 1 ? 0.04 : 0), Math.atan2(-ahead.x, -ahead.z), p.bank * side * 0.24);
+        // Latitude and longitude from the metres offset from the runway end, near enough over a few kilometres.
+        const east = body.position.x - start.x, south = body.position.z - start.z;
+        traffic.push({ lat: a.lat - south / 111195, lon: a.lon + east / (111195 * Math.cos((a.lat * Math.PI) / 180)), altFt: (ground + p.h) / M_PER_FT, climbFpm: p.climb * SPEED * 196.85 });
         light.visible = near && (now * 1.2 + i * 0.4) % 1 < 0.08;
       });
     },

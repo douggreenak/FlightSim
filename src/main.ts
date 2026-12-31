@@ -42,7 +42,7 @@ import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { eicas, SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, createAltAlert, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
+import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, EICAS_AT, createAltAlert, eicas, toggleEicas, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
 import { createTerrainOverlay } from './ui/terrainMap';
 import { allMessages, masterCaution } from './ui/engineDisplay';
 import { createSystems737, LAMPS } from './sim/systems737';
@@ -307,6 +307,8 @@ async function main() {
   // the heaviest 2D drawing there is, and the texture upload that follows is the heaviest copy.
   const GLASS_MS = 40;
   let glassAt = -1e9;
+  /** How long the 737's glass takes to draw, milliseconds (moving average), for the cost read-out. */
+  let glassMs = 0;
   const terrainOverlay = createTerrainOverlay((p, z) => scene.mapHeightAt(p, z)), altAlert = createAltAlert();
   // Inside the cockpit, the flat instrument panel over the view, or outside.
   let view: View = 'cockpit';
@@ -1030,6 +1032,10 @@ async function main() {
     press: () => ndSwitch(key),
   }));
   jetDials.push({
+    at: glassAt3(0.208, EICAS_AT.x, EICAS_AT.y), radius: 0.012,
+    tip: () => `Engine display page: ${eicas.page === 'eng' ? 'engines' : 'systems (fuel, electrics, hydraulics, brakes)'} · click for ${eicas.page === 'eng' ? 'systems' : 'engines'}`,
+    press: toggleEicas,
+  }, {
     at: glassAt3(-0.567, MINS_AT.x, MINS_AT.y), radius: 0.02,
     tip: () => (pfd.dh === null ? 'Radio minimums off · click to set them' : `Radio minimums ${pfd.dh} ft · scroll to change (Shift: 50 ft), click to switch off`),
     turn: (step, big) => stepMinimums(step, big), press: toggleMinimums,
@@ -1044,10 +1050,12 @@ async function main() {
   /** The display switch under a point of the flat panel, if any. */
   const switchAt = (x: number, y: number) => ND_SWITCHES.find((_, i) => Math.abs(x - SCREEN_W - ND_SWITCH_X[i]) < ND_SWITCH_W / 2 && Math.abs(y - ND_SWITCH_Y) < 10)?.[0];
   const onMinimums = (x: number, y: number) => Math.abs(x - MINS_AT.x) < MINS_AT.w / 2 && Math.abs(y - MINS_AT.y) < MINS_AT.h / 2;
+  const onEicas = (x: number, y: number) => Math.abs(x - 2 * SCREEN_W - EICAS_AT.x) < EICAS_AT.w / 2 && Math.abs(y - EICAS_AT.y) < EICAS_AT.h / 2;
   flatPanel.addEventListener('click', e => {
     if (!aircraft.jet || view === 'cockpit') return;
     const { x, y } = flatSpot(e);
     if (onMinimums(x, y)) { cycleMinimums(); return; }
+    if (onEicas(x, y)) { toggleEicas(); return; }
     const key = switchAt(x, y);
     if (key) { ndSwitch(key); return; }
     if (x < SCREEN_W || x >= 2 * SCREEN_W || y < 280) return;
@@ -1057,11 +1065,11 @@ async function main() {
   flatPanel.addEventListener('pointermove', e => {
     const { x, y } = flatSpot(e);
     const jetFlat = aircraft.jet && view !== 'cockpit';
-    const key = jetFlat ? switchAt(x, y) : undefined, mins = jetFlat && onMinimums(x, y);
+    const key = jetFlat ? switchAt(x, y) : undefined, mins = jetFlat && onMinimums(x, y), page = jetFlat && onEicas(x, y);
     const foot = jetFlat && x >= SCREEN_W && x < 2 * SCREEN_W && y >= 280;
-    flatPanel.title = key ? `Navigation display: click to switch ${ND_SWITCHES.find(([k]) => k === key)![1]} ${onOff(!nd[key])}`
+    flatPanel.title = page ? 'Engine display: click to switch between engines and systems' : key ? `Navigation display: click to switch ${ND_SWITCHES.find(([k]) => k === key)![1]} ${onOff(!nd[key])}`
       : mins ? 'Radio minimums: click for the next setting' : foot ? (x < 1.5 * SCREEN_W ? `Navigation display: click for ${nd.map ? 'VOR' : 'MAP'}` : 'Navigation display: click to change range') : '';
-    flatPanel.style.cursor = foot || mins ? 'pointer' : '';
+    flatPanel.style.cursor = foot || mins || page ? 'pointer' : '';
   });
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials(), ...pedestalRadios(), ...switchDials()] : cessnaDials), scene.project);
 
@@ -1269,6 +1277,7 @@ async function main() {
     const glassDue = aircraft.jet && now - glassAt >= GLASS_MS;
     if (glassDue) {
       glassAt = now;
+      const drawBegan = performance.now();
       const { set, shown } = readAltimeter(s.altFt);
       drawPanel737(panel, {
         lnav: gpsDrives, minimums: pfd.dh, alert: altAlert(s.altFt, autopilot.modes.alt),
@@ -1279,6 +1288,7 @@ async function main() {
         map: {
           navaids, airports, route: gpsBox.gps.route, variation, wind: windNow,
           leg: route && gpsBox.following ? { to: route.to, nm: route.distanceNm } : null,
+          traffic: nd.tfc ? scene.traffic() : [],
           terrain: nd.map && nd.terr ? terrainOverlay.grid(s, s.headingTrue, ndRange(), now) : null, tuned: [tuned[0].mystery ? null : tuned[0].station?.id ?? null, tuned[1].mystery ? null : tuned[1].station?.id ?? null],
           // The course set on the first receiver, through its station, as on the map.
           course: !gpsDrives && !tuned[0].mystery && tuned[0].station && hasAzimuth(tuned[0].station)
@@ -1292,6 +1302,7 @@ async function main() {
           return { ...r, id: gpsShown ? `GPS ${route.to}` : mystery || !station ? '' : station.id, bearing: bearingTo(tuned[i]), dme: gpsShown ? route.distanceNm : miles[i] };
         }),
       });
+      glassMs += (performance.now() - drawBegan - glassMs) * 0.1;
     } else if (!aircraft.jet) drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, flownS,
@@ -1325,7 +1336,7 @@ async function main() {
     }
     // Lets scripts wait for the scenery before taking a picture.
     document.body.dataset.flight = [s.ias, s.aglFt, s.headingTrue, s.pitch, s.roll, s.onGround].map(v => Math.round(Number(v))).join(' ');
-    document.body.dataset.cost = scene.cost();
+    document.body.dataset.cost = scene.cost() + (aircraft.jet ? `, 737 glass ${glassMs.toFixed(1)} ms per redraw (every ${GLASS_MS} ms)` : '');
     document.body.dataset.busy = String(scene.busy());
     // And lets them check what every control does (tools/controls.mjs).
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,

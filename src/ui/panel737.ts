@@ -1,4 +1,4 @@
-import { angleDiff, wrap360, type LatLon } from '../nav/geo';
+import { angleDiff, distanceNm, wrap360, type LatLon } from '../nav/geo';
 import { hasAzimuth, isFrontLoc, type Navaid, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
 import { allMessages, engineFigures, wobble, type Message } from './engineDisplay';
@@ -76,6 +76,8 @@ export interface NdMap {
   leg?: { to: string; nm: number } | null;
   /** Ground heights round the aircraft for the terrain overlay; null when it is switched off. */
   terrain?: TerrainGrid | null;
+  /** Other aircraft in the air near enough to show, with the TFC switch. */
+  traffic?: { lat: number; lon: number; altFt: number; climbFpm: number }[];
 }
 
 /** Ranges the navigation display's selector steps through, nautical miles to the edge of the arc. */
@@ -83,14 +85,14 @@ export const ND_RANGES = [5, 10, 20, 40, 80, 160, 320];
 
 /**
  * The navigation display's switches: MAP or the centred VOR rose, the range, and what the map shows:
- * the terrain (TERR), the route's waypoints (WPT), airports (ARPT) and radio stations (STA).
+ * the terrain (TERR), the route's waypoints (WPT), airports (ARPT), radio stations (STA) and other aircraft (TFC).
  * Air traffic (TFC) is not here: there is none in this simulator to show.
  */
-export const nd = { map: true, range: 3, terr: true, wpt: true, arpt: true, sta: true };
-export type NdSwitch = 'terr' | 'wpt' | 'arpt' | 'sta';
-export const ND_SWITCHES: [NdSwitch, string][] = [['terr', 'TERR'], ['wpt', 'WPT'], ['arpt', 'ARPT'], ['sta', 'STA']];
+export const nd = { map: true, range: 3, terr: true, wpt: true, arpt: true, sta: true, tfc: true };
+export type NdSwitch = 'terr' | 'wpt' | 'arpt' | 'sta' | 'tfc';
+export const ND_SWITCHES: [NdSwitch, string][] = [['terr', 'TERR'], ['wpt', 'WPT'], ['arpt', 'ARPT'], ['sta', 'STA'], ['tfc', 'TFC']];
 /** Where the four switch legends sit along the foot of the glass (centres, in display pixels). */
-export const ND_SWITCH_Y = 336, ND_SWITCH_X = [142, 200, 258, 316], ND_SWITCH_W = 54;
+export const ND_SWITCH_Y = 336, ND_SWITCH_X = [142, 200, 258, 316, 84], ND_SWITCH_W = 54;
 export const ndSwitch = (name: NdSwitch) => { nd[name] = !nd[name]; };
 export const ndRange = () => ND_RANGES[nd.range];
 export function ndStep(step: number) { nd.range = Math.max(0, Math.min(ND_RANGES.length - 1, nd.range + step)); }
@@ -561,6 +563,17 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     });
   }
 
+  // Other aircraft, in the manner of a traffic display: an open diamond for what is far off, a filled one
+  // when it is close in range and height, the height difference in hundreds of feet and an arrow for a climb or descent.
+  if (nd.tfc) for (const t of m.traffic ?? []) {
+    const [x, y] = at(t, scale), rel = Math.round((t.altFt - s.altFt) / 100);
+    if (Math.abs(x) > r + 10 || y > 60 || y < -r - 10) continue;
+    const near = distanceNm(s, t) < 6 && Math.abs(rel) < 12;
+    shape(g, [[x, y - 7], [x + 5, y], [x, y + 7], [x - 5, y]], near ? INK : null, INK, 1.8);
+    if (Math.abs(t.climbFpm) > 500) line(g, x + 9, y + (t.climbFpm > 0 ? 3 : -3), x + 9, y + (t.climbFpm > 0 ? -4 : 4), INK, 1.8);
+    text(g, `${rel > 0 ? '+' : rel < 0 ? '-' : ''}${String(Math.abs(rel)).padStart(2, '0')}`, x, y + (rel >= 0 ? -15 : 17), 11, INK);
+  }
+
   // The aircraft's own symbol and the line it is flying; the track over the ground beside it when the wind blows it off.
   g.setLineDash([8, 6]); line(g, 0, -12, 0, -r, INK, 1.2); g.setLineDash([]);
   const drift = angleDiff(s.trackTrue, s.headingTrue);
@@ -612,7 +625,7 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     if (s.groundKts > 40) text(g, `${Math.round((m.leg.nm / s.groundKts) * 60)} MIN`, 440, 140, 13, MAGENTA, 'right');
   }
   // The display switches along the foot of the glass.
-  g.fillStyle = 'rgba(5,6,7,0.75)'; g.fillRect(ND_SWITCH_X[0] - 32, ND_SWITCH_Y - 10, ND_SWITCH_X[3] - ND_SWITCH_X[0] + 62, 20);
+  g.fillStyle = 'rgba(5,6,7,0.75)'; g.fillRect(Math.min(...ND_SWITCH_X) - 32, ND_SWITCH_Y - 10, Math.max(...ND_SWITCH_X) - Math.min(...ND_SWITCH_X) + 62, 20);
   for (const [i, [key, label]] of ND_SWITCHES.entries()) {
     const x = ND_SWITCH_X[i], on = nd[key];
     g.strokeStyle = on ? GREEN : GREY; g.lineWidth = 1.2; g.strokeRect(x - ND_SWITCH_W / 2, ND_SWITCH_Y - 8, ND_SWITCH_W - 4, 16);
@@ -731,7 +744,16 @@ function dial(g: G, x: number, y: number, r: number, value: number, max: number,
   text(g, shown, x + r + 7, y - 14, 16, INK, 'right');
 }
 
+export const toggleEicas = () => { eicas.page = eicas.page === 'eng' ? 'sys' : 'eng'; };
+/** The page button at the top of the engine display (display pixels). */
+export const EICAS_AT = { x: 196, y: 14, w: 52, h: 20 };
+function eicasButton(g: G) {
+  g.strokeStyle = GREY; g.lineWidth = 1.2; g.strokeRect(EICAS_AT.x - EICAS_AT.w / 2, EICAS_AT.y - EICAS_AT.h / 2, EICAS_AT.w, EICAS_AT.h);
+  text(g, eicas.page === 'eng' ? 'SYS' : 'ENG', EICAS_AT.x, EICAS_AT.y, 12, CYAN);
+}
+
 export function drawEngines(g: G, d: Panel737Data) {
+  eicasButton(g);
   if (eicas.page === 'sys' && d.sys) return drawSystems(g, d, d.sys);
   const { s } = d, t = d.t ?? 0;
   text(g, `TAT ${d.tat > 0 ? '+' : ''}${Math.round(d.tat)}c`, 8, 14, 13, CYAN, 'left');
@@ -800,7 +822,7 @@ export function drawEngines(g: G, d: Panel737Data) {
 function drawSystems(g: G, d: Panel737Data, sys: NonNullable<Panel737Data['sys']>) {
   const { snap } = sys, s = d.s;
   const sw = snap.switches;
-  text(g, 'SYSTEMS', 224, 14, 14, CYAN);
+  text(g, 'SYSTEMS', 110, 14, 14, CYAN);
   const heading = (name: string, x: number, y: number) => { text(g, name, x, y, 12, CYAN, 'left'); line(g, x, y + 9, x + 200, y + 9, GREY, 1); };
   const lamp = (ok: boolean, name: string, x: number, y: number, bad = AMBER) => text(g, name, x, y, 12, ok ? GREEN : bad, 'left');
   // Electrics.

@@ -720,7 +720,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit`;
   };
 
-  return { project, cost, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  return { project, cost, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {

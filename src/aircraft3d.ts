@@ -14,6 +14,8 @@ import { cloth, dress, splitByKind, type Facet, type Look } from './cabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
+import { cabinLight, shadeCabin } from './cabinShade';
+import { buildDecor } from './jetDecor';
 
 export type AircraftId = 'c172' | 'b738max';
 
@@ -141,6 +143,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   surfaces?: Record<number, Record<string, Surface>>;
   /** Materials of cabin lining and walls, given a fine woven grain. */
   lined?: number[];
+  /** A flight deck's own light and detail (see cabinShade.ts): which materials also get the stipple and mottling. */
+  cabin?: { detail: number[] };
+  /** Materials whose parts are too small to throw a shadow that is seen (switches, knobs, sockets): left out of the shadow picture, which saves drawing them twice. */
+  noShadow?: number[];
   /** Window glass, by material number, seen from inside: all but clear, so that nothing ghosts over what is beyond. */
   clear?: number[];
   /** Pictures to touch up, by file name. */
@@ -181,7 +187,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       opacity: solid ? 1 : info.glass ? (clear ? 0.05 : paint.tinted ?? 0.16) : info.opacity,
       depthWrite: !see,
       polygonOffset: !!info.decal,
-      polygonOffsetFactor: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
       // Cut-out parts of textures, without sorting trouble.
       alphaTest: info.map && !see ? 0.4 : info.decal ? 0.02 : 0,
     });
@@ -245,6 +252,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     }
     if (paint.grain?.includes(number)) m.map = clothGrain ??= cloth();
     m.name = String(number);
+    if (paint.cabin && !info.glass && !info.decal && !see) shadeCabin(m, !lowDetail && paint.cabin.detail.includes(number));
     if (paint.lined?.includes(number)) Object.assign(m, { bumpMap: liner(), bumpScale: 0.6 });
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
@@ -321,7 +329,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
           }
         });
       }
-      o.castShadow = !(o.material as THREE.Material).transparent;
+      o.castShadow = !(o.material as THREE.Material).transparent && !paint.noShadow?.includes(number);
       o.receiveShadow = true;
     }
   });
@@ -1414,6 +1422,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let master = false;
   /** The panels' backlighting follows the electrics: dark with no power. */
   let powered = true;
+  let decor: ReturnType<typeof buildDecor> | undefined;
+  /** The landing gear legs, wheels and links of the outside model: not drawn while they are folded inside. */
+  let gearParts: THREE.Object3D[] = [];
+  /** The skylight that fills the flight deck: less under cloud and gone at night. */
+  const skylight = () => { cabinLight.ambient.value = 0.95 * (1 - 0.94 * darkness) * (1 - 0.45 * murkiness); };
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
   // The dome over the Wi-Fi aerial, on the roof behind the wing: the model lacks it.
@@ -1516,6 +1529,16 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.013, 16).rotateZ(Math.PI / 2).translate(0, 0, 0.034), metal);
   gearLever.add(arm, wheel, hub);
   cockpit.add(slot, gearLever);
+  // Above the lever, the three green lamps that say each leg is down and locked, and a red one for the gear in transit.
+  const gearLamps = ([[0.381, 0.018], [0.371, 0.001], [0.391, 0.001], [0.381, 0.036]] as const).map(([x, y], i) => {
+    const material = new THREE.MeshBasicMaterial({ color: i < 3 ? '#0b2a10' : '#2a0a08', toneMapped: false });
+    const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.0052, 16), material);
+    const bezel = new THREE.Mesh(new THREE.CircleGeometry(0.0072, 16), new THREE.MeshBasicMaterial({ color: '#0a0a0c' }));
+    lamp.position.set(x, y, -0.7268);
+    bezel.position.set(x, y, -0.7271);
+    cockpit.add(bezel, lamp);
+    return material;
+  });
   // The captain, seen only as arms and knees when looking down, and the first officer in the right seat.
   cockpit.add(pilot(-0.5, false), pilot(0.5, true));
 
@@ -1540,7 +1563,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, lens: 0.85, ready: false,
+    group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, -0.02], down: 0.27, lens: 0.72, ready: false,
     // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
@@ -1559,10 +1582,17 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         inside?.backlit(powered ? darkness : 0);
       }
       overhead.show(m.lamps ?? [], 1, !!m.lampsAll);
+      // The gear lamps: green when it is down and locked, red while the legs are on the move.
+      const down = m.gear > 0.99, moving = m.gear > 0.01 && m.gear < 0.99;
+      for (let i = 0; i < 3; i++) gearLamps[i].color.set(down ? '#37ff55' : '#0b2a10');
+      gearLamps[3].color.set(moving ? '#ff3a24' : '#2a0a08');
       // Down for gear down, as the wheels go.
       gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
       const values = jetValues(m);
       model.drive(values, m.dt);
+      // About a third of the outside model's triangles are the landing gear: with it up and the bay doors shut, none is seen.
+      const folded = m.gear < 0.02;
+      if (!within && gearParts.length && gearParts[0].visible === folded) for (const part of gearParts) part.visible = !folded;
       bends.forEach((steps, side) => {
         pose(bent, steps, values);
         for (const { mesh, home } of tips[side]) mesh.position.copy(home).applyMatrix4(bent);
@@ -1593,11 +1623,14 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
       inside?.backlit(powered ? dark : 0);
+      decor?.night(dark);
+      skylight();
       reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(dark, murkiness));
     },
     murk(amount) {
       if (amount === murkiness) return;
       murkiness = amount;
+      skylight();
       outside?.darken(Math.max(darkness, amount));
       inside?.darken(Math.max(darkness, amount));
       reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(darkness, amount));
@@ -1613,10 +1646,11 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    gearParts = a.group.children.filter(n => (n.userData.anim as Step[] | undefined)?.some(step => step.v.startsWith('gear/gear[')));
     // The annunciators come lit in the model: leave only the dark, labelled panels, and light the master caution from the state.
     b.materials[4].visible = false;
     lenses = warningLenses(b.materials[7], base() + 'tex/max-Models-Cockpit-MCWS.webp');
@@ -1637,6 +1671,9 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     const solid: THREE.Mesh[] = [];
     b.group.traverse(o => { if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent) solid.push(o); });
     const top = (x: number, z: number, from: number) => castLocal(cockpit, solid, new THREE.Vector3(x, from, z), new THREE.Vector3(0, -1, 0))?.point.y;
+    decor = buildDecor((from, to) => castLocal(cockpit, solid, from, to));
+    cockpit.add(decor.group);
+    decor.night(darkness);
     for (const show of radios) {
       const y = top(show.plane.position.x, show.plane.position.z, -0.2);
       if (y !== undefined) show.plane.position.y = y + 0.0008;

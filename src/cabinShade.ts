@@ -1,0 +1,95 @@
+import * as THREE from 'three';
+
+/**
+ * How a flight deck is lit and textured beyond what its model carries. The 737 models' plastic is one
+ * flat colour per part and their cabin sits under a shell that shades the sun, so the lining went almost
+ * black by day. Two things are added to the standard material by a shader hook:
+ *  - cabin light: the skylight that comes in through the windows, as a soft fill that follows
+ *    the colour, texture and baked shade of each surface (the sun's own shadow stays);
+ *  - detail: a fine stipple that catches the light like moulded plastic, and a soft mottling of the
+ *    colour (wear, dust and the unevenness of paint), both projected from three sides of the part so that
+ *    they need no texture coordinates (the models' plain parts have none worth using).
+ */
+export const cabinLight = { ambient: { value: 0.95 }, bump: { value: 0.9 }, mottle: { value: 0.18 } };
+
+let grain: THREE.DataTexture | undefined;
+/** 128 pixels square, tiling: fine speckle in red and soft blobs in green. */
+export function stipple(): THREE.DataTexture {
+  if (grain) return grain;
+  const n = 128, data = new Uint8Array(n * n * 4);
+  let seed = 11;
+  const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const cells = (size: number) => {
+    const g = new Float32Array(size * size);
+    for (let i = 0; i < g.length; i++) g[i] = random();
+    return (x: number, y: number) => {
+      const fx = (x / n) * size, fy = (y / n) * size;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const s = (t: number) => t * t * (3 - 2 * t);
+      const at = (i: number, j: number) => g[(((j % size) + size) % size) * size + (((i % size) + size) % size)];
+      const a = at(x0, y0) * (1 - s(tx)) + at(x0 + 1, y0) * s(tx), b = at(x0, y0 + 1) * (1 - s(tx)) + at(x0 + 1, y0 + 1) * s(tx);
+      return a * (1 - s(ty)) + b * s(ty);
+    };
+  };
+  const fine = cells(64), blob = cells(8), mid = cells(16);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const o = (y * n + x) * 4;
+    const speckle = Math.min(1, Math.max(0, 0.5 + (random() - 0.5) * 0.8 + (fine(x, y) - 0.5) * 0.6));
+    data[o] = speckle * 255;
+    data[o + 1] = (0.65 * blob(x, y) + 0.35 * mid(x, y)) * 255;
+    data[o + 2] = 128;
+    data[o + 3] = 255;
+  }
+  grain = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+  grain.magFilter = THREE.LinearFilter;
+  grain.minFilter = THREE.LinearMipmapLinearFilter;
+  grain.generateMipmaps = true;
+  grain.anisotropy = 4;
+  grain.needsUpdate = true;
+  return grain;
+}
+
+/** Adds the cabin light, and the detail where asked, to a lit material. Safe to call once per material. */
+export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean) {
+  const prior = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    prior?.call(material, shader, renderer);
+    shader.uniforms.cabinAmbient = cabinLight.ambient;
+    if (detail) {
+      shader.uniforms.grainMap = { value: stipple() };
+      shader.uniforms.grainBump = cabinLight.bump;
+      shader.uniforms.grainMottle = cabinLight.mottle;
+    }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPart;\nvarying vec3 vPartN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = position;\nvPartN = normal;');
+    const planes = `
+      vec3 grainAt(vec3 p, vec3 w, float s) {
+        return texture2D(grainMap, p.yz * s).rgb * w.x + texture2D(grainMap, p.xz * s).rgb * w.y + texture2D(grainMap, p.xy * s).rgb * w.z;
+      }`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float cabinAmbient;
+        varying vec3 vPart;
+        varying vec3 vPartN;
+        ${detail ? `uniform sampler2D grainMap;\nuniform float grainBump;\nuniform float grainMottle;${planes}` : ''}`)
+      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+        ${detail ? `vec3 grainW = pow(abs(normalize(vPartN)), vec3(6.0));
+        grainW /= grainW.x + grainW.y + grainW.z;
+        vec3 broad = grainAt(vPart, grainW, 1.3);
+        diffuseColor.rgb *= 1.0 + (broad.g - 0.5) * grainMottle;` : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        ${detail ? `{
+          float height = grainAt(vPart, grainW, 17.0).r * grainBump * 0.0005;
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+          vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1) * faceDirection;
+          vec3 grad = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }` : ''}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * cabinAmbient * (0.9 + 0.1 * normal.y);`);
+  };
+  material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}`;
+}

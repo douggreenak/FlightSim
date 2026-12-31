@@ -133,3 +133,19 @@ describe('track over the ground', () => {
     expect(trackOf(-100, -100, 5)).toBeCloseTo(225, 6);
   });
 });
+
+describe('traffic switch and engine page', () => {
+  it('has a TFC switch that turns the traffic on and off', async () => {
+    const { ND_SWITCHES, nd: state, ndSwitch: flip, eicas, toggleEicas } = await import('../src/ui/panel737');
+    expect(ND_SWITCHES.map(([key]) => key)).toContain('tfc');
+    const was = state.tfc;
+    flip('tfc');
+    expect(state.tfc).toBe(!was);
+    flip('tfc');
+    expect(state.tfc).toBe(was);
+    toggleEicas();
+    expect(eicas.page).toBe('sys');
+    toggleEicas();
+    expect(eicas.page).toBe('eng');
+  });
+});
