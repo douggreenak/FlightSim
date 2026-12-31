@@ -2,10 +2,11 @@ name: CI
 on: [push, pull_request]
 permissions:
   contents: read
-# A newer push makes the older run pointless.
+# A newer push makes the older run pointless, but a run on main is left to finish,
+# so that the website is never left half sent.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -44,3 +45,29 @@ jobs:
           SHARD: ${{ matrix.shard }}/8
           CHROME: google-chrome
           CHROME_GL: --use-angle=swiftshader --enable-unsafe-swiftshader
+
+  # What passes on main goes to the website.
+  deploy:
+    needs: [test, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: website
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: Send what changed to the web server
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+        run: |
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/deploy_key
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          DEPLOY_KEY_FILE=~/.ssh/deploy_key python3 tools/deploy.py
+          rm ~/.ssh/deploy_key
