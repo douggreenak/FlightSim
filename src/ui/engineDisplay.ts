@@ -45,8 +45,6 @@ export function engineFigures(n1: number, n2: number) {
     oilC: running ? 40 + 0.65 * n2 : 15,
     /** Vibration in the cockpit's arbitrary units, 0 to 5. */
     vib: running ? 0.15 + 0.006 * n1 : 0,
-    /** Exhaust gas temperature, degrees C. */
-    egt: running ? 380 + Math.max(0, n1 - 20) * 6.2 : 20,
     /** Hydraulic pressure of the system this engine drives, psi. */
     hydPsi: n2 > 40 ? 3000 : 0,
   };

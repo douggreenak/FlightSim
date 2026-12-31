@@ -2,6 +2,7 @@ import { groundSpoilers } from './spoilers';
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
 import { crashReason } from './crash';
+import { egtC } from './egt';
 import { createGusts, type Roughness } from './air';
 
 export const STEP = 1 / 120;
@@ -254,9 +255,10 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     vsFpm: get('velocities/h-dot-fps') * 60,
     rpm: aircraft.jet ? 0 : get('propulsion/engine/propeller-rpm'),
     n1: aircraft.jet ? get('propulsion/engine[0]/n1') : 0,
-    engines: aircraft.jet ? [0, 1].map(i => ({
-      n1: get(`propulsion/engine[${i}]/n1`), n2: get(`propulsion/engine[${i}]/n2`), fuelPph: get(`propulsion/engine[${i}]/fuel-flow-rate-pps`) * 3600,
-    })) : [],
+    engines: aircraft.jet ? [0, 1].map(i => {
+      const n2 = get(`propulsion/engine[${i}]/n2`), pps = get(`propulsion/engine[${i}]/fuel-flow-rate-pps`);
+      return { n1: get(`propulsion/engine[${i}]/n1`), n2, fuelPph: pps * 3600, egtC: egtC(n2, pps, get('position/h-sl-ft'), get('propulsion/tat-c')) };
+    }) : [],
     fuelLbs: get('propulsion/total-fuel-lbs'),
     weightLbs: get('inertia/weight-lbs'),
     mach: get('velocities/mach'),

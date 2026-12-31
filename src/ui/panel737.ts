@@ -378,12 +378,12 @@ export function drawEngines(g: G, d: Panel737Data) {
   text(g, `TAT ${d.tat > 0 ? '+' : ''}${Math.round(d.tat)}c`, 8, 14, 13, CYAN, 'left');
   text(g, d.s.onGround ? 'TO' : d.s.vsFpm > 500 ? 'CLB' : 'CRZ', 112, 14, 14, GREEN);
   const columns = [62, 172];
-  // Estimates: the flight model reports fan and core speed and fuel flow only. A running engine's last digits never settle.
+  // Oil, vibration and fuel flow are estimates; EGT comes from the flight model. A running engine's last digits never settle.
   s.engines.forEach((e, i) => {
     const x = columns[i], live = e.n2 > 10;
     const jitter = (seed: number, amount: number) => (live ? wobble(t, seed + i * 3.1, amount) : 0);
     const n1 = e.n1 + jitter(1, 0.06), n2 = e.n2 + jitter(2, 0.05), f = engineFigures(e.n1, e.n2);
-    const egt = f.egt + jitter(3, 1.4);
+    const egt = e.egtC + jitter(3, 1.4);
     dial(g, x, 70, 34, n1, 110, 101, n1.toFixed(1));
     dial(g, x, 150, 34, egt, 1100, 950, String(Math.round(egt)));
     dial(g, x, 222, 24, n2, 120, 118, n2.toFixed(1));

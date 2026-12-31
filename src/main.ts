@@ -38,6 +38,7 @@ import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
 import { masterCaution, messages } from './ui/engineDisplay';
 import { createMcp } from './ui/mcp';
+import { cduPages } from './ui/cdu';
 import { createRadios } from './ui/radios';
 import { createMapBase } from './ui/mapBase';
 import { decodeRoads } from './terrain/roads';
@@ -930,7 +931,11 @@ async function main() {
     scene.instruments($<HTMLCanvasElement>('panel'), aircraft.jet
       // Course, speed, heading, altitude, vertical speed and the other course.
       ? [figure(tuned[0].obs), String(Math.round(ap.spd ?? mcp.selected('spd') ?? s.ias)), figure(ap.hdg ?? mcp.selected('hdg') ?? headingMag),
-        String(Math.round((ap.alt ?? mcp.selected('alt') ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs)]
+        String(Math.round((ap.alt ?? mcp.selected('alt') ?? s.altFt) / 100) * 100), ap.alt === null && !ap.app ? '' : String(Math.round(s.vsFpm / 100) * 100), figure(tuned[1].obs),
+        // The pedestal's radios, left column then right, each as active and standby: the communication radios are only for show.
+        '118.30', '121.50', ...lit.nav[0], lit.adf, lit.adf, '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,
+        // The two display units.
+        ...cduPages({ lat: s.lat, lon: s.lon, groundKts: s.groundKts, altFt: s.altFt, headingMag, route: route && { to: route.to, distanceNm: route.distanceNm, bearingMag: wrap360(route.bearing - variation) } })]
       // Tower and ground on the communication radios, which are only for show.
       // Then the DME, a transponder squawking visual flight, and the time of day chosen.
       : ['118.30', '121.50', ...lit.nav[0], '121.90', '118.30', ...lit.nav[1], lit.adf, lit.adf,

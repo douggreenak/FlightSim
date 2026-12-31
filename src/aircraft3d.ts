@@ -29,6 +29,29 @@ function texture(name: string) {
   return t;
 }
 
+let linerNoise: THREE.CanvasTexture | undefined;
+/** A fine, uneven weave for cabin lining, to break up the flat shading of plain plastic and fabric. */
+function liner() {
+  if (!linerNoise) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!, image = g.createImageData(128, 128);
+    let seed = 7;
+    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+      // Noise that tiles, with a faint cross-hatch of threads.
+      const v = 128 + (random() - 0.5) * 120 + (x % 4 < 1 ? 22 : 0) + (y % 4 < 1 ? 22 : 0);
+      image.data.set([v, v, v, 255], (y * 128 + x) * 4);
+    }
+    g.putImageData(image, 0, 0);
+    linerNoise = new THREE.CanvasTexture(c);
+    linerNoise.wrapS = linerNoise.wrapT = THREE.RepeatWrapping;
+    linerNoise.repeat.set(6, 6);
+    linerNoise.anisotropy = 8;
+  }
+  return linerNoise;
+}
+
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
 async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; /** Dark glass that shows what lies behind it, this opaque. */ tinted?: number; glass?: string; albedo?: number; glow?: { on: string; map: string };
   /** Colours for surfaces the model left plain, by material number. */
@@ -36,7 +59,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Repaints parts of plain materials, by material number, given the name of the node that holds them. */
   furnish?: Record<number, (facet: Facet, part: string) => Look | undefined>;
   /** Gives plain materials, by number, a cloth or carpet grain. */
-  grain?: number[] }) {
+  grain?: number[];
+  /** Materials of cabin lining and walls, given a fine woven grain. */
+  lined?: number[] }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
@@ -97,6 +122,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       Object.assign(m, { roughness: 0.92, envMapIntensity: 0.15, metalness: 0 });
     }
     if (paint.grain?.includes(number)) m.map = clothGrain ??= cloth();
+    m.name = String(number);
+    if (paint.lined?.includes(number)) Object.assign(m, { bumpMap: liner(), bumpScale: 0.6 });
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
       m.emissive.set('#ffffff');
@@ -216,9 +243,10 @@ function lcd(parent: THREE.Group, at: [number, number, number], width: number, h
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  parent.add(face(new THREE.PlaneGeometry(width, height), map, at));
+  const plane = face(new THREE.PlaneGeometry(width, height), map, at);
+  parent.add(plane);
   let shown: string | undefined;
-  return (text: string) => {
+  return Object.assign((text: string) => {
     if (text === shown) return;
     shown = text;
     g.fillStyle = '#060504';
@@ -229,7 +257,45 @@ function lcd(parent: THREE.Group, at: [number, number, number], width: number, h
     g.textBaseline = 'middle';
     g.fillText(text, canvas.width / 2, canvas.height / 2 + 3, canvas.width - 6);
     map.needsUpdate = true;
-  };
+  }, { plane });
+}
+
+/** A control display unit's screen: a title and rows of a small label over a value, in green on black. */
+function cduScreen(parent: THREE.Group, width: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 448;
+  canvas.height = Math.round((448 * height) / width);
+  const g = canvas.getContext('2d')!;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const plane = face(new THREE.PlaneGeometry(width, height), map, [0, 0, 0]);
+  parent.add(plane);
+  let shown: string | undefined;
+  return Object.assign((page: string) => {
+    if (page === shown) return;
+    shown = page;
+    const [title, ...rows] = page.split('\n');
+    g.fillStyle = '#040605';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.textBaseline = 'middle';
+    g.font = 'bold 34px "B612 Mono", "DejaVu Sans Mono", monospace';
+    g.fillStyle = '#f2f4f0';
+    g.textAlign = 'center';
+    g.fillText(title ?? '', canvas.width / 2, 24);
+    const step = (canvas.height - 40) / Math.max(1, rows.length / 2);
+    for (let i = 0; i + 1 < rows.length; i += 2) {
+      const y = 50 + (i / 2) * step;
+      g.textAlign = 'left';
+      g.font = '22px "B612 Mono", "DejaVu Sans Mono", monospace';
+      g.fillStyle = '#c9d2c6';
+      g.fillText(rows[i], 14, y + 8);
+      g.font = 'bold 32px "B612 Mono", "DejaVu Sans Mono", monospace';
+      g.fillStyle = '#4cf06a';
+      g.fillText(rows[i + 1], 14, y + 36, canvas.width - 28);
+    }
+    map.needsUpdate = true;
+  }, { plane });
 }
 
 export interface Aircraft3D {
@@ -494,6 +560,19 @@ function headliner() {
   return roof;
 }
 
+/**
+ * Shoots a ray at meshes inside a group, with the origin and direction given in that group's own
+ * space, and gives the first hit in that space too: the group may sit anywhere in the scene.
+ */
+function castLocal(into: THREE.Object3D, meshes: THREE.Object3D[], from: THREE.Vector3, to: THREE.Vector3) {
+  into.updateWorldMatrix(true, true);
+  const ray = new THREE.Raycaster(into.localToWorld(from.clone()), to.clone().transformDirection(into.matrixWorld));
+  const hit = ray.intersectObjects(meshes, false)[0];
+  if (!hit?.face) return undefined;
+  const out = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(new THREE.Matrix4().copy(into.matrixWorld).invert());
+  return { point: into.worldToLocal(hit.point.clone()), normal: out };
+}
+
 /** An airliner standing at a gate: the same Alaska 737, wheels down and engines still. */
 export async function parkedJet(envMap: THREE.Texture) {
   const model = await load('max', envMap, {
@@ -698,6 +777,21 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
     .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6165], width, 0.018, '#f4f1e4'));
 
+  // The pedestal's radio panels: a left and a right column of communication, navigation and ADF radios,
+  // each with an active and a standby window. Their places come from the panel's drawing (2048 pixels
+  // square, laid over a patch of the pedestal top 0.5043 m across, starting at x -0.2596, z -0.1558).
+  const pedestal = (px: number, py: number): [number, number] => [0.5043 * ((px * 1.06) / 2048) - 0.2596, -0.1558 + 0.5043 * ((py * 1.06) / 2048)];
+  const radios = [0, 1].flatMap(column => [115, 385, 653].flatMap(py => [225, 500].map(px => {
+    const [x, z] = pedestal(px + column * 1198, py);
+    const show = lcd(cockpit, [x, -0.365, z], 0.036, 0.0115, '#ffd27a');
+    show.plane.rotation.x = -Math.PI / 2;
+    return show;
+  })));
+  // The two control display units on the front of the pedestal, tilted back towards the pilot.
+  const units = [-0.186, 0.172].map(x => ({ x, show: cduScreen(cockpit, 0.1, 0.047) }));
+  const slope = new THREE.Vector3(0, 0.022, -0.053).normalize();
+  const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
+
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [62, 13], eye: [-0.5, 0.345, 0.02], down: 0.23, ready: false,
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
@@ -717,6 +811,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     },
     instruments(canvas, figures) {
       windows.forEach((show, i) => show(figures[i] ?? ''));
+      radios.forEach((show, i) => show(figures[6 + i] ?? ''));
+      units.forEach(({ show }, i) => show(figures[18 + i] ?? ''));
       for (const s of screens) {
         s.g.drawImage(canvas, s.from, 0, SCREEN_W * SHARP, SCREEN_H * SHARP, 0, 0, SCREEN_W * SHARP, SCREEN_H * SHARP);
         s.map.needsUpdate = true;
@@ -738,7 +834,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, trim: { 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.18, lined: [16, 20], trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#77746b', 26: '#5c5a54', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -755,6 +851,19 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) model.darken(darkness);
     body.add(a.group);
     cockpit.add(b.group);
+    // Sit the radio windows and display screens on the pedestal top, wherever the model has it.
+    const solid: THREE.Mesh[] = [];
+    b.group.traverse(o => { if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent) solid.push(o); });
+    const top = (x: number, z: number, from: number) => castLocal(cockpit, solid, new THREE.Vector3(x, from, z), new THREE.Vector3(0, -1, 0))?.point.y;
+    for (const show of radios) {
+      const y = top(show.plane.position.x, show.plane.position.z, -0.2);
+      if (y !== undefined) show.plane.position.y = y + 0.0008;
+    }
+    for (const { x, show } of units) {
+      const z = -0.676, y = top(x, z, -0.1);
+      show.plane.position.set(x, (y ?? -0.256) + 0.0014 * faceUp.y, z - 0.0014 * -faceUp.z);
+      show.plane.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), slope, faceUp));
+    }
     aircraft.ready = true;
     onReady();
   });
