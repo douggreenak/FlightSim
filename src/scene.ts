@@ -402,9 +402,18 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     return { x: ((p.x + 1) / 2) * canvas.clientWidth, y: ((1 - p.y) / 2) * h, radius: (radius * camera.projectionMatrix.elements[5] * h) / 2 / far };
   };
 
+  /** Every list of buildings so far: the town mask and the trees' keep-out are made from all of them. */
+  const town: Building[] = [];
   const loadBuildings = (list: Building[]) => {
     buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1])));
-    terrain.setTown(list);
+    for (const b of list) town.push(b);
+    terrain.setTown(town);
+  };
+  /** Files still on their way count as scenery that is not ready. */
+  let expected = 0;
+  const expect = async (load: Promise<unknown>) => {
+    expected++;
+    try { await load; } finally { expected--; }
   };
   const loadWater = (data: Water) => {
     terrain.setWater(data);
@@ -433,7 +442,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   };
 
   /** How much scenery is still loading. */
-  const busy = () => terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
+  const busy = () => expected + terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
 
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
@@ -441,7 +450,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What the last frame cost to draw, and how much sits in graphics memory (to see a leak: these should stay level across aircraft swaps). */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures`;
 
-  return { project, cost, instruments, busy, loadBuildings, loadFai: (list: FaiBuilding[]) => {
+  return { project, cost, instruments, busy, loadBuildings, expect, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
   }, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {

@@ -51,6 +51,8 @@ Questions waiting on the owner: the name of the simulator (#232).
 
 Old `assets/index-*` files from uploads made by hand are still on the server. They do no harm and can be deleted.
 
+**Town buildings.** `public/data/buildings.json` (Fairbanks) loads at start; `buildings-anc.json` (Anchorage) is fetched only when the aircraft is within 35 NM (`src/terrain/regions.ts`). Both are made by `tools/import_buildings.py [-o out.json] ways.json relations.json` from Overpass downloads kept in `.cache/osm/` (the queries are in the script's header; Overpass wants a User-Agent). The importer trims boxes back to the river bank using `water.json`; `tools/clip_buildings.py` does the same to an existing file.
+
 **Fairbanks buildings.** After editing `tools/import_fai.py`, run `python3 tools/import_fai.py .cache/osm/buildings.json`. `.cache/` is not in git; the script's notes give the query that makes it again.
 
 ## Not verified

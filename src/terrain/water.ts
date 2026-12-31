@@ -8,6 +8,32 @@ const SIZE = 256, BUCKET = 12;
 /** How far round a building the ground counts as built up, metres. */
 const TOWN_M = 90;
 
+/** What the blue of the map mask holds on a road: shoulder, asphalt, then painted lines. The shader reads these levels. */
+export const ROAD_LEVEL = { shoulder: 46, asphalt: 140, edge: 220, centre: 255 };
+
+/** One stroke along a road: its width in metres, the level it paints, and its dashes (on, off) in metres. */
+export interface Stroke { width: number; level: number; dash?: [number, number] }
+
+/**
+ * The strokes that paint a road of this rank, widest first. The pictures are 1 m a pixel at best, so
+ * markings are only made for the closest tiles and the main roads; elsewhere a road is plain asphalt.
+ */
+export function roadStrokes(rank: number, zoom: number, pixelM: number): Stroke[] {
+  const width = ROAD_WIDTH_M[rank], strokes: Stroke[] = [];
+  const marked = zoom >= 15 && rank <= 3 && pixelM <= 0.7;
+  if (marked) strokes.push({ width: width + 3, level: ROAD_LEVEL.shoulder });
+  if (marked) {
+    // A white line along each edge, and between the lanes a yellow one, dashed where it is safe to pass.
+    const line = Math.max(0.5, pixelM * 1.4);
+    strokes.push({ width, level: ROAD_LEVEL.edge });
+    strokes.push({ width: Math.max(0.5, width - 2 * line), level: ROAD_LEVEL.asphalt });
+    if (rank > 0) strokes.push({ width: Math.max(0.5, pixelM * 1.8), level: ROAD_LEVEL.centre, dash: rank <= 1 ? undefined : [3, 9] });
+  } else {
+    strokes.push({ width: Math.max(width, pixelM * 0.8), level: ROAD_LEVEL.asphalt });
+  }
+  return strokes;
+}
+
 /** How far either side of a bend its rounding reaches, metres. */
 const BEND_M = 90;
 
@@ -86,12 +112,34 @@ export function createWater() {
         }
       }
       if (!here.length && !built.length && !through.size) return null;
-      // Roads need finer lines than water and towns do.
-      const fine = through.size && tile.z >= 14 ? 2 : 1;
+      // Roads need finer lines than water and towns do, and the main roads of the closest tiles finer still.
+      const main = tile.z >= 15 && [...through].some(r => r.rank <= 3);
+      const fine = through.size && tile.z >= 14 ? (main ? 4 : 2) : 1;
       const canvas = new OffscreenCanvas(SIZE * fine, SIZE * fine), g = canvas.getContext('2d')!;
       g.scale(fine, fine);
       g.fillStyle = '#000';
       g.fillRect(0, 0, SIZE, SIZE);
+      // Roads first, a line over the one it crosses where the greater road comes last; water, town and the rest add to them.
+      g.lineJoin = g.lineCap = 'round';
+      const pixelM = tileWidthM(tile) / (SIZE * fine);
+      for (const road of [...through].sort((a, b) => b.rank - a.rank)) {
+        const path = new Path2D();
+        road.points.forEach((point, i) => {
+          const p = tileXY(point, tile.z);
+          const x = (p.x - tile.x) * SIZE, y = (p.y - tile.y) * SIZE;
+          if (i) path.lineTo(x, y);
+          else path.moveTo(x, y);
+        });
+        for (const stroke of roadStrokes(road.rank, tile.z, pixelM)) {
+          g.lineWidth = (stroke.width / tileWidthM(tile)) * SIZE;
+          g.strokeStyle = `rgb(0,0,${stroke.level})`;
+          g.setLineDash(stroke.dash ? stroke.dash.map(m => (m / tileWidthM(tile)) * SIZE) : []);
+          g.lineCap = stroke.dash ? 'butt' : 'round';
+          g.stroke(path);
+        }
+      }
+      g.setLineDash([]);
+      g.globalCompositeOperation = 'lighter';
       g.fillStyle = '#f00';
       for (const body of here) {
         g.beginPath();
@@ -115,23 +163,11 @@ export function createWater() {
         }
         g.fill('evenodd'); // Islands are the inner rings.
       }
-      g.globalCompositeOperation = 'lighter';
       g.fillStyle = '#0f0';
       const r = (TOWN_M / tileWidthM(tile)) * SIZE;
       for (const [la, lo] of built) {
         const p = tileXY({ lat: la, lon: lo }, tile.z);
         g.fillRect((p.x - tile.x) * SIZE - r, (p.y - tile.y) * SIZE - r, r * 2, r * 2);
-      }
-      g.strokeStyle = '#00f';
-      g.lineJoin = g.lineCap = 'round';
-      for (const road of through) {
-        g.lineWidth = Math.max(0.8 / fine, (ROAD_WIDTH_M[road.rank] / tileWidthM(tile)) * SIZE);
-        g.beginPath();
-        for (const point of road.points) {
-          const p = tileXY(point, tile.z);
-          g.lineTo((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
-        }
-        g.stroke();
       }
       return canvas;
     },

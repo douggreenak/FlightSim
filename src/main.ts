@@ -19,6 +19,7 @@ import { isBlocked } from './nav/sight';
 import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
 import { createMarker, markerKeyed } from './ui/audio';
 import { createScene, type Airport, type View } from './scene';
+import { regionsWanted } from './terrain/regions';
 import { sunAzimuth, alaskaDate, autumnFor, lightFor, moonAt, snowFor, sunElevation } from './sky';
 import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
@@ -149,6 +150,7 @@ async function main() {
   // The airport first, so that the town's plain boxes can leave its buildings out.
   json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
     .then(() => json('data/buildings.json')).then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
+  const regionsLoaded = new Set<string>();
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));
   // The map lays the same water and roads under its lines; each file is fetched once.
   const mapBase = createMapBase();
@@ -891,6 +893,11 @@ async function main() {
       replayPlay.textContent = replay.playing ? 'Pause' : 'Play';
       const back = Math.round(recorder.length - replay.at);
       $('replayTime').textContent = `${Math.floor(back / 60)}:${String(back % 60).padStart(2, '0')} ago`;
+    }
+    // Cities beyond Fairbanks bring their buildings as the aircraft nears them.
+    for (const file of regionsWanted(shown?.p ?? s, regionsLoaded)) {
+      regionsLoaded.add(file);
+      void scene.expect(json(file).then(scene.loadBuildings).catch(e => console.warn('No buildings', file, e)));
     }
     scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: shown ? played : paused || wreck ? 0 : dt, ...link.pose },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);

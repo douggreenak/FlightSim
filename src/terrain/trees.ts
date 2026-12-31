@@ -91,12 +91,23 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }) {
     material.onBeforeCompile = shader => {
       shader.uniforms.reach = reach;
       shader.uniforms.width = width;
-      shader.vertexShader = 'uniform float reach, width;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      shader.vertexShader = `uniform float reach, width;
+        float scatter(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        float blob(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(scatter(i), scatter(i + vec2(1.0, 0.0)), f.x), mix(scatter(i + vec2(0.0, 1.0)), scatter(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+      ` + shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
         transformed.xz *= width;
         vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float ragged = fract(sin(dot(floor(foot.xz), vec2(12.9898, 78.233))) * 43758.5453);
-        transformed *= 1.0 - smoothstep(0.85, 1.0, distance(foot, cameraPosition) / reach + 0.25 * ragged);
+        float ragged = scatter(floor(foot.xz));
+        // How far the wood reaches varies in patches a few hundred metres across, so that its edge is a coast of
+        // bays and headlands rather than a circle round the aircraft; never past where trees are planted.
+        float stand = blob(foot.xz / 240.0) * 0.65 + blob(foot.xz / 85.0) * 0.35;
+        float cut = 0.55 + 0.45 * smoothstep(0.2, 0.8, stand);
+        transformed *= 1.0 - smoothstep(0.85, 1.0, distance(foot, cameraPosition) / (reach * cut) + 0.2 * ragged);
       `);
       // Lit the same from behind: light comes through leaves.
       if (leafy) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');

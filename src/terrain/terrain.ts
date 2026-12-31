@@ -70,6 +70,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The distant pictures come from another satellite and show forest much darker than the near ones.
       ground.rgb *= mix(vec3(1.0), coarseGain, coarse * (1.0 - smoothstep(0.05, 0.3, light)));
       light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      // Under the buildings the pictures are a smear of roofs, shadows and parked cars. Make lots and lawns of
+      // them, a lot at a time, keeping the picture's own brightness; dark woods and bright concrete stay as they are.
+      float townMask = smoothstep(0.35, 0.65, texture2D(waterMask, vMapUv).g) * (1.0 - smoothstep(2500.0, 7000.0, length(vAt - cameraPosition)));
+      if (townMask > 0.0) {
+        float avg = dot(texture2D(map, vMapUv, 2.5).rgb, vec3(0.299, 0.587, 0.114));
+        vec2 wob = vAt.xz + (vec2(grain(vAt.xz / 31.0), grain(vAt.zx / 29.0)) - 0.5) * 12.0;
+        vec2 lotAt = floor(wob / 17.0);
+        float kind = speck(lotAt + 3.0);
+        float keep = smoothstep(0.05, 0.1, avg) * (1.0 - smoothstep(0.26, 0.38, avg));
+        float scale = 0.6 + 2.0 * avg;
+        // Parking: dark asphalt, stalls painted across the middle of the lot, aisles either side.
+        vec2 inLot = fract(wob / 17.0);
+        float stalls = 1.0 - smoothstep(0.0, 0.06, min(fract(wob.x / 2.7), 1.0 - fract(wob.x / 2.7)));
+        stalls *= step(0.2, inLot.y) * step(inLot.y, 0.8) * (1.0 - smoothstep(0.3, 0.9, fwidth(wob.x / 2.7))) * (1.0 - smoothstep(30.0, 250.0, length(vAt - cameraPosition)));
+        vec3 lot = vec3(0.15, 0.155, 0.16) * (0.8 + 0.45 * grain(vAt.xz / 2.3)) * scale;
+        lot = mix(lot, vec3(0.55, 0.55, 0.52), stalls * 0.5);
+        vec3 lawn = vec3(0.15, 0.19, 0.075) * (0.75 + 0.5 * grain(vAt.xz / 5.0)) * scale;
+        vec3 made = kind < 0.3 ? lot : lawn;
+        float chosen = step(kind, 0.72);
+        ground.rgb = mix(ground.rgb, made, townMask * chosen * keep * 0.85);
+        light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      }
       // Richer colour than the flat satellite pictures.
       // Snow and gravel are already bright; lift only the darker ground.
       vec3 rich = max(mix(vec3(light), ground.rgb, 1.06), 0.0) * mix(1.2, 0.92, smoothstep(0.3, 0.75, light));
@@ -221,10 +243,21 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 mapped = texture2D(waterMask, vMapUv).rgb;
       float wet = smoothstep(0.25, 0.75, mapped.r);
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
-      float road = smoothstep(0.25, 0.6, mapped.b);
+      // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, asphalt, painted lines.
+      float road = smoothstep(0.35, 0.47, mapped.b);
+      if (mapped.b > 0.05) {
+        // Gravel shoulders either side of the main roads, lighter than the ground they cut through.
+        float shoulder = smoothstep(0.08, 0.16, mapped.b) * (1.0 - road) * (1.0 - snow * 0.6);
+        land = mix(land, mix(land, vec3(0.3, 0.28, 0.25) * warmth, 0.4), shoulder);
+      }
       if (road > 0.0) {
         vec3 paved = mix(vec3(0.085, 0.087, 0.09), vec3(0.3, 0.31, 0.34), snow);
         paved *= 0.85 + 0.3 * mix(0.5, grain(vAt.xz / 3.0), 1.0 - smoothstep(150.0, 900.0, far));
+        float line = smoothstep(0.62, 0.72, mapped.b) * (1.0 - smoothstep(500.0, 1500.0, far));
+        float centre = smoothstep(0.93, 0.985, mapped.b);
+        // Paint is scuffed and patchy, and snow covers it.
+        float wear = (0.55 + 0.45 * grain(vAt.xz / 1.7)) * (1.0 - snow * 0.85);
+        paved = mix(paved, mix(vec3(0.6, 0.61, 0.58), vec3(0.74, 0.58, 0.12), centre), line * 0.85 * wear);
         land = mix(land, paved * warmth, road * (1.0 - smoothstep(9000.0, 16000.0, far) * 0.6));
         wet *= 1.0 - road;
       }
