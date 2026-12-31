@@ -445,7 +445,11 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     const { open, key, state, until, check, click, enter, value, run, sleep, mouse } = t;
     await open(`aircraft=${id}&${AIR}`);
     await sleep(6000);
-    await click('#replayToggle');
+    // A replay needs about two seconds of flight recorded, which a slow runner draws late: ask again until it starts.
+    for (let i = 0; i < 20 && !(await state()).replay; i++) {
+      await click('#replayToggle');
+      await sleep(1500);
+    }
     let s = await until(x => x.replay, 3000);
     check('Replay starts', s.replay && s.view === 'outside', s.view);
     const playing = s.replay?.playing;
