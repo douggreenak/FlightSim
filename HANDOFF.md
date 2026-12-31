@@ -58,6 +58,8 @@ Old `assets/index-*` files from uploads made by hand are still on the server. Th
 
 **University campus.** `public/data/campus.json` holds the real outlines of the University of Alaska Fairbanks buildings that are not plain rectangles, drawn by `src/terrain/campus.ts` in place of the shader boxes. Make it with `python3 tools/import_campus.py .cache/uaf.json`; the script's notes give the Overpass query. The boxes of the same buildings are left out of the town by `nearCampus`.
 
+**Snow on buildings.** Snow is white albedo plus a small emissive lift (not lit by the low orange winter sun alone, which turned it peach). Pitched roofs, wall banks and flat roofs in `src/terrain/buildings.ts` and campus roofs in `campus.ts` all do this. To photograph cars, note that traffic keeps moving while the sim is paused.
+
 ## Not verified
 
 Safari, sound by ear, a real joystick or yoke, a real touch screen, and a person flying the take-offs, landings and challenges (all have been run by scripts). The phone layout has not been looked at since its last label changes.

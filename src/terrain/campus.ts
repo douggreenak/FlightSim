@@ -207,6 +207,8 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       night.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       walls.emissiveIntensity = night.value * 0.9;
       roofs.color.copy(bare).lerp(snowy, snow * 0.95);
+      // Snow is lit by the whole sky, so it stays white under a low orange sun.
+      roofs.emissive.setRGB(0.24, 0.26, 0.28).multiplyScalar(snow * (1 - night.value));
     },
     /** Call every frame. Builds at most one building each time. */
     update(at: LatLon, show: boolean) {

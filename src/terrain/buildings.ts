@@ -59,9 +59,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
       }
-    ` + 'uniform float night, snowed;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
+    ` + 'uniform float night, snowed;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
+        snowy = 0.0;
         float along = abs(vSide.x) > 0.5 ? vMetres.z : vMetres.x;
         vec2 cell = vec2(along / 3.2, (vMetres.y - 0.4) / 3.0);
         vec2 f = fract(cell);
@@ -88,7 +89,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         // In winter the plough and the drifts leave a ragged bank of snow along the foot of the walls.
         float bank = 1.0 + 0.7 * speckle(vec2(along * 0.7, vLot * 30.0)) + 0.3 * speckle(vec2(along * 2.3, vLot * 11.0));
         float drift = (1.0 - smoothstep(bank - 0.25, bank + 0.1, vMetres.y)) * wall * snowed;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), drift * 0.9);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), drift * 0.95);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
         vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
         // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
@@ -115,10 +116,13 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         roof *= 1.0 - 0.25 * step(0.45, edge) * (1.0 - smoothstep(0.45, 1.6, edge));
         vec3 white = mix(vec3(0.75, 0.78, 0.82), roof, 0.15);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(roof, white, snowed), step(0.5, vSide.y));
+        // Snow is lit by the whole sky, not only by a low orange sun, so it stays white; see the emissive lift below.
+        snowy = max(drift, snowed * step(0.5, vSide.y));
       `)
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(1.0, 0.72, 0.35) * night * mix(0.08 * step(abs(vSide.y), 0.5), pane * lit, fine);
+        totalEmissiveRadiance += vec3(0.6, 0.64, 0.7) * 0.4 * snowy * (1.0 - night);
       `);
   };
   // A gable roof on a unit base, its ridge along x.
@@ -139,6 +143,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   // Snow lies on a pitched roof in patches, over whatever colour the shingles are.
   roofing.onBeforeCompile = shader => {
     shader.uniforms.snowed = snowed;
+    shader.uniforms.night = night;
     shader.vertexShader = 'varying vec3 vMetres;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vMetres = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
@@ -151,11 +156,15 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
       }
-    ` + 'uniform float snowed;\nvarying vec3 vMetres;\nvarying float vLot;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+    ` + 'uniform float snowed, night;\nfloat cover;\nvarying vec3 vMetres;\nvarying float vLot;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       float drifts = speckle(vMetres.xz * 0.9 + vLot * 40.0) * 0.6 + speckle(vMetres.xz * 3.1) * 0.25;
-      float cover = smoothstep(0.35, 0.6, snowed * 1.15 - drifts * 0.75);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), cover * 0.95);
+      // A pitched roof under a winter sky is white nearly everywhere, with only a few bare patches.
+      cover = smoothstep(0.1, 0.4, snowed * 1.15 - drifts * 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), cover);
+    `).replace('#include <emissivemap_fragment>', `
+      #include <emissivemap_fragment>
+      totalEmissiveRadiance += vec3(0.6, 0.64, 0.7) * 0.4 * cover * (1.0 - night);
     `);
   };
   const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
