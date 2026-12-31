@@ -29,24 +29,33 @@ function glow() {
 /** How far lamps carry through the haze, in metres: the scene's visibility, set each frame. */
 export const lampReach = { value: 60000 };
 
+/**
+ * How far a lamp carries for a given meteorological visibility. Visibility is read by day against dark objects; a lamp is its own
+ * light, so at night it is seen well past it (about twice as far for runway lights). Capped so that clear air does not light the whole map.
+ */
+export const lampRange = (visibilityM: number) => Math.min(Math.max(visibilityM, 1) * 2.2, 90000);
+
 /** How much of a lamp's light survives `far` metres of haze when visibility is `reach`: a smooth fall, never a cliff. */
 export const lampHaze = (far: number, reach: number) => Math.exp(-((far / Math.max(reach, 1)) ** 2) * 3);
 
 /**
  * Lamps keep their size close by and shrink to pin-points far off, so rows of them stay rows.
- * They also dim smoothly with distance as the visibility says, as the town lights do.
+ * They dim smoothly with distance as the visibility says, as the town lights do. The scene's own fog is switched off for them,
+ * so the haze dims a lamp once (not twice) and a brighter lamp, with a larger `power`, carries farther through it:
+ * approach lights 1.5 times as far as edge lights, taxiway lamps less.
  */
-export function dwindle<T extends THREE.PointsMaterial>(material: T, within = 700, least = 0.3): T {
+export function dwindle<T extends THREE.PointsMaterial>(material: T, within = 700, least = 0.3, power = 1): T {
+  material.fog = false;
   material.onBeforeCompile = shader => {
     shader.uniforms.reach = lampReach;
     shader.vertexShader = 'uniform float reach;\nvarying float vHaze;\n' + shader.vertexShader.replace('#include <fog_vertex>',
       `#include <fog_vertex>
  gl_PointSize *= clamp(${within.toFixed(1)} / -mvPosition.z, ${least.toFixed(2)}, 1.0);
- vHaze = exp(-pow(length(mvPosition.xyz) / max(reach, 1.0), 2.0) * 3.0);`);
+ vHaze = exp(-pow(length(mvPosition.xyz) / max(reach * ${power.toFixed(2)}, 1.0), 2.0) * 3.0);`);
     shader.fragmentShader = 'varying float vHaze;\n' + shader.fragmentShader.replace('#include <color_fragment>',
       '#include <color_fragment>\n diffuseColor.a *= vHaze;');
   };
-  material.customProgramCacheKey = () => `dwindle ${within} ${least}`;
+  material.customProgramCacheKey = () => `dwindle ${within} ${least} ${power}`;
   return material;
 }
 
@@ -347,6 +356,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const rod = new THREE.CylinderGeometry(0.035, 0.05, 1.5, 6);
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
   let beacons: THREE.BufferAttribute[] = [];
+  /** The runway end identifier strobes (REIL): a pair at each threshold of a long runway. */
+  let reils: THREE.BufferAttribute[] = [];
   /** Ploughed snow along the runway edges, there only in winter. */
   let berms: THREE.Mesh[] = [];
   /** Snow lying on the pavement, there in proportion to how much has fallen. */
@@ -355,7 +366,11 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   let brightness = 1, snow = 0;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
   const lampMaterial = dwindle(new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }));
-  const papiMaterial = new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
+  /** Approach lights are far brighter than edge lamps, so they carry farther in haze. */
+  const approachMaterial = dwindle(new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }), 700, 0.3, 1.5);
+  /** Strobes are drawn by adding light, so that their dark half-cycle leaves no black dot. */
+  const strobeMaterial = dwindle(new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 2500, 0.55, 1.5);
+  const papiMaterial = dwindle(new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }), 2500, 0.55, 1.5);
 
   const lights = (points: THREE.Vector3[], colours: THREE.Color[], material: THREE.PointsMaterial) => {
     const geometry = new THREE.BufferGeometry().setFromPoints(points);
@@ -378,6 +393,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     surfaces.length = 0;
     papis = [];
     beacons = [];
+    reils = [];
     berms = [];
     sheets = [];
   }
@@ -398,6 +414,10 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     lampMaterial.visible = brightness < 0.75;
     lampMaterial.size = brightness < 0.5 ? 6 : 4;
     lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
+    approachMaterial.visible = lampMaterial.visible;
+    approachMaterial.size = lampMaterial.size + 1;
+    approachMaterial.opacity = lampMaterial.opacity;
+    strobeMaterial.visible = lampMaterial.visible;
     // The lenses of the edge lamps glow once the lamps are on.
     lens.color.set(brightness < 0.75 ? '#ffffff' : '#8f8f88');
   }
@@ -484,7 +504,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
-          const points: THREE.Vector3[] = [], colours: THREE.Color[] = [];
+          const points: THREE.Vector3[] = [], colours: THREE.Color[] = [], lead: THREE.Vector3[] = [], leadColours: THREE.Color[] = [];
           const add = (p: THREE.Vector3, colour: string) => { points.push(p); colours.push(new THREE.Color(colour)); };
           // Gravel strips have lamps only where the lists say they are lit.
           const lamped = !loose || !!r.lit, posts: { at: THREE.Vector3; colour: string }[] = [];
@@ -550,7 +570,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             // Approach lights lead in to the threshold, each on its post.
             const stands: THREE.Matrix4[] = [];
             const approach = (m: number, x: number) => {
-              add(point(-m, x, 1.5), '#ffffff');
+              lead.push(point(-m, x, 1.5));
+              leadColours.push(new THREE.Color('#ffffff'));
               const base = point(-m, x, 0);
               stands.push(new THREE.Matrix4().makeTranslation(base.x, base.y + 0.75, base.z));
             };
@@ -562,6 +583,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             group.add(rods);
           }
           if (points.length) lights(points, colours, lampMaterial);
+          if (lead.length) lights(lead, leadColours, approachMaterial);
 
           if (width < 30 || loose) continue;
           for (const [from, dir] of [[0, 1], [length, -1]]) {
@@ -570,6 +592,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             const white = new THREE.Color('#fff');
             const g = lights(boxes, [white, white, white, white], papiMaterial);
             papis.push({ at: boxes[0], lamps: g.getAttribute('color') as THREE.BufferAttribute });
+            // The end identifier lights: a white strobe each side of the threshold.
+            const strobes = [-1, 1].map(k => point(from - dir * 4, k * (width / 2 + 12), 0.8));
+            reils.push(lights(strobes, [white, white], strobeMaterial).getAttribute('color') as THREE.BufferAttribute);
           }
         }
       }
@@ -598,6 +623,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       const beat = (performance.now() / 750) % 4, lit = brightness < 0.75 && beat % 1 < 0.25;
       for (const lamp of beacons) {
         lamp.setXYZ(0, lit ? (beat < 2 ? 1 : 0.1) : 0, lit ? 1 : 0, lit ? (beat < 2 ? 1 : 0.3) : 0);
+        lamp.needsUpdate = true;
+      }
+      // The end identifier lights flash together, about once a second, by night and dusk.
+      const strobeOn = brightness < 0.75 && (performance.now() / 1000) % 1 < 0.12;
+      for (const lamp of reils) {
+        for (let i = 0; i < 2; i++) lamp.setXYZ(i, strobeOn ? 1 : 0, strobeOn ? 1 : 0, strobeOn ? 1 : 0);
         lamp.needsUpdate = true;
       }
       for (const { at, lamps } of papis) {

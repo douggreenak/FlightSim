@@ -66,14 +66,39 @@ export function createAtmosphere() {
 
 export type Atmosphere = ReturnType<typeof createAtmosphere>;
 
-/** Brightness the landing light adds at a point on the ground (GLSL). */
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/**
+ * The same landing light in plain code, for the tests (keep it in step with `beam` below): `cosOff` is the cosine of the angle
+ * from the beam's axis, `metres` the distance, `sinkY` the downward part of the direction to the ground point (0 level, 1 straight down).
+ */
+export function landingBeam(cosOff: number, metres: number, sinkY: number, on = 1) {
+  const far = Math.max(metres, 1);
+  return on * smooth(0.945, 0.985, cosOff) * (0.3 + 0.7 * Math.min(1, Math.max(0, sinkY * 5))) * (1 / (1 + (far * far) / 16000)) * (1 - smooth(450, 900, far)) * 1.9;
+}
+/** The light the beam adds to a surface of colour `albedo` (one channel), rolled off so that it never reaches white. */
+export const beamAdded = (albedo: number, strength: number, tint = 1) => 0.65 * (1 - Math.exp(-(albedo * tint * strength) / 0.65));
+
+/**
+ * The landing and taxi light, in GLSL. `beam(at)` is how strongly a ground point is lit, about 0 to 1: a cone with a soft
+ * edge (the penumbra is the outer third of it), a pool that thins out with distance and is gone by about 900 m (so it never
+ * touches the horizon or the sky), and less on ground seen at a grazing angle. `beamAdd(albedo, at)` is the light to add: warm,
+ * multiplied by the surface's own colour and rolled off towards 0.65, so that snow and paint glow but never clip to white.
+ */
 export const BEAM = `
   uniform vec3 lampPos, lampDir;
   uniform float lamp;
   float beam(vec3 at) {
     vec3 d = at - lampPos;
-    float far = length(d);
-    return lamp * smoothstep(0.86, 0.985, dot(d / far, lampDir)) * 1.8 / (1.0 + far * far / 45000.0);
+    float far = max(length(d), 1.0);
+    vec3 way = d / far;
+    float cone = smoothstep(0.945, 0.985, dot(way, lampDir));
+    float grazing = 0.3 + 0.7 * clamp(-way.y * 5.0, 0.0, 1.0);
+    float reach = 1.0 / (1.0 + far * far / 16000.0) * (1.0 - smoothstep(450.0, 900.0, far));
+    return lamp * cone * grazing * reach * 1.9;
+  }
+  vec3 beamAdd(vec3 albedo, vec3 at) {
+    vec3 e = albedo * vec3(1.0, 0.9, 0.74) * beam(at);
+    return 0.65 * (1.0 - exp(-e / 0.65));
   }
 `;
 
@@ -83,8 +108,10 @@ export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere):
     Object.assign(shader.uniforms, { lampPos: air.lampPos, lampDir: air.lampDir, lamp: air.lamp });
     shader.vertexShader = 'varying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>',
       '#include <project_vertex>\n vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    // A sign or a board is dimmed at night to its own floor; the beam brings it back up towards its day colour, no further.
     shader.fragmentShader = 'varying vec3 vAt;\n' + BEAM + shader.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\n diffuseColor.rgb *= 1.0 + beam(vAt) / max(diffuse.g, 0.08);');
+      `#include <color_fragment>
+       diffuseColor.rgb = min(diffuseColor.rgb * (1.0 + beam(vAt) / max(diffuse.g, 0.08)), max(diffuseColor.rgb, vec3(0.85)));`);
   };
   return material;
 }

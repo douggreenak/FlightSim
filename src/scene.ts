@@ -12,7 +12,7 @@ import { auroraFor, DEFAULT_KP } from './aurora';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
-import { asphalt, createAirports, lampReach } from './terrain/airport';
+import { asphalt, createAirports, lampRange, lampReach } from './terrain/airport';
 import { type Moon, murkBrightness, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
@@ -288,10 +288,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       const at = model.lamps[i];
       if (at) lamp.position.copy(pos).add(new THREE.Vector3(...at.at).applyQuaternion(turned));
     });
-    // The landing light comes on after dark, low down.
-    air.lamp.value = p.aglFt < 1500 ? dark : 0;
-    air.lampPos.value.copy(pos);
-    air.lampDir.value.set(0, -0.09, -1).normalize().applyQuaternion(turned);
+    // The landing and taxi light comes on after dark, from the nose gear, aimed a little below the nose. It is left on in the
+    // air (its pool thins out and is gone by 900 m, so it lights only what is near) and goes off in the high air.
+    air.lamp.value = dark * (1 - Math.min(1, Math.max(0, (p.altFt - 9000) / 1500)));
+    const nose = model.wheels[0] ?? [0, 0, 0];
+    air.lampPos.value.copy(pos).add(new THREE.Vector3(nose[0], nose[1] + 0.5, nose[2] - 0.3).applyQuaternion(turned));
+    air.lampDir.value.set(0, -0.07, -1).normalize().applyQuaternion(turned);
     air.time.value = (performance.now() / 1000) % 1000;
     bake.update(air.time.value);
     air.starScale.value = renderer.getPixelRatio();
@@ -312,7 +314,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     buildings.update(p, towns);
     campus.update(p, towns);
     fieldFai.update(p, towns);
-    lampReach.value = Math.min((scene.fog as THREE.Fog).far, 60000);
+    lampReach.value = lampRange((scene.fog as THREE.Fog).far);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
@@ -646,6 +648,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   function setQuality(name: keyof typeof DETAIL) {
     terrain.setDetail(DETAIL[name]);
     buildings.setLite(name === 'low');
+    airfields.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
     towns = DETAIL[name].towns;
     const size = DETAIL[name].shadowSize;

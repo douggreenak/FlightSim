@@ -71,7 +71,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   tarmac: THREE.Texture, envMap: THREE.Texture, shadows: Shadows, air: Atmosphere) {
   const group = new THREE.Group();
   const sites = new Map<string, Site>();
-  let brightness = 1, waiting = 0;
+  let brightness = 1, waiting = 0, lite = false;
   /** The runways, so that taxiways can be joined to them and stopped short of them. */
   let runways: RunwayRect[] = [];
   /** Materials that dim with the daylight, with their full colour. */
@@ -183,8 +183,23 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   fade.addColorStop(1, 'rgba(255,255,255,0)');
   pen.fillStyle = fade;
   pen.fillRect(0, 0, 32, 32);
-  // Taxiway lamps are dim and small beside the runway's.
-  const lamp = dwindle(new THREE.PointsMaterial({ color: '#2450c0', size: 2.6, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false }), 350, 0.35);
+  const roundMap = new THREE.CanvasTexture(round);
+  // Taxiway edge lamps are blue and small beside the runway's, and carry less far in haze; the centreline lamps are green.
+  const lamp = dwindle(new THREE.PointsMaterial({ color: '#3a6cff', size: 3.6, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 450, 0.5, 0.7);
+  const centreLamp = dwindle(new THREE.PointsMaterial({ color: '#2ee878', size: 3.2, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 380, 0.5, 0.6);
+  // Apron floodlights: a sodium lamp head high on a mast, and a soft warm pool of light on the ramp under it.
+  const sodium = dwindle(new THREE.PointsMaterial({ color: '#ffb457', size: 5.5, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 900, 0.4, 1.0);
+  const poolShape = new THREE.PlaneGeometry(52, 52).rotateX(-Math.PI / 2);
+  const poolMaterial = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!, soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    // Bright in the middle, falling smoothly to nothing at the rim, so no edge is seen.
+    for (let k = 0; k <= 8; k++) soft.addColorStop(k / 8, `rgba(255,255,255,${(Math.max(0, 1 - k / 8) ** 2.2).toFixed(3)})`);
+    g.fillStyle = soft;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), color: '#8c5626', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  })();
   const beacon = new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false });
   const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
 
@@ -271,7 +286,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     };
     const out = new THREE.Group();
     const shapes = { paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] }, apron: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
-    const lamps: THREE.Vector3[] = [];
+    const lamps: THREE.Vector3[] = [], centre: THREE.Vector3[] = [], masts: { at: THREE.Vector3; size: number }[] = [];
     const push = (kind: keyof typeof shapes, v: THREE.Vector3) => {
       const s = shapes[kind];
       s.p.push(v.x, v.y, v.z);
@@ -377,6 +392,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const next: [number, number] = [push(kind, at.clone().sub(side).setY(at.y + lift)), push(kind, at.clone().add(side).setY(at.y + lift))];
           if (last) shapes[kind].i.push(last[0], last[1], next[0], next[0], last[1], next[1]);
           last = next;
+          if (kind === 'line' && !loose) centre.push(at.clone().setY(at.y + 0.2));
           if (kind !== 'line' && !loose && i % 2 === 0) lamps.push(at.clone().add(side).setY(at.y + 0.3), at.clone().sub(side).setY(at.y + 0.3));
         });
       };
@@ -462,6 +478,20 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle, roomy });
         }
       }
+      // Floodlight masts on a loose grid over the apron, well inside its edge; a big apron gets wider spacing and bigger pools,
+      // so that every apron of a field has some light and none uses more than about 30 masts.
+      if (!loose) {
+        const area = (Math.max(...us) - Math.min(...us)) * (Math.max(...vs) - Math.min(...vs));
+        const step = Math.max(56, Math.sqrt(area / 28));
+        for (let across = Math.min(...vs) + step / 3; across < Math.max(...vs) - 10; across += step) {
+          for (let along = Math.min(...us) + step / 3; along < Math.max(...us) - 10; along += step) {
+            const p = u.clone().multiplyScalar(along).addScaledVector(v, across);
+            if (![[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)))) continue;
+            const at = ground([path[0][0] + p.y / M_PER_DEG, path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180))], 0.45);
+            if (at && masts.length < 220) masts.push({ at, size: step / 56 });
+          }
+        }
+      }
     }
 
     // As many aircraft as a computer can draw, spread evenly over every apron of this patch of airfield.
@@ -503,6 +533,16 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (s.i.length) out.add(mesh(s.p, s.uv, s.i, materials[kind]));
     }
     if (lamps.length) out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(lamps), lamp));
+    if (centre.length) out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(centre), centreLamp));
+    if (masts.length) {
+      out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(masts.map(({ at }) => at.clone().setY(at.y + 11))), sodium));
+      const pools = new THREE.InstancedMesh(poolShape, poolMaterial, masts.length);
+      masts.forEach(({ at, size }, k) => pools.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).scale(new THREE.Vector3(size, 1, size))));
+      pools.computeBoundingSphere();
+      pools.renderOrder = 2;
+      pools.userData.pools = true;
+      out.add(pools);
+    }
     for (const p of site.data.windsocks) {
       const at = ground(p, 0);
       if (!at) return undefined;
@@ -583,7 +623,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape, floats, standIn, signBoard, placeBoard, signPost].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats, standIn, signBoard, placeBoard, signPost, poolShape].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;
@@ -601,7 +641,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     });
     // The ramps are floodlit after dark.
     if (brightness < 0.5) materials.apron.color.lerp(new THREE.Color(0.6, 0.52, 0.4).multiply(frosted(snow * 0.5)), 1 - brightness * 2);
-    lamp.visible = brightness < 0.6;
+    lamp.visible = centreLamp.visible = sodium.visible = brightness < 0.6;
+    // The light pools on the ramps cost fill, so the Low tier has the lamp heads only.
+    poolMaterial.visible = brightness < 0.6 && !lite;
+    poolMaterial.opacity = Math.min(1, (0.6 - brightness) / 0.3);
   };
   shade();
 
@@ -617,6 +660,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     },
     setSnow(value: number) {
       snow = value;
+      shade();
+    },
+    /** The Low tier draws apron lamps as points only, with no pools of light. */
+    setLite(on: boolean) {
+      lite = on;
       shade();
     },
     load(data: Aeroway) {

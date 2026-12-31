@@ -761,7 +761,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor *= vec4(land, ground.a);
       // Under the northern lights the snow, and the ice, takes on a faint green glow.
       diffuseColor.rgb += vec3(0.003, 0.015, 0.007) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
-      diffuseColor.rgb += rich * beam(vAt);
+      diffuseColor.rgb += beamAdd(rich, vAt);
       // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
       if (alpenglow > 0.0 && sunShadowOn > 0.0) {
         float face = clamp(dot(normalize(vSlope), sunDir) + 0.4, 0.0, 1.0);
