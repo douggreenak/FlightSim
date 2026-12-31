@@ -19,6 +19,8 @@ export interface Motion {
   rpm: number;
   /** Fuel aboard in pounds, and the local time of day in hours, for the Cessna's small gauges. */
   fuelLbs: number; clock: number;
+  /** The master caution light, which lights with a caution on the engine display. */
+  master?: boolean;
   dt: number;
 }
 

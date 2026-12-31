@@ -124,7 +124,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     m.envMapIntensity = reflect[i] * (1 - 0.85 * dark);
     if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
   });
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken };
+  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, materials };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -392,6 +392,118 @@ export async function parkedJet(envMap: THREE.Texture) {
 }
 export type ParkedJet = Awaited<ReturnType<typeof parkedJet>>;
 
+/**
+ * The fire warning and master caution lenses share one picture, drawn bright. Draws it again with the
+ * fire warning always dark and the master caution dark unless lit, and puts it on the material.
+ */
+function warningLenses(material: THREE.MeshStandardMaterial, url: string) {
+  const canvas = document.createElement('canvas');
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  const picture = new Image();
+  let lit = false;
+  const draw = () => {
+    if (!picture.naturalWidth) return;
+    canvas.width = picture.naturalWidth;
+    canvas.height = picture.naturalHeight;
+    const g = canvas.getContext('2d')!;
+    g.drawImage(picture, 0, 0);
+    // Lens squares, in picture pixels (the picture is 393 by 214).
+    const sx = canvas.width / 393, sy = canvas.height / 214;
+    g.fillStyle = 'rgba(8, 4, 3, 0.86)';
+    g.fillRect(70 * sx, 48 * sy, 118 * sx, 107 * sy);
+    if (!lit) g.fillRect(209 * sx, 48 * sy, 118 * sx, 107 * sy);
+    map.needsUpdate = true;
+  };
+  picture.onload = draw;
+  picture.src = url;
+  material.map = map;
+  material.emissive.set('#ffffff');
+  material.emissiveMap = map;
+  material.emissiveIntensity = 0;
+  material.needsUpdate = true;
+  return {
+    show(on: boolean) {
+      lit = on;
+      // A lit lens glows a little of its own, even in the glare of day.
+      material.emissiveIntensity = on ? 0.35 : 0;
+      draw();
+    },
+  };
+}
+
+/** A limb or body part drawn as a tube between two points, in cockpit metres. */
+function tube(from: [number, number, number], to: [number, number, number], radius: number, material: THREE.Material, radiusTo = radius) {
+  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), length = a.distanceTo(b);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTo, radius, length, 12), material);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+const ball = (at: [number, number, number], radius: number, material: THREE.Material, scale: [number, number, number] = [1, 1, 1]) => {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), material);
+  mesh.position.set(...at);
+  mesh.scale.set(...scale);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+
+/**
+ * A pilot sitting at the given seat: x is the seat's side of the flight deck, the eye is at y 0.345 and z 0.02.
+ * The pilot whose eye is the camera has no head, which would be in the way.
+ */
+function pilot(x: number, head: boolean) {
+  const jacket = new THREE.MeshLambertMaterial({ color: '#1d2740' });
+  const shirt = new THREE.MeshLambertMaterial({ color: '#e6e8ec' });
+  const trousers = new THREE.MeshLambertMaterial({ color: '#171c28' });
+  const skin = new THREE.MeshLambertMaterial({ color: '#c99a7c' });
+  const hair = new THREE.MeshLambertMaterial({ color: '#2b2118' });
+  const shoes = new THREE.MeshLambertMaterial({ color: '#0d0d0f' });
+  const gold = new THREE.MeshLambertMaterial({ color: '#c9a227' });
+  const group = new THREE.Group();
+  const at = (dx: number) => x + dx;
+  // Hips on the seat, thighs forward to the knees, shins down to the pedals.
+  for (const side of [-1, 1] as const) {
+    group.add(tube([at(side * 0.1), -0.4, 0.2], [at(side * 0.115), -0.37, -0.18], 0.062, trousers, 0.056));
+    group.add(tube([at(side * 0.115), -0.37, -0.18], [at(side * 0.12), -0.8, -0.27], 0.054, trousers, 0.042));
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.26), shoes);
+    foot.position.set(at(side * 0.12), -0.86, -0.34);
+    foot.castShadow = foot.receiveShadow = true;
+    group.add(foot);
+  }
+  group.add(ball([at(0), -0.4, 0.2], 0.14, trousers, [1.25, 0.6, 1.1]));
+  // Torso, in a jacket, leaning a little back into the seat.
+  const torso = tube([at(0), -0.35, 0.22], [at(0), 0.13, 0.2], 0.17, jacket, 0.2);
+  torso.scale.set(1.15, 1, 0.8);
+  group.add(torso);
+  // Arms: upper arms down from the shoulders, forearms forward to the yoke grips.
+  for (const side of [-1, 1] as const) {
+    const shoulder: [number, number, number] = [at(side * 0.22), 0.1, 0.2];
+    const elbow: [number, number, number] = [at(side * 0.27), -0.14, 0.12];
+    const hand = new THREE.Vector3(at(side * 0.135), -0.09, -0.3);
+    // The sleeve stops short of the hand, with a gold cuff stripe at its end.
+    const along = (t: number) => new THREE.Vector3(...elbow).lerp(hand, t).toArray() as [number, number, number];
+    group.add(ball(shoulder, 0.06, jacket));
+    group.add(tube(shoulder, elbow, 0.05, jacket, 0.045));
+    group.add(ball(elbow, 0.045, jacket));
+    group.add(tube(elbow, along(0.88), 0.045, jacket, 0.038));
+    group.add(tube(along(0.8), along(0.86), 0.041, gold, 0.041));
+    group.add(ball(hand.toArray() as [number, number, number], 0.04, skin, [1, 0.9, 1.4]));
+  }
+  if (head) {
+    group.add(tube([at(0), 0.13, 0.2], [at(0), 0.2, 0.16], 0.045, skin));
+    group.add(ball([at(0), 0.3, 0.14], 0.092, skin, [0.92, 1.12, 1]));
+    group.add(ball([at(0), 0.335, 0.165], 0.094, hair, [0.96, 0.9, 1]));
+    // The collar and tie.
+    group.add(tube([at(0), 0.13, 0.12], [at(0), -0.1, 0.07], 0.012, shirt, 0.045));
+  }
+  return group;
+}
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
@@ -399,6 +511,9 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
   let darkness = 0;
+  /** The master caution and fire warning lenses, drawn dark unless the master caution is on. */
+  let lenses: ReturnType<typeof warningLenses> | undefined;
+  let master = false;
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
   // The dome over the Wi-Fi aerial, on the roof behind the wing: the model lacks it.
@@ -454,6 +569,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.013, 16).rotateZ(Math.PI / 2).translate(0, 0, 0.034), metal);
   gearLever.add(arm, wheel, hub);
   cockpit.add(slot, gearLever);
+  // The captain, seen only as arms and knees when looking down, and the first officer in the right seat.
+  cockpit.add(pilot(-0.5, false), pilot(0.5, true));
 
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
@@ -465,6 +582,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
+      if (!!m.master !== master) lenses?.show(master = !!m.master);
       // Down for gear down, as the wheels go.
       gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
       const values = jetValues(m);
@@ -501,6 +619,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    // The annunciators come lit in the model: leave only the dark, labelled panels, and light the master caution from the state.
+    b.materials[4].visible = false;
+    lenses = warningLenses(b.materials[7], base() + 'tex/max-Models-Cockpit-MCWS.webp');
+    lenses.show(master);
     // The aileron is carried by every bending section, so it shows how the tip moves.
     bends = ['float[7]', 'float[8]'].map(name => {
       const aileron = a.group.children.find(n => (n.userData.anim as Step[] | undefined)?.some(s => s.v.endsWith(name)));

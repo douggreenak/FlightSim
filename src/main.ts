@@ -36,6 +36,7 @@ import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
 import { SCREEN_W, STANDBY_W, drawPanel737 } from './ui/panel737';
+import { masterCaution, messages } from './ui/engineDisplay';
 import { createMcp } from './ui/mcp';
 import { createRadios } from './ui/radios';
 import { createMapBase } from './ui/mapBase';
@@ -358,6 +359,8 @@ async function main() {
   const fingers = matchMedia('(pointer: coarse)').matches;
   // Only a takeoff counts: starting in the air teaches nothing about leaving the ground.
   let fromRunway = false, hintSince = 0, flownS = 0;
+  /** Seconds the simulation has run, for the drift in the engine display's last digits. */
+  let displayT = 0;
   // When a map server was first found to be out of reach: the warning shows for half a minute.
   let cutOff = 0;
   async function restart(from?: Start) {
@@ -839,6 +842,7 @@ async function main() {
       if ($<HTMLInputElement>('drift').checked) gyroError += dt / 60;
     }
     const headingMag = wrap360(s.headingTrue - magnetic.point([s.lat, s.lon]).decl);
+    if (!paused && !wreck) displayT += dt;
     if (!paused && !wreck && !state.onGround) flownS += dt;
     if (!paused && !wreck && (sinceTrack += dt) > 2) {
       sinceTrack = 0;
@@ -856,6 +860,7 @@ async function main() {
       flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
       gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm,
+      master: aircraft.jet && !wreck && masterCaution(messages(s)),
     };
     if (!paused && !wreck) {
       recorder.add(dt, () => ({
@@ -905,7 +910,7 @@ async function main() {
     if (aircraft.jet) {
       const { set, shown } = readAltimeter(s.altFt);
       drawPanel737(panel, {
-        altFt: shown,
+        altFt: shown, t: displayT,
         // Ram heating on top of the day's temperature, which falls two degrees each thousand feet up to the stratosphere.
         tat: (fieldTempC - 0.00198 * (Math.min(s.altFt, 36089) - 439) + 273.15) * (1 + 0.2 * s.mach ** 2) - 273.15,
         marker: keyed, adf, vor: autopilot.modes.nav, app: autopilot.modes.app, setting: set,

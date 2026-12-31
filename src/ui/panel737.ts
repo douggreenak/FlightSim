@@ -1,6 +1,7 @@
 import { angleDiff, wrap360 } from '../nav/geo';
 import { isFrontLoc, type VorReading } from '../nav/vor';
 import type { FlightState } from '../sim/fdm';
+import { engineFigures, messages, wobble } from './engineDisplay';
 import { SHARP } from './panel';
 import { maxSpeed, stallSpeed, turnLoad } from '../sim/speeds';
 
@@ -30,6 +31,8 @@ export interface Panel737Data {
   altFt: number;
   /** The marker beacon overhead, while keyed on. */
   marker?: 'OM' | 'MM' | 'IM' | null;
+  /** Seconds, for the drift in the engine figures. */
+  t?: number;
 }
 
 type G = CanvasRenderingContext2D;
@@ -371,23 +374,32 @@ function dial(g: G, x: number, y: number, r: number, value: number, max: number,
 }
 
 export function drawEngines(g: G, d: Panel737Data) {
-  const { s } = d;
+  const { s } = d, t = d.t ?? 0;
   text(g, `TAT ${d.tat > 0 ? '+' : ''}${Math.round(d.tat)}c`, 8, 14, 13, CYAN, 'left');
   text(g, d.s.onGround ? 'TO' : d.s.vsFpm > 500 ? 'CLB' : 'CRZ', 112, 14, 14, GREEN);
   const columns = [62, 172];
-  // Estimates: the flight model reports fan and core speed and fuel flow only.
+  // Estimates: the flight model reports fan and core speed and fuel flow only. A running engine's last digits never settle.
   s.engines.forEach((e, i) => {
-    const x = columns[i];
-    dial(g, x, 70, 34, e.n1, 110, 101, e.n1.toFixed(1));
-    dial(g, x, 150, 34, 380 + Math.max(0, e.n1 - 20) * 6.2, 1100, 950, String(Math.round(380 + Math.max(0, e.n1 - 20) * 6.2)));
-    dial(g, x, 222, 24, e.n2, 120, 118, e.n2.toFixed(1));
-    text(g, ((e.fuelPph) / 1000).toFixed(2), x + 16, 264, 16);
+    const x = columns[i], live = e.n2 > 10;
+    const jitter = (seed: number, amount: number) => (live ? wobble(t, seed + i * 3.1, amount) : 0);
+    const n1 = e.n1 + jitter(1, 0.06), n2 = e.n2 + jitter(2, 0.05), f = engineFigures(e.n1, e.n2);
+    const egt = f.egt + jitter(3, 1.4);
+    dial(g, x, 70, 34, n1, 110, 101, n1.toFixed(1));
+    dial(g, x, 150, 34, egt, 1100, 950, String(Math.round(egt)));
+    dial(g, x, 222, 24, n2, 120, 118, n2.toFixed(1));
+    text(g, ((e.fuelPph + jitter(4, 5)) / 1000).toFixed(2), x + 16, 264, 16);
+    text(g, String(Math.round(f.oilPsi + jitter(5, 0.5))), x + 16, 281, 13, f.oilPsi > 0 && f.oilPsi < 13 ? RED : INK);
+    text(g, String(Math.round(f.oilC + jitter(6, 0.4))), x + 16, 295, 13);
+    text(g, (f.vib + jitter(7, 0.03)).toFixed(1), x + 16, 309, 13);
   });
   text(g, 'N1', 117, 70, 13, CYAN);
   text(g, 'EGT', 117, 150, 13, CYAN);
   text(g, 'N2', 117, 222, 13, CYAN);
   text(g, 'FF', 117, 264, 13, CYAN);
-  text(g, `FUEL  ${(s.fuelLbs / 1000).toFixed(1)}   LBS x 1000`, 117, 322, 14);
+  text(g, 'OIL P', 117, 281, 12, CYAN);
+  text(g, 'OIL T', 117, 295, 12, CYAN);
+  text(g, 'VIB', 117, 309, 12, CYAN);
+  text(g, `FUEL  ${(s.fuelLbs / 1000).toFixed(1)}   LBS x 1000`, 117, 332, 14);
 
   // Landing gear lights.
   const down = s.gearPos > 0.99, moving = !down && s.gearPos > 0.01;
@@ -418,7 +430,11 @@ export function drawEngines(g: G, d: Panel737Data) {
   g.fillStyle = GREY; g.beginPath(); g.arc(cx, cy, 6, 0, 7); g.fill();
   text(g, 'FLAPS', cx, cy + 28, 13, CYAN);
   text(g, String(d.flapsDeg), cx, cy + 48, 18, GREEN);
-  if (s.speedbrakePos > 0.01 || s.groundSpoilerPos > 0.01) text(g, 'SPEEDBRAKES EXTENDED', 340, 290, 13, AMBER);
+
+  // Hydraulic systems A and B, each driven by its own engine, then the messages.
+  const hyd = s.engines.map(e => engineFigures(e.n1, e.n2).hydPsi);
+  text(g, `HYD A ${hyd[0]}  B ${hyd[1]} PSI`, 340, 276, 12, hyd.every(p => p > 2000) ? GREEN : AMBER);
+  messages(s).slice(0, 4).forEach(({ text: line, level }, i) => text(g, line, 340, 292 + i * 15, 13, level === 'advisory' ? CYAN : level === 'caution' ? AMBER : RED));
 }
 
 /** Lays the displays side by side on one canvas, as many as it has room for. */

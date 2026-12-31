@@ -16,8 +16,8 @@
   <bypassratio>     9.0 </bypassratio>
   <tsfc>            0.470 </tsfc>
   <bleed>           0.04 </bleed>
-  <idlen1>         30.0 </idlen1>
-  <idlen2>         60.0 </idlen2>
+  <idlen1>         22.0 </idlen1>
+  <idlen2>         58.5 </idlen2>
   <maxn1>         100.0 </maxn1>
   <maxn2>         100.0 </maxn2>
   <augmented>         0 </augmented>

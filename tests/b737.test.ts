@@ -74,6 +74,17 @@ describe('737 handling', () => {
     expect(fdm.crash()).toBeFalsy();
   });
 
+  it('idles with the fan near 22 percent and the core near 58, as a LEAP-1B does', async () => {
+    const c = await fdm.reset(runway);
+    const s = fly(40, { ...c, throttle: 0 });
+    for (const e of s.engines) {
+      expect(e.n1).toBeGreaterThan(20);
+      expect(e.n1).toBeLessThan(24);
+      expect(e.n2).toBeGreaterThan(57);
+      expect(e.n2).toBeLessThan(61);
+    }
+  });
+
   it('retracts the gear', async () => {
     const c = await fdm.reset(runway);
     expect(fdm.state().gearPos).toBe(1);
