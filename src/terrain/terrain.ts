@@ -44,15 +44,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: tileWidthM({ z: RING_ZOOM - 2, x: 0, y: 1071 }) * DETAIL.normal.reach * 0.95 };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted } });
+  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
       vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
     shader.fragmentShader = `
-      uniform float snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade;
+      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade;
       uniform vec3 coarseGain;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
@@ -124,6 +124,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8);
       // Dry straw among the green.
       rich *= mix(vec3(1.0), vec3(1.14, 1.05, 0.82), smoothstep(0.05, 0.4, tussock) * green * (1.0 - snow));
+      vec3 mapped = texture2D(waterMask, vMapUv).rgb;
+      // Hayfields and crops: smooth, bright green patches in the picture, which from the air are mown or
+      // sown in rows. Each plot of about 350 m gets its own direction, row width and tone.
+      float evenness = 1.0 - smoothstep(0.01, 0.035, abs(light - dot(texture2D(map, vMapUv, 2.0).rgb, vec3(0.299, 0.587, 0.114))));
+      float crop = evenness * smoothstep(0.004, 0.018, ground.g - max(ground.r, ground.b)) * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.5, 0.7, light))
+        * (1.0 - mapped.g) * (1.0 - snow) * (1.0 - smoothstep(500.0, 700.0, vAt.y));
+      if (crop > 0.0) {
+        vec2 plot = floor(vAt.xz / 350.0);
+        float aim = speck(plot + 5.0) * 3.14159;
+        float rows = dot(vAt.xz, vec2(cos(aim), sin(aim))) / (3.0 + speck(plot + 9.0) * 5.0);
+        float rowed = (abs(fract(rows) - 0.5) * 4.0 - 1.0) * (1.0 - smoothstep(0.3, 0.8, fwidth(rows)));
+        float tone = (grain(vAt.xz / 90.0) - 0.5) * (1.0 - smoothstep(3000.0, 9000.0, far)) + (speck(plot) - 0.5) * 0.6;
+        rich *= 1.0 + crop * (rowed * 0.15 + tone * 0.5);
+        // Some are hay, drying yellower.
+        rich *= mix(vec3(1.0), vec3(1.06, 1.0, 0.86), crop * step(0.6, speck(plot + 2.0)));
+      }
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
       // and none of the lowland colour corrections belong on it.
       float alpine = smoothstep(1400.0, 1900.0, vAt.y) * smoothstep(0.16, 0.4, ground.b);
@@ -236,17 +252,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
       float canopy = (1.0 - smoothstep(0.03, 0.2, light)) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
       rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * (0.7 + 0.6 * clump);
+      // The forest's rolling crown shows the lie of the hills more than bare ground does.
+      float forested = (1.0 - smoothstep(0.08, 0.2, light)) * (1.0 - snow) * (1.0 - alpine);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       // Far off the slopes are drawn with few triangles and read soft, so their lighting is pushed.
-      float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far));
+      float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far)) + 1.2 * forested * (1.0 - smoothstep(5000.0, 30000.0, far));
       float shade = 1.0 + (facing - level) * relief * (1.0 - dull);
       // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
       float up = smoothstep(-0.06, 0.12, sunDir.y);
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
-      vec3 mapped = texture2D(waterMask, vMapUv).rgb;
       float wet = smoothstep(0.25, 0.75, mapped.r);
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, asphalt, painted lines.
@@ -267,6 +284,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         land = mix(land, paved * warmth, road * (1.0 - smoothstep(9000.0, 16000.0, far) * 0.6));
         wet *= 1.0 - road;
       }
+      // What the map shows is surely water; a guessed pond is let show some of the ground it lies on.
+      float known = wet;
       // Ponds missing from the map show as nearly black patches of dead level ground.
       float around = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
       // Wider still, so that the shadow of one tree or a clump of them does not count.
@@ -281,12 +300,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float shore = max(max(texture2D(waterMask, vMapUv + texel).r, texture2D(waterMask, vMapUv - texel).r),
         max(texture2D(waterMask, vMapUv + texel.yx).r, texture2D(waterMask, vMapUv - texel.yx).r));
       // Silty rivers are lighter in the picture than that; one band wider keeps their edge from showing as a second outline.
-      wet = max(wet, smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.02, 0.042, around)));
+      float rim = smoothstep(0.35, 0.65, shore) * (1.0 - smoothstep(0.02, 0.042, around));
+      wet = max(wet, rim);
+      known = max(known, rim);
       // The sea and its tide flats lie at nought; no map outline marks them.
-      wet = max(wet, 1.0 - smoothstep(0.4, 1.6, vAt.y));
+      float sea = 1.0 - smoothstep(0.4, 1.6, vAt.y);
+      wet = max(wet, sea);
+      known = max(known, sea);
+
       // Higher flats show as reddish silt; grass is greener than it is red, and pavement is grey.
       float silt = (1.0 - smoothstep(16.0, 28.0, vAt.y)) * smoothstep(0.0, 0.012, ground.r - ground.g);
       wet = max(wet, silt);
+      known = max(known, silt);
       // Its true colour, without the warming meant for grass and brush.
       rich = mix(rich, vec3(light) * vec3(1.06, 1.0, 0.9), silt);
       // Mapped water: the bank is dark and wet just outside it, and the water is shallow and greener inside it.
@@ -310,9 +335,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         low *= smoothstep(0.35, 0.65, max(mapped.r, shore));
         float toward = max(dot(bounce, sunDir), 0.0);
         vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
-        vec3 open = mix(rich * 0.35 + vec3(0.008, 0.03, 0.045), sky, clamp((0.1 + 0.55 * glance + 0.45 * low) * (0.65 + 0.6 * gusts), 0.0, 0.95));
-        // Over the shallows the bottom shows through, as a murky green-brown.
-        open = mix(open, rich * vec3(0.5, 0.58, 0.4) + vec3(0.012, 0.02, 0.008), (1.0 - depth) * 0.45 * step(0.35, mapped.r));
+        // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
+        // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
+        float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.6 + grain(vAt.zx / 640.0) * 0.4;
+        float deep = smoothstep(0.55, 1.0, texture2D(waterMask, vMapUv, shallows).r) * known + (1.0 - known) * 0.15;
+        vec3 bed = mix(vec3(0.006, 0.024, 0.045), vec3(0.016, 0.04, 0.034), smoothstep(0.35, 0.75, murk));
+        bed += vec3(0.04, 0.055, 0.04) * (1.0 - deep) * (0.5 + murk);
+        vec3 open = mix(mix(vec3(light), rich, 0.5) * 0.35 + bed, sky, clamp((0.1 + 0.55 * glance + 0.45 * low) * (0.65 + 0.6 * gusts), 0.0, 0.95));
         // Sharp sparkles close to; from higher up, where ripples cannot be made out, a broad soft sheen.
         float near = smoothstep(900.0, 150.0, length(vAt - cameraPosition));
         open += sunColor * pow(max(dot(bounce, sunDir), 0.0), mix(90.0, 600.0, near)) * mix(0.3, 1.1, near) * (1.0 - dull);
@@ -329,7 +358,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // After dark the water is hardly lighter than the land: the sky colours meant for dusk would make it glow.
         open *= mix(1.0, 0.4, 1.0 - smoothstep(-0.22, -0.07, sunDir.y));
         // The tint applied to the ground at dusk is already in the sky colours.
-        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
+        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet * mix(0.75, 1.0, known));
       }
       // Sand and gravel at the water's edge is wet, and darker for it.
       land *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * smoothstep(0.35, 0.65, shore) * (1.0 - wet));
@@ -472,7 +501,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      (mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM ? 1 : ringTile ? 2 : 0);
+      (mesh.material as THREE.Material).onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256);
       mesh.userData.wet = wet;
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
