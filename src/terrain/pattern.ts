@@ -66,9 +66,9 @@ export function createPattern(local: (p: LatLon) => THREE.Vector3, airports: Air
   glow.addColorStop(1, 'rgba(255,255,255,0)');
   fg.fillStyle = glow;
   fg.fillRect(0, 0, 32, 32);
-  const strobe = dwindle(new THREE.PointsMaterial({ color: '#ffffff', size: 5, sizeAttenuation: false, map: new THREE.CanvasTexture(flash), transparent: true, depthWrite: false }), 600, 0.3);
+  const strobe = new THREE.PointsMaterial({ color: '#ffffff', size: 5, sizeAttenuation: false, map: new THREE.CanvasTexture(flash), transparent: true, depthWrite: false });
   const planes = [0, 0.47].map(share => {
-    const body = new THREE.Group(), light = new THREE.Points(strobeShape, strobe.clone());
+    const body = new THREE.Group(), light = new THREE.Points(strobeShape, dwindle(strobe.clone(), 600, 0.3));
     body.add(light);
     body.rotation.order = 'YXZ';
     group.add(body);
