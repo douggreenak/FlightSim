@@ -21,6 +21,7 @@ import { DETAIL } from './terrain/tiles';
 import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
 import { createGrass } from './terrain/grass';
 import { createShadows } from './terrain/shadows';
+import { createAircraftShadow, strength } from './aircraftShadow';
 import { createTerrain } from './terrain/terrain';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
 import type { Navaid } from './nav/vor';
@@ -239,13 +240,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.time.value = (performance.now() / 1000) % 1000;
     // The aircraft's shadow falls away from the sun.
     const ground = terrain.heightAt(p);
-    const sunUp = air.sunDir.value.y;
-    shadow.visible = ground !== null && sunUp > 0.08 && air.dull.value < 0.8 && p.aglFt < 3000;
-    if (shadow.visible) {
-      const drop = pos.y - ground!;
-      shadow.position.set(pos.x - (air.sunDir.value.x / sunUp) * drop, ground! + 0.7, pos.z - (air.sunDir.value.z / sunUp) * drop);
-      shadow.rotation.y = -p.headingTrue * rad;
-    }
+    shadow.update(pos, turned, ground ?? 0, ground === null ? 0 : strength(air.sunDir.value.y, air.dull.value, p.aglFt), !inside);
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT);
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
@@ -289,29 +284,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(flood);
   let dark = 0;
   const night = () => { flood.intensity = dark * 0.5; model.dim(dark); };
-  const shade = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
-    // Darken each pixel once, however many parts of the aircraft overlap there.
-    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
-  /** The aircraft pressed flat and painted dark. */
-  function flattened() {
-    const flat = model.group.clone(true);
-    flat.visible = true;
-    flat.position.set(0, 0, 0);
-    flat.rotation.set(0, 0, 0);
-    flat.traverse(o => { if (o instanceof THREE.Mesh) o.material = shade; });
-    const holder = new THREE.Group();
-    flat.scale.y = 0.001;
-    holder.add(flat);
-    return holder;
-  }
-  let shadow = flattened();
-  scene.add(shadow);
+  const shadow = createAircraftShadow(air);
+  scene.add(shadow.root);
+  shadow.use(model.group, model.wheels);
   function setAircraft(id: AircraftId) {
-    scene.remove(model.group, model.cockpit, shadow);
+    scene.remove(model.group, model.cockpit);
     flying = id;
     model = aircraftFor(id);
-    shadow = flattened();
-    scene.add(model.group, model.cockpit, shadow);
+    shadow.use(model.group, model.wheels);
+    scene.add(model.group, model.cockpit);
   }
 
   // Overcast is a sheet at the base or top, whichever faces the aircraft; broken cloud is separate heaps.
