@@ -510,8 +510,9 @@ async function main() {
     const chosen = teaching(training.checked, challengeSelect.value, false).challenge;
     const challenge = chosen === '' ? null : challenges[+chosen];
     let start = from ?? challenge?.start ?? starts[+startSelect.value][1];
-    // The first look at the ground starts the elevation tile loading and finds nothing, so wait for it (briefly).
-    const under = start.altFt === undefined ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, 2000);
+    // The first look at the ground starts the elevation tile loading and finds nothing, so wait for it (briefly). The
+    // approach starts are set well above the field already, and are not held up (the autopilot is engaged right after).
+    const under = start.altFt === undefined || start.approach ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, 2000);
     if (under !== null) start = { ...start, altFt: safeStartAlt(start.altFt!, under / 0.3048) };
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
