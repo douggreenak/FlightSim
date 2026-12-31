@@ -70,4 +70,11 @@ describe('the star catalogue', () => {
     expect(hot[2]).toBeGreaterThan(hot[0]);
     expect(cool[0]).toBeGreaterThan(cool[2]);
   });
+  it('spreads the curtains wider the stronger the storm, so that they come overhead', () => {
+    expect(auroraFor(2, 64.8).spread).toBe(1);
+    expect(auroraFor(4, 64.8).spread).toBe(1);
+    expect(auroraFor(9, 64.8).spread).toBeGreaterThan(3);
+    expect(auroraFor(7, 64.8).spread).toBeGreaterThan(auroraFor(5, 64.8).spread);
+    expect(auroraFor(-1, 64.8).spread).toBe(1);
+  });
 });

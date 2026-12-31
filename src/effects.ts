@@ -10,16 +10,33 @@ export interface Wake {
   groundKts: number;
   /** Reverser sleeves, 0 stowed to 1 open. */
   reverser: number;
+  /** The air's temperature at the aircraft, degrees Celsius. */
+  airC: number;
 }
 
 /** A wheel squeals and smokes when it meets the ground at speed, having been clear of it. */
 export const touchedDown = (was: { onGround: boolean } | null, now: { onGround: boolean; groundKts: number }) =>
   !!was && !was.onGround && now.onGround && now.groundKts > 35;
 
-/** Jet exhaust freezes into a trail in the thin cold air; the colder the season, the lower it starts. */
-export const trails = (jet: boolean, altFt: number, snow: boolean) => jet && altFt > (snow ? 22000 : 27000);
+/**
+ * The air's temperature at a height, from the temperature at the field (439 ft): the standard 1.98 degrees
+ * per thousand feet, up to the tropopause at 36,089 ft, and the same above it.
+ */
+export const airTempC = (fieldC: number, altFt: number) => fieldC - (1.98 * (Math.min(altFt, 36089) - 439)) / 1000;
 
-const PUFFS = 90, TRAIL_POINTS = 240, TRAIL_EVERY_M = 30, TRAIL_LIFE_S = 75;
+/** Jet exhaust freezes into a trail where the air is colder than about -40 C: low in winter, only near 28,000 ft in summer. */
+export const trails = (jet: boolean, airC: number) => jet && airC < -40;
+
+/**
+ * How lasting and how thick a trail is, 0 to 1: barely colder than the freezing threshold the trail is short and
+ * thin and soon boils away; the colder the air (and the moister, which the sim does not know), the longer it stays and the wider it spreads.
+ */
+export const trailStrength = (airC: number) => Math.max(0, Math.min(1, (-40 - airC) / 16));
+
+const PUFFS = 90, TRAIL_POINTS = 400, TRAIL_EVERY_M = 60;
+/** How long a trail lasts in seconds, and how wide it grows (half width in metres), at a given strength. */
+export const trailLife = (strength: number) => 16 + 84 * strength;
+export const trailReach = (strength: number) => 3.5 + 8 * strength;
 
 function softPicture(across: boolean) {
   const c = document.createElement('canvas');
@@ -31,6 +48,40 @@ function softPicture(across: boolean) {
   g.fillStyle = fill;
   g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
+}
+
+/** A contrail's cross-section, soft at both edges, broken along its length by tiling clumps and gaps so that it looks wispy, not like a ribbon. */
+function wispPicture() {
+  const W = 256, H = 64, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d')!, image = g.createImageData(W, H);
+  // Value noise on a lattice that wraps along the length.
+  const cell = (x: number, y: number, period: number) => {
+    const v = Math.sin(((x % period) + period) % period * 127.1 + y * 311.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const noise = (x: number, y: number, period: number) => {
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = cell(i, j, period), b = cell(i + 1, j, period), c2 = cell(i, j + 1, period), d = cell(i + 1, j + 1, period);
+    return a + (b - a) * u + (c2 - a) * v + (a - b - c2 + d) * u * v;
+  };
+  for (let y = 0; y < H; y++) {
+    const across = Math.abs(y / (H - 1) * 2 - 1);
+    // A dense core with a soft skirt.
+    const body = Math.exp(-across * across * 3.2) * (1 - across ** 3);
+    for (let x = 0; x < W; x++) {
+      const clump = noise(x / 32, y / 22, 8) * 0.55 + noise(x / 11, y / 9, 24) * 0.3 + noise(x / 4, y / 4, 64) * 0.15;
+      // The skirt breaks up more than the core.
+      const a = Math.max(0, Math.min(1, body * (0.45 + 1.1 * clump) + (clump - 0.5) * 0.25 * across));
+      const o = (y * W + x) * 4;
+      image.data.set([255, 255, 255, Math.round(255 * a)], o);
+    }
+  }
+  g.putImageData(image, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
 }
 
 /** Tyre smoke, snow thrown up on the runway, and the 737's contrails. */
@@ -57,15 +108,16 @@ export function createEffects() {
     const colour = new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 8), 4).setUsage(THREE.DynamicDrawUsage);
     const uv = new Float32Array(TRAIL_POINTS * 4), index: number[] = [];
     for (let i = 0; i < TRAIL_POINTS; i++) uv.set([0, 0, 0, 1], i * 4);
+    const uvAttribute = new THREE.BufferAttribute(uv, 2).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < TRAIL_POINTS - 1; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3);
-    geometry.setAttribute('position', position).setAttribute('color', colour).setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setAttribute('position', position).setAttribute('color', colour).setAttribute('uv', uvAttribute);
     geometry.setIndex(index);
-    const material = new THREE.MeshBasicMaterial({ map: softPicture(true), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+    const material = new THREE.MeshBasicMaterial({ map: wispPicture(), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.visible = false;
     group.add(mesh);
-    return { mesh, position, colour, material, points: [] as { at: THREE.Vector3; born: number }[] };
+    return { mesh, position, colour, uv: uvAttribute, material, points: [] as { at: THREE.Vector3; born: number; id: number; strength: number }[], made: 0 };
   };
   const contrails = [ribbon(), ribbon()];
 
@@ -122,30 +174,37 @@ export function createEffects() {
         p.sprite.material.opacity = p.opacity * (1 - share);
       }
 
-      const forming = trails(w.jet, w.altFt, snow);
+      const forming = trails(w.jet, w.airC), strength = trailStrength(w.airC);
       contrails.forEach((trail, engine) => {
         const nozzle = on(w, engine ? 4.9 : -4.9, -0.2, 6);
         const last = trail.points[trail.points.length - 1];
-        if (forming && dt > 0 && (!last || last.at.distanceTo(nozzle) >= TRAIL_EVERY_M)) trail.points.push({ at: nozzle, born: clock });
-        while (trail.points.length && (clock - trail.points[0].born > TRAIL_LIFE_S || trail.points.length > TRAIL_POINTS - 1)) trail.points.shift();
+        if (forming && dt > 0 && (!last || last.at.distanceTo(nozzle) >= TRAIL_EVERY_M)) trail.points.push({ at: nozzle, born: clock, id: trail.made++, strength });
+        while (trail.points.length && (clock - trail.points[0].born > trailLife(trail.points[0].strength) || trail.points.length > TRAIL_POINTS - 1)) trail.points.shift();
         // The newest end stays on the engine while the trail forms.
-        const line = forming && trail.points.length ? [...trail.points, { at: nozzle, born: clock }] : trail.points;
+        const line = forming && trail.points.length ? [...trail.points, { at: nozzle, born: clock, id: trail.made, strength }] : trail.points;
         trail.mesh.visible = line.length > 1;
         if (!trail.mesh.visible) return;
         for (let i = 0; i < TRAIL_POINTS; i++) {
-          const k = Math.min(i, line.length - 1), { at, born } = line[k], age = (clock - born) / TRAIL_LIFE_S;
+          const k = Math.min(i, line.length - 1), { at, born, id, strength: s } = line[k];
+          const age = Math.min(1, (clock - born) / trailLife(s));
           along.subVectors(line[Math.min(k + 1, line.length - 1)].at, line[Math.max(k - 1, 0)].at);
-          across.subVectors(at, eye).cross(along).normalize().multiplyScalar(0.5 + 3 * Math.pow(age, 0.7));
+          // A thin line at the engine that spreads, fast at first and then slowly, to a few metres either side: the colder, the wider.
+          across.subVectors(at, eye).cross(along).normalize().multiplyScalar(0.45 + trailReach(s) * Math.pow(age, 0.55));
           trail.position.setXYZ(i * 2, at.x - across.x, at.y - across.y, at.z - across.z);
           trail.position.setXYZ(i * 2 + 1, at.x + across.x, at.y + across.y, at.z + across.z);
-          // Thin where it has only just left the engine.
+          // The picture is wrapped along the trail, fixed to its points, so that it does not slide as old ones drop off.
+          const u = (id * TRAIL_EVERY_M) / 260;
+          trail.uv.setXY(i * 2, u, 0);
+          trail.uv.setXY(i * 2 + 1, u, 1);
+          // Clear for the first part of a second behind the engine (the exhaust has not frozen yet), thin and fading to nothing at the end.
+          const since = clock - born, formed = Math.min(1, Math.max(0, (since - 0.05) / 0.4));
           // And gone before it reaches the lens: a trail close to the camera would fill the screen.
-          const near = Math.min(1, Math.max(0, (at.distanceTo(eye) - 25) / 90));
-          const alpha = 0.5 * (1 - age) * Math.min(1, 0.15 + (clock - born) * 2) * near * near * (3 - 2 * near);
+          const near = Math.min(1, Math.max(0, (at.distanceTo(eye) - 12) / 60));
+          const alpha = (0.3 + 0.3 * s) * (1 - age) ** 1.4 * formed * formed * (3 - 2 * formed) * near * near * (3 - 2 * near);
           trail.colour.setXYZW(i * 2, lit, lit, lit, alpha);
           trail.colour.setXYZW(i * 2 + 1, lit, lit, lit, alpha);
         }
-        trail.position.needsUpdate = trail.colour.needsUpdate = true;
+        trail.position.needsUpdate = trail.colour.needsUpdate = trail.uv.needsUpdate = true;
       });
       was = { ...w, position: w.position.clone() };
     },

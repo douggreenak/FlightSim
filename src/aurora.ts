@@ -36,6 +36,8 @@ export interface Aurora {
   strength: number;
   /** Kilometres from the observer to the main arc, along magnetic north: negative once the oval has moved south of him. */
   arcKm: number;
+  /** How widely the curtains are spread about the main arc: 1 when quiet, up to 4 in a great storm, when they come overhead and fill the sky. */
+  spread: number;
 }
 
 /**
@@ -45,7 +47,7 @@ export interface Aurora {
  * figures, so this is a plain approximation; interior Alaska's geomagnetic latitude is taken as its latitude.
  */
 export function auroraFor(kp: number, latitude: number): Aurora {
-  if (kp < 0) return { strength: 0, arcKm: 0 }; // Turned off.
+  if (kp < 0) return { strength: 0, arcKm: 0, spread: 1 }; // Turned off.
   const k = Math.max(0, Math.min(9, kp));
-  return { strength: 0.3 + 0.13 * k, arcKm: (69 - k - latitude) * 111.2 };
+  return { strength: 0.3 + 0.13 * k, arcKm: (69 - k - latitude) * 111.2, spread: 1 + 0.6 * Math.max(0, k - 4) };
 }

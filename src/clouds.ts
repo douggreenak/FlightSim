@@ -130,26 +130,52 @@ function puffs(rich: boolean) {
   return t;
 }
 
-interface Puff { x: number; y: number; z: number; size: number; kind: number; lift: number; dx: number; dz: number; /** Width relative to height, negative when turned round. */ stretch: number }
+interface Puff {
+  x: number; y: number; z: number; size: number; kind: number; lift: number; dx: number; dz: number;
+  /** Width relative to height, negative when turned round. */ stretch: number;
+  /** Turned in its own plane by this many radians (so the eight pictures do not show the same lobes at the same angle), and how bright, about 1. */
+  turn: number; tone: number;
+}
 export interface Heap { x: number; z: number; wide: number; puffs: Puff[] }
+
+/** Smooth noise over the cloud grid (0 to 1), so that clouds gather in groups with clear sky between, not one to a cell. */
+function clumping(x: number, y: number, seed: number) {
+  const corner = (i: number, j: number) => {
+    const v = Math.sin(i * 127.1 + j * 311.7 + seed * 74.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = corner(i, j), b = corner(i + 1, j), c = corner(i, j + 1), d = corner(i + 1, j + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
 
 /** The cloud of a grid cell, if it has one at this cover. The same cloud is always in the same place. */
 export function heap(i: number, j: number, cover: number, second = false): Heap | null {
   let seed = Math.abs((i * 73856093) ^ (j * 19349663) ^ (second ? 83492791 : 0)) % 2147483646 + 1;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let k = 0; k < 3; k++) random();
-  if (random() > cover) return null;
-  // Mostly small ones, with the occasional tower.
-  const grown = random() ** 2, wide = 420 + grown * 1100, tall = wide * (0.28 + grown * 0.42);
+  // Clouds gather: a broad patchy noise makes some places thick with them and others nearly clear, at the same average cover.
+  const local = cover >= 0.99 ? 1 : Math.min(1, cover * (0.3 + 1.4 * clumping(i / 3.2, j / 3.2, second ? 1 : 0)));
+  if (random() > local) return null;
+  // Mostly small ones, with the occasional tower. Flat fair-weather heaps spread wide and low; towers are narrow and tall.
+  const grown = random() ** 2, shape = random(), flat = shape < 0.32, tower = shape > 0.86 && grown > 0.12;
+  const wide = (420 + grown * 1100) * (flat ? 1.3 : tower ? 0.8 : 1), tall = wide * (0.28 + grown * 0.42) * (flat ? 0.5 : tower ? 2.2 : 1);
   const x = (i + random() * 0.6) * CELL, z = (j + random() * 0.6) * CELL;
-  const list: Puff[] = [], count = 22 + Math.round(grown * 26);
+  const list: Puff[] = [], count = 22 + Math.round(grown * 26) + (tower ? 12 : 0);
   for (let k = 0; k < count; k++) {
-    const out = Math.sqrt(random()), turn = random() * Math.PI * 2;
-    // Higher puffs keep toward the middle, so that the top is domed.
-    const lift = random() ** 1.4 * (1 - out * 0.75);
-    const size = wide * (0.52 - out * 0.2 - lift * 0.1) * (0.75 + random() * 0.5);
-    const dx = Math.cos(turn) * out * wide * 0.66, dz = Math.sin(turn) * out * wide * 0.66;
-    list.push({ x: x + dx, y: size * 0.24 + lift * tall, z: z + dz, size, kind: Math.floor(random() * VARIANTS), stretch: (0.85 + random() * 0.4) * (random() < 0.5 ? -1 : 1), lift: (size * 0.24 + lift * tall) / tall, dx: dx / wide, dz: dz / wide });
+    // A few small ragged puffs round the edge; the rest make the heap.
+    const scud = random() < 0.12;
+    const out = scud ? 0.9 + random() * 0.45 : Math.sqrt(random()), turn = random() * Math.PI * 2;
+    // Higher puffs keep toward the middle, so that the top is domed (a tower more steeply).
+    const lift = scud ? random() * 0.15 : random() ** (tower ? 1.0 : 1.4) * (1 - out * (tower ? 0.9 : 0.75));
+    const size = wide * (scud ? 0.16 + random() * 0.14 : (0.52 - out * 0.2 - lift * 0.1) * (0.7 + random() * 0.6) * (tower ? 0.8 : 1));
+    const spread = tower ? 0.5 : 0.66;
+    const dx = Math.cos(turn) * out * wide * spread, dz = Math.sin(turn) * out * wide * spread;
+    list.push({
+      x: x + dx, y: size * 0.24 + lift * tall, z: z + dz, size, kind: Math.floor(random() * VARIANTS),
+      stretch: (0.85 + random() * 0.4) * (random() < 0.5 ? -1 : 1), lift: (size * 0.24 + lift * tall) / tall, dx: dx / wide, dz: dz / wide,
+      turn: (random() - 0.5) * 0.8, tone: 0.9 + random() * 0.2,
+    });
   }
   return { x, z, wide, puffs: list };
 }
@@ -200,7 +226,10 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
       attribute vec3 centre;
       attribute vec4 puff; // size, picture, height within the cloud, width and which way round
       attribute vec2 side;
+      attribute vec2 extra; // turn in its plane, tone
       varying vec2 vUv;
+      varying vec2 vLocal;
+      varying vec3 vTurn;
       varying vec3 vWorld;
       varying vec2 vPart;
       varying vec3 vBulk;
@@ -211,8 +240,13 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 middle = centre + vec3(0.0, base, 0.0);
-        vWorld = middle + (right * position.x * abs(puff.w) + up * position.y * 0.82) * puff.x;
-        vUv = vec2((mix(1.0 - uv.x, uv.x, step(0.0, puff.w)) + puff.y) * ${(1 / VARIANTS).toFixed(4)}, uv.y);
+        // The picture is turned a little in its own plane.
+        float cs = cos(extra.x), sn = sin(extra.x);
+        vec2 turned = vec2(cs * position.x - sn * position.y, sn * position.x + cs * position.y);
+        vWorld = middle + (right * turned.x * abs(puff.w) + up * turned.y * 0.82) * puff.x;
+        vLocal = vec2(mix(1.0 - uv.x, uv.x, step(0.0, puff.w)), uv.y);
+        vTurn = vec3(cs, sn, extra.y);
+        vUv = vec2((vLocal.x + puff.y) * ${(1 / VARIANTS).toFixed(4)}, vLocal.y);
         vFlip = step(0.0, puff.w) * 2.0 - 1.0;
         // The heap as a whole is a dome: its flanks face outward, its top faces up.
         vBulk = normalize(vec3(side.x, (puff.z - 0.35) * 1.6, side.y) + 0.001);
@@ -229,6 +263,8 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
       uniform float base, daylight, rich;
       uniform vec3 eye, sunColor, horizon, zenith, sunDir;
       varying vec2 vUv;
+      varying vec2 vLocal;
+      varying vec3 vTurn;
       varying vec3 vWorld;
       varying vec2 vPart;
       varying vec3 vBulk;
@@ -239,8 +275,16 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
       void main() {
         #include <logdepthbuf_fragment>
         vec4 tex = texture2D(map, vUv);
-        // Cumulus have flat bottoms, where the rising air starts to condense.
-        float alpha = tex.a * vFade * smoothstep(base - 25.0, base + 70.0, vWorld.y);
+        float shape = tex.a;
+        if (rich > 0.5) {
+          // Roughen the rim: another picture, turned and a different size, eats into it where it is thin.
+          float k = floor(vUv.x * ${VARIANTS.toFixed(1)}), other = mod(k + 3.0, ${VARIANTS.toFixed(1)});
+          vec2 q = vec2(vLocal.y, 1.0 - vLocal.x) * 0.86 + 0.07;
+          float bite = texture2D(map, vec2((other + q.x) * ${(1 / VARIANTS).toFixed(4)}, q.y)).a;
+          shape = smoothstep(0.0, 1.0, tex.a + (bite - 0.5) * 0.45 * (1.0 - tex.a * tex.a));
+        }
+        // Cumulus have flat bottoms, where the rising air starts to condense: the heaps are cut off cleanly at the base.
+        float alpha = shape * vFade * smoothstep(base - 4.0, base + 40.0, vWorld.y);
         if (alpha < 0.01) discard;
         float high = clamp(vPart.x, 0.0, 1.0);
         vec3 colour;
@@ -248,6 +292,8 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         if (rich > 0.5) {
           // The surface of the puff in the picture, turned to face the camera, leaned toward the shape of the whole heap.
           vec2 lean = (tex.rg * 2.0 - 1.0) * vec2(vFlip, 1.0);
+          // The picture was turned, so its surface leans the same way round.
+          lean = vec2(vTurn.x * lean.x - vTurn.y * lean.y, vTurn.y * lean.x + vTurn.x * lean.y);
           vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
           vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
           vec3 back = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
@@ -255,12 +301,14 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           // Cumulus bases are shaded: the heap's underside takes no direct light.
           float underside = smoothstep(0.35, 0.0, high);
           vec3 lit = lightCloud(n, tex.b, high, dot(view, sunDir), horizon, zenith, daylight, sunDir);
-          colour = lit * (1.0 - 0.3 * underside);
+          // The base is flat and dark: a hair above it the cloud is still in its own shade.
+          float baseShade = smoothstep(base + 150.0, base, vWorld.y);
+          colour = lit * (1.0 - 0.3 * underside) * (1.0 - 0.12 * baseShade) * vTurn.z;
         } else {
           float lit = clamp(0.25 + 0.55 * high + 0.4 * vPart.y, 0.0, 1.0);
           vec3 shadowed = mix(vec3(0.30, 0.35, 0.44), horizon, 0.25);
           vec3 bright = mix(vec3(1.0), sunColor, 0.6) * 0.98;
-          colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, clamp((tex.r - 0.55) / 0.45, 0.0, 1.0)) * max(daylight, 0.07);
+          colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, clamp((tex.r - 0.55) / 0.45, 0.0, 1.0)) * max(daylight, 0.07) * vTurn.z;
         }
         colour = min(colour, vec3(1.0));
         float away = distance(eye, vWorld);
@@ -308,7 +356,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
     geometry.index = quad.index;
     geometry.setAttribute('position', quad.getAttribute('position'));
     geometry.setAttribute('uv', quad.getAttribute('uv'));
-    for (const [name, size] of [['centre', 3], ['puff', 4], ['side', 2]] as const) {
+    for (const [name, size] of [['centre', 3], ['puff', 4], ['side', 2], ['extra', 2]] as const) {
       geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(list.length * size), size).setUsage(THREE.DynamicDrawUsage));
     }
     geometry.instanceCount = list.length;
@@ -345,14 +393,15 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
     const far = (p: Puff) => (p.x - at.x) ** 2 + (p.y + baseM - at.y) ** 2 + (p.z - at.z) ** 2;
     const order = list.map((p, i) => [far(p), i] as const).sort((a, b) => b[0] - a[0]);
     const geometry = mesh.geometry as THREE.InstancedBufferGeometry;
-    const centre = geometry.getAttribute('centre'), puff = geometry.getAttribute('puff'), side = geometry.getAttribute('side');
+    const centre = geometry.getAttribute('centre'), puff = geometry.getAttribute('puff'), side = geometry.getAttribute('side'), extra = geometry.getAttribute('extra');
     order.forEach(([, i], k) => {
       const p = list[i];
       centre.setXYZ(k, p.x, p.y, p.z);
       puff.setXYZW(k, p.size, p.kind, p.lift, p.stretch);
       side.setXY(k, p.dx, p.dz);
+      extra.setXY(k, p.turn, p.tone);
     });
-    centre.needsUpdate = puff.needsUpdate = side.needsUpdate = true;
+    centre.needsUpdate = puff.needsUpdate = side.needsUpdate = extra.needsUpdate = true;
   }
 
   return {
@@ -419,10 +468,13 @@ export function createOvercast(air: Atmosphere) {
       varying vec3 vWorld;
       #include <common>
       #include <logdepthbuf_pars_fragment>
-      // How high the cloud top billows at a place, 0 to 1.
-      float billow(vec2 p) {
-        return texture2D(noise, p / 21000.0).r * 0.55 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.3
+      // How high the cloud top billows at a place, 0 to 1; fine (0 to 1) brings in the small cauliflower lumps, which are only worth drawing near.
+      float billow(vec2 p, float fine) {
+        float h = texture2D(noise, p / 21000.0).r * 0.55 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.3
           + texture2D(noise, p / 1700.0 + 0.71).r * 0.15;
+        // Rolls and lumps a few hundred metres across, a little stretched (the way the wind runs), as a sheet of cumulus tops has them.
+        float lumps = texture2D(noise, p * vec2(1.0, 1.7) / 640.0 + 0.19).r * 0.65 + texture2D(noise, p.yx / 230.0 + 0.53).r * 0.35;
+        return h + (lumps - 0.5) * 0.2 * fine;
       }
       // The same, without the fine detail, to march rays over.
       float swell(vec2 p) {
@@ -434,7 +486,8 @@ export function createOvercast(air: Atmosphere) {
         vec2 p = vWorld.xz;
         float away = distance(cameraPosition, vWorld);
         vec3 colour, glow = vec3(0.0);
-        float h = billow(p);
+        float detail = 1.0 - smoothstep(5000.0, 26000.0, away);
+        float h = billow(p, detail);
         if (cameraPosition.y > vWorld.y) {
           // From above the sheet is the roof of a slab: the tops lie up to RELIEF below it, so that
           // a billow hides what is behind it. Slide each point along the view ray to where it meets the tops.
@@ -444,9 +497,9 @@ export function createOvercast(air: Atmosphere) {
           vec2 q = p;
           for (int i = 0; i < 4; i++) q = p + slide * (1.0 - swell(q));
           p = q;
-          h = billow(p);
-          float step = 220.0;
-          vec3 n = normalize(vec3((h - billow(p + vec2(step, 0.0))) * 4200.0, step, (h - billow(p + vec2(0.0, step))) * 4200.0));
+          h = billow(p, detail);
+          float step = mix(220.0, 90.0, detail);
+          vec3 n = normalize(vec3((h - billow(p + vec2(step, 0.0), detail)) * 4200.0, step, (h - billow(p + vec2(0.0, step), detail)) * 4200.0));
           n = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.35, 1.0, near)));
           // Cloud between a point and the sun puts it in shadow: check a few steps toward the sun.
           float lit = 1.0;
@@ -463,6 +516,10 @@ export function createOvercast(air: Atmosphere) {
           // The sun's own colour: gold, pink or red when it is low, and still on the tops after the ground has lost it.
           colour = vec3(0.30, 0.37, 0.50) + vec3(0.14) * smoothstep(0.3, 0.75, h);
           glow = cloudSun * sunlit * 0.6;
+          // Looking toward the sun the thin tops glow (forward scattering), and the hollows keep a blue-white light from within.
+          float toward = max(dot(ray, sunDir), 0.0);
+          glow += cloudSun * pow(toward, 6.0) * 0.32 * (0.35 + 0.65 * smoothstep(0.35, 0.7, h)) * lit;
+          glow += vec3(0.05, 0.07, 0.10) * (1.0 - smoothstep(0.3, 0.6, h));
         } else {
           // From below: a grey ceiling, darkest where the cloud is thickest.
           colour = vec3(0.62, 0.66, 0.72) - vec3(0.34) * smoothstep(0.32, 0.72, h);

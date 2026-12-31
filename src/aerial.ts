@@ -108,10 +108,17 @@ const PARS_FRAGMENT = /* glsl */ `
     if (od > 0.0) {
       float tl = exp(-od);
       vec3 tint = aerTint * (1.0 + 0.9 * pow(max(dot(dir, aerSun), 0.0), 8.0));
-      S = S * tl + T * tint * (1.0 - tl);
+      // The more of the thickness is cloud, the less the clear air in between matters: far land is simply the cloud's own light, as the sky is.
+      float cloudShare = clamp(1.0 - exp(-aerLayer.w * dist), 0.0, 1.0);
+      S = S * tl + mix(T, vec3(1.0), cloudShare) * tint * (1.0 - tl);
       T *= tl;
     }
     vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2)) * T + S;
+    // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
+    if (km > 100.0) {
+      float xz = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
+      lin = mix(lin, texture2D(aerAtlas, vec2(xz, yS)).rgb * aerCam.y, smoothstep(100.0, 190.0, km) * 0.9 * exp(-od));
+    }
     return pow(aerSoft(lin), vec3(0.4545));
   }
 #endif

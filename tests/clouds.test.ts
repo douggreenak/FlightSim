@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { heap, puffPixels } from '../src/clouds';
-import { alpenglow, cloudSunlight, parseClouds, shadowSun } from '../src/sky';
+import { alpenglow, cloudSunlight, murkBrightness, parseClouds, shadowSun } from '../src/sky';
 
 const cells = Array.from({ length: 400 }, (_, k) => [k % 20, Math.floor(k / 20)] as const);
 
@@ -104,6 +104,22 @@ describe('clouds lit by the sun', () => {
     expect(cloudSunlight(-2, 8000).strength).toBeGreaterThan(cloudSunlight(-2, 500).strength);
     expect(cloudSunlight(-3, 0).strength).toBeGreaterThan(0);
     expect(cloudSunlight(-12, 9000).strength).toBe(0);
+  });
+});
+
+describe('inside cloud', () => {
+  const layer = { cover: 1, baseFt: 3000, topFt: 5000 };
+  it('is dimmer near the base and brighter near the top, and plain outside the layer', () => {
+    const base = murkBrightness(layer, 3100, 0), top = murkBrightness(layer, 4900, 0);
+    expect(top).toBeGreaterThan(base * 1.25);
+    expect(murkBrightness(layer, 2000, 5)).toBe(1);
+    expect(murkBrightness(layer, 6000, 5)).toBe(1);
+    expect(murkBrightness(null, 4000, 5)).toBe(1);
+  });
+  it('drifts by a few per cent with time, never flat and never far', () => {
+    const values = Array.from({ length: 200 }, (_, k) => murkBrightness(layer, 4000, k * 0.7));
+    expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(0.04);
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.25);
   });
 });
 

@@ -12,7 +12,7 @@ import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports, lampReach } from './terrain/airport';
-import { type Moon, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
+import { type Moon, murkBrightness, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
@@ -22,7 +22,7 @@ import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
 import { createWindscreenWeather, type Windscreen } from './windscreenWeather';
 import { createMist } from './mist';
-import { createEffects } from './effects';
+import { airTempC, createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { createPattern } from './terrain/pattern';
 import { createBridges } from './terrain/bridges';
@@ -321,14 +321,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     navSites.update(p, towns, dark > 0.3);
     // Steam shows in cold weather: thick in winter, a trace in spring and autumn.
     plumes.update(p, scenery, 0.25 + 0.75 * (envMap.userData.snow as number), camera.quaternion);
-    effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos },
+    effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos, airC: airTempC(fieldTempC, p.altFt) },
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     const falling = !!cloud?.falling && p.altFt < cloud.topFt, snowing = (envMap.userData.snow as number) >= 0.5;
     precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight);
     if (inside) {
       // What is on the windscreen, and the sun in it.
       const glass = windscreenWeather.update(motion.dt, {
-        falling, snow: snowing, tempC: fieldTempC - 0.00198 * (p.altFt - 439), cloud: cloudThick, kts: p.groundKts, onGround: p.onGround, dirt: windscreenDirt,
+        falling, snow: snowing, tempC: airTempC(fieldTempC, p.altFt), cloud: cloudThick, kts: p.groundKts, onGround: p.onGround, dirt: windscreenDirt,
       });
       const sunVisible = Math.max(0, Math.min(1, 1 - air.dull.value * 1.2)) * Math.max(0, Math.min(1, (air.sunDir.value.y + 0.03) / 0.1));
       model.windscreen({ ...glass, ...glassHeld, sun: air.sunDir.value, glare: sunVisible, light: Math.max(0.05, Math.min(1, daylight * 1.1)), kts: p.groundKts });
@@ -451,7 +451,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     fog.far = Math.min(58000, far);
     // Inside cloud everything turns grey-white.
     const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
-    const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1));
+    // The murk inside a layer is darker near its base, brighter near its top, and patchy.
+    const murkLight = layers.reduce((product, c) => product * murkBrightness(c, altFt, performance.now() / 1000), 1);
+    const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1) * (1 + (murkLight - 1) * thick));
     const under = layers.some(c => c.cover >= 0.9 && altFt < c.topFt);
     air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
     cameraAltM = at.y;
@@ -467,7 +469,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       const layer = airState.layer, inCloud = visible < clearSm ? 3.912 / (visible * 1609) - 3.912 / (clearSm * 1609) : 0;
       AERIAL.aerLayer.value.set(layer?.k ?? 0, layer?.tailM ?? 100, layer?.topM ?? 0, Math.max(0, inCloud));
       const warm = layer?.warmth ?? 1;
-      AERIAL.aerTint.value.copy(air.horizon.value).multiply(new THREE.Color(1, 0.6 + 0.4 * warm, 0.3 + 0.7 * warm));
+      // (Inside cloud the light is the cloud's own plain grey, whatever warm haze lies below.)
+      const warmth = warm + (1 - warm) * Math.max(thick, under ? 0.8 : 0);
+      AERIAL.aerTint.value.copy(air.horizon.value).multiply(new THREE.Color(1, 0.6 + 0.4 * warmth, 0.3 + 0.7 * warmth));
     } else {
       air.skyDull.value = air.dull.value;
       air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
@@ -534,6 +538,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const night = Math.max(0, Math.min(1, (-lastSun - 7) / 7));
     const show = auroraFor(kp, northLat);
     air.auroraAt.value.x = show.arcKm;
+    air.auroraAt.value.z = show.spread;
     air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8;
   }
   /** Sets the planetary Kp index (0 to 9), the latitude of the aircraft and the magnetic declination (east positive), for the northern lights. */

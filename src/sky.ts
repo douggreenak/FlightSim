@@ -109,6 +109,18 @@ export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: n
   return Math.min(clearSm, clearSm * Math.pow(0.08 / clearSm, inside));
 }
 
+/**
+ * How bright the murk is inside a cloud layer, about 1: darker near the base, where the light has come the whole
+ * way through the cloud, and brighter near the top, where the sun shows through as a glow; and a slow
+ * unevenness from thick and thin patches drifting past, so that the grey is never perfectly flat. `t` is time in seconds.
+ */
+export function murkBrightness(cloud: Cloud | null, altFt: number, t: number): number {
+  if (!cloud || altFt < cloud.baseFt || altFt > cloud.topFt || cloud.topFt <= cloud.baseFt) return 1;
+  const high = (altFt - cloud.baseFt) / (cloud.topFt - cloud.baseFt);
+  const patches = 1 + 0.045 * Math.sin(t * 0.23) + 0.03 * Math.sin(t * 0.61 + 1.3) + 0.02 * Math.sin(t * 1.7 + 4);
+  return (0.78 + 0.34 * high ** 1.5) * patches;
+}
+
 /** How much of the sun's direct light reaches the aircraft: all in clear air, nearly none under overcast or in cloud (dull 1). */
 export const sunlight = (dull: number) => 1 - 0.92 * Math.max(0, Math.min(1, dull));
 
