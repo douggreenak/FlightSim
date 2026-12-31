@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, type RunwayRect } from '../src/terrain/junctions';
+import { crossingAt, filletStops, filletWiden, finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, roundCorners, type RunwayRect } from '../src/terrain/junctions';
 import airports from '../public/data/airports.json';
 import aeroway from '../public/data/aeroway.json';
 
@@ -64,6 +64,68 @@ describe('taxiway junctions', () => {
     expect(fine.length).toBeGreaterThan(4);
     expect(fine[0]).toEqual(path[0]);
     expect(fine[fine.length - 1]).toEqual(path[1]);
+  });
+});
+
+describe('rounded fillets and corners', () => {
+  it('widens a fillet along a circular arc, tangent at both ends', () => {
+    expect(filletWiden(0, 24)).toBeCloseTo(24, 6);
+    expect(filletWiden(24, 24)).toBe(0);
+    expect(filletWiden(40, 24)).toBe(0);
+    // Every point of the arc lies the radius from its centre (24 m out, 24 m along).
+    for (const s of [2, 6, 12, 18]) expect(Math.hypot(24 - s, 24 - filletWiden(s, 24))).toBeCloseTo(24, 6);
+    // Falls away monotonically.
+    let last = Infinity;
+    for (let s = 0; s <= 24; s += 1) { const w = filletWiden(s, 24); expect(w).toBeLessThanOrEqual(last); last = w; }
+  });
+
+  it('samples the arc in about eight even steps, steepest where it meets the pavement', () => {
+    const stops = filletStops(24);
+    expect(stops).toHaveLength(9);
+    expect(stops[0]).toBeCloseTo(24, 6);
+    expect(stops[8]).toBeCloseTo(0, 6);
+    expect(stops.every((d, i) => i === 0 || d < stops[i - 1])).toBe(true);
+    // Points are closest together near the tip, where the arc is steep.
+    expect(stops[7] - stops[8]).toBeLessThan(stops[0] - stops[1]);
+    expect(filletStops(14, 6)).toContain(20);
+  });
+
+  it('puts points at the given distances from a joined tip', () => {
+    const path: [number, number][] = [at(200, 500), at(0, 500)];
+    const fine = finerEnds(path, [false, true], 5, 25, filletStops(24));
+    // Eight stops (the ninth is the tip, the path's own end).
+    expect(fine).toHaveLength(2 + 8);
+    const [, x] = frameOf(runway).of(fine[fine.length - 2]);
+    expect(Math.abs(x)).toBeLessThan(2);
+  });
+
+  it('rounds the corners of an apron and keeps it inside its outline', () => {
+    const sq: [number, number][] = [at(0, 0), at(100, 0), at(100, 100), at(0, 100), at(0, 0)];
+    const out = roundCorners(sq, 10);
+    expect(out.length).toBeGreaterThan(sq.length * 4);
+    expect(out[out.length - 1]).toEqual(out[0]);
+    // The sharp corner itself is gone, and no point falls outside the square.
+    expect(out.some(p => Math.hypot(p[0] - sq[2][0], p[1] - sq[2][1]) < 1e-9)).toBe(false);
+    for (const p of out) {
+      expect(p[0]).toBeGreaterThanOrEqual(64 - 1e-9);
+      expect(p[0]).toBeLessThanOrEqual(64 + 100 / M + 1e-9);
+    }
+    // Gentle bends are left alone.
+    const gentle: [number, number][] = [at(0, 0), at(50, 2), at(100, 0), at(50, -80), at(0, 0)];
+    expect(roundCorners(gentle, 10).length).toBeLessThan(gentle.length + 4 * 6 + 1);
+  });
+
+  it('finds the named taxiway a path ends on, and which way it runs on', () => {
+    const across: [number, number][] = [at(-60, 300), at(-60, 700)];
+    const hit = crossingAt(at(-60, 400), [{ path: across, name: 'A' }, { path: [at(0, 0), at(0, 50)] }]);
+    expect(hit?.name).toBe('A');
+    expect(hit?.ahead && hit?.behind).toBe(true);
+    expect(hit?.dir[1]).toBeGreaterThan(0.99);
+    // Near the end of the other taxiway it only runs one way.
+    expect(crossingAt(at(-60, 305), [{ path: across, name: 'A' }])?.behind).toBe(false);
+    // Unnamed or distant taxiways are no use to a sign.
+    expect(crossingAt(at(-60, 400), [{ path: across }])).toBeNull();
+    expect(crossingAt(at(0, 400), [{ path: across, name: 'A' }])).toBeNull();
   });
 });
 

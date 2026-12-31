@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { along, laneOf, oneWay, path } from '../src/terrain/traffic';
+import { CAR_COLOURS, along, laneOf, oneWay, path } from '../src/terrain/traffic';
 
 describe('traffic', () => {
   // North 100 m (negative z), then east 100 m.
@@ -70,5 +70,15 @@ describe('traffic', () => {
       expect(oneWay([{ rank: 0, xz: north }])).toEqual([true]);
       expect(oneWay([{ rank: 5, xz: north }, { rank: 5, xz: south }])).toEqual([false, false]);
     });
+  });
+});
+
+describe('car colours', () => {
+  /** How far a colour is from grey, 0 to 1, in the colours as written (sRGB). */
+  const chroma = (c: THREE.Color) => { const [r, g, b] = c.clone().convertLinearToSRGB().toArray(); return Math.max(r, g, b) - Math.min(r, g, b); };
+  it('are mostly white, silver, grey and black, with only a few muted colours', () => {
+    expect(CAR_COLOURS.filter(c => chroma(c) < 0.08).length / CAR_COLOURS.length).toBeGreaterThan(0.6);
+    // None is a saturated primary.
+    for (const c of CAR_COLOURS) expect(chroma(c)).toBeLessThan(0.3);
   });
 });

@@ -48,6 +48,32 @@ export function roofKind(b: Building): 'gable' | 'hip' | 'shallow' | 'flat' {
   return pitched(b) ? (hipped(b) ? 'hip' : 'gable') : shallow(b) ? 'shallow' : 'flat';
 }
 
+/** A small, stable number from 0 to 1 for a building and a purpose, so that its details are the same every time. */
+export const luck = (b: Building, salt: number) => fract(Math.sin(b[0] * 1289.898 + b[1] * 782.33 + salt * 37.719) * 43758.5453);
+
+/**
+ * Tall buildings step in: the lower part is the full box, then a narrower shaft rises to the top and a plant room sits on it.
+ * `low` is the share of the height the full footprint rises to, `foot` the shaft's share of the width and depth.
+ * Null for anything under 36 m or narrower than 16 m, which stays one box.
+ */
+export function towerTier(b: Building): { low: number; foot: number } | null {
+  if (b[5] < 36 || Math.min(b[2], b[3]) < 16) return null;
+  return { low: 0.5 + 0.2 * luck(b, 1), foot: 0.7 + 0.12 * luck(b, 2) };
+}
+
+/** An entrance canopy over a door, on offices and shops: where along the front (metres from its middle), or null. */
+export function canopyOf(b: Building): number | null {
+  const [, , width, depth, , height] = b;
+  if (pitched(b) || width * depth < 250 || width * depth > 3000 || height < 4.5 || width < 9) return null;
+  return luck(b, 3) < 0.4 ? (luck(b, 4) - 0.5) * (width - 7) : null;
+}
+
+/** A chimney on a house's roof: where along the ridge (metres from the middle) and its look, or null. */
+export function chimneyOf(b: Building): { at: number; brick: boolean } | null {
+  if (!pitched(b) || luck(b, 5) > 0.45) return null;
+  return { at: (luck(b, 6) - 0.5) * 0.5 * Math.max(b[2], b[3]), brick: luck(b, 7) < 0.6 };
+}
+
 /** Draws buildings as plain boxes, a neighbourhood at a time. */
 /** The colour of a roof read from the aerial picture; null where it shows none, undefined while there is no picture yet. */
 export type RoofAt = (lat: number, lon: number, width: number, depth: number, angle: number) => Rgb | null | undefined;
@@ -57,6 +83,10 @@ interface Painting {
   list: Building[];
   boxes: THREE.InstancedMesh;
   roofColour: THREE.InstancedBufferAttribute;
+  /** The narrower upper shafts of tall buildings, their roof colours, and each building's shaft (-1 for none). */
+  shafts?: THREE.InstancedMesh;
+  shaftRoof?: THREE.InstancedBufferAttribute;
+  shaftOf: Int32Array;
   tops: THREE.InstancedMesh;
   hipTops: THREE.InstancedMesh;
   /** Which roof mesh each building has, and its place in it: 0 none, 1 gable, 2 hip. */
@@ -77,9 +107,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   walls.onBeforeCompile = shader => {
     shader.uniforms.night = night;
     shader.uniforms.snowed = snowed;
-    shader.vertexShader = 'attribute vec3 roofColour;\nvarying vec3 vRoof;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = 'attribute vec3 roofColour;\nattribute float shaft;\nvarying float vShaft;\nvarying vec3 vRoof;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vRoof = roofColour;
+      vShaft = shaft;
       vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
       vMetres = position * vSize;
       vSide = normal;
@@ -92,7 +123,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
       }
-    ` + 'uniform float night, snowed;\nvarying vec3 vRoof;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
+    ` + 'uniform float night, snowed;\nvarying float vShaft;\nvarying vec3 vRoof;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         snowy = 0.0;
@@ -105,7 +136,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float bayW = 3.2, floorH = 3.0;
         #ifndef LITE
         kHouse = step(area, 260.0) * step(vSize.y, 8.0);
-        kTower = (1.0 - kHouse) * step(22.0, vSize.y);
+        kTower = (1.0 - kHouse) * max(step(22.0, vSize.y), vShaft);
         float rest = (1.0 - kHouse) * (1.0 - kTower) * (1.0 - shed);
         // Some of the rest are shops with glass along the pavement; some have strips of glass instead of single windows.
         kShop = rest * step(0.55, fract(vLot * 3.7)) * step(vSize.y, 13.0);
@@ -259,6 +290,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       totalEmissiveRadiance += vec3(0.6, 0.64, 0.7) * 0.4 * cover * (1.0 - night);
     `);
   };
+  /** Canopies, chimneys and plant rooms. */
+  const trim = new THREE.MeshLambertMaterial();
   const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
   const colours = ['#b9b4a8', '#989ea3', '#a38b78', '#d6d3ca', '#7d8a94', '#8f6a60', '#c2b49a'].map(c => new THREE.Color(c));
 
@@ -272,14 +305,22 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   /** Gives building `i` its colours: those read from the aerial picture if it has any, else the palette. */
   function paint(p: Painting, i: number, found: Rgb | null) {
     const b = p.list[i];
+    let wallColour: THREE.Color;
     if (found) {
       p.roofColour.setXYZ(i, ...srgb(found).toArray() as [number, number, number]);
       const wall = base.copy(paletteWall(b)).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
       const mixed = wallTint([wall.r * 255, wall.g * 255, wall.b * 255], found);
-      p.boxes.setColorAt(i, srgb(mixed));
+      wallColour = srgb(mixed);
     } else {
       p.roofColour.setXYZ(i, -1, -1, -1);
-      p.boxes.setColorAt(i, tint.copy(paletteWall(b)).multiplyScalar(lightness(b)));
+      wallColour = tint.copy(paletteWall(b)).multiplyScalar(lightness(b));
+    }
+    p.boxes.setColorAt(i, wallColour);
+    const shaft = p.shaftOf[i];
+    if (shaft >= 0 && p.shafts && p.shaftRoof) {
+      // The shaft is the same stone and glass a little lighter, with the same roof.
+      p.shaftRoof.setXYZ(shaft, p.roofColour.getX(i), p.roofColour.getY(i), p.roofColour.getZ(i));
+      p.shafts.setColorAt(shaft, wallColour.multiplyScalar(1.08));
     }
     if (p.kind[i]) {
       const mesh = p.kind[i] === 2 ? p.hipTops : p.tops;
@@ -301,30 +342,46 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     geometry.setAttribute('roofColour', roofColour);
     const boxes = new THREE.InstancedMesh(geometry, walls, list.length), tops = new THREE.InstancedMesh(gable, roofing, houses), hipTops = new THREE.InstancedMesh(hip, roofing, hips);
     const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const painting: Painting = { list, boxes, roofColour, tops, hipTops, kind: new Uint8Array(list.length), slot: new Int32Array(list.length), done: new Uint8Array(list.length) };
-    let roof = 0, hipRoof = 0;
+    // Towers step in, houses get chimneys and offices canopies; none of that on Low graphics.
+    const fine = !walls.defines?.LITE;
+    const tiers = fine ? list.map(towerTier) : list.map(() => null);
+    const nShafts = tiers.filter(Boolean).length;
+    const shaftGeometry = box.clone();
+    const shaftRoof = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, nShafts) * 3).fill(-1), 3);
+    shaftGeometry.setAttribute('roofColour', shaftRoof);
+    shaftGeometry.setAttribute('shaft', new THREE.Float32BufferAttribute(new Float32Array(box.getAttribute('position').count).fill(1), 1));
+    const shafts = nShafts ? new THREE.InstancedMesh(shaftGeometry, walls, nShafts) : undefined;
+    const extras: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const painting: Painting = { list, boxes, roofColour, shafts, shaftRoof, shaftOf: new Int32Array(list.length).fill(-1), tops, hipTops, kind: new Uint8Array(list.length), slot: new Int32Array(list.length), done: new Uint8Array(list.length) };
+    let roof = 0, hipRoof = 0, shaft = 0;
+    const local3 = new THREE.Vector3();
+    /** A box in the building's own frame: its middle (x along the width, z along the depth, y up from the ground) and its size. */
+    const piece = (at: THREE.Vector3, q: THREE.Quaternion, x: number, y: number, z: number, w: number, h: number, d: number, colour: string) => {
+      local3.set(x, y, z).applyQuaternion(q).add(at);
+      extras.push({ m: new THREE.Matrix4().compose(local3.clone(), q, new THREE.Vector3(w, h, d)), c: new THREE.Color(colour) });
+    };
     list.forEach((b, i) => {
       const [lat, lon, width, depth, angle, height] = b;
       const at = local({ lat, lon }).setY(ground[i] - 0.5);
       // Anticlockwise from east is a positive turn about the up axis.
       turn.setFromAxisAngle(up, (angle * Math.PI) / 180);
-      boxes.setMatrixAt(i, matrix.compose(at, turn, size.set(width, height + 0.5, depth)));
-      if (roofed(b)) {
-        const across = width < depth;
-        turn.setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
-        at.y += height + 0.5;
-        const span = Math.min(width, depth);
-        // A house's roof is steep; a hall's is a shallow slope that never rises more than a few metres.
-        const rise = pitched(b) ? span * 0.35 : Math.min(span * 0.1, 3);
-        matrix.compose(at, turn, size.set(Math.max(width, depth) + 0.6, rise, span + 0.6));
-        if (pitched(b) && hipped(b)) {
-          hipTops.setMatrixAt(hipRoof, matrix);
-          painting.kind[i] = 2;
-          painting.slot[i] = hipRoof++;
-        } else {
-          tops.setMatrixAt(roof, matrix);
-          painting.kind[i] = 1;
-          painting.slot[i] = roof++;
+      const tier = tiers[i], low = tier ? height * tier.low : height;
+      boxes.setMatrixAt(i, matrix.compose(at, turn, size.set(width, low + 0.5, depth)));
+      if (tier && shafts) {
+        const top = at.clone().setY(ground[i] + low);
+        shafts.setMatrixAt(shaft, matrix.compose(top, turn, size.set(width * tier.foot, height - low, depth * tier.foot)));
+        painting.shaftOf[i] = shaft++;
+        // A plant room on the roof, off centre.
+        piece(at.clone().setY(ground[i] + height), turn, (luck(b, 8) - 0.5) * width * 0.25, 0, (luck(b, 9) - 0.5) * depth * 0.25, width * 0.32, 3 + 3 * luck(b, 10), depth * 0.3, '#8d9196');
+      }
+      if (fine && !tier) {
+        const canopy = canopyOf(b);
+        if (canopy !== null) piece(at.clone().setY(ground[i] + 2.9), turn, canopy, 0, depth / 2 + 0.15, 4.4, 0.28, 2.6, luck(b, 11) < 0.5 ? '#3b4147' : '#a8aaa8');
+        const chimney = chimneyOf(b);
+        if (chimney) {
+          const rise = Math.min(width, depth) * 0.35, across = width < depth;
+          // The ridge runs along the longer side.
+          piece(at.clone().setY(ground[i] + height + rise * 0.5), turn, across ? 0 : chimney.at, 0, across ? chimney.at : 0, 0.7, rise * 0.5 + 1.5, 0.7, chimney.brick ? '#7a4a3f' : '#55595d');
         }
       }
       const found = roofAt(lat, lon, width, depth, angle);
@@ -332,11 +389,18 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       paint(painting, i, found ?? null);
     });
     const group = new THREE.Group();
-    for (const mesh of [boxes, ...(houses ? [tops] : []), ...(hips ? [hipTops] : [])]) {
+    for (const mesh of [boxes, ...(shafts ? [shafts] : []), ...(houses ? [tops] : []), ...(hips ? [hipTops] : [])]) {
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
     group.add(shadows.of(boxes));
+    if (shafts) group.add(shadows.of(shafts));
+    if (extras.length) {
+      const details = new THREE.InstancedMesh(box, trim, extras.length);
+      extras.forEach((e, k) => { details.setMatrixAt(k, e.m); details.setColorAt(k, e.c); });
+      details.computeBoundingSphere();
+      group.add(details);
+    }
     return { group, painting };
   }
 
@@ -358,6 +422,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       });
       if (!changed) continue;
       p.roofColour.needsUpdate = true;
+      if (p.shaftRoof) p.shaftRoof.needsUpdate = true;
+      if (p.shafts?.instanceColor) p.shafts.instanceColor.needsUpdate = true;
       if (p.boxes.instanceColor) p.boxes.instanceColor.needsUpdate = true;
       for (const m of [p.tops, p.hipTops]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
@@ -368,7 +434,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       cell.mesh?.children.forEach(m => {
         (m as THREE.InstancedMesh).dispose();
         // The box of each cell is its own copy.
-        if (m === cell.painting?.boxes) (m as THREE.InstancedMesh).geometry.dispose();
+        if (m === cell.painting?.boxes || m === cell.painting?.shafts) (m as THREE.InstancedMesh).geometry.dispose();
       });
       cell.mesh = undefined;
       cell.painting = undefined;
@@ -393,6 +459,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (!!walls.defines?.LITE === lite) return;
       walls.defines = lite ? { LITE: '' } : {};
       walls.needsUpdate = true;
+      // Towers, canopies and chimneys are built (or left out) with each neighbourhood: build them again.
+      if (cells.size) clear();
     },
     /** Call when a picture of the ground arrives, with its bounds (degrees). */
     repaint,

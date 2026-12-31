@@ -99,10 +99,15 @@ export function createLandmarks(local: (p: LatLon) => THREE.Vector3, heightAt: (
   let brightness = 1;
 
   // Rolling stock: a car, its stripe, and the bogies beneath, lying along z with rails at y 0.
-  const body = new THREE.BoxGeometry(3, 3.1, CAR_M).translate(0, 2.75, 0);
+  // A roof ridge with a walkway along it and a sill at each end, so that a car has a roof and not a flat lid.
+  const body = mergeGeometries([new THREE.BoxGeometry(3, 3.1, CAR_M).translate(0, 2.75, 0), new THREE.BoxGeometry(2.4, 0.3, CAR_M - 0.8).translate(0, 4.45, 0), ...[-1, 1].map(e => new THREE.BoxGeometry(3.1, 0.4, 0.5).translate(0, 1.4, e * (CAR_M / 2 - 0.25)))]);
   const stripe = new THREE.BoxGeometry(3.04, 0.5, CAR_M + 0.04).translate(0, 2.1, 0);
   const windows = new THREE.BoxGeometry(3.06, 0.75, CAR_M - 2.4).translate(0, 3.35, 0);
-  const wheels = mergeGeometries([-5.6, 5.6].map(z => new THREE.BoxGeometry(2.4, 0.9, 2.8).translate(0, 0.75, z)));
+  // Two bogies, each a frame on two axles of four wheels' worth of discs, and a coupler at each end.
+  const wheels = mergeGeometries([-5.6, 5.6].flatMap(z => [
+    new THREE.BoxGeometry(2.2, 0.35, 3.1).translate(0, 0.95, z),
+    ...[-1.15, 1.15].flatMap(a => [-0.78, 0.78].map(x => new THREE.CylinderGeometry(0.46, 0.46, 0.16, 10).rotateZ(Math.PI / 2).translate(x, 0.46, z + a))),
+  ]).concat([-1, 1].map(e => new THREE.BoxGeometry(0.5, 0.4, 1.5).translate(0, 1.3, e * (CAR_M / 2 + 0.25)))));
   const cab = mergeGeometries([body, new THREE.BoxGeometry(2.6, 0.9, 3).translate(0, 4.7, CAR_M / 2 - 2)]);
   const painted = () => new THREE.MeshLambertMaterial();
   const stock = [cab, body, stripe, wheels, windows].map(shape => ({ shape, material: painted() }));

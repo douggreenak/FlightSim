@@ -7,7 +7,13 @@ import type { Shadows } from './shadows';
 
 /** Cars per kilometre by road rank: none on a track, and fewer on gravel. */
 const PER_KM = [9, 8, 7, 6, 4, 2, 1.5, 0, 1];
-const MOST = 700, REACH_NM = 2.5, RENEW_NM = 0.6;
+const MOST = 700, MOST_HEAVY = 48, REACH_NM = 2.5, RENEW_NM = 0.6;
+/** Mostly white, silver, grey and black, as on the road, with a few muted colours. */
+export const CAR_COLOURS = ['#dcdfe1', '#e6e7e6', '#c4c8cb', '#aeb3b8', '#8d9298', '#6f747a', '#1f2327', '#2a2d31', '#d9dbdc', '#4b5a69', '#6d3a37', '#52604f', '#a69c86', '#b8bcc0'].map(c => new THREE.Color(c));
+const BUS_COLOURS = ['#d8a31a', '#dadcdd', '#456785'].map(c => new THREE.Color(c));
+const TRUCK_COLOURS = ['#dcdfe0', '#bfc3c6', '#7f3430', '#35506c', '#e6e6e4'].map(c => new THREE.Color(c));
+/** Half the length of each kind of vehicle, for its lights: car, bus, box truck. */
+const HALF = [2.4, 5.6, 4.4];
 /** Parked cars: how many at most, how far from the aircraft their lots count, and how much of a lot is full. */
 const MOST_PARKED = 1600, PARKED_NM = 1.2, FULL = 0.55, FULL_GRAVEL = 0.3;
 
@@ -117,14 +123,37 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
     box.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(box.getAttribute('position').count * 3).fill(shade), 3));
     return box;
   };
-  // Body, windows and roof.
-  const body = mergeGeometries([part(1.9, 0.75, 4.6, 0.75, 0, 1), part(1.72, 0.5, 2.5, 1.37, 0.35, 0.12), part(1.68, 0.1, 1.9, 1.66, 0.45, 1)]);
+  // Body (a lower skirt in shadow, the paint, the dark glass, then a roof a step in from it).
+  const body = mergeGeometries([
+    part(1.7, 0.3, 4.2, 0.38, 0, 0.1), part(1.8, 0.5, 4.5, 0.72, 0, 1), part(1.78, 0.14, 4.4, 1.04, 0, 1),
+    part(1.6, 0.46, 2.45, 1.34, 0.28, 0.1), part(1.58, 0.07, 1.95, 1.6, 0.3, 1),
+  ]);
   const paint = new THREE.MeshLambertMaterial({ vertexColors: true });
   const cars = new THREE.InstancedMesh(body, paint, MOST);
   cars.frustumCulled = false;
   cars.count = 0;
-  const colours = ['#d8dadc', '#23262b', '#8d9298', '#9c2f28', '#2c4a72', '#f0f0ee', '#4a5548'].map(c => new THREE.Color(c));
-  for (let i = 0; i < MOST; i++) cars.setColorAt(i, colours[(i * 5) % colours.length]);
+  for (let i = 0; i < MOST; i++) cars.setColorAt(i, CAR_COLOURS[(i * 5 + (i >> 4)) % CAR_COLOURS.length]);
+  // A transit bus and a box truck: one more instanced mesh each, a few dozen at most.
+  const bus = mergeGeometries([
+    part(2.5, 0.45, 10.4, 0.35, 0, 0.1), part(2.5, 2.7, 11, 1.7, 0, 1), part(2.54, 0.85, 9.6, 2.05, 0, 0.1), part(2.2, 0.12, 9.4, 3.1, 0, 0.78),
+  ]);
+  const truck = mergeGeometries([
+    part(2.2, 0.5, 8.4, 0.5, 0.4, 0.1), part(2.4, 3.0, 5.6, 2.05, 1.5, 1), part(2.3, 1.9, 2.0, 1.45, -2.9, 1), part(2.32, 0.7, 0.1, 2.1, -3.9, 0.1),
+  ]);
+  const makeHeavy = (geometry: THREE.BufferGeometry, colours: THREE.Color[]) => {
+    const mesh = new THREE.InstancedMesh(geometry, paint, MOST_HEAVY);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    for (let i = 0; i < MOST_HEAVY; i++) mesh.setColorAt(i, colours[(i * 3) % colours.length]);
+    const shadow = shadows?.of(mesh);
+    if (shadow) {
+      shadow.frustumCulled = false;
+      group.add(shadow);
+    }
+    group.add(mesh);
+    return { mesh, shadow };
+  };
+  const heavy = [makeHeavy(bus, BUS_COLOURS), makeHeavy(truck, TRUCK_COLOURS)];
   // Two headlights' worth of glare in front and a red lamp behind.
   const lamps = new THREE.BufferGeometry();
   lamps.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(MOST * 2 * 3), 3));
@@ -143,7 +172,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   const parked = new THREE.InstancedMesh(body, paint, MOST_PARKED);
   parked.frustumCulled = false;
   parked.count = 0;
-  for (let i = 0; i < MOST_PARKED; i++) parked.setColorAt(i, colours[(i * 3 + (i >> 3)) % colours.length]);
+  for (let i = 0; i < MOST_PARKED; i++) parked.setColorAt(i, CAR_COLOURS[(i * 3 + (i >> 3)) % CAR_COLOURS.length]);
   const parkedShade = shadows?.of(parked);
   if (parkedShade) {
     parkedShade.frustumCulled = false;
@@ -154,7 +183,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   let roads: Road[] = [];
   let lots: Lot[] = [];
   let parkedAround: LatLon | null = null, parkedAt = 0, incomplete = false;
-  let driving: { path: Path; s: number; direction: number; lane: number; speed: number }[] = [];
+  let driving: { path: Path; s: number; direction: number; lane: number; speed: number; kind: number }[] = [];
   let around: LatLon | null = null;
   let last = 0;
 
@@ -185,12 +214,16 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       lines.push({ road, line });
     }
     const one = oneWay(lines.map(({ road, line }) => ({ rank: road.rank, xz: line.points.map(p => [p.x, p.z] as [number, number]) })));
+    let heavies = 0;
     lines.forEach(({ road, line }, n) => {
       if (driving.length >= MOST) return;
       const wanted = (line.length / 1000) * PER_KM[road.rank] * (road.unpaved ? 0.5 : 1);
       for (let k = Math.floor(wanted + random()); k > 0 && driving.length < MOST; k--) {
         const { direction, lane } = laneOf(one[n], roadWidth(road.rank, road.unpaved), random());
-        driving.push({ path: line, s: random() * line.length, direction, lane, speed: (road.unpaved ? 8 : road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) });
+        // A few buses and box trucks on the main streets (never on gravel).
+        const big = random(), kind = road.unpaved || road.rank > 4 || heavies >= MOST_HEAVY - 2 ? 0 : big < 0.04 ? 1 : big < 0.1 ? 2 : 0;
+        if (kind) heavies++;
+        driving.push({ path: line, s: random() * line.length, direction, lane, speed: (road.unpaved ? 8 : road.rank < 3 ? 22 : 11) * (0.85 + random() * 0.3) * (kind ? 0.85 : 1), kind });
       }
     });
   }
@@ -251,6 +284,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       driving = [];
       cars.count = 0;
       if (shade) shade.count = 0;
+      for (const h of heavy) { h.mesh.count = 0; if (h.shadow) h.shadow.count = 0; }
       lamps.setDrawRange(0, 0);
     },
     /** Call every frame. */
@@ -268,17 +302,26 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         park(at);
       }
       const spot = lamps.getAttribute('position') as THREE.BufferAttribute;
+      const counts = [0, 0, 0];
       driving.forEach((car, i) => {
         car.s = (car.s + car.direction * car.speed * dt + car.path.length) % car.path.length;
         const slope = along(car.path, car.s, car.direction, car.lane, position, heading);
         // Nose up on a rise and down on a fall.
         turn.setFromUnitVectors(forward, tilted.set(heading.x, slope, heading.z).normalize());
-        cars.setMatrixAt(i, matrix.compose(position, turn, one));
-        spot.setXYZ(i * 2, position.x + heading.x * 2.4, position.y + 0.8, position.z + heading.z * 2.4);
-        spot.setXYZ(i * 2 + 1, position.x - heading.x * 2.4, position.y + 0.9, position.z - heading.z * 2.4);
+        const kind = car.kind;
+        if (kind === 0) cars.setMatrixAt(counts[0]++, matrix.compose(position, turn, one));
+        else if (counts[kind] < MOST_HEAVY) heavy[kind - 1].mesh.setMatrixAt(counts[kind]++, matrix.compose(position, turn, one));
+        const half = HALF[kind];
+        spot.setXYZ(i * 2, position.x + heading.x * half, position.y + 0.8, position.z + heading.z * half);
+        spot.setXYZ(i * 2 + 1, position.x - heading.x * half, position.y + 0.9, position.z - heading.z * half);
       });
-      cars.count = driving.length;
-      if (shade) shade.count = driving.length;
+      cars.count = counts[0];
+      if (shade) shade.count = counts[0];
+      heavy.forEach((h, k) => {
+        h.mesh.count = counts[k + 1];
+        if (h.shadow) h.shadow.count = counts[k + 1];
+        h.mesh.instanceMatrix.needsUpdate = true;
+      });
       cars.instanceMatrix.needsUpdate = true;
       spot.needsUpdate = true;
       lamps.setDrawRange(0, driving.length * 2);

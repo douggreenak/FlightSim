@@ -104,21 +104,87 @@ export function joinToPaths(path: Pt[], others: Pt[][], reach = 30, meets: [bool
 }
 
 /**
- * Adds points every few metres over the first or last stretch of a path, so that what changes
- * there (a fillet's flare) has points to follow.
+ * Adds points over the first or last stretch of a path, so that what changes there (a fillet's flare)
+ * has points to follow: every `step` metres up to `span`, or at the given distances from the tip.
  */
-export function finerEnds(path: Pt[], which: [boolean, boolean], step = 5, span = 25): Pt[] {
+export function finerEnds(path: Pt[], which: [boolean, boolean], step = 5, span = 25, stops?: number[]): Pt[] {
   const out = path.map(p => [...p] as Pt);
   const stretch = (from: Pt, to: Pt): Pt[] => {
     const [e, n] = metresFrom(from, to), len = Math.hypot(e, n);
     if (len <= step * 1.5) return [];
-    const k = Math.floor(Math.min(span, len) / step);
-    return Array.from({ length: k }, (_, i) => back(from, (e / len) * (i + 1) * step, (n / len) * (i + 1) * step));
+    const at = stops ? [...stops].sort((a, b) => a - b).filter(d => d > 0.01 && d < len - 1) : Array.from({ length: Math.floor(Math.min(span, len) / step) }, (_, i) => (i + 1) * step);
+    return at.map(d => back(from, (e / len) * d, (n / len) * d));
   };
   // Work from the tip inwards at each end, then put the points in path order.
   const tail = which[1] && out.length > 1 ? stretch(out[out.length - 1], out[out.length - 2]).reverse() : [];
   const head = which[0] && out.length > 1 ? stretch(out[0], out[1]) : [];
   return [out[0], ...head, ...out.slice(1, -1), ...tail, out[out.length - 1]];
+}
+
+/**
+ * A fillet is a circular arc of radius `r` that is tangent to the taxiway's edge and to the edge of the pavement it joins:
+ * how much wider than the taxiway the pavement is at `s` metres from that edge (r where they meet, 0 from `r` metres on).
+ */
+export function filletWiden(s: number, r: number): number {
+  if (s >= r) return 0;
+  const k = r - Math.max(0, s);
+  return r - Math.sqrt(r * r - k * k);
+}
+
+/** Distances from the tip at which to put points along a fillet of radius `r` whose arc starts `edge` metres from the tip: even steps of the arc's angle, plus the tip itself. */
+export function filletStops(r: number, edge = 0, segments = 8): number[] {
+  const stops: number[] = [];
+  for (let k = 0; k <= segments; k++) stops.push(edge + r * (1 - Math.sin((k / segments) * (Math.PI / 2))));
+  return edge > 0 ? [...stops, edge / 2] : stops;
+}
+
+/**
+ * Rounds the corners of a closed outline (the last point repeating the first) with arcs of about `radius` metres,
+ * leaving gentle bends alone. An apron drawn with sharp corners then has the rounded ones of real pavement.
+ */
+export function roundCorners(ring: Pt[], radius: number, segments = 5, minTurn = 0.35): Pt[] {
+  const pts = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(0, -1) : ring.slice();
+  if (pts.length < 3) return ring;
+  const origin = pts[0], flat = pts.map(p => metresFrom(origin, p));
+  const out: Pt[] = [];
+  flat.forEach((p, i) => {
+    const a = flat[(i + flat.length - 1) % flat.length], b = flat[(i + 1) % flat.length];
+    const e1: Pt = [a[0] - p[0], a[1] - p[1]], e2: Pt = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(...e1), l2 = Math.hypot(...e2);
+    if (!l1 || !l2) return void out.push(pts[i]);
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, (e1[0] * e2[0] + e1[1] * e2[1]) / (l1 * l2))));
+    const d = Math.min(radius * Math.tan(Math.min(turn, 2.2) / 2), l1 * 0.45, l2 * 0.45);
+    if (turn < minTurn || d < 1) return void out.push(pts[i]);
+    const s: Pt = [p[0] + (e1[0] / l1) * d, p[1] + (e1[1] / l1) * d], f: Pt = [p[0] + (e2[0] / l2) * d, p[1] + (e2[1] / l2) * d];
+    for (let k = 0; k <= segments; k++) {
+      const t = k / segments, u = 1 - t;
+      out.push(back(origin, u * u * s[0] + 2 * u * t * p[0] + t * t * f[0], u * u * s[1] + 2 * u * t * p[1] + t * t * f[1]));
+    }
+  });
+  return [...out, out[0]];
+}
+
+/** A named taxiway that a path ends on, and the way it runs there. */
+export interface Crossing { name: string; /** Unit step east and north along the crossing taxiway, in the order it is drawn. */ dir: Pt; /** Whether it runs on in that direction past the crossing, and the opposite way. */ ahead: boolean; behind: boolean }
+
+/** The named taxiway among `others` that passes within `reach` metres of `tip`, if any. */
+export function crossingAt(tip: Pt, others: { path: Pt[]; name?: string }[], reach = 4, run = 15): Crossing | null {
+  let best: (Crossing & { d: number }) | null = null;
+  for (const { path, name } of others) {
+    if (!name || path.length < 2) continue;
+    const at = [0];
+    for (let i = 1; i < path.length; i++) at.push(at[i - 1] + Math.hypot(...metresFrom(path[i - 1], path[i])));
+    for (let i = 0; i + 1 < path.length; i++) {
+      const [ae, an] = metresFrom(tip, path[i]), [be, bn] = metresFrom(tip, path[i + 1]);
+      const se = be - ae, sn = bn - an, size = se * se + sn * sn;
+      if (!size) continue;
+      const t = Math.max(0, Math.min(1, -(ae * se + an * sn) / size)), d = Math.hypot(ae + se * t, an + sn * t);
+      if (d > reach || (best && d >= best.d)) continue;
+      const here = at[i] + (at[i + 1] - at[i]) * t, length = Math.sqrt(size);
+      best = { d, name, dir: [se / length, sn / length], ahead: at[at.length - 1] - here > run, behind: here > run };
+    }
+  }
+  return best ? { name: best.name, dir: best.dir, ahead: best.ahead, behind: best.behind } : null;
 }
 
 /** The hold-short positions where a path leads to a runway, on whichever side it comes from. */

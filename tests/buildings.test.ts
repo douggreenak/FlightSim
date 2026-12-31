@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roofKind, type Building } from '../src/terrain/buildings';
+import { canopyOf, chimneyOf, luck, roofKind, towerTier, type Building } from '../src/terrain/buildings';
 
 const at = (width: number, depth: number, angle: number, height: number): Building => [64.8, -147.8, width, depth, angle, height];
 
@@ -28,5 +28,44 @@ describe('building roofs', () => {
   });
   it('always answers the same for the same building', () => {
     expect(roofKind(at(30, 20, 17, 7))).toBe(roofKind(at(30, 20, 17, 7)));
+  });
+});
+
+describe('building details', () => {
+  const sample = (n: number, make: (i: number) => Building) => Array.from({ length: n }, (_, i) => make(i));
+  it('steps tall wide buildings in, and leaves the rest as one box', () => {
+    const tall = sample(50, i => [61.2 + i * 1e-4, -149.9, 30 + (i % 5), 24, i * 7, 40 + (i % 40)]);
+    for (const b of tall) {
+      const tier = towerTier(b)!;
+      expect(tier.low).toBeGreaterThanOrEqual(0.5);
+      expect(tier.low).toBeLessThanOrEqual(0.7);
+      expect(tier.foot).toBeGreaterThanOrEqual(0.7);
+      expect(tier.foot).toBeLessThanOrEqual(0.82);
+    }
+    expect(towerTier(at(30, 30, 0, 35))).toBeNull();
+    expect(towerTier(at(12, 40, 0, 60))).toBeNull();
+    expect(towerTier(at(30, 30, 0, 80))).toEqual(towerTier(at(30, 30, 0, 80)));
+  });
+  it('puts a chimney on about two houses in five, and none on big buildings', () => {
+    const houses = sample(400, i => [64.8 + i * 3e-5, -147.8 + i * 1e-5, 9, 7, i, 5]);
+    const share = houses.filter(chimneyOf).length / houses.length;
+    expect(share).toBeGreaterThan(0.3);
+    expect(share).toBeLessThan(0.6);
+    for (const b of houses) { const c = chimneyOf(b); if (c) expect(Math.abs(c.at)).toBeLessThanOrEqual(2.25 + 1e-9); }
+    expect(chimneyOf(at(40, 30, 0, 12))).toBeNull();
+  });
+  it('gives some offices and shops a canopy inside the width of the front, never houses or sheds', () => {
+    const shops = sample(400, i => [64.8 + i * 3e-5, -147.8 + i * 1e-5, 24, 16, i, 7]);
+    const share = shops.filter(b => canopyOf(b) !== null).length / shops.length;
+    expect(share).toBeGreaterThan(0.3);
+    expect(share).toBeLessThan(0.5);
+    for (const b of shops) { const c = canopyOf(b); if (c !== null) expect(Math.abs(c)).toBeLessThanOrEqual(8.5 + 1e-9); }
+    expect(canopyOf(at(9, 7, 0, 5))).toBeNull();
+    expect(canopyOf(at(120, 60, 0, 8))).toBeNull();
+  });
+  it('is the same number for the same building and purpose', () => {
+    const b = at(10, 10, 3, 6);
+    expect(luck(b, 1)).toBe(luck(b, 1));
+    expect(luck(b, 1)).not.toBe(luck(b, 2));
   });
 });

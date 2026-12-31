@@ -7,7 +7,7 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { dwindle } from './airport';
 import { frosted } from './airport';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { finerEnds, holdPoints, joinEnds, joinToPaths, HOLD_LINES, type HoldPoint, type RunwayRect } from './junctions';
+import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -91,28 +91,52 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
 
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
   // Beside it, yellow on black, the sign that says which taxiway this is.
-  const signBoard = new THREE.PlaneGeometry(3.6, 1.1).translate(0, 1.35, 0);
-  const placeBoard = new THREE.PlaneGeometry(1.2, 1.1).translate(0, 1.35, 0);
-  const signPost = new THREE.CylinderGeometry(0.06, 0.06, 0.9, 6).translate(0, 0.45, 0);
+  // Larger than the real thing (about half as big again), so that the lettering reads from 150 m.
+  const signBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
+  const placeBoard = new THREE.PlaneGeometry(1.8, 1.7).translate(0, 1.95, 0);
+  const directionBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
+  const signPost = new THREE.CylinderGeometry(0.08, 0.08, 1.2, 6).translate(0, 0.6, 0);
   const signs = new Map<string, THREE.MeshBasicMaterial>();
-  const signFor = (text: string, place = false) => {
-    const key = (place ? 'place ' : 'hold ') + text;
+  const SIGN_BACK = { hold: '#b3121a', place: '#0b0b0c', direction: '#f2c500' }, SIGN_INK = { hold: '#ffffff', place: '#f2c500', direction: '#0b0b0c' };
+  /** An arrow of the given size, pointing left or right, centred on x. */
+  const arrow = (g: CanvasRenderingContext2D, x: number, y: number, size: number, left: boolean) => {
+    const d = left ? -1 : 1;
+    g.beginPath();
+    g.moveTo(x + d * size * 0.55, y);
+    g.lineTo(x, y - size * 0.5);
+    g.lineTo(x, y - size * 0.2);
+    g.lineTo(x - d * size * 0.55, y - size * 0.2);
+    g.lineTo(x - d * size * 0.55, y + size * 0.2);
+    g.lineTo(x, y + size * 0.2);
+    g.lineTo(x, y + size * 0.5);
+    g.closePath();
+    g.fill();
+  };
+  /** A sign's picture: a runway holding position (white on red), the taxiway's letter (yellow on black), or `a|b` for a direction sign (black on yellow) with an arrow each side. */
+  const signFor = (text: string, kind: 'hold' | 'place' | 'direction' = 'hold') => {
+    const key = `${kind} ${text}`;
     let material = signs.get(key);
     if (!material) {
       const c = document.createElement('canvas');
-      c.width = place ? 160 : 512; c.height = 156;
+      c.width = kind === 'place' ? 160 : 512; c.height = 156;
       const g = c.getContext('2d')!;
-      const colours = place ? { back: '#0b0b0c', ink: '#f2c500' } : { back: '#b3121a', ink: '#ffffff' };
-      g.fillStyle = colours.back;
+      g.fillStyle = SIGN_BACK[kind];
       g.fillRect(0, 0, c.width, 156);
-      g.strokeStyle = colours.ink;
-      g.lineWidth = place ? 8 : 6;
+      g.strokeStyle = g.fillStyle = SIGN_INK[kind];
+      g.lineWidth = kind === 'place' ? 8 : 6;
       g.strokeRect(5, 5, c.width - 10, 146);
-      g.fillStyle = colours.ink;
-      g.font = 'bold 96px "Arial Narrow", Arial, sans-serif';
+      g.font = 'bold 100px "Arial Narrow", Arial, sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(text, c.width / 2, 82, c.width - 42);
+      if (kind === 'direction') {
+        // Left cell, right cell; the letter and its arrow, with a black bar between when there are two.
+        const [left, right] = text.split('|');
+        const cells = [left, right].filter(Boolean).length;
+        const width = c.width / cells;
+        if (left) { arrow(g, width * 0.25, 80, 90, true); g.fillText(left, width * 0.68, 82, width * 0.4); }
+        if (right) { const x0 = left ? width : 0; g.fillText(right, x0 + width * 0.32, 82, width * 0.4); arrow(g, x0 + width * 0.75, 80, 90, false); }
+        if (cells === 2) g.fillRect(c.width / 2 - 3, 8, 6, 140);
+      } else g.fillText(text, c.width / 2, 82, c.width - 42);
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 8;
@@ -277,7 +301,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         else for (let x = -half; x < half - 0.9; x += 2) quad(along, x, x + 1);
       }
       // The board stands beside the taxiway, on the left, facing the aircraft as it comes.
-      const post = offset(h.at, ne * (half + 3), nn * (half + 3), 0), toward = offset(h.at, ne * (half + 3) - te * 10, nn * (half + 3) - tn * 10, 0);
+      const post = offset(h.at, ne * (half + 5), nn * (half + 5), 0), toward = offset(h.at, ne * (half + 5) - te * 10, nn * (half + 5) - tn * 10, 0);
       if (!post || !toward) return void (failed = true);
       const sign = new THREE.Mesh(signBoard, signFor(h.runway.replace('/', ' - ')));
       sign.position.copy(post);
@@ -287,9 +311,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       out.add(sign, stand);
       if (name) {
         // On the right of the taxiway, so that the pilot reads both signs without turning.
-        const side = offset(h.at, -ne * (half + 3), -nn * (half + 3), 0), face = offset(h.at, -ne * (half + 3) - te * 10, -nn * (half + 3) - tn * 10, 0);
+        const side = offset(h.at, -ne * (half + 5), -nn * (half + 5), 0), face = offset(h.at, -ne * (half + 5) - te * 10, -nn * (half + 5) - tn * 10, 0);
         if (!side || !face) return void (failed = true);
-        const place = new THREE.Mesh(placeBoard, signFor(name, true));
+        const place = new THREE.Mesh(placeBoard, signFor(name, 'place'));
         place.position.copy(side);
         place.lookAt(face.setY(side.y));
         const leg = new THREE.Mesh(signPost, pole);
@@ -298,27 +322,57 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
     };
 
+    const named = site.data.taxiways.map(([, path, name]) => ({ path, name }));
+    let directions = 0;
+    /** A yellow direction sign short of a junction with a named taxiway, on the left of the pilot coming along `path`. */
+    const directionSign = (tip: [number, number], inner: [number, number], cross: Crossing, half: number, edge: number) => {
+      const [he0, hn0] = metres(inner, tip), len = Math.hypot(he0, hn0);
+      if (!len) return;
+      const he = he0 / len, hn = hn0 / len, le = -hn, ln = he;
+      const to = cross.dir[0] * le + cross.dir[1] * ln > 0; // The crossing taxiway's drawn direction runs off to the left.
+      const left = to ? cross.ahead : cross.behind, right = to ? cross.behind : cross.ahead;
+      if (!left && !right) return;
+      const back = edge + 18, side = half + 5;
+      const post = offset(tip, -he * back + le * side, -hn * back + ln * side, 0), face = offset(tip, -he * (back + 10) + le * side, -hn * (back + 10) + ln * side, 0);
+      if (!post || !face) return void (failed = true);
+      const board = new THREE.Mesh(directionBoard, signFor(`${left ? cross.name : ''}|${right ? cross.name : ''}`, 'direction'));
+      board.position.copy(post);
+      board.lookAt(face.setY(post.y));
+      const stand = new THREE.Mesh(signPost, pole);
+      stand.position.copy(post);
+      out.add(board, stand);
+      directions++;
+    };
+
     for (const [loose, raw, name] of site.data.taxiways) {
       // Close the gap to a runway the line stops short of, and widen the pavement into it.
       const joined = joinEnds(raw, here);
       // An end that stops short of another taxiway runs on to it.
       const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== raw).map(t => t[1]), 30, joined.meets);
-      const path = finerEnds(hooked.path, hooked.meets);
-      const tips = [path[0], path[path.length - 1]].filter((_, k) => hooked.meets[k]);
-      const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t, p)) / 25)));
-      const points: THREE.Vector3[] = [], weights: number[] = [];
+      // Each joined end gets a fillet: an arc of 24 m where it meets a runway, 14 m on another taxiway (whose own edge lies a few metres off the tip).
+      const fillets = [0, 1].map(k => {
+        if (!hooked.meets[k]) return null;
+        const runway = joined.meets[k];
+        return { at: k ? hooked.path[hooked.path.length - 1] : hooked.path[0], r: runway ? 24 : 14, edge: runway ? 0 : 6.5 };
+      });
+      const path = finerEnds(hooked.path, hooked.meets, 5, 25, fillets.flatMap(f => (f ? filletStops(f.r, f.edge) : [])));
+      const tips = fillets.filter((f): f is NonNullable<typeof f> => !!f);
+      // How much wider than the taxiway the pavement is at p, and how close it is to meeting the pavement it joins.
+      const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => filletWiden(Math.hypot(...metres(t.at, p)) - t.edge, t.r)));
+      const level = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t.at, p)) / 25)));
+      const points: THREE.Vector3[] = [], widen: number[] = [];
       for (const p of densify(path)) {
-        const w = flare(p), at = ground(p, 0.3 + 0.1 * w); // Rising to the runway's own level.
+        const at = ground(p, 0.3 + 0.1 * level(p)); // Rising to the runway's own level.
         if (!at) return undefined;
         points.push(at);
-        weights.push(w);
+        widen.push(flare(p));
       }
       const half = loose ? 5 : 8;
       const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean) => {
         let last: [number, number] | null = null;
         points.forEach((at, i) => {
           const along = points[Math.min(i + 1, points.length - 1)].clone().sub(points[Math.max(i - 1, 0)]);
-          const across = width + (flared ? 7 * weights[i] * weights[i] : 0);
+          const across = width + (flared ? widen[i] : 0);
           const side = new THREE.Vector3(-along.z, 0, along.x).normalize().multiplyScalar(across);
           const next: [number, number] = [push(kind, at.clone().sub(side).setY(at.y + lift)), push(kind, at.clone().add(side).setY(at.y + lift))];
           if (last) shapes[kind].i.push(last[0], last[1], next[0], next[0], last[1], next[1]);
@@ -330,12 +384,23 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (!loose) {
         strip('line', 0.22, 0.05, false);
         for (const h of holdPoints(joined.path, here)) holdShort(h, half, name);
+        // Where this taxiway ends on a named one, say which way each goes.
+        if (directions < 14) {
+          [0, 1].forEach(k => {
+            const f = fillets[k];
+            if (!f || joined.meets[k] || hooked.path.length < 2) return;
+            const cross = crossingAt(f.at, named.filter(t => t.path !== raw));
+            if (cross && cross.name !== name) directionSign(f.at, k ? hooked.path[hooked.path.length - 2] : hooked.path[1], cross, half, f.edge);
+          });
+        }
       }
     }
     if (failed) return undefined;
 
     const spots: Spot[] = [];
-    for (const [loose, path] of site.data.aprons) {
+    for (const [loose, outline] of site.data.aprons) {
+      // Real pavement has rounded corners.
+      const path = roundCorners(outline, 9);
       const ring = densify(path);
       ring.pop(); // The last point repeats the first.
       const flat = ring.map(p => new THREE.Vector2(...metres(path[0], p)));
