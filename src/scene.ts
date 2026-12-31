@@ -449,8 +449,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
 
-  /** What the last frame cost to draw. */
-  const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles`;
+  /** What the last frame cost to draw, and how much sits in graphics memory (to see a leak: these should stay level across aircraft swaps). */
+  const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures`;
 
   return { project, cost, instruments, busy, loadBuildings, loadFai: (list: FaiBuilding[]) => {
     faiList = list;

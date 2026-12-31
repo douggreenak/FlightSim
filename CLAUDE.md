@@ -36,6 +36,6 @@ Chain them with `&&`, so that a failed type check does not leave you looking at 
 
 ## The development computer
 
-- It is shared and has 15 GB of memory. **Run one browser at a time**: three at once froze it. `tools/browser-guard.mjs` enforces this; do not work around it.
+- It is shared and has 15 GB of memory. Several browser runs may go at once (up to 3, `MAX_BROWSERS`): `tools/browser-guard.mjs` gives each its own slot (lock, profile copy, ports) and refuses to start or stops a run when memory is low (`START_GB`, `STOP_GB`). Do not work around it; three with no guard once froze the machine.
 - Run the full browser suite on GitHub, not here. The owner wants the power saved.
 - For the graphics card, run browser commands as `sg render -c "…"`.

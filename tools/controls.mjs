@@ -20,16 +20,17 @@ const server = createServer((req, res) => {
   } catch { return void res.writeHead(404).end(); }
   res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' });
   createReadStream(path).pipe(res);
-}).listen(8767, '127.0.0.1');
+});
 
 // A machine without a graphics card names its own renderer in CHROME_GL.
-const browser = startBrowser(['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
-  '--remote-debugging-port=9445', `--user-data-dir=${join(process.env.HOME, 'snap/chromium/common/flightsim-test')}`, '--window-size=1600,900', 'about:blank']);
+const browser = startBrowser({ http: 8767, debug: 9445 }, ({ profile, debugPort }) => ['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
+  `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, '--window-size=1600,900', 'about:blank']);
+server.listen(browser.httpPort, '127.0.0.1');
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {
   await sleep(500);
-  target = await fetch('http://127.0.0.1:9445/json/list').then(r => r.json()).then(l => l.find(t => t.type === 'page')?.webSocketDebuggerUrl).catch(() => null);
+  target = await fetch(`http://127.0.0.1:${browser.debugPort}/json/list`).then(r => r.json()).then(l => l.find(t => t.type === 'page')?.webSocketDebuggerUrl).catch(() => null);
 }
 const ws = new WebSocket(target);
 await new Promise(r => (ws.onopen = r));
@@ -70,7 +71,7 @@ async function until(test, ms = 6000) {
   return s;
 }
 async function open(query = '') {
-  await send('Page.navigate', { url: `http://127.0.0.1:8767/?quality=low&${query}` });
+  await send('Page.navigate', { url: `http://127.0.0.1:${browser.httpPort}/?quality=low&${query}` });
   await sleep(500);
   for (let i = 0; i < 200; i++) {
     await sleep(300);

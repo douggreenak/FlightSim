@@ -29,17 +29,18 @@ const server = createServer((req, res) => {
   }
   res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' });
   createReadStream(path).pipe(res);
-}).listen(8766, '127.0.0.1');
+});
 
-// Snap Chromium can only write inside its own folder.
-const profile = join(process.env.HOME, 'snap/chromium/common/flightsim-test');
-const browser = startBrowser(['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu',
-  '--remote-debugging-port=9444', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank']);
+// Snap Chromium can only write inside its own folder (the guard keeps the profiles there).
+// Several runs may go at once: each gets a slot with its own profile and ports.
+const browser = startBrowser({ http: 8766, debug: 9444 }, ({ profile, debugPort }) => ['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu',
+  `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank']);
+server.listen(browser.httpPort, '127.0.0.1');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {
   await sleep(500);
-  target = await fetch('http://127.0.0.1:9444/json/list').then(r => r.json()).then(l => l.find(t => t.type === 'page')?.webSocketDebuggerUrl).catch(() => null);
+  target = await fetch(`http://127.0.0.1:${browser.debugPort}/json/list`).then(r => r.json()).then(l => l.find(t => t.type === 'page')?.webSocketDebuggerUrl).catch(() => null);
 }
 const ws = new WebSocket(target);
 await new Promise(r => (ws.onopen = r));
@@ -73,7 +74,7 @@ const frames = "new Promise(d => requestAnimationFrame(() => requestAnimationFra
 
 for (const [name, query, script] of shots) {
   const began = Date.now();
-  await send('Page.navigate', { url: `${process.env.BASE ?? 'http://127.0.0.1:8766/'}?${query}` });
+  await send('Page.navigate', { url: `${process.env.BASE ?? `http://127.0.0.1:${browser.httpPort}/`}?${query}` });
   await sleep(2500);
   // Ready once nothing has been loading for three seconds.
   for (let quiet = 0; quiet < 6 && Date.now() - began < +(process.env.LIMIT ?? 90000);) {
