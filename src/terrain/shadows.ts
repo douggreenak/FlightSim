@@ -20,7 +20,7 @@ export function createShadows(air: Atmosphere) {
       shader.vertexShader = 'uniform vec3 sunDir;\nuniform float foot;\n' + shader.vertexShader.replace('#include <project_vertex>', `
         vec4 world = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
         float base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y - foot;
-        world.xz -= sunDir.xz / max(sunDir.y, 0.3) * max(world.y - base, 0.0);
+        world.xz -= sunDir.xz / max(sunDir.y, 0.5) * max(world.y - base, 0.0);
         world.y = base + 0.8;
         vec4 mvPosition = viewMatrix * world;
         gl_Position = projectionMatrix * mvPosition;
@@ -38,7 +38,9 @@ export function createShadows(air: Atmosphere) {
     set enabled(value: boolean) { wanted = value; },
     /** Fades out under cloud and after sunset. */
     update() {
-      const opacity = 0.36 * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
+      // Low winter sun on snow throws fainter, shorter shadows than the long dark smears of a high one.
+      const low = Math.max(0, Math.min(1, (air.sunDir.value.y - 0.05) / 0.3));
+      const opacity = 0.36 * (1 - 0.45 * air.snow.value) * (0.6 + 0.4 * low) * (1 - air.dull.value) * Math.max(0, Math.min(1, air.sunDir.value.y * 12));
       for (const material of [solid, ...raised.values(), ...cut.values()]) {
         material.opacity = opacity;
         material.visible = wanted && opacity > 0.02;

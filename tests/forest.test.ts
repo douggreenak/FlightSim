@@ -13,6 +13,11 @@ function ground([r, g, b]: number[], grain: number) {
 
 describe('forest', () => {
   it('plants on dark grainy green', () => expect(treeSpots(ground([50, 85, 55], 10)).length).toBeGreaterThan(GRID * GRID * 0.9));
+  it('keeps every tree on its tile and clumps some into stands', () => {
+    const spots = treeSpots(ground([50, 85, 55], 10));
+    for (const [u, v] of spots) for (const c of [u, v]) { expect(c).toBeGreaterThanOrEqual(0); expect(c).toBeLessThan(1); }
+    expect(spots.length).toBeGreaterThan(GRID * GRID * 1.2);
+  });
   it('leaves smooth grass, pavement, water and pale ground bare', () => {
     for (const [colour, grain] of [[[70, 100, 70], 1], [[150, 150, 155], 10], [[45, 45, 30], 10], [[120, 160, 120], 10]] as const) {
       expect(treeSpots(ground([...colour], grain))).toHaveLength(0);

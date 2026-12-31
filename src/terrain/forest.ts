@@ -24,6 +24,13 @@ export function treeSpots(rgba: Uint8ClampedArray): [number, number][] {
       };
       const within = (v: number) => Math.max(0, Math.min(0.999, v));
       spots.push([within((x + jitter(1) * 1.8 - 0.4) / GRID), within((y + jitter(2) * 1.8 - 0.4) / GRID)]);
+      // Spruce grows in dense stands with gaps between, not evenly spaced: some patches get a second tree beside each.
+      const stand = (() => {
+        let k = Math.imul(Math.floor(x / 4) * 374761393 + Math.floor(y / 4) * 668265263, 1274126177);
+        k = Math.imul(k ^ (k >>> 15), 2246822519);
+        return ((k ^ (k >>> 13)) >>> 0) / 4294967296;
+      })();
+      if (jitter(3) < (stand > 0.45 ? 0.75 : 0.1)) spots.push([within((x + jitter(4) * 2.4 - 0.7) / GRID), within((y + jitter(5) * 2.4 - 0.7) / GRID)]);
     }
   }
   return spots;

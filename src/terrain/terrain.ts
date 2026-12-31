@@ -68,7 +68,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       // Richer colour than the flat satellite pictures.
       // Snow and gravel are already bright; lift only the darker ground.
-      vec3 rich = max(mix(vec3(light), ground.rgb, 1.06), 0.0) * mix(1.1, 0.92, smoothstep(0.35, 0.75, light));
+      vec3 rich = max(mix(vec3(light), ground.rgb, 1.06), 0.0) * mix(1.2, 0.92, smoothstep(0.3, 0.75, light));
       // Fine texture within a few hundred metres, where the picture runs out of detail.
       // Three sizes of noise: tussocks, bushes and the patchwork of the ground.
       float far = length(vAt - cameraPosition);
@@ -116,7 +116,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
       // Above the trees the tundra turns a quieter rust instead, and the grass everywhere warms.
       float tundra = smoothstep(750.0, 1100.0, vAt.y);
-      rich *= mix(vec3(1.0), vec3(1.1, 0.97, 0.84), autumn * (1.0 - pale));
+      // Only grass and leaves warm; spruce, roads and buildings keep their colour.
+      vec3 inked = texture2D(waterMask, vMapUv).rgb;
+      float built = max(smoothstep(0.25, 0.6, inked.b), smoothstep(0.25, 0.6, inked.g));
+      rich *= mix(vec3(1.0), vec3(1.1, 0.97, 0.84), autumn * (1.0 - pale) * leafy * (1.0 - built));
       vec3 turned = light * mix(vec3(1.9, 1.2, 0.35), vec3(1.55, 0.98, 0.6), tundra);
       rich = mix(rich, turned, autumn * leafy * (1.0 - pale) * (0.3 + 0.7 * smoothstep(0.35, 0.65, grain(vAt.xz / 140.0))) * (1.0 - 0.35 * tundra));
       // Snow keeps the shape of what lies under it, and slides off steep rock.
@@ -153,6 +156,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
       // Where the trees themselves stand, the ground needs none.
       float standing = planted * (1.0 - smoothstep(treeReach * 0.65, treeReach * 0.95, length(vAt - cameraPosition)));
+      // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
+      float crowns = (1.0 - smoothstep(0.08, 0.2, light)) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
+      float lit = (1.0 - smoothstep(0.18, 0.4, length(fract(cell) - spot - normalize(sunDir.xz + 0.001) * 0.12))) * step(0.15, speck(stem + 41.0));
+      rich *= 1.0 + crowns * (dotted * 0.3 + lit * 0.3 - 0.3) * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
       // Spruce stays nearly black-green against it.
       rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
@@ -226,7 +233,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // The wind combs it into long ridges and scours some ice bare.
         vec2 combed = vec2(dot(vAt.xz, vec2(0.8, 0.6)) / 24.0, dot(vAt.xz, vec2(-0.6, 0.8)) / 6.0);
         ice *= 1.0 + (grain(combed) - 0.5) * 0.1 * (1.0 - smoothstep(200.0, 1400.0, far));
-        ice = mix(ice, ice * vec3(0.86, 0.91, 0.96), smoothstep(0.62, 0.8, grain(vAt.xz / 34.0 + 7.3)) * (1.0 - smoothstep(2500.0, 8000.0, far)));
+        // Thin cracks and long pressure ridges along the flow, not round patches.
+        vec2 along = vec2(dot(vAt.xz, vec2(0.8, 0.6)) / 140.0, dot(vAt.xz, vec2(-0.6, 0.8)) / 22.0) + 7.3;
+        float crack = 1.0 - smoothstep(0.0, 0.035, abs(grain(along + grain(along * 2.0) * 0.8) - 0.5));
+        float sheet = smoothstep(0.55, 0.85, grain(along * vec2(0.3, 0.7) + 3.1));
+        ice = mix(ice, ice * vec3(0.8, 0.86, 0.93), (crack * 0.8 + sheet * 0.3) * (1.0 - smoothstep(1500.0, 6000.0, far)));
         // The tint applied to the ground at dusk is already in the sky colours.
         land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet);
       }
