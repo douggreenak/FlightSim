@@ -1,5 +1,5 @@
 import { sunAzimuth } from '../src/sky';
-import { snowFor, visibilityInCloud } from '../src/sky';
+import { skylight, snowFor, sunlight, visibilityInCloud } from '../src/sky';
 import { describe, expect, it } from 'vitest';
 import { alaskaDate, lightFor, moonAt, sunElevation, veilFor } from '../src/sky';
 
@@ -78,5 +78,20 @@ describe('snow and rain', () => {
     expect(visibilityInCloud(cloud, 1000, 50)).toBe(5);
     expect(visibilityInCloud(cloud, 1000, 3)).toBe(3);
     expect(visibilityInCloud(cloud, 7000, 50)).toBe(50);
+  });
+});
+
+describe('light on the aircraft in cloud', () => {
+  it('gives the full sun in clear air and almost none in cloud or under overcast', () => {
+    expect(sunlight(0)).toBe(1);
+    expect(sunlight(1)).toBeLessThan(0.1);
+    expect(sunlight(0.4)).toBeGreaterThan(sunlight(0.8));
+  });
+  it('keeps the sky light up under overcast, and dims it deep in cloud', () => {
+    expect(skylight(0, 0)).toBe(1);
+    expect(skylight(1, 0)).toBeGreaterThan(1);
+    expect(skylight(1, 1)).toBeLessThan(1);
+    // Never negative, whatever it is given.
+    expect(skylight(5, 5)).toBeGreaterThan(0);
   });
 });

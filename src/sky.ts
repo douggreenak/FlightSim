@@ -71,6 +71,15 @@ export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: n
   return Math.min(clearSm, clearSm * Math.pow(0.08 / clearSm, inside));
 }
 
+/** How much of the sun's direct light reaches the aircraft: all in clear air, nearly none under overcast or in cloud (dull 1). */
+export const sunlight = (dull: number) => 1 - 0.92 * Math.max(0, Math.min(1, dull));
+
+/**
+ * How bright the sky's diffuse light is on the aircraft, relative to clear air. It makes up some of what the
+ * sun no longer gives under overcast, and falls off a little inside thick cloud (thick 1), where all is murk.
+ */
+export const skylight = (dull: number, thick: number) => (1 + 0.1 * Math.max(0, Math.min(1, dull))) * (1 - 0.45 * Math.max(0, Math.min(1, thick)));
+
 /** Compass direction of the sun, degrees true, good to a few degrees. */
 export function sunAzimuth(date: Date, lat: number, lon: number): number {
   const day = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;

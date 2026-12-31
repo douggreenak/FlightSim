@@ -5,13 +5,14 @@ import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { asphalt, createAirports, lampReach } from './terrain/airport';
-import { type Moon, visibilityInCloud, type Cloud } from './sky';
+import { type Moon, visibilityInCloud, sunlight, skylight, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
+import { createMist } from './mist';
 import { createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { createPattern } from './terrain/pattern';
@@ -108,6 +109,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(pattern.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
+  const mist = createMist();
+  scene.add(mist.object);
   let scenery = true;
 
   const tarmac = asphalt();
@@ -244,8 +247,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.lampDir.value.set(0, -0.09, -1).normalize().applyQuaternion(turned);
     air.time.value = (performance.now() / 1000) % 1000;
     // The aircraft's shadow falls away from the sun.
-    const ground = terrain.heightAt(p);
-    shadow.update(pos, turned, ground ?? 0, ground === null ? 0 : strength(air.sunDir.value.y, air.dull.value, p.aglFt), !inside);
+    // Above an overcast, it falls on the cloud tops instead.
+    const ground = terrain.heightAt(p), sunUp = air.sunDir.value.y;
+    const onDeck = deck.visible && cloud !== null && pos.y > cloud.topFt * M_PER_FT && pos.y - cloud.topFt * M_PER_FT < 1500;
+    const floor = onDeck ? cloud!.topFt * M_PER_FT - 80 : ground;
+    shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside);
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT);
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
@@ -315,6 +321,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
 
   let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0;
+  /** What the sun and sky would light the aircraft with in clear air. */
+  let lighting = { hemisphere: 1.7, sun: 1.2 }, reflectedDull = 0;
   function weather(at: THREE.Vector3, altFt: number) {
     const visible = visibilityInCloud(cloud, altFt, clearSm), far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
@@ -327,7 +335,18 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
     air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
     air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
+    // In cloud or under an overcast there is no direct sun: the aircraft is lit evenly and more dimly, not as in open sun.
+    const dull = air.dull.value;
+    sun.intensity = lighting.sun * sunlight(dull);
+    hemisphere.intensity = lighting.hemisphere * skylight(dull, thick);
+    model.murk(Math.round(thick * 0.5 * 20) / 20);
+    // The paint reflects the grey of the cloud, not the blue sky it was last drawn for.
+    if (Math.abs(dull - reflectedDull) > 0.1) {
+      reflectedDull = dull;
+      reflections.update((envMap.userData.snow as number | undefined) ?? 0);
+    }
     fog.color.copy(air.horizon.value);
+    mist.update(camera.position, thick, fog.color, fog.far);
     (scene.background as THREE.Color).copy(fog.color);
     cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
     deck.visible = !!cloud && cloud.cover >= 0.9 && thick < 1;
@@ -371,8 +390,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.setSnow(snow);
     landmarks.setBrightness(ground);
     airfields.setBrightness(ground);
-    hemisphere.intensity = 1.7 * Math.max(ground, 0.25);
-    sun.intensity = sunAt.elevation > 0 ? 2.3 * ground : 0;
+    lighting = { hemisphere: 1.7 * Math.max(ground, 0.25), sun: sunAt.elevation > 0 ? 2.3 * ground : 0 };
     sun.color.copy(air.sunColor.value);
     envMap.userData.snow = snow;
     reflections.update(snow);

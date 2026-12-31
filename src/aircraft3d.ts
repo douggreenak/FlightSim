@@ -471,6 +471,8 @@ export interface Aircraft3D {
   instruments(panel: HTMLCanvasElement, figures: string[]): void;
   /** 0 by day to 1 at night: instruments turn down to their backlighting. */
   dim(dark: number): void;
+  /** 0 in clear air to 1 deep in cloud: the paint reflects less of a sky that is itself murk. */
+  murk(amount: number): void;
   ready: boolean;
 }
 
@@ -511,7 +513,7 @@ export function hardwareLook(f: Facet, part: string): Look | undefined {
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
-  let darkness = 0;
+  let darkness = 0, murkiness = 0;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
   const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
   let rudder: Step[] = [];
@@ -609,8 +611,14 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       // Backlit and warm, but easy to read.
       for (const m of faces) m.color.setRGB(1 - 0.15 * dark, 1 - 0.28 * dark, 1 - 0.45 * dark);
       darkness = dark;
-      outside?.darken(dark);
-      inside?.darken(dark);
+      outside?.darken(Math.max(dark, murkiness));
+      inside?.darken(Math.max(dark, murkiness));
+    },
+    murk(amount) {
+      if (amount === murkiness) return;
+      murkiness = amount;
+      outside?.darken(Math.max(darkness, amount));
+      inside?.darken(Math.max(darkness, amount));
     },
   };
 
@@ -625,7 +633,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
-    for (const model of [a, b]) model.darken(darkness);
+    for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
     group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
@@ -905,7 +913,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   body.position.y = 2.19;
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
-  let darkness = 0;
+  let darkness = 0, murkiness = 0;
   /** The master caution and fire warning lenses, drawn dark unless the master caution is on. */
   let lenses: ReturnType<typeof warningLenses> | undefined;
   let master = false;
@@ -1021,9 +1029,15 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       for (const m of faces) m.color.setScalar(1 - 0.12 * dark);
       darkness = dark;
       shine();
-      outside?.darken(dark);
-      inside?.darken(dark);
+      outside?.darken(Math.max(dark, murkiness));
+      inside?.darken(Math.max(dark, murkiness));
       inside?.backlit(dark);
+    },
+    murk(amount) {
+      if (amount === murkiness) return;
+      murkiness = amount;
+      outside?.darken(Math.max(darkness, amount));
+      inside?.darken(Math.max(darkness, amount));
     },
   };
 
@@ -1046,7 +1060,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       return ((aileron?.userData.anim ?? []) as Step[]).filter(s => s.v.includes('wingflexer'));
     });
     shine();
-    for (const model of [a, b]) model.darken(darkness);
+    for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
     b.backlit(darkness);
     body.add(a.group);
     cockpit.add(b.group);

@@ -2,14 +2,18 @@ import * as THREE from 'three';
 import type { Atmosphere } from './atmosphere';
 import { noiseTexture } from './terrain/noise';
 
+/** How far below the top sheet the hollows of an overcast lie, in metres. */
+const RELIEF = 200;
+/** How many different puff pictures there are. */
+const VARIANTS = 8;
 const CELL = 2600, REACH = 9, SPAN = (2 * REACH + 1) * CELL;
 
-/** Four ragged puffs side by side: the shade in red, the shape in alpha. */
+/** Eight ragged puffs side by side: the shade in red, the shape in alpha. */
 function puffs() {
   const side = 256, c = document.createElement('canvas');
-  c.width = side * 4;
+  c.width = side * VARIANTS;
   c.height = side;
-  const g = c.getContext('2d')!, image = g.createImageData(side * 4, side);
+  const g = c.getContext('2d')!, image = g.createImageData(side * VARIANTS, side);
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const hash = (x: number, y: number) => {
@@ -21,7 +25,7 @@ function puffs() {
     const top = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
     return top + (hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u - top) * v;
   };
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < VARIANTS; k++) {
     // A heap of rounded lobes, whose edges noise then breaks up.
     const lobes = Array.from({ length: 11 }, () => ({ x: (random() - 0.5) * 0.95, y: (random() - 0.5) * 0.8, r: 0.22 + random() * 0.26 }));
     for (let py = 0; py < side; py++) {
@@ -34,7 +38,7 @@ function puffs() {
         const edge = Math.max(0, 1 - Math.hypot(x, y)) * 4;
         const alpha = Math.max(0, Math.min(1, (dense * 1.9 + (wisp - 0.55) * 0.55) * Math.min(1, edge)));
         // Each lobe is lit from above.
-        const at = (py * side * 4 + k * side + px) * 4;
+        const at = (py * side * VARIANTS + k * side + px) * 4;
         image.data[at] = image.data[at + 1] = image.data[at + 2] = Math.round(255 * Math.max(0.55, Math.min(1, 0.86 - y * 0.22 + (wisp - 0.5) * 0.2)));
         image.data[at + 3] = Math.round(255 * alpha);
       }
@@ -46,12 +50,12 @@ function puffs() {
   return t;
 }
 
-interface Puff { x: number; y: number; z: number; size: number; kind: number; lift: number; dx: number; dz: number }
+interface Puff { x: number; y: number; z: number; size: number; kind: number; lift: number; dx: number; dz: number; /** Width relative to height, negative when turned round. */ stretch: number }
 export interface Heap { x: number; z: number; wide: number; puffs: Puff[] }
 
 /** The cloud of a grid cell, if it has one at this cover. The same cloud is always in the same place. */
-export function heap(i: number, j: number, cover: number): Heap | null {
-  let seed = Math.abs((i * 73856093) ^ (j * 19349663)) % 2147483646 + 1;
+export function heap(i: number, j: number, cover: number, second = false): Heap | null {
+  let seed = Math.abs((i * 73856093) ^ (j * 19349663) ^ (second ? 83492791 : 0)) % 2147483646 + 1;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let k = 0; k < 3; k++) random();
   if (random() > cover) return null;
@@ -65,7 +69,7 @@ export function heap(i: number, j: number, cover: number): Heap | null {
     const lift = random() ** 1.4 * (1 - out * 0.75);
     const size = wide * (0.52 - out * 0.2 - lift * 0.1) * (0.75 + random() * 0.5);
     const dx = Math.cos(turn) * out * wide * 0.66, dz = Math.sin(turn) * out * wide * 0.66;
-    list.push({ x: x + dx, y: size * 0.24 + lift * tall, z: z + dz, size, kind: Math.floor(random() * 4), lift: (size * 0.24 + lift * tall) / tall, dx: dx / wide, dz: dz / wide });
+    list.push({ x: x + dx, y: size * 0.24 + lift * tall, z: z + dz, size, kind: Math.floor(random() * VARIANTS), stretch: (0.85 + random() * 0.4) * (random() < 0.5 ? -1 : 1), lift: (size * 0.24 + lift * tall) / tall, dx: dx / wide, dz: dz / wide });
   }
   return { x, z, wide, puffs: list };
 }
@@ -84,7 +88,7 @@ export function createCumulus(air: Atmosphere) {
       uniform float base;
       uniform vec3 eye, sunDir;
       attribute vec3 centre;
-      attribute vec4 puff; // size, picture, height within the cloud, side toward the sun
+      attribute vec4 puff; // size, picture, height within the cloud, width and which way round
       attribute vec2 side;
       varying vec2 vUv;
       varying vec3 vWorld;
@@ -96,8 +100,8 @@ export function createCumulus(air: Atmosphere) {
         vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 middle = centre + vec3(0.0, base, 0.0);
-        vWorld = middle + (right * position.x + up * position.y * 0.82) * puff.x;
-        vUv = vec2((uv.x + puff.y) * 0.25, uv.y);
+        vWorld = middle + (right * position.x * abs(puff.w) + up * position.y * 0.82) * puff.x;
+        vUv = vec2((mix(1.0 - uv.x, uv.x, step(0.0, puff.w)) + puff.y) * ${(1 / VARIANTS).toFixed(4)}, uv.y);
         float toward = dot(normalize(vec3(side.x, puff.z - 0.4, side.y) + 0.001), sunDir);
         vPart = vec2(puff.z + position.y * 0.3, toward);
         float away = distance(eye, middle);
@@ -158,8 +162,11 @@ export function createCumulus(air: Atmosphere) {
     const heaps: Heap[] = [];
     for (let i = ci - REACH; i <= ci + REACH; i++) {
       for (let j = cj - REACH; j <= cj + REACH; j++) {
-        const h = heap(i, j, cover);
-        if (h) heaps.push(h);
+        // Up to two heaps to a cell: more than one cell's worth of sky is then cloud at the same cover.
+        for (const second of [false, true]) {
+          const h = heap(i, j, cover * 0.6, second);
+          if (h) heaps.push(h);
+        }
       }
     }
     list = heaps.flatMap(h => h.puffs);
@@ -186,7 +193,7 @@ export function createCumulus(air: Atmosphere) {
       for (const p of h.puffs) {
         const x = (p.x - x0) * scale, y = (p.z - z0) * scale, r = p.size * 0.5 * scale;
         const soft = g.createRadialGradient(x, y, 0, x, y, r);
-        soft.addColorStop(0, 'rgba(255,255,255,0.6)');
+        soft.addColorStop(0, 'rgba(255,255,255,0.75)');
         soft.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = soft;
         g.fillRect(x - r, y - r, r * 2, r * 2);
@@ -208,7 +215,7 @@ export function createCumulus(air: Atmosphere) {
     order.forEach(([, i], k) => {
       const p = list[i];
       centre.setXYZ(k, p.x, p.y, p.z);
-      puff.setXYZW(k, p.size, p.kind, p.lift, 0);
+      puff.setXYZW(k, p.size, p.kind, p.lift, p.stretch);
       side.setXY(k, p.dx, p.dz);
     });
     centre.needsUpdate = puff.needsUpdate = side.needsUpdate = true;
@@ -273,23 +280,49 @@ export function createOvercast(air: Atmosphere) {
         return texture2D(noise, p / 21000.0).r * 0.55 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.3
           + texture2D(noise, p / 1700.0 + 0.71).r * 0.15;
       }
+      // The same, without the fine detail, to march rays over.
+      float swell(vec2 p) {
+        return (texture2D(noise, p / 21000.0).r * 0.55 + texture2D(noise, p.yx / 6100.0 + 0.37).r * 0.3) / 0.85;
+      }
+      const float RELIEF = ${RELIEF.toFixed(1)};
       void main() {
         #include <logdepthbuf_fragment>
         vec2 p = vWorld.xz;
-        float h = billow(p);
         float away = distance(cameraPosition, vWorld);
-        float step = 220.0;
-        vec3 n = normalize(vec3((h - billow(p + vec2(step, 0.0))) * 4200.0, step, (h - billow(p + vec2(0.0, step))) * 4200.0));
-        float sunlit = max(dot(n, sunDir), 0.0);
         vec3 colour;
+        float h = billow(p);
         if (cameraPosition.y > vWorld.y) {
+          // From above the sheet is the roof of a slab: the tops lie up to RELIEF below it, so that
+          // a billow hides what is behind it. Slide each point along the view ray to where it meets the tops.
+          float near = 1.0 - smoothstep(9000.0, 38000.0, away);
+          vec3 ray = (vWorld - cameraPosition) / away;
+          vec2 slide = ray.xz / max(-ray.y, 0.25) * RELIEF * near;
+          vec2 q = p;
+          for (int i = 0; i < 4; i++) q = p + slide * (1.0 - swell(q));
+          p = q;
+          h = billow(p);
+          float step = 220.0;
+          vec3 n = normalize(vec3((h - billow(p + vec2(step, 0.0))) * 4200.0, step, (h - billow(p + vec2(0.0, step))) * 4200.0));
+          n = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.35, 1.0, near)));
+          // Cloud between a point and the sun puts it in shadow: check a few steps toward the sun.
+          float lit = 1.0;
+          float hollow = RELIEF * (swell(p) - 1.0);
+          for (int i = 1; i <= 4; i++) {
+            float d = float(i) * 350.0;
+            float ahead = RELIEF * (swell(p + sunDir.xz * d) - 1.0);
+            float ray3 = hollow + sunDir.y * d;
+            lit = min(lit, 1.0 - smoothstep(-8.0, 30.0, ahead - ray3));
+          }
+          lit = mix(1.0, lit, near);
+          float sunlit = max(dot(n, sunDir), 0.0) * lit;
           // From above: blue-grey hollows and bright sunward slopes.
-          colour = vec3(0.34, 0.41, 0.54) + vec3(0.12) * smoothstep(0.3, 0.7, h) + mix(vec3(1.0), sunColor, 0.6) * sunlit * 0.55;
+          colour = vec3(0.30, 0.37, 0.50) + vec3(0.14) * smoothstep(0.3, 0.75, h) + mix(vec3(1.0), sunColor, 0.6) * sunlit * 0.6;
         } else {
           // From below: a grey ceiling, darkest where the cloud is thickest.
           colour = vec3(0.62, 0.66, 0.72) - vec3(0.34) * smoothstep(0.32, 0.72, h);
         }
         colour *= max(daylight, 0.1);
+        // Far off the deck brightens toward the haze at the horizon.
         colour = mix(colour, horizon, smoothstep(9000.0, 55000.0, away));
         float thin = smoothstep(0.34, 0.48, h);
         gl_FragColor = vec4(colour, min(1.0, mix(0.9, 1.0, thin) * smoothstep(0.0, 1.0, cover)));

@@ -113,7 +113,11 @@ export function createSkyDome(air: Atmosphere) {
           vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
           colour = mix(colour, lit, veil * 0.6);
         }
-        colour = mix(colour, sunColor * 4.0, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
+        // A low sun warms the sky around it, most near the horizon.
+        float low = (1.0 - smoothstep(0.0, 0.45, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
+        colour += sunColor * clear * pow(near, 3.0) * low * 0.32 * (1.0 - 0.55 * up);
+        // Kept a warm yellow-orange when low, rather than blown out to white.
+        colour = mix(colour, sunColor * 2.3, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
         // The moon: a ball lit by the sun, so that it shows the right phase. A touch larger than life.
         float to = dot(d, moonDir);
         if (to > 0.9999 - 0.00003 && moonDir.y > -0.02) {

@@ -264,6 +264,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float up = smoothstep(-0.06, 0.12, sunDir.y);
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
+      // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
+      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), (1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8);
       float wet = smoothstep(0.25, 0.75, mapped.r);
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, asphalt, painted lines.
@@ -367,7 +369,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec2 under = vAt.xz + sunDir.xz * ((cloudBase + 150.0 - vAt.y) / max(sunDir.y, 0.18));
         vec2 at = (under - cloudArea.xy) / cloudArea.z;
         float edge = smoothstep(0.0, 0.1, min(min(at.x, at.y), min(1.0 - at.x, 1.0 - at.y)));
-        float covered = smoothstep(0.1, 0.75, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull);
+        float covered = smoothstep(0.08, 0.6, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull);
         land *= mix(vec3(1.0), vec3(0.34, 0.41, 0.58), covered);
       }
       diffuseColor *= vec4(land, ground.a);
