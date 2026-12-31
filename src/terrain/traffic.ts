@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { ROAD_WIDTH_M, type Road } from './roads';
+import type { Shadows } from './shadows';
 
 /** Cars per kilometre by road rank. */
 const PER_KM = [9, 8, 7, 6, 4, 2];
@@ -16,19 +17,36 @@ export function path(points: THREE.Vector3[]): Path {
   return { points, at, length: at[at.length - 1] };
 }
 
-/** Where something is this far along, in its lane to the right of travel; direction is 1 or -1. */
-export function along(p: Path, s: number, direction: number, lane: number, out: THREE.Vector3, heading: THREE.Vector3) {
+const other = new THREE.Vector3();
+
+/**
+ * Where something is this far along, in its lane to the right of travel; direction is 1 or -1.
+ * The heading is turned gradually through a corner, from halfway along one piece of road to halfway
+ * along the next, so that a car swings round it instead of snapping. Returns the slope (rise over run)
+ * in the direction of travel.
+ */
+export function along(p: Path, s: number, direction: number, lane: number, out: THREE.Vector3, heading: THREE.Vector3): number {
   let i = 1;
   while (i < p.at.length - 1 && p.at[i] < s) i++;
   const a = p.points[i - 1], b = p.points[i];
-  out.lerpVectors(a, b, (s - p.at[i - 1]) / Math.max(1e-6, p.at[i] - p.at[i - 1]));
-  heading.subVectors(b, a).setY(0).normalize().multiplyScalar(direction);
+  const t = (s - p.at[i - 1]) / Math.max(1e-6, p.at[i] - p.at[i - 1]);
+  out.lerpVectors(a, b, t);
+  heading.subVectors(b, a).setY(0).normalize();
+  const slope = Math.max(-0.3, Math.min(0.3, (b.y - a.y) / Math.max(1e-6, Math.hypot(b.x - a.x, b.z - a.z))));
+  // Lean towards the neighbouring piece of road across the nearer end: half way at the corner, not at all in the middle.
+  const first = t < 0.5, c = p.points[first ? i - 2 : i + 1];
+  if (c) {
+    (first ? other.subVectors(a, c) : other.subVectors(c, b)).setY(0);
+    if (other.lengthSq() > 1e-9 && other.normalize().dot(heading) > -0.3) heading.lerp(other, 0.5 - Math.min(t, 1 - t)).normalize();
+  }
+  heading.multiplyScalar(direction);
   out.x -= heading.z * lane;
   out.z += heading.x * lane;
+  return slope * direction;
 }
 
 /** Cars on the roads near the aircraft, with headlights and tail lights after dark. */
-export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
+export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows?: Shadows) {
   const group = new THREE.Group();
   /** A box whose colour is this much of the car's paint. */
   const part = (width: number, height: number, length: number, y: number, z: number, shade: number) => {
@@ -52,6 +70,12 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   lamps.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   const lights = new THREE.Points(lamps, new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true }));
   lights.frustumCulled = false;
+  // Each car throws a shadow like the buildings and trees do.
+  const shade = shadows?.of(cars);
+  if (shade) {
+    shade.frustumCulled = false;
+    group.add(shade);
+  }
   group.add(cars, lights);
 
   let roads: Road[] = [];
@@ -87,7 +111,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   }
 
   const position = new THREE.Vector3(), heading = new THREE.Vector3(), turn = new THREE.Quaternion(), matrix = new THREE.Matrix4();
-  const one = new THREE.Vector3(1, 1, 1), forward = new THREE.Vector3(0, 0, -1);
+  const one = new THREE.Vector3(1, 1, 1), tilted = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
 
   return {
     group,
@@ -99,6 +123,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       around = null;
       driving = [];
       cars.count = 0;
+      if (shade) shade.count = 0;
       lamps.setDrawRange(0, 0);
     },
     /** Call every frame. */
@@ -114,13 +139,15 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       const spot = lamps.getAttribute('position') as THREE.BufferAttribute;
       driving.forEach((car, i) => {
         car.s = (car.s + car.direction * car.speed * dt + car.path.length) % car.path.length;
-        along(car.path, car.s, car.direction, car.lane, position, heading);
-        turn.setFromUnitVectors(forward, heading);
+        const slope = along(car.path, car.s, car.direction, car.lane, position, heading);
+        // Nose up on a rise and down on a fall.
+        turn.setFromUnitVectors(forward, tilted.set(heading.x, slope, heading.z).normalize());
         cars.setMatrixAt(i, matrix.compose(position, turn, one));
         spot.setXYZ(i * 2, position.x + heading.x * 2.4, position.y + 0.8, position.z + heading.z * 2.4);
         spot.setXYZ(i * 2 + 1, position.x - heading.x * 2.4, position.y + 0.9, position.z - heading.z * 2.4);
       });
       cars.count = driving.length;
+      if (shade) shade.count = driving.length;
       cars.instanceMatrix.needsUpdate = true;
       spot.needsUpdate = true;
       lamps.setDrawRange(0, driving.length * 2);

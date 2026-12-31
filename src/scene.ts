@@ -7,6 +7,7 @@ import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield
 import { asphalt, createAirports, lampReach } from './terrain/airport';
 import { type Moon, visibilityInCloud, sunlight, skylight, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
+import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
@@ -83,13 +84,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let snowLying = 0;
   const buildings = createBuildings(local, terrain.heightAt, sceneryShadows);
   scene.add(buildings.group);
+  const campus = createCampus(local, terrain.heightAt, sceneryShadows);
+  scene.add(campus.group);
+  let campusList: CampusBuilding[] = [];
   const fieldFai = createFai(local, terrain.heightAt, () => parkedJet(envMap));
   scene.add(fieldFai.group);
   /** Its buildings, which the plain boxes of the town must leave out. */
   let faiList: FaiBuilding[] = [];
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(streets.group);
-  const traffic = createTraffic(local, terrain.heightAt);
+  const traffic = createTraffic(local, terrain.heightAt, sceneryShadows);
   scene.add(traffic.group);
   const landmarks = createLandmarks(local, terrain.heightAt, sceneryShadows);
   scene.add(landmarks.group);
@@ -134,6 +138,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     terrain.clear();
     grass.clear();
     buildings.clear();
+    campus.clear();
     fieldFai.clear();
     streets.clear();
     traffic.clear();
@@ -257,6 +262,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     grass.update(p, camera.position, scenery && snowLying < 0.05 && daylight > 0.15, daylight);
     runways.update(camera.position);
     buildings.update(p, scenery);
+    campus.update(p, scenery);
     fieldFai.update(p, scenery);
     lampReach.value = Math.min((scene.fog as THREE.Fog).far, 60000);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
@@ -384,6 +390,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     bridges.setBrightness(ground);
     terrain.setBrightness(ground);
     buildings.setConditions(ground, snow);
+    campus.setConditions(ground, snow);
     fieldFai.setConditions(ground, snow);
     runways.setBrightness(ground);
     runways.setSnow(snow);
@@ -426,7 +433,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Every list of buildings so far: the town mask and the trees' keep-out are made from all of them. */
   const town: Building[] = [];
   const loadBuildings = (list: Building[]) => {
-    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1])));
+    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !nearCampus(campusList, b[0], b[1])));
     for (const b of list) town.push(b);
     terrain.setTown(town);
   };
@@ -463,7 +470,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   };
 
   /** How much scenery is still loading. */
-  const busy = () => expected + terrain.pending + (scenery ? buildings.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
+  const busy = () => expected + terrain.pending + (scenery ? buildings.waiting + campus.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
 
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
@@ -471,7 +478,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What the last frame cost to draw, and how much sits in graphics memory (to see a leak: these should stay level across aircraft swaps). */
   const cost = () => `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures`;
 
-  return { project, cost, instruments, busy, loadBuildings, expect, loadFai: (list: FaiBuilding[]) => {
+  return { project, cost, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+    campusList = list;
+    campus.load(list);
+  }, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
   }, loadWater, loadAeroway, loadRoads, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {

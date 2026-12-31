@@ -85,6 +85,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - fine) * wall;
         // Shade gathers where walls meet the ground.
         diffuseColor.rgb *= 0.72 + 0.28 * smoothstep(0.0, 4.0, vMetres.y);
+        // In winter the plough and the drifts leave a ragged bank of snow along the foot of the walls.
+        float bank = 1.0 + 0.7 * speckle(vec2(along * 0.7, vLot * 30.0)) + 0.3 * speckle(vec2(along * 2.3, vLot * 11.0));
+        float drift = (1.0 - smoothstep(bank - 0.25, bank + 0.1, vMetres.y)) * wall * snowed;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), drift * 0.9);
         // Flat roofs are gravel, tar or metal, whatever colour the walls are, and hold snow.
         vec3 roof = mix(vec3(0.1, 0.11, 0.12), vec3(0.42, 0.41, 0.38), fract(vLot * 7.0));
         // Gravel, a raised rim, and on the bigger roofs the boxes of heating plant with their shadows.
@@ -132,6 +136,28 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   ].map(p => new THREE.Vector3(...(p as [number, number, number]))));
   hip.computeVertexNormals();
   const roofing = new THREE.MeshLambertMaterial();
+  // Snow lies on a pitched roof in patches, over whatever colour the shingles are.
+  roofing.onBeforeCompile = shader => {
+    shader.uniforms.snowed = snowed;
+    shader.vertexShader = 'varying vec3 vMetres;\nvarying float vLot;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vMetres = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      vLot = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291);
+    `);
+    shader.fragmentShader = `
+      float chance(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float speckle(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
+      }
+    ` + 'uniform float snowed;\nvarying vec3 vMetres;\nvarying float vLot;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float drifts = speckle(vMetres.xz * 0.9 + vLot * 40.0) * 0.6 + speckle(vMetres.xz * 3.1) * 0.25;
+      float cover = smoothstep(0.35, 0.6, snowed * 1.15 - drifts * 0.75);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.83, 0.87), cover * 0.95);
+    `);
+  };
   const roofs = ['#6a4a43', '#454d55', '#545c4e', '#83878b', '#5b4b40', '#9a9d9e'].map(c => new THREE.Color(c));
   /** Houses get pitched roofs; large buildings stay flat. */
   const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
@@ -198,7 +224,6 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     setConditions(daylight: number, snow: number) {
       snowed.value = snow;
       night.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
-      roofing.color.setRGB(1 + snow * 2.5, 1 + snow * 2.6, 1 + snow * 2.8);
     },
     /** Call when the origin of the world moves. */
     clear,

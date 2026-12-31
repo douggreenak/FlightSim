@@ -150,6 +150,7 @@ async function main() {
   // Scenery can arrive after the flight has started.
   // The airport first, so that the town's plain boxes can leave its buildings out.
   json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
+    .then(() => json('data/campus.json')).then(scene.loadCampus).catch(e => console.warn('No campus model', e))
     .then(() => json('data/buildings.json')).then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   const regionsLoaded = new Set<string>();
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));

@@ -56,6 +56,8 @@ Old `assets/index-*` files from uploads made by hand are still on the server. Th
 
 **Fairbanks buildings.** After editing `tools/import_fai.py`, run `python3 tools/import_fai.py .cache/osm/buildings.json`. `.cache/` is not in git; the script's notes give the query that makes it again.
 
+**University campus.** `public/data/campus.json` holds the real outlines of the University of Alaska Fairbanks buildings that are not plain rectangles, drawn by `src/terrain/campus.ts` in place of the shader boxes. Make it with `python3 tools/import_campus.py .cache/uaf.json`; the script's notes give the Overpass query. The boxes of the same buildings are left out of the town by `nearCampus`.
+
 ## Not verified
 
 Safari, sound by ear, a real joystick or yoke, a real touch screen, and a person flying the take-offs, landings and challenges (all have been run by scripts). The phone layout has not been looked at since its last label changes.
