@@ -1,5 +1,7 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -10,3 +12,31 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist, retention-days: 7 }
+
+  # Works every control in a real browser, a share of the groups on each runner.
+  browser:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      # Map tiles are kept from run to run, so that each is only downloaded once.
+      - uses: actions/cache@v4
+        with:
+          path: ~/snap/chromium/common/flightsim-test/Default/Service Worker
+          key: tiles-v1-${{ matrix.shard }}
+      - run: node tools/controls.mjs
+        env:
+          SHARD: ${{ matrix.shard }}/8
+          CHROME: google-chrome
+          CHROME_GL: --use-angle=swiftshader --enable-unsafe-swiftshader

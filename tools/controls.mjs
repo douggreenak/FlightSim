@@ -3,6 +3,7 @@
  * Works every control of both aircraft in the built simulator, with real key
  * presses and clicks in headless Chromium, and checks what each one does.
  *   npm run build && node tools/controls.mjs [only-these-groups…]
+ * SHARD=2/6 runs one share of the groups, as the GitHub runners do.
  * Nothing is drawn, so that the simulation runs at full speed.
  */
 import { createReadStream, statSync } from 'node:fs';
@@ -21,7 +22,8 @@ const server = createServer((req, res) => {
   createReadStream(path).pipe(res);
 }).listen(8767, '127.0.0.1');
 
-const browser = startBrowser(['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
+// A machine without a graphics card names its own renderer in CHROME_GL.
+const browser = startBrowser(['--headless=new', ...(process.env.CHROME_GL ?? '--use-angle=gl-egl').split(' '), '--ignore-gpu-blocklist', '--enable-gpu', '--mute-audio',
   '--remote-debugging-port=9445', `--user-data-dir=${join(process.env.HOME, 'snap/chromium/common/flightsim-test')}`, '--window-size=1600,900', 'about:blank']);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
@@ -122,7 +124,10 @@ function check(name, ok, detail = '') {
 export const sim = { send, run, state, until, open, key, keyDown, keyUp, mouse, spot, click, enter, text, value, check, sleep, errors };
 const only = process.argv.slice(2);
 const { GROUPS } = await import('./controls-list.mjs');
-for (const [name, body] of Object.entries(GROUPS)) {
+const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number);
+for (const [at, [name, body]] of Object.entries(GROUPS).entries()) {
+  if (at % shards !== shard - 1) continue;
+  const started = Date.now();
   if (only.length && !only.some(o => name.startsWith(o))) continue;
   group = name;
   const before = errors.length;
@@ -132,6 +137,7 @@ for (const [name, body] of Object.entries(GROUPS)) {
     check('ran to the end', false, e.message);
   }
   if (errors.length > before) check('no errors in the console', false, errors.slice(before, before + 3).join(' | '));
+  console.log(`     ${name} took ${Math.round((Date.now() - started) / 1000)} s`);
 }
 console.log(`\n${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log('  ' + f);
