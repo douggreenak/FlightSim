@@ -32,4 +32,39 @@ describe('relief', () => {
     expect(finest.some(v => Math.abs(v) > 0.5)).toBe(true);
     expect(Number.isFinite(fine + coarse)).toBe(true);
   });
+
+  describe('with the ground around it', () => {
+    /** A ridge running east to west, 3000 m on the crest and falling 1 m in 2 to either side. */
+    const ridge = (q: { lat: number; lon: number }) => 3000 - Math.abs(q.lat - 63) * 111320 * 0.5;
+    const flat = () => 3000;
+    it('leaves lowland alone', () => {
+      expect(relief(at, 800, 17, () => 800)).toBe(0);
+    });
+    it('is repeatable, continuous and bounded', () => {
+      const p = { lat: 63.0004, lon: -151 };
+      expect(relief(p, ridge(p), 17, ridge)).toBe(relief(p, ridge(p), 17, ridge));
+      const a = relief(p, ridge(p), 17, ridge), b = relief({ lat: p.lat + 1e-6, lon: p.lon }, ridge({ lat: p.lat + 1e-6, lon: p.lon }), 17, ridge);
+      expect(Math.abs(a - b)).toBeLessThan(0.5);
+      for (let i = 0; i < 300; i++) {
+        const q = { lat: 62.99 + i * 0.00007, lon: -151 + i * 0.0001 };
+        expect(Math.abs(relief(q, ridge(q), 17, ridge))).toBeLessThanOrEqual(120);
+      }
+    });
+    it('sharpens a crest and deepens a gully', () => {
+      // Convex: the point is higher than what is round it. Concave: lower.
+      const crest = { lat: 63, lon: -151 };
+      const hump = (q: { lat: number; lon: number }) => (Math.abs(q.lat - crest.lat) + Math.abs(q.lon - crest.lon) < 1e-9 ? 3000 : 2900);
+      const pit = (q: { lat: number; lon: number }) => (Math.abs(q.lat - crest.lat) + Math.abs(q.lon - crest.lon) < 1e-9 ? 3000 : 3100);
+      const noise = relief(crest, 3000, 17, flat);
+      expect(relief(crest, 3000, 17, hump) - noise).toBeGreaterThan(3);
+      expect(relief(crest, 3000, 17, pit) - noise).toBeLessThan(-3);
+    });
+    it('adds less roughness on flat ground than on a steep face', () => {
+      const run = (f: (q: { lat: number; lon: number }) => number) =>
+        Array.from({ length: 200 }, (_, i) => { const q = { lat: 63 + i * 0.0003, lon: -151 }; return relief(q, f(q), 17, f); });
+      const spread = (a: number[]) => Math.max(...a) - Math.min(...a);
+      const steep = (q: { lat: number; lon: number }) => 3000 + (q.lat - 63) * 111320 * 0.9;
+      expect(spread(run(flat))).toBeLessThan(spread(run(steep)));
+    });
+  });
 });

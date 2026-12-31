@@ -92,6 +92,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     `);
     // The lite variant leaves out the finest layers of noise and most of the extra texture reads, for weak graphics chips.
     shader.fragmentShader = `
+      #define ALPINE_HAZE
       ${lite ? '#define LITE\n#define BLUR3 blur3\n#define AROUND dot(blur3, vec3(0.299, 0.587, 0.114))' : '#define BLUR3 texture2D(map, vMapUv, 3.0).rgb\n#define AROUND dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114))'}
       uniform float shallows, bankLod, softLod, shoreStep, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM, meshM;
       uniform vec3 coarseGain;
@@ -126,27 +127,37 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       ${SUN_SHADOW_GLSL}
       // Ridged noise for mountain faces: creases run along one level of the soft noise, so they join up like ridge lines.
       float ridgeNoise(vec2 p) { return 1.0 - abs(2.0 * texture2D(detailMap, p).r - 1.0); }
-      // Adds one size of ridges (wavelength L metres, stretched by lengthen down the fall line, as gullies run) to a
-      // slope g and to a gully shade; left out where the mesh already carries ridges of that size (meshM) or where
-      // they would be smaller than a few pixels (pix).
-      void ridgeLayer(float L, float steepness, float lengthen, vec2 down, float meshM, float pix, inout vec2 g, inout float gully) {
-        float w = (1.0 - smoothstep(meshM * 2.0, meshM * 6.0, L)) * smoothstep(pix * 4.0, pix * 10.0, L);
+      // Adds one size of ridges to a slope g and to a gully shade, stretched by lengthen down the fall line, as gullies run.
+      // The noise tile is L metres across and its biggest features an eighth of that: it is that size which must stay a few
+      // pixels wide, or the ridges alias into a fur. Left out where the mesh already carries ridges of that size (meshM).
+      void ridgeLayer(float L, float steepness, float tone, float lengthen, vec2 down, float meshM, float pix, inout vec2 g, inout float gully) {
+        float w = (1.0 - smoothstep(meshM * 1.5, meshM * 4.0, L * 0.125)) * smoothstep(pix * 4.0, pix * 10.0, L * 0.125);
         if (w <= 0.0) return;
         vec2 across = vec2(-down.y, down.x);
-        vec2 p = vec2(dot(vAt.xz, across) / L, dot(vAt.xz, down) / (L * lengthen));
+        vec2 at = vAt.xz;
+#ifndef LITE
+        // The place the noise is read from is bent by a slower noise, so that the gullies wander and fork like cut ones
+        // and no repeat of the texture shows as a regular pattern.
+        at += (vec2(textureLod(detailMap, at / (L * 2.3), 4.5).r, textureLod(detailMap, at.yx / (L * 2.3) + 0.37, 4.5).r) - 0.5) * L * 0.45;
+#endif
+        vec2 p = vec2(dot(at, across) / L, dot(at, down) / (L * lengthen));
         float a = ridgeNoise(p), b = ridgeNoise(p + vec2(0.01, 0.0)), c = ridgeNoise(p + vec2(0.0, 0.01));
         g += (across * (b - a) + down * ((c - a) / lengthen)) * (100.0 * steepness * w);
-        gully += (a - 0.5) * w;
+        gully += (a - 0.5) * w * tone;
       }
       // All sizes for one fall-line direction.
-      void ridgeSet(vec2 down, float meshM, float pix, float weight, inout vec2 g, inout float gully) {
+      // The slope of the two big layers goes to gc as well: that is the slope for deciding where snow lies and rock shows,
+      // while the finer ones only shade, so that no per-pixel noise cuts the snow line into dashes.
+      void ridgeSet(vec2 down, float meshM, float pix, float weight, inout vec2 g, inout vec2 gc, inout float gully) {
         vec2 sg = vec2(0.0);
         float sy = 0.0;
-        ridgeLayer(620.0, 0.3, 3.0, down, meshM, pix, sg, sy);
-        ridgeLayer(210.0, 0.22, 3.0, down, meshM, pix, sg, sy);
+        ridgeLayer(1400.0, 0.18, 0.9, 2.5, down, meshM, pix, sg, sy);
+        ridgeLayer(620.0, 0.3, 1.0, 3.0, down, meshM, pix, sg, sy);
+        ridgeLayer(210.0, 0.22, 0.8, 3.0, down, meshM, pix, sg, sy);
+        gc += sg * (weight * 0.45);
 #ifndef LITE
-        ridgeLayer(72.0, 0.11, 2.5, down, meshM, pix, sg, sy);
-        ridgeLayer(25.0, 0.06, 2.0, down, meshM, pix, sg, sy);
+        ridgeLayer(72.0, 0.08, 0.4, 4.0, down, meshM, pix, sg, sy);
+        ridgeLayer(25.0, 0.04, 0.2, 3.5, down, meshM, pix, sg, sy);
 #endif
         g += sg * weight;
         gully += sy * weight;
@@ -360,6 +371,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 vmap = maskHere;
       // Roads and town lots keep the picture's reading; so does ground the data has nothing on.
       float vSure = step(0.5, vraw.b) * (1.0 - max(smoothstep(0.25, 0.6, vmap.b), smoothstep(0.25, 0.6, vmap.g)));
+      // Ice: what the land cover calls glacier, and high ground that the picture shows bright around. Its floor is
+      // clean ice or firn; the brown and orange in the pictures there is moraine and meltwater, not a thing to texture.
+      float halo = dot(BLUR3, vec3(0.299, 0.587, 0.114));
+      float glacial = max(gIce * vSure, smoothstep(1300.0, 1900.0, vAt.y) * smoothstep(0.2, 0.38, halo));
+#ifndef LITE
+      // Valley floors beside glacier ice (the land cover's cells are 100 m, and the picture there is the same moraine and melt stain).
+      {
+        float next = 0.0;
+        for (int k = 0; k < 8; k++) {
+          vec2 off = vec2(k % 4 < 2 ? (k % 2 == 0 ? 1.0 : -1.0) : 0.0, k % 4 < 2 ? 0.0 : (k % 2 == 0 ? 1.0 : -1.0)) * (k < 4 ? 450.0 : 1100.0) / tileM;
+          vec4 near4 = texture2D(vegMap, vMapUv + vwarp / tileM + off);
+          next = max(next, step(abs(floor(near4.r * 255.0 + 0.5) - 11.0), 0.5) * step(0.5, near4.b));
+        }
+        glacial = max(glacial, next * vSure * smoothstep(700.0, 1300.0, vAt.y) * 0.8);
+      }
+#endif
       // Tall spruce is a dense canopy; bog spruce and shrub are open and low.
       float vForest = min((gWhite + gBlack + gBirch + gPoplar + gMixed) * (0.6 + 0.4 * smoothstep(1.0, 6.0, vh)) + gShrub * 0.25, 1.0);
       float vLeaf = min(gBirch + gPoplar + gMixed * 0.7 + gShrub * 0.9 + gTundra * 0.8 + gFen * 0.85 + gCrop * 0.6, 1.0);
@@ -389,7 +416,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float blade = (grain(step2) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step2))));
 #endif
       float green = smoothstep(-0.01, 0.015, ground.g - max(ground.r, ground.b));
-      rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8);
+      rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8) * (1.0 - glacial);
       // Dry straw among the green.
       rich *= mix(vec3(1.0), vec3(1.14, 1.05, 0.82), smoothstep(0.05, 0.4, tussock) * green * (1.0 - snow));
       vec3 mapped = maskHere;
@@ -460,7 +487,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
       // and none of the lowland colour corrections belong on it.
-      float alpine = smoothstep(1400.0, 1900.0, vAt.y) * smoothstep(0.16, 0.4, ground.b);
+      float alpine = max(smoothstep(1400.0, 1900.0, vAt.y) * smoothstep(0.16, 0.4, ground.b), glacial);
       float blue = rich.b;
       // Haze in the pictures leaves dry ground bluish; water is painted separately below.
       rich.b = min(rich.b, max(rich.r, rich.g));
@@ -614,28 +641,31 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // them are added to the lie of the slope, in sizes the mesh does not carry and the screen can still show. Lit and
       // shaded by the sun, they make rock, and snow stays on the flatter parts between them (below).
       float gully = 0.0;
+      vec3 faceLit = face;
       float rocky = smoothstep(1000.0, 2000.0, vAt.y) * (0.12 + 0.88 * smoothstep(0.95, 0.72, face.y));
+      // The fall line turns round a mountain, and noise laid along a turning line shears into feathers. So the line
+      // is held to one of eight directions, and the two nearest are blended.
+      float turn = atan(face.z + 0.0001, face.x) * 1.2732395;
+      float sector = floor(turn), between = smoothstep(0.3, 0.7, turn - sector);
+      vec2 d0 = vec2(cos(sector * 0.7853982), sin(sector * 0.7853982)), d1 = vec2(cos(sector * 0.7853982 + 0.7853982), sin(sector * 0.7853982 + 0.7853982));
       if (rocky > 0.01) {
         float pix = far * 0.0016;
-        vec2 slope = vec2(0.0);
-        // The fall line turns round a mountain, and noise laid along a turning line shears into feathers. So the line
-        // is held to one of eight directions, and the two nearest are blended.
-        float turn = atan(face.z + 0.0001, face.x) * 1.2732395;
-        float sector = floor(turn), between = smoothstep(0.3, 0.7, turn - sector);
-        vec2 d0 = vec2(cos(sector * 0.7853982), sin(sector * 0.7853982)), d1 = vec2(cos(sector * 0.7853982 + 0.7853982), sin(sector * 0.7853982 + 0.7853982));
+        vec2 slope = vec2(0.0), slopeBig = vec2(0.0);
 #ifdef LITE
-        ridgeSet(between < 0.5 ? d0 : d1, meshM, pix, 1.0, slope, gully);
+        ridgeSet(between < 0.5 ? d0 : d1, meshM, pix, 1.0, slope, slopeBig, gully);
 #else
-        if (between < 0.99) ridgeSet(d0, meshM, pix, 1.0 - between, slope, gully);
-        if (between > 0.01) ridgeSet(d1, meshM, pix, between, slope, gully);
+        if (between < 0.99) ridgeSet(d0, meshM, pix, 1.0 - between, slope, slopeBig, gully);
+        if (between > 0.01) ridgeSet(d1, meshM, pix, between, slope, slopeBig, gully);
 #endif
-        face = normalize(face + vec3(-slope.x, 0.0, -slope.y) * rocky);
-        gully *= rocky;
+        faceLit = normalize(face + vec3(-slope.x, 0.0, -slope.y) * rocky);
+        face = normalize(face + vec3(-slopeBig.x, 0.0, -slopeBig.y) * rocky);
+        // Gullies come in swarms with smooth face between, not as an even comb.
+        gully *= rocky * (0.5 + 0.5 * smoothstep(0.25, 0.7, texture2D(detailMap, vAt.xz / 310.0 + 0.13).r));
       }
       // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
       float flat0 = mix(face.y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
       // Forest keeps the picture on moderate slopes; bare ground goes over to rock sooner than it did.
-      float cliff = smoothstep(0.93, 0.55, flat0) * (1.0 - 0.75 * vForest * vSure * smoothstep(0.6, 0.85, flat0));
+      float cliff = smoothstep(0.9, 0.5, flat0) * (1.0 - 0.75 * vForest * vSure * smoothstep(0.6, 0.85, flat0));
       if (cliff > 0.0) {
         vec3 average = BLUR3;
         float mean = dot(average, vec3(0.299, 0.587, 0.114));
@@ -659,19 +689,29 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // height as the way down, so that it runs with the fall of the ground instead of being stretched with the picture.
       float leaning = smoothstep(0.1, 0.4, 1.0 - tilt) * (1.0 - smoothstep(4000.0, 12000.0, far)) * (1.0 - snow * 0.7);
       if (leaning > 0.0) {
-        vec2 downhill = normalize(-vSlope.xz + vec2(0.0001));
-        vec2 gully = vec2(dot(vAt.xz, vec2(-downhill.y, downhill.x)) / 9.0, vAt.y / 60.0);
-#ifdef LITE
-        float runnels = texture2D(detailMap, gully).r;
-#else
-        float runnels = texture2D(detailMap, gully).r * 0.6 + texture2D(detailMap, gully * vec2(3.1, 1.7) + 0.31).r * 0.4;
+        // Gullies a few tens of metres across, wider the higher the ground, wandering like cut ones and never finer than
+        // a few pixels (which is what made a fur of dashes); deeper on the faces turned from the sun, where the snow stays.
+        float gullyW = mix(10.0, 36.0, smoothstep(900.0, 3500.0, vAt.y));
+        float seenW = smoothstep(far * 0.0024, far * 0.007, gullyW);
+        if (seenW > 0.0) {
+          vec2 bent = (vec2(textureLod(detailMap, vAt.xz / (gullyW * 3.7), 4.5).r, textureLod(detailMap, vAt.zx / (gullyW * 3.7) + 0.37, 4.5).r) - 0.5) * gullyW * 0.9;
+          vec2 at = vAt.xz + bent;
+          vec2 g0 = vec2(dot(at, vec2(-d0.y, d0.x)), dot(at, d0)) / (gullyW * 8.0);
+          g0.y /= 5.0;
+          float runnels = texture2D(detailMap, g0).r * 0.6 + texture2D(detailMap, g0 * vec2(2.7, 1.9) + 0.31).r * 0.4;
+#ifndef LITE
+          vec2 g1 = vec2(dot(at, vec2(-d1.y, d1.x)), dot(at, d1)) / (gullyW * 8.0);
+          g1.y /= 5.0;
+          runnels = mix(runnels, texture2D(detailMap, g1).r * 0.6 + texture2D(detailMap, g1 * vec2(2.7, 1.9) + 0.31).r * 0.4, between);
 #endif
-        rich *= 1.0 + leaning * (runnels - 0.5) * 1.3;
+          float shy = 1.0 - smoothstep(-0.3, 0.7, dot(normalize(vSlope.xz + vec2(0.0001)), normalize(sunDir.xz + vec2(0.0001))));
+          rich *= 1.0 + leaning * seenW * (runnels - 0.5) * 1.4 * (0.75 + 0.5 * shy) * (0.5 + 0.5 * smoothstep(0.25, 0.7, texture2D(detailMap, vAt.zx / 270.0 + 0.55).r));
+        }
       }
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
       // High snow and ice is as bright as the sun makes it but must not clip, or the shape of the summit is lost in glare.
-      white *= mix(1.0, 0.84, smoothstep(1300.0, 2400.0, vAt.y));
+      white *= mix(1.0, 0.92, smoothstep(1300.0, 2400.0, vAt.y));
       float steep = 1.0 - smoothstep(0.62, 0.82, face.y);
       // Spring and autumn leave it in drifts, with bare ground between.
       float drifts = grain(vAt.xz / 170.0) * 0.65 + grain(vAt.zx / 43.0) * 0.35;
@@ -690,11 +730,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, white * 0.9, 0.75 * smoothstep(1500.0, 2200.0, vAt.y) * smoothstep(0.2, 0.4, light) * iceLikely);
       // The stains on the snow, brown from moraine and teal from meltwater, are the satellite's, stretched over
       // steep faces. Where the ground around is bright and high, they are snow and ice; rock is dark and steep.
-      float halo = dot(BLUR3, vec3(0.299, 0.587, 0.114));
       float stained = smoothstep(0.1, 0.3, (most - least) / max(most, 0.001));
       float cleaned = iceLikely * smoothstep(1500.0, 2300.0, vAt.y) * smoothstep(0.24, 0.44, halo) * (1.0 - (1.0 - smoothstep(0.1, 0.2, light)) * steep);
       vec3 neutral = mix(vec3(dot(rich, vec3(0.299, 0.587, 0.114))) * vec3(0.96, 0.99, 1.04), white, 0.4);
-      rich = mix(rich, neutral, cleaned * (0.3 + 0.65 * stained));
+      rich = mix(rich, neutral, max(cleaned, glacial * 0.9) * (0.3 + 0.65 * stained));
+      rich = mix(rich, vec3(dot(rich, vec3(0.299, 0.587, 0.114))) * vec3(0.96, 0.99, 1.04), glacial * stained * 0.85);
       // The land cover says where there is ice: the brown of moraine and the teal of meltwater in the picture are laid over it,
       // and ice is a dirty white that is blue in the cracks.
       float iceHere = gIce * vSure * (1.0 - snow);
@@ -703,6 +743,21 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 icy = vec3(iceLight * 1.1 + 0.07) * vec3(0.94, 0.985, 1.06);
         rich = mix(rich, min(icy, vec3(0.8, 0.82, 0.86)), iceHere * (0.55 + 0.35 * stained));
       }
+#ifndef LITE
+      // Crevasses: thin cracks across the flow of the ice, in blue shade, on the glaciers near enough to see them.
+      float crevNear = glacial * smoothstep(0.7, 0.9, normalize(vSlope).y) * 0.6 * (1.0 - smoothstep(1500.0, 7000.0, far));
+      if (crevNear > 0.0) {
+        vec2 fall = normalize(vSlope).xz;
+        float flowing = smoothstep(0.03, 0.22, length(fall));
+        vec2 flow = flowing > 0.0 ? normalize(fall + vec2(0.0001)) : vec2(0.8, 0.6);
+        vec2 bendC = (vec2(textureLod(detailMap, vAt.xz / 83.0, 4.5).r, textureLod(detailMap, vAt.zx / 83.0 + 0.4, 4.5).r) - 0.5) * 1.1;
+        vec2 q = vec2(dot(vAt.xz, vec2(-flow.y, flow.x)) / 104.0, dot(vAt.xz, flow) / 720.0) + bendC / 8.0;
+        float n = texture2D(detailMap, q).r * 0.65 + texture2D(detailMap, q * vec2(2.3, 1.9) + 0.2).r * 0.35;
+        float wide = max(0.05, fwidth(n) * 1.5);
+        float crack = (1.0 - smoothstep(0.0, wide, abs(n - 0.5))) * (0.05 / wide);
+        rich *= mix(vec3(1.0), vec3(0.66, 0.8, 1.0), crevNear * crack * (0.25 + 0.75 * flowing) * 0.8);
+      }
+#endif
       // Faces too steep for snow show dark rock, banded where the strata run.
 #ifdef LITE
       float strata = grain(vec2((vAt.x + vAt.z) / 38.0, vAt.y / 7.0));
@@ -712,7 +767,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float faces = smoothstep(1300.0, 2200.0, vAt.y) * smoothstep(0.45, 0.95, steep) * (0.55 + 0.45 * strata);
       rich = mix(rich, vec3(0.2, 0.19, 0.19) * (0.7 + 0.6 * strata) + light * 0.25, faces * 0.5 * smoothstep(0.1, 0.3, halo));
       // Gullies between the added ridges are darker, on snow as grey couloirs and on rock as shadow.
-      rich *= 1.0 + gully * 0.6;
+      rich *= 1.0 + gully * 0.35;
       // Forest still reads dark through snow, out past where the trees are planted one by one.
       float woods = mix(1.0 - smoothstep(0.03, 0.13, light), vForest, vSure) * (1.0 - steep);
       // A dot for each tree, its size and place its own, blurring into an even shade far away.
@@ -832,18 +887,29 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
       // The forest's rolling crown shows the lie of the hills more than bare ground does.
       float forested = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - snow) * (1.0 - alpine);
-      float facing = max(dot(face, sunDir), 0.0);
+      float facing = max(dot(faceLit, sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       // Far off the slopes are drawn with few triangles and read soft, so their lighting is pushed.
       float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far)) + 1.2 * forested * (1.0 - smoothstep(5000.0, 30000.0, far));
       // The great ranges need their light and shade pushed further, or from afar they read as a white wash.
       relief *= 1.0 + 0.3 * smoothstep(1300.0, 2400.0, vAt.y);
+      // Seen from a hundred kilometres the range is a few pixels high: more light and shade on its faces, and more colour in them.
+      float distant = smoothstep(50000.0, 150000.0, far) * smoothstep(1200.0, 3000.0, vAt.y);
+      relief *= 1.0 + 0.7 * distant;
+      rich = max(mix(vec3(dot(rich, vec3(0.299, 0.587, 0.114))), rich, 1.0 + 0.3 * distant), 0.0);
       float shade = 1.0 + (facing - level) * relief * (1.0 - dull);
+      // Snow and ice must keep their shape: flat snow sits well below white, the lit side no higher than white, and the
+      // side turned from the sun goes blue-grey instead of clipping or dropping to the grey of rock.
+      float richL = dot(rich, vec3(0.299, 0.587, 0.114));
+      float snowy = max(lying * (1.0 - 0.7 * steep), smoothstep(1300.0, 2200.0, vAt.y) * smoothstep(0.4, 0.6, richL) * (1.0 - 0.8 * steep)) * smoothstep(600.0, 1400.0, vAt.y);
+      float snowShade = clamp(0.97 + (facing - level) * relief * 0.45 * (1.0 - dull), 0.45, 1.04);
+      shade = mix(shade, snowShade, snowy);
+      vec3 snowSide = mix(vec3(0.8, 0.9, 1.12), vec3(1.0), smoothstep(0.5, 0.92, snowShade));
       // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
       float up = smoothstep(-0.06, 0.12, sunDir.y);
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
-      vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth;
+      vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth * mix(vec3(1.0), snowSide, snowy);
       // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
       land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), (1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8);
 #ifdef LITE
@@ -1237,9 +1303,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const normal = new Float32Array(side * side * 3);
       const inset = 0.5 / image.width;
       const step = tileWidthM(t) / SEGMENTS, du = 1 / SEGMENTS;
+      const around = (p: LatLon) => elevation.sample(dem, p);
       const ground = (p: LatLon) => {
         const h = elevation.sample(dem, p);
-        return h + relief(p, h, step);
+        return h + relief(p, h, step, around);
       };
       const drop = tileWidthM(t) * 0.04;
       for (let j = 0; j < side; j++) {
@@ -1372,7 +1439,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     treeHeightAt: (p: LatLon) => vegetation.heightAt(p),
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
-      return h === null ? null : flatten(p, h + relief(p, h, 17));
+      return h === null ? null : flatten(p, h + relief(p, h, 17, q => elevation.heightAt(q) ?? h));
     },
     /** Goes up when the tiles on show are not the ones of the last frame. */
     get revision() { return revision; },

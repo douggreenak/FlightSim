@@ -27,18 +27,52 @@ function value(x: number, y: number): number {
   return top + (bottom - top) * v;
 }
 
-/** Metres to add to the ground height at a position, given the height from the elevation tiles. */
-export function relief(p: LatLon, heightM: number, spacingM = 0): number {
+/** Height of the elevation data at a position, for looking at the ground around a point. */
+export type HeightAt = (p: LatLon) => number;
+/** How far (metres) round a point the ground is looked at to tell ridges from gullies, at the least. */
+const AROUND_M = 55;
+/** Rock faces steeper than this (rise over run) are cut into ledges. */
+const LEDGE_SLOPE = 0.75;
+
+function smooth(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Metres to add to the ground height at a position, given the height from the elevation tiles.
+ *
+ * With `around` (the elevation data itself) the ground is eroded as well as roughened: ridges are
+ * sharpened and gullies and couloirs deepened by taking the ground's difference from its
+ * surroundings a second time (an unsharp mask, which is what a stream does with a channel it
+ * already has), steep faces are cut into ledges of rock, and the added ridges lose height on flat
+ * ground so that glacier floors and cols stay level.
+ */
+export function relief(p: LatLon, heightM: number, spacingM = 0, around?: HeightAt): number {
   const t = Math.max(0, Math.min(1, (heightM - FROM_M) / (FULL_M - FROM_M)));
   if (t <= 0) return 0;
   const reach = t * t * (3 - 2 * t);
   const x = p.lon * 111320 * Math.cos((p.lat * Math.PI) / 180), y = p.lat * 111320;
+  let steep = 1, sharpen = 0, ledges = 0;
+  if (around) {
+    const d = Math.max(AROUND_M, spacingM * 2.5);
+    const dLat = d / 111320, dLon = d / (111320 * Math.cos((p.lat * Math.PI) / 180));
+    const e = around({ lat: p.lat, lon: p.lon + dLon }), w = around({ lat: p.lat, lon: p.lon - dLon });
+    const n = around({ lat: p.lat + dLat, lon: p.lon }), s = around({ lat: p.lat - dLat, lon: p.lon });
+    const slope = Math.hypot(e - w, n - s) / (2 * d);
+    steep = smooth(0.12, 0.6, slope);
+    // Crests rise and gullies sink; the more where the face is steep, and never by more than a few tens of metres.
+    sharpen = Math.max(-30, Math.min(30, (heightM - (e + w + n + s) / 4) * (0.15 + 0.3 * steep)));
+    // Strata: the face breaks into benches, the steeper the more.
+    const band = Math.max(46, spacingM * 3), u = (heightM + 17 * Math.sin(x / 410 + y / 530)) / band, f = u - Math.floor(u);
+    ledges = (smooth(0.6, 0.95, f) - f) * band * 0.5 * smooth(LEDGE_SLOPE, LEDGE_SLOPE + 0.45, slope);
+  }
   let sum = 0;
   LAYERS.forEach(([wave, tall], i) => {
     if (wave < spacingM * POINTS) return;
     // Crests are sharp and valleys between them are broad, as on a ridge line.
     const ridge = 1 - Math.abs(2 * value(x / wave + i * 31.7, y / wave - i * 17.3) - 1);
-    sum += (ridge - 0.5) * 2 * tall;
+    sum += (ridge - 0.5) * 2 * tall * (around ? 0.2 + 0.8 * steep : 1);
   });
-  return sum * reach;
+  return (sum + sharpen + ledges) * reach;
 }

@@ -105,6 +105,14 @@ const PARS_FRAGMENT = /* glsl */ `
       S = mix(texture2D(aerAtlas, vec2(xa, yS)).rgb, texture2D(aerAtlas, vec2(xb, yS)).rgb, f);
       T = mix(texture2D(aerAtlas, vec2(xa, yS + 0.5)).rgb, texture2D(aerAtlas, vec2(xb, yS + 0.5)).rgb, f);
     }
+    float lift = 0.0;
+#ifdef ALPINE_HAZE
+    // Great peaks stand above most of the haze: the baked table is for a ray that stays low, so for high ground far away
+    // some of its thickness is taken off, and the Alaska Range keeps its shape and snow against the sky instead of fading to a faint bump.
+    lift = smoothstep(1800.0, 4500.0, cameraPosition.y + vAerial.y) * smoothstep(30.0, 120.0, km);
+    T = pow(T, vec3(1.0 - 0.55 * lift));
+    S *= 1.0 - 0.4 * lift;
+#endif
     S *= aerCam.y * aerCam.z;
     // Ice fog, inversion haze and cloud, in metres.
     float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * dist;
@@ -122,7 +130,7 @@ const PARS_FRAGMENT = /* glsl */ `
     if (km > 100.0) {
       float xz = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
       vec3 horizonFar = mix(vec3(0.0024, 0.0037, 0.0103), texture2D(aerAtlas, vec2(xz, yS)).rgb * aerCam.y, aerCam.z);
-      lin = mix(lin, horizonFar, smoothstep(100.0, 190.0, km) * 0.9 * exp(-od));
+      lin = mix(lin, horizonFar, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.6 * lift) * exp(-od));
     }
     return aerLinear > 0.5 ? aerSoft(lin) : pow(aerSoft(lin), vec3(0.4545));
   }
