@@ -29,7 +29,7 @@
   <header>
     <select id="aircraft" aria-label="Aircraft"></select>
     <select id="start" aria-label="Start position"></select>
-    <select id="challenge" aria-label="Challenge"><option value="">Free flight</option></select>
+    <select id="challenge" aria-label="Challenge" hidden><option value="">Free flight</option></select>
     <button id="reset">Restart</button>
     <button id="pause">Pause (P)</button>
     <button id="replayToggle" title="Watch the last five minutes again">Replay (Y)</button>
@@ -45,6 +45,8 @@
       at <input id="aloftKts" type="number" min="0" max="80" placeholder="kt" aria-label="Wind aloft speed"></label>
     <b class="group">Flying</b>
     <label><input id="leveler" type="checkbox"> Easy handling (L)</label>
+    <b class="group">Learning</b>
+    <label title="Off to start with. Turns on the VOR challenges, the guide to the VOR in Help and the map overlay that shows how NAV 1 sees you. The radios work the same either way"><input id="training" type="checkbox"> VOR training aids (challenges, guide, map overlay)</label>
     <b class="group">Time and weather</b>
     <select id="month" aria-label="Month"></select>
     <select id="hour" aria-label="Time of day"></select>
@@ -66,7 +68,7 @@
     <b class="group">Instruments and map</b>
     <label><input id="hsi" type="checkbox"> HSI</label>
     <label><input id="airways" type="checkbox" checked> Airways on map</label>
-    <label title="Your radial, and where TO and FROM lie for the course on the OBS"><input id="explain" type="checkbox"> Show on map how NAV 1 sees you</label>
+    <label id="explainLabel" hidden title="Your radial, and where TO and FROM lie for the course on the OBS"><input id="explain" type="checkbox"> Show on map how NAV 1 sees you</label>
     <label><input id="sounds" type="checkbox" checked> Sound</label>
     <label>Altimeter setting <input id="setting" type="number" step="0.01" min="28" max="31" aria-label="Altimeter setting"> inHg</label>
     <label title="Off: the altimeter starts at 29.92, and you set it from the ATIS pressure read out at the start, by turning the altimeter knob"><input id="autoQnh" type="checkbox" checked> Set the altimeter for me</label>
@@ -89,7 +91,8 @@
   <dialog id="helpBox">
     <form method="dialog" class="closer"><button aria-label="Close help">✕</button></form>
     <h2>Controls</h2>
-    <p><button type="button" id="toVorHelp">Finding your way with a VOR</button></p>
+    <p><button type="button" id="toVorHelp" hidden>Finding your way with a VOR</button></p>
+    <p id="vorOff">The VOR training aids are off: no challenges, no VOR guide and no map overlay. The radios, needles, DME, ILS, ADF and GPS all work as usual. To get the aids, tick <b>VOR training aids</b> under Weather and settings.</p>
     <h3>Keyboard</h3>
     <p>Arrows: pitch and roll (Down pulls the nose up)<br>To land: bring the power back, and just above the runway tap the Down arrow briefly to flare.<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
       I / K or Home / End: pitch trim nose down / up<br>[ / ]: flaps<br>Space or B: brakes (the parking brake comes off when you add power or tap the brakes)<br>9 / 0: mixture leaner or richer (Cessna)<br>Y: replay the last five minutes, from outside (V swaps between chase and fly-by)<br>Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again.<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view (cockpit, panel, outside, fly-by) · drag the picture to look around, wheel or pinch to zoom, C to look ahead · H: hide instruments · M: map · L: easy handling, off to start with (holds your heading when you let go, and limits bank and pitch so that held keys cannot roll over, dive or stall)</p>
@@ -97,6 +100,7 @@
     <p>In the cockpit, scroll the mouse wheel over a dial to turn it: the VOR courses, the altimeter setting, the standby NAV frequency (click to swap it in), the Cessna's heading gyro and autopilot window and the 737 autopilot windows (click to hold). Shift turns in bigger steps.</p>
     <p>On a phone or tablet: drag the round stick (toward you to raise the nose), slide the throttle, and use the buttons for brakes, pitch trim and flaps, plus gear, spoilers and reverse thrust on the 737.</p>
     <p>Joysticks, yokes, throttle quadrants, pedals and gamepads all work, several at once. Set each stick, lever, button and hat switch just by moving or pressing it: <button type="button" id="toController">Set up your controller</button></p>
+    <div id="vorLesson" hidden>
     <h2 id="vorHelp">Finding your way with a VOR</h2>
     <svg class="diagram" viewBox="0 0 320 200" role="img" aria-label="A VOR station with radials going out like spokes. An aircraft west of the station is on the 270 radial; flying course 090 takes it to the station.">
       <g stroke="currentColor" stroke-width="1" opacity="0.5"><path d="M160 100V20M160 100V180M160 100H250M160 100L217 43M160 100L103 43M160 100L217 157M160 100L103 157"/></g>
@@ -119,6 +123,7 @@
     </ol>
     <p>Right over the station the needle swings and the flag drops for a moment. That is normal: hold your heading. Look down as it does: the station is there on the ground, a white round deck on its hilltop or in its clearing.</p>
     <p><b>Compass, radials and true north.</b> Everything you fly by is magnetic: the compass, the OBS, radials and the map. Winds are given from true north, which near Fairbanks is about 14° to the right of magnetic. A VOR's radials were lined up with magnetic north when it was last set, so a radial can differ by a few degrees from what the compass reads along it.</p>
+    </div>
     <h3>ILS: down to the runway</h3>
     <ol>
       <li>Start from the list, or tune the localizer (Fairbanks 02L is 109.1 I-CNA; the others are on the map as orange feathers) and set its course on the OBS.</li>

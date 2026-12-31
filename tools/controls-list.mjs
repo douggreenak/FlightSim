@@ -4,6 +4,15 @@ import { readFileSync } from 'node:fs';
 const AIR = 'lat=64.75&lon=-147.9&alt=4000&hdg=38';
 export const GROUPS = {};
 
+/** The VOR training aids are off to start with and remembered once ticked: a test sets the box it needs. */
+async function setTraining(t, on) {
+  const { click, run } = t;
+  const opened = await run("document.getElementById('settings').open");
+  if (!opened) await click('#settings summary');
+  if ((await run("document.getElementById('training').checked")) !== on) await click('#training');
+  if (!opened) await click('#settings summary');
+}
+
 for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   const jet = id === 'b738max';
 
@@ -302,8 +311,14 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await click('#reset');
     await sleep(1500);
     check('Restart goes back to the start', Math.abs((await state()).lat - 64.6) < 0.01, [moved.lat, (await state()).lat]);
+    // The training aids are off to start with: Help says so and hides the VOR guide until the box is ticked.
     await click('#help');
     check('Help opens', await run("document.getElementById('helpBox').open"));
+    check('the VOR guide is hidden while the training aids are off', await run("document.getElementById('toVorHelp').hidden && document.getElementById('vorLesson').hidden && !document.getElementById('vorOff').hidden"));
+    await click('#helpBox form button');
+    await setTraining(t, true);
+    await click('#help');
+    check('ticking the training aids shows the VOR guide', await run("!document.getElementById('toVorHelp').hidden && !document.getElementById('vorLesson').hidden && document.getElementById('vorOff').hidden"));
     await click('#toVorHelp');
     check('its VOR button scrolls to the guide', (await run("document.getElementById('helpBox').scrollTop")) > 100);
     await click('#helpBox form button');
@@ -330,6 +345,9 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
       check(`${box} ticks and unticks`, (await run(`document.querySelector('${box}').checked`)) !== was);
       if (box !== '#drift') await click(box);
     }
+    // Remembered between visits, and off again afterwards so that the other groups start as a new visitor does.
+    await setTraining(t, false);
+    check('the training aids can be switched off again', await run("localStorage.getItem('set-training') === '0' && document.getElementById('challenge').hidden && document.getElementById('explainLabel').hidden"));
     await enter('#start', 1);
     await sleep(1500);
     await run("document.querySelector('#drift').checked = true");
@@ -468,6 +486,9 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
 GROUPS['challenges'] = async t => {
   const { open, state, until, check, click, enter, text, run, sleep } = t;
   await open('aircraft=c172');
+  check('the challenges are out of sight until the training aids are on', await run("document.getElementById('challenge').hidden"));
+  await setTraining(t, true);
+  check('ticking the training aids shows the challenge list', await run("!document.getElementById('challenge').hidden"));
   const names = JSON.parse(await run("JSON.stringify([...document.querySelector('#challenge').options].map(o => o.text))"));
   for (let i = 1; i < names.length; i++) {
     await enter('#challenge', i - 1);
@@ -490,6 +511,13 @@ GROUPS['challenges'] = async t => {
   await click('#challengeBox .close');
   await sleep(2500);
   check('✕ leaves the challenge', await run("document.getElementById('challengeBox').hidden && document.querySelector('#challenge').value === ''"));
+  // Switching the aids off in the middle of a challenge returns to free flight.
+  await enter('#challenge', 0);
+  await sleep(2500);
+  await setTraining(t, false);
+  await sleep(2500);
+  check('switching the aids off leaves the challenge', await run("document.getElementById('challengeBox').hidden && document.querySelector('#challenge').value === '' && document.getElementById('challenge').hidden"));
+  check('the radios still work with the aids off', await run("document.querySelector('[aria-label=\"NAV 1 frequency\"]').value !== ''"));
 };
 
 for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']])

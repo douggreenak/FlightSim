@@ -23,7 +23,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Steam plumes:** from the power plants, drifting with the wind, thickest in winter.
 - **Windsocks:** by each runway, swinging and lifting with the surface wind.
 - **Seasons:** snow from November to March, gold birch and tundra in September.
-- **Learning the VOR:** a short guide with a diagram under Help, linked from each challenge.
+- **Learning the VOR (opt-in):** the teaching aids are off to start with. Tick **VOR training aids** under **Weather and settings** (remembered between visits) to get the challenge list, the short VOR guide with a diagram under Help (linked from each challenge) and the map overlay showing your radial. The radios (NAV 1/2, OBS, needles, DME, ILS, ADF, GPS) work exactly the same with the aids on or off.
 - **Views:** cockpit, flat panel, a chase camera you can swing right round, and a fly-by camera; zoom with the wheel or a pinch.
 - **Slower computers:** the picture drops to a lower resolution by itself if frames are slow, and there is a Low graphics setting.
 - **Autopilot:** the 737 holds heading, VOR course, altitude and speed and flies the ILS; the Cessna has the same less the speed, as on its KAP 140.
@@ -36,7 +36,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Fairbanks International:** its terminal and jet bridges, hangars, parking lots and two Alaska jets at the gates.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, plain gravel and turf strips without markings where the lists say a runway is unpaved, and taxiways (run on to the runway, with hold-short lines and runway signs), aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night. The military runways are there too, with fighters and tankers at Eielson and helicopters at Fort Wainwright.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
-- **Practice:** seven VOR challenges (including a crosswind you are not told and a real airway to follow), a map overlay showing your radial and where TO and FROM lie, hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
+- **Practice:** with the training aids on, seven VOR challenges (including a crosswind you are not told and a real airway to follow), a map overlay showing your radial and where TO and FROM lie, hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
 - **Conditions:** month and time of day, visibility, cloud layers, winter snow, wind aloft, altimeter setting and optional gyro drift.
 
 ## The 737 MAX 8

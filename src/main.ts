@@ -28,6 +28,7 @@ import { takeOver } from './sim/swap';
 import { createInput, typing } from './ui/input';
 import { createAxisReader, createButtonReader, createControllerSettings, heldActions, loadConfig, type Action } from './ui/controller';
 import { createChallengePanel } from './ui/challengePanel';
+import { teaching } from './ui/training';
 import { drawMap } from './ui/map';
 import { fetchWeather, type LiveWeather } from './weather';
 import { landingReport } from './sim/touchdown';
@@ -68,7 +69,7 @@ async function main() {
   const aircraftSelect = $<HTMLSelectElement>('aircraft');
   Object.values(AIRCRAFT).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
   // The aircraft and the switches stay as you left them; a link's own choices still come first.
-  for (const id of ['aircraft', 'leveler', 'sounds', 'hsi', 'airways', 'autoQnh']) {
+  for (const id of ['aircraft', 'leveler', 'sounds', 'hsi', 'airways', 'autoQnh', 'training']) {
     const control = $<HTMLInputElement | HTMLSelectElement>(id);
     const box = control instanceof HTMLInputElement;
     try {
@@ -189,6 +190,19 @@ async function main() {
     $('vorHelp').scrollIntoView();
   }
   $('toVorHelp').onclick = vorHelp;
+  // The training aids (challenges, the VOR guide, the map overlay) show only when asked for; the radios never depend on them.
+  const training = $<HTMLInputElement>('training');
+  const showTraining = () => {
+    const on = training.checked;
+    challengeSelect.hidden = !on;
+    for (const id of ['explainLabel', 'toVorHelp', 'vorLesson']) $(id).hidden = !on;
+    $('vorOff').hidden = on;
+    if (!on && challengeSelect.value !== '') {
+      challengeSelect.value = '';
+      void restart();
+    }
+  };
+  training.addEventListener('change', showTraining);
 
   const stored = (key: string) => {
     try { return localStorage.getItem(key); } catch { return null; /* storage disabled */ }
@@ -375,7 +389,8 @@ async function main() {
     loading = true;
     // A new set each time, so progress and random picks start over.
     challenges = buildChallenges(navaids, Math.random, variationHere());
-    const challenge = challengeSelect.value === '' ? null : challenges[+challengeSelect.value];
+    const chosen = teaching(training.checked, challengeSelect.value, false).challenge;
+    const challenge = chosen === '' ? null : challenges[+chosen];
     let start = from ?? challenge?.start ?? starts[+startSelect.value][1];
     const under = start.altFt === undefined ? null : scene.farHeightAt(start);
     if (under !== null && start.altFt! < under / 0.3048 + 500) start = { ...start, altFt: under / 0.3048 + 1000 };
@@ -473,6 +488,7 @@ async function main() {
     button.title = mapLocked ? 'This challenge is flown without the map. It comes back when you finish.' : '';
   };
   $('loadingNote').textContent = 'Loading the aircraft and Fairbanks…';
+  showTraining();
   await restart();
   // The loading screen stays until the first scenery is in, or long enough that a slow line shows what it has.
   let covered: HTMLElement | null = $('loading');
@@ -1019,7 +1035,7 @@ async function main() {
     drawMap(map, navaids, watched, watched.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
-      $<HTMLInputElement>('explain').checked && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
+      teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     hintSince ||= now;

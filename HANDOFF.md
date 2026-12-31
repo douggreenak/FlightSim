@@ -44,6 +44,7 @@ Questions waiting on the owner: the name of the simulator (#232).
 - A script that presses a key, waits and reads from outside is far too coarse there. Wait on the state (`until`), or steer from inside the page on each frame, as the take-off test does.
 - `SLOW=4` lengthens every `until` wait. To imitate a runner here: `CHROME_GL='--use-angle=swiftshader --enable-unsafe-swiftshader' SLOW=3 node tools/controls.mjs <group>`. `THROTTLE=8` slows the processor instead.
 - Settings such as easy handling are remembered between visits. A test should set the box it needs, not press its key and hope.
+- The VOR training aids (challenge list, the VOR guide in Help, the "how NAV 1 sees you" map overlay) are opt-in: the `#training` box under Weather and settings, off by default, remembered as `set-training`. `src/ui/training.ts` holds the rule and `showTraining()` in `src/main.ts` shows or hides the pieces. Nothing in the radios, needles, DME, ILS, ADF or GPS reads it. A browser test that needs challenges or the guide sets the box first (`setTraining` in `tools/controls-list.mjs`). The take-off hint and the weather broadcast are not VOR teaching and stay on.
 
 **Runway starts** must take their ground height from the runway's slope at that point (`src/main.ts`), or the aircraft drops and is wrecked, as happened at Delta Junction.
 
