@@ -55,7 +55,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#9cc3e6');
   scene.fog = new THREE.Fog('#9cc3e6', 6000, 75000);
-  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 200000);
+  // Far enough for Denali from Fairbanks (about 245 km); the depth buffer is logarithmic, so the range costs no precision.
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 320000);
   const post = createPost(renderer, scene, camera);
   // With no graphics card (the browser draws on the processor) the extra passes would only slow it: mountain shadows and glare go without.
   const software = (() => {

@@ -17,9 +17,8 @@ import { createElevation, download, imagery, type Dem } from './source';
 import { remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
 import { roofColour, type Rgb } from './roofs';
-import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
+import { children, demTile, DETAIL, type Detail, MAX_ZOOM, MOUNTAIN_SPAN_M, rootTiles, segmentsFor, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
-const SEGMENTS = 32;
 const NEAR_TREES_M = 600;
 /** The finest tile a tier draws; it carries the single trees, and the two levels above it the stands. */
 const finestZoom = (d: { maxZoom: number }) => Math.min(MAX_ZOOM, d.maxZoom);
@@ -31,7 +30,8 @@ const ringReachOf = (d: Detail) => widthAt(finestZoom(d) - 3) * d.reach * 0.95;
 
 /** The trees of a tile, in one stand or (on wide finest tiles) one for each quarter, each with the tile it covers. */
 interface Planted { stand: Stand; tile: Tile }
-interface Node { mesh?: THREE.Mesh; stands?: Planted[]; built?: number; loading?: boolean; failed?: number; used: number }
+/** `span` is the metres between the lowest and highest ground in a built tile; mountain tiles are cut finer and split from further off. */
+interface Node { span?: number; mesh?: THREE.Mesh; stands?: Planted[]; built?: number; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
@@ -70,8 +70,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
+  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -80,7 +80,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // The lite variant leaves out the finest layers of noise and most of the extra texture reads, for weak graphics chips.
     shader.fragmentShader = `
       ${lite ? '#define LITE\n#define BLUR3 blur3\n#define AROUND dot(blur3, vec3(0.299, 0.587, 0.114))' : '#define BLUR3 texture2D(map, vMapUv, 3.0).rgb\n#define AROUND dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114))'}
-      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM;
+      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM, meshM;
       uniform vec3 coarseGain;
       uniform vec2 wind;
       uniform vec3 moonDir;
@@ -92,6 +92,33 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       varying vec3 vSlope, vAt;
       ${BEAM}
       ${SUN_SHADOW_GLSL}
+      // Ridged noise for mountain faces: creases run along one level of the soft noise, so they join up like ridge lines.
+      float ridgeNoise(vec2 p) { return 1.0 - abs(2.0 * texture2D(detailMap, p).r - 1.0); }
+      // Adds one size of ridges (wavelength L metres, stretched by lengthen down the fall line, as gullies run) to a
+      // slope g and to a gully shade; left out where the mesh already carries ridges of that size (meshM) or where
+      // they would be smaller than a few pixels (pix).
+      void ridgeLayer(float L, float steepness, float lengthen, vec2 down, float meshM, float pix, inout vec2 g, inout float gully) {
+        float w = (1.0 - smoothstep(meshM * 2.0, meshM * 6.0, L)) * smoothstep(pix * 4.0, pix * 10.0, L);
+        if (w <= 0.0) return;
+        vec2 across = vec2(-down.y, down.x);
+        vec2 p = vec2(dot(vAt.xz, across) / L, dot(vAt.xz, down) / (L * lengthen));
+        float a = ridgeNoise(p), b = ridgeNoise(p + vec2(0.01, 0.0)), c = ridgeNoise(p + vec2(0.0, 0.01));
+        g += (across * (b - a) + down * ((c - a) / lengthen)) * (100.0 * steepness * w);
+        gully += (a - 0.5) * w;
+      }
+      // All sizes for one fall-line direction.
+      void ridgeSet(vec2 down, float meshM, float pix, float weight, inout vec2 g, inout float gully) {
+        vec2 sg = vec2(0.0);
+        float sy = 0.0;
+        ridgeLayer(620.0, 0.3, 3.0, down, meshM, pix, sg, sy);
+        ridgeLayer(210.0, 0.22, 3.0, down, meshM, pix, sg, sy);
+#ifndef LITE
+        ridgeLayer(72.0, 0.11, 2.5, down, meshM, pix, sg, sy);
+        ridgeLayer(25.0, 0.06, 2.0, down, meshM, pix, sg, sy);
+#endif
+        g += sg * weight;
+        gully += sy * weight;
+      }
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
       // A round crown or bush of radius r seen from above, at an offset from its centre: x is how much of the
       // pixel it covers, y how brightly the sun lights that part of the dome.
@@ -297,7 +324,30 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The picture is laid on the ground from straight above, so on a steep face it is stretched into
       // streaks. There, keep only its average colour and draw rock from noise projected side-on.
       vec3 face = normalize(vSlope);
-      float flat0 = tilt;
+      // The elevation data and the mesh are too coarse for ridges, gullies and buttresses, so on high ground more of
+      // them are added to the lie of the slope, in sizes the mesh does not carry and the screen can still show. Lit and
+      // shaded by the sun, they make rock, and snow stays on the flatter parts between them (below).
+      float gully = 0.0;
+      float rocky = smoothstep(1000.0, 2000.0, vAt.y) * (0.12 + 0.88 * smoothstep(0.95, 0.72, face.y));
+      if (rocky > 0.01) {
+        float pix = far * 0.0016;
+        vec2 slope = vec2(0.0);
+        // The fall line turns round a mountain, and noise laid along a turning line shears into feathers. So the line
+        // is held to one of eight directions, and the two nearest are blended.
+        float turn = atan(face.z + 0.0001, face.x) * 1.2732395;
+        float sector = floor(turn), between = smoothstep(0.3, 0.7, turn - sector);
+        vec2 d0 = vec2(cos(sector * 0.7853982), sin(sector * 0.7853982)), d1 = vec2(cos(sector * 0.7853982 + 0.7853982), sin(sector * 0.7853982 + 0.7853982));
+#ifdef LITE
+        ridgeSet(between < 0.5 ? d0 : d1, meshM, pix, 1.0, slope, gully);
+#else
+        if (between < 0.99) ridgeSet(d0, meshM, pix, 1.0 - between, slope, gully);
+        if (between > 0.01) ridgeSet(d1, meshM, pix, between, slope, gully);
+#endif
+        face = normalize(face + vec3(-slope.x, 0.0, -slope.y) * rocky);
+        gully *= rocky;
+      }
+      // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
+      float flat0 = mix(face.y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
       // Forest keeps the picture on moderate slopes; bare ground goes over to rock sooner than it did.
       float cliff = smoothstep(0.93, 0.55, flat0) * (1.0 - 0.75 * vForest * vSure * smoothstep(0.6, 0.85, flat0));
       if (cliff > 0.0) {
@@ -334,6 +384,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // Snow keeps the shape of what lies under it, and slides off steep rock.
       vec3 white = vec3(min(0.5 + light * 2.2, 0.78) + light * 0.15) * vec3(0.95, 0.98, 1.03);
+      // High snow and ice is as bright as the sun makes it but must not clip, or the shape of the summit is lost in glare.
+      white *= mix(1.0, 0.84, smoothstep(1300.0, 2400.0, vAt.y));
       float steep = 1.0 - smoothstep(0.62, 0.82, face.y);
       // Spring and autumn leave it in drifts, with bare ground between.
       float drifts = grain(vAt.xz / 170.0) * 0.65 + grain(vAt.zx / 43.0) * 0.35;
@@ -361,6 +413,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
       float faces = smoothstep(1300.0, 2200.0, vAt.y) * smoothstep(0.45, 0.95, steep) * (0.55 + 0.45 * strata);
       rich = mix(rich, vec3(0.2, 0.19, 0.19) * (0.7 + 0.6 * strata) + light * 0.25, faces * 0.5 * smoothstep(0.1, 0.3, halo));
+      // Gullies between the added ridges are darker, on snow as grey couloirs and on rock as shadow.
+      rich *= 1.0 + gully * 0.6;
       // Forest still reads dark through snow, out past where the trees are planted one by one.
       float woods = mix(1.0 - smoothstep(0.03, 0.13, light), vForest, vSure) * (1.0 - steep);
       // A dot for each tree, its size and place its own, blurring into an even shade far away.
@@ -417,11 +471,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
       // The forest's rolling crown shows the lie of the hills more than bare ground does.
       float forested = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - snow) * (1.0 - alpine);
-      float facing = max(dot(normalize(vSlope), sunDir), 0.0);
+      float facing = max(dot(face, sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       // Far off the slopes are drawn with few triangles and read soft, so their lighting is pushed.
       float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far)) + 1.2 * forested * (1.0 - smoothstep(5000.0, 30000.0, far));
+      // The great ranges need their light and shade pushed further, or from afar they read as a white wash.
+      relief *= 1.0 + 0.3 * smoothstep(1300.0, 2400.0, vAt.y);
       float shade = 1.0 + (facing - level) * relief * (1.0 - dull);
       // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
       float up = smoothstep(-0.06, 0.12, sunDir.y);
@@ -757,8 +813,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     pending++;
     try {
       const finest = finestZoom(detail), ringTile = t.z >= finest - 2 && t.z < finest && detail.scenery;
-      const [dem, { image, sentinel }, slice] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM), vegetation.slice(t).catch(() => null)]);
+      const picture = imagery(t, detail.sharp && t.z === MAX_ZOOM), covered = vegetation.slice(t).catch(() => null);
+      picture.catch(() => { /* reported where it is awaited */ });
+      let dem = await elevation.load(demTile(t));
+      // A rough look at the ground (nine by nine points) tells whether this is mountain country, which gets a finer mesh and finer elevation.
+      let low = Infinity, high = -Infinity;
+      for (let j = 0; j <= 8; j++) for (let i = 0; i <= 8; i++) {
+        const h = elevation.sample(dem, tilePoint(t, i / 8, j / 8));
+        low = Math.min(low, h);
+        high = Math.max(high, h);
+      }
+      const segments = segmentsFor(t.z, high - low, detail);
+      if (segments > 32) dem = await elevation.load(demTile(t, true));
+      const [{ image, sentinel }, slice] = await Promise.all([picture, covered]);
       if (owner !== nodes) return; // The world moved while loading.
+      node.span = high - low;
+      const SEGMENTS = segments;
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
       const position = new Float32Array(side * side * 3), uv = new Float32Array(side * side * 2);
@@ -805,7 +875,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
       const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, sentinel, detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t));
+      material.onBeforeCompile = dress(wet ?? dry, sentinel, detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
@@ -868,7 +938,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 
   function show(t: Tile, at: LatLon, heightM: number) {
     const n = node(t);
-    if (wantsSplit(t, at, heightM, detail)) {
+    if (wantsSplit(t, at, heightM, detail, (n.span ?? 0) >= MOUNTAIN_SPAN_M)) {
       const parts = children(t).map(c => [c, node(c)] as const);
       parts.sort((a, b) => tileDistanceM(a[0], at, heightM) - tileDistanceM(b[0], at, heightM));
       parts.forEach(([c, part]) => request(c, part));
@@ -969,7 +1039,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       shown = [];
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
       shownHash = 0;
-      const roots = rootTiles(at);
+      const roots = rootTiles(at, detail.rootZoom);
       // The coarse tiles go first, so that there is ground out to the horizon while the fine ones load.
       for (const root of roots) if (!node(root).mesh) request(root, node(root));
       for (const root of roots) show(root, at, Math.max(0, heightM));
