@@ -1,0 +1,58 @@
+# Handoff
+
+State as of 30 December 2026. Rules for working here are in [CLAUDE.md](CLAUDE.md).
+
+## Where things stand
+
+- `main` holds everything. There are no other branches or stashes.
+- The last full CI run (commit 9116473) passed every unit and browser test and updated the website.
+- Live at https://webservices.apexengineeringak.com/flightsim/. The live copy was checked by requesting its files, not by flying it.
+- Last full results: 252 unit tests; about 540 browser checks over eight runners.
+
+## What to do next
+
+Open issues are the to-do list: `gh issue list --state open --limit 300`.
+
+1. **Cessna left roll after take-off** (#227). It affects how true the flight model is, which the owner cares about.
+2. **High-severity audit issues:** `gh issue list --label "severity: high" --state open`. Mostly the two cockpit interiors, phone layout, the 737 displays, trees and buildings, and Denali.
+3. **The other audit issues** (label `audit`). They were written by an independent review of commit 95f3f0c, before many fixes, so **look first whether each still happens**. Some are probably fixed already and only need closing with a screenshot check.
+4. **Airports in 3D** beyond Fairbanks (#228).
+5. **Things only the owner's equipment can show:** joystick (#4), school laptop (#9), Safari, phone and sound (#230).
+
+Questions waiting on the owner: the name of the simulator (#232).
+
+## How it is put together
+
+| Where | What |
+|---|---|
+| `src/main.ts` | Start positions, the frame loop, settings, and wiring of everything else |
+| `src/scene.ts` | three.js scene; owns the terrain and scenery layers |
+| `src/aircraft3d.ts` | Aircraft models, moving surfaces, cockpits, parked jets |
+| `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes |
+| `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking |
+| `src/terrain/` | Tiles, airports, buildings (`fai.ts` for Fairbanks), trees, water, roads |
+| `src/ui/` | `panel.ts` (Cessna), `panel737.ts`, radios, map, controller setup, touch |
+| `public/data/` | Navigation and map data, made by the `tools/import_*.py` scripts |
+| `tests/` | Unit tests (Vitest) |
+| `tools/controls-list.mjs` | The browser tests; `controls.mjs` runs them |
+| `tools/deploy.py`, `.github/workflows/ci.yml` | Test and publish |
+
+## Traps already met
+
+**Tests on GitHub runners.** They have no graphics card and run the simulator in slow motion.
+
+- A script that presses a key, waits and reads from outside is far too coarse there. Wait on the state (`until`), or steer from inside the page on each frame, as the take-off test does.
+- `SLOW=4` lengthens every `until` wait. To imitate a runner here: `CHROME_GL='--use-angle=swiftshader --enable-unsafe-swiftshader' SLOW=3 node tools/controls.mjs <group>`. `THROTTLE=8` slows the processor instead.
+- Settings such as easy handling are remembered between visits. A test should set the box it needs, not press its key and hope.
+
+**Runway starts** must take their ground height from the runway's slope at that point (`src/main.ts`), or the aircraft drops and is wrecked, as happened at Delta Junction.
+
+**Publishing.** `deploy.py` sends only files that differ from the server's `deployed.sha256`, and `index.html` last. It uses a key that can only transfer files, held as secrets in the GitHub environment `website`, which only `main` can use. The host blocks SSH for a few minutes after several quick connections. To cut off GitHub's access, remove the key ending `flightsim-github-deploy` from `authorized_keys` on the server.
+
+Old `assets/index-*` files from uploads made by hand are still on the server. They do no harm and can be deleted.
+
+**Fairbanks buildings.** After editing `tools/import_fai.py`, run `python3 tools/import_fai.py .cache/osm/buildings.json`. `.cache/` is not in git; the script's notes give the query that makes it again.
+
+## Not verified
+
+Safari, sound by ear, a real joystick or yoke, a real touch screen, and a person flying the take-offs, landings and challenges (all have been run by scripts). The phone layout has not been looked at since its last label changes.

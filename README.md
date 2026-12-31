@@ -2,7 +2,7 @@
 
 A free, open-source flight simulator that runs in the web browser, made for learning VOR navigation and related skills in a relaxed way. It starts in Fairbanks and interior Alaska with a Cessna 172, followed by a Boeing 737 MAX 8 in Alaska Airlines livery.
 
-**Status:** ready to try. Checked in Chromium and Firefox with software graphics; not in Safari. It has not yet been tested with a real joystick, on a school laptop or on a live web host. See [ROADMAP.md](ROADMAP.md) and the issues.
+**Status:** ready to try, at https://webservices.apexengineeringak.com/flightsim/. Not yet tried in Safari, with a real joystick or on a school laptop. To work on it, start with [HANDOFF.md](HANDOFF.md).
 
 ## What is in it
 
@@ -32,6 +32,7 @@ A free, open-source flight simulator that runs in the web browser, made for lear
 - **Replay:** press Y to watch the last five minutes again from outside, with a time slider and slow or fast playback.
 - **Traffic:** two other Cessnas fly touch-and-goes on the small runway at Fairbanks, landing into whatever wind you set.
 - **Night:** the towns light up, with a lamp along every road from Anchorage to Fairbanks, the northern lights in dark skies, and the moon where it really is, in its right phase, for today's date in the month and hour chosen.
+- **Fairbanks International:** its terminal and jet bridges, hangars, parking lots and two Alaska jets at the gates.
 - **Airports:** marked runways with worn touchdown zones, edge and approach lights, PAPI glide-path lights on the larger ones, and taxiways, aprons, parked aircraft and windsocks where OpenStreetMap has them, and floatplanes tied up round the Fairbanks float pond while it is ice-free. The control towers at Fairbanks, Fort Wainwright and Eielson flash their beacons at night. The military runways are there too, with fighters and tankers at Eielson and helicopters at Fort Wainwright.
 - **3D cockpits:** real FlightGear cockpits with the live gauges, or the 737's flight and navigation displays, on their own panels. **V** cycles between the cockpit, a large flat instrument panel and the view from outside. Drag to look around.
 - **Practice:** seven VOR challenges (including a crosswind you are not told and a real airway to follow), a map overlay showing your radial and where TO and FROM lie, hidden surprise wind, moving map with the real Victor airways and their radials, runways, airport codes, compass roses and your track, double-click to move.
@@ -50,6 +51,8 @@ npm test
 ```
 
 ## Put it on a web server (GoDaddy)
+
+The project's own website updates itself: a push to `main` that passes every test is uploaded by CI (see [HANDOFF.md](HANDOFF.md)). To host a copy elsewhere:
 
 The simulator is only static files. No server code, database or Vercel is needed.
 
@@ -81,7 +84,7 @@ Tiles load from those servers straight to the player's browser, not through your
 
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
-Buildings, water and roads are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py` and `tools/import_roads.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
+Buildings, water and roads are refreshed with `tools/import_buildings.py`, `tools/import_water.py`, `tools/import_aeroway.py`, `tools/import_roads.py` and `tools/import_fai.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
 
 It is for learning and fun, not for real-world navigation.
 

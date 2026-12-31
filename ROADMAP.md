@@ -11,20 +11,11 @@ Each phase is a GitHub milestone. The issues under it hold the detail.
 | 4. 737 MAX 8 | Second aircraft | The MAX 8 flies with its own instruments and Alaska Airlines livery |
 | Later | ILS, ADF, GPS, weather | Done |
 
-Still open: testing with real joystick hardware, a school laptop and the public web host.
+Phases 0 to 4 are built and the site is public. What remains is in the issues; [HANDOFF.md](HANDOFF.md) says what comes first.
 
 ## Known limits
 
-Not yet checked by anyone:
-
-- Frame rate on a real graphics chip. All testing so far used software rendering.
-- A real joystick or yoke, a real touch screen, and Safari.
-- The sound, by ear.
-- An actual upload to the web host.
-- A person flying: takeoffs, landings and the challenges have been run by tests and scripted key presses.
-
-Known and not fixed:
-
+- Not yet checked: a real joystick or yoke, a real touch screen, Safari, the sound by ear, and a person flying the take-offs, landings and challenges.
 - The ILS back course is not modelled.
 - A few small humps stand in Cook Inlet. They are in the source elevation data.
 - Close to the ground the town imagery is soft, road edges can look wavy, and faint seams show between some map tiles.
@@ -36,13 +27,11 @@ Known and not fixed:
 - **Free to use.** Data and assets must allow redistribution in an open project.
 - **Runs on ordinary computers**, such as a school laptop. Performance targets are set in phase 1.
 
-## Planned technology
+## Technology
 
-These are starting choices, to be confirmed in phase 0.
-
-- Flight model: JSBSim 1.2.4 as WebAssembly, from the `@0x62/jsbsim-wasm` package
+- Flight model: JSBSim as WebAssembly, from the `@0x62/jsbsim-wasm` package
 - Hosting: static files on an ordinary web server (GoDaddy), no Vercel or server code
-- Rendering: three.js (WebGL for now)
+- Rendering: three.js (WebGL)
 - Language: TypeScript, built with Vite
 - Terrain: AWS Terrain Tiles elevation; USGS and EOX Sentinel-2 imagery
 - Navigation data: FAA NASR 28-day subscription
