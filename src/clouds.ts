@@ -15,15 +15,21 @@ const SIDE = 256;
  * Eight ragged puffs side by side, as bytes: the surface's lean in red (left to right) and green (down to up), how
  * thick the puff is in blue (0 at the rim, 255 in the core) and its shape in alpha. Made from the same
  * heap of rounded lobes as before, whose density is also read as a height, so that each puff is a dome.
+ * Without `rich` (Low graphics, which light the puffs the plain way) there is only a shade, in red, and no blurring.
  */
-export function puffPixels(): Uint8Array {
+export function puffPixels(rich = true): Uint8Array {
   const side = SIDE, wide = side * VARIANTS;
   const out = new Uint8Array(wide * side * 4);
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // The same lattice points are asked for over and over, so each is worked out once.
+  const lattice = new Float64Array(512 * 512).fill(-1);
   const hash = (x: number, y: number) => {
-    const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-    return v - Math.floor(v);
+    const cached = x >= 0 && y >= 0 && x < 512 && y < 512, at = y * 512 + x;
+    if (cached && lattice[at] >= 0) return lattice[at];
+    const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453, h = v - Math.floor(v);
+    if (cached) lattice[at] = h;
+    return h;
   };
   const noise = (x: number, y: number) => {
     const i = Math.floor(x), j = Math.floor(y), u = (x - i) ** 2 * (3 - 2 * (x - i)), v = (y - j) ** 2 * (3 - 2 * (y - j));
@@ -31,18 +37,19 @@ export function puffPixels(): Uint8Array {
     return top + (hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u - top) * v;
   };
   const alpha = new Float32Array(side * side), blur = new Float32Array(side * side), thick = new Float32Array(side * side), tmp = new Float32Array(side * side);
-  /** A box blur, twice over, on a square picture: close enough to a soft one. */
+  /** A box blur, twice over, on a square picture (edges held): close enough to a soft one. Running sums, so the cost does not grow with the radius. */
   const soften = (field: Float32Array, radius: number) => {
+    const width = 2 * radius + 1;
     for (let pass = 0; pass < 2; pass++) {
       for (const [from, to, across] of [[field, tmp, true], [tmp, field, false]] as const) {
-        for (let y = 0; y < side; y++) {
-          for (let x = 0; x < side; x++) {
-            let total = 0;
-            for (let k = -radius; k <= radius; k++) {
-              const xx = across ? Math.max(0, Math.min(side - 1, x + k)) : x, yy = across ? y : Math.max(0, Math.min(side - 1, y + k));
-              total += from[yy * side + xx];
-            }
-            to[y * side + x] = total / (2 * radius + 1);
+        const step = across ? 1 : side, line = across ? side : 1;
+        for (let n = 0; n < side; n++) {
+          const start = n * line, at = (i: number) => from[start + Math.max(0, Math.min(side - 1, i)) * step];
+          let total = 0;
+          for (let k = -radius; k <= radius; k++) total += at(k);
+          for (let i = 0; i < side; i++) {
+            to[start + i * step] = total / width;
+            total += at(i + radius + 1) - at(i - radius);
           }
         }
       }
@@ -50,21 +57,35 @@ export function puffPixels(): Uint8Array {
   };
   for (let k = 0; k < VARIANTS; k++) {
     // A heap of rounded lobes, whose edges noise then breaks up.
-    const lobes = Array.from({ length: 11 }, () => ({ x: (random() - 0.5) * 0.95, y: (random() - 0.5) * 0.8, r: 0.22 + random() * 0.26 }));
+    const lobes = Array.from({ length: 11 }, () => ({ x: (random() - 0.5) * 0.95, y: (random() - 0.5) * 0.8, r: 0.22 + random() * 0.26 })).map(l => ({ ...l, reach: 1 / (l.r * 1.25) ** 2 }));
     for (let py = 0; py < side; py++) {
       for (let px = 0; px < side; px++) {
         const x = (px / side) * 2 - 1, y = (py / side) * 2 - 1;
         const wx = x + (noise(px / 23 + k * 17, py / 23) - 0.5) * 0.24, wy = y + (noise(px / 23, py / 23 + k * 29) - 0.5) * 0.24;
-        let dense = 0;
-        for (const l of lobes) dense = Math.max(dense, 1 - Math.hypot(wx - l.x, wy - l.y) / (l.r * 1.25));
+        // The nearest lobe, in units of its own radius.
+        let near = Infinity;
+        for (const l of lobes) near = Math.min(near, ((wx - l.x) ** 2 + (wy - l.y) ** 2) * l.reach);
+        const dense = Math.max(0, 1 - Math.sqrt(near));
         const wisp = noise(px / 9 + k * 5, py / 9) * 0.6 + noise(px / 4, py / 4 + k * 3) * 0.4;
-        const edge = Math.max(0, 1 - Math.hypot(x, y)) * 4;
+        const edge = Math.max(0, 1 - Math.sqrt(x * x + y * y)) * 4;
         const a = Math.max(0, Math.min(1, (dense * 1.9 + (wisp - 0.55) * 0.55) * Math.min(1, edge)));
         const at = py * side + px;
         alpha[at] = a;
         // Lobe tops are high, and the wisps add a little roughness.
         blur[at] = thick[at] = Math.max(0, dense) * 0.8 + a * 0.25 + (wisp - 0.5) * 0.05 * a;
       }
+    }
+    if (!rich) {
+      for (let py = 0; py < side; py++) {
+        for (let px = 0; px < side; px++) {
+          const at = py * side + px, y = (py / side) * 2 - 1, wisp = noise(px / 9 + k * 5, py / 9) * 0.6 + noise(px / 4, py / 4 + k * 3) * 0.4;
+          // Each lobe is lit from above; the picture's top row is the top of the puff.
+          const o = ((side - 1 - py) * wide + k * side + px) * 4;
+          out[o] = out[o + 1] = out[o + 2] = Math.round(255 * Math.max(0.55, Math.min(1, 0.86 - y * 0.22 + (wisp - 0.5) * 0.2)));
+          out[o + 3] = Math.round(255 * alpha[at]);
+        }
+      }
+      continue;
     }
     soften(blur, 4);
     soften(thick, 9);
@@ -74,7 +95,7 @@ export function puffPixels(): Uint8Array {
         const above = blur[Math.max(0, py - 1) * side + px], below = blur[Math.min(side - 1, py + 1) * side + px];
         // The surface leans away from where it is higher; a lean toward the top of the picture is up.
         let nx = (left - right) * 9, ny = (below - above) * 9;
-        const length = Math.hypot(nx, ny);
+        const length = Math.sqrt(nx * nx + ny * ny);
         if (length > 0.97) { nx *= 0.97 / length; ny *= 0.97 / length; }
         // The picture's top row is the top of the puff.
         const o = ((side - 1 - py) * wide + k * side + px) * 4;
@@ -88,13 +109,24 @@ export function puffPixels(): Uint8Array {
   return out;
 }
 
-function puffs() {
-  const t = new THREE.DataTexture(puffPixels(), SIDE * VARIANTS, SIDE, THREE.RGBAFormat, THREE.UnsignedByteType);
+/** The puff pictures, made once for every cumulus layer, and only when a cloud is first drawn: the plain ones on Low, the rich ones filled in when a better tier asks. */
+let shared: { texture: THREE.DataTexture; rich: boolean } | null = null;
+function puffs(rich: boolean) {
+  if (shared && (shared.rich || !rich)) return shared.texture;
+  const data = puffPixels(rich);
+  if (shared) {
+    shared.texture.image.data = data;
+    shared.texture.needsUpdate = true;
+    shared.rich = true;
+    return shared.texture;
+  }
+  const t = new THREE.DataTexture(data, SIDE * VARIANTS, SIDE, THREE.RGBAFormat, THREE.UnsignedByteType);
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.anisotropy = 4;
   t.needsUpdate = true;
+  shared = { texture: t, rich };
   return t;
 }
 
@@ -154,7 +186,7 @@ const LIGHTING = `
 /** Fair-weather cumulus on a grid that travels with the aircraft, casting shadows on the ground when asked. */
 export function createCumulus(air: Atmosphere, castsShadow = true) {
   const uniforms = {
-    map: { value: puffs() }, base: { value: 0 }, eye: { value: new THREE.Vector3() },
+    map: { value: null as THREE.Texture | null }, base: { value: 0 }, eye: { value: new THREE.Vector3() },
     sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, zenith: air.zenith, daylight: air.daylight,
     cloudSun: { value: new THREE.Color(1, 1, 1) }, rich: { value: 1 },
   };
@@ -228,7 +260,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           float lit = clamp(0.25 + 0.55 * high + 0.4 * vPart.y, 0.0, 1.0);
           vec3 shadowed = mix(vec3(0.30, 0.35, 0.44), horizon, 0.25);
           vec3 bright = mix(vec3(1.0), sunColor, 0.6) * 0.98;
-          colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, clamp(tex.g * 0.5 + 0.5, 0.0, 1.0)) * max(daylight, 0.07);
+          colour = mix(shadowed, bright, lit) * mix(0.82, 1.0, clamp((tex.r - 0.55) / 0.45, 0.0, 1.0)) * max(daylight, 0.07);
         }
         colour = min(colour, vec3(1.0));
         float away = distance(eye, vWorld);
@@ -334,6 +366,8 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
     setLight(colour: THREE.Color, full = true) {
       uniforms.cloudSun.value.copy(colour);
       uniforms.rich.value = full ? 1 : 0;
+      // Already drawing: take the rich pictures if this tier wants them.
+      if (uniforms.map.value) uniforms.map.value = puffs(full);
     },
     update(at: THREE.Vector3, baseM: number) {
       group.visible = cover > 0;
@@ -341,6 +375,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         if (castsShadow) air.cloudShade.value = 0;
         return;
       }
+      uniforms.map.value ??= puffs(uniforms.rich.value > 0.5);
       const ci = Math.floor(at.x / CELL), cj = Math.floor(at.z / CELL);
       if (`${ci},${cj}` !== cell) {
         cell = `${ci},${cj}`;

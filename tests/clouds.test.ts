@@ -51,6 +51,14 @@ describe('puff pictures', () => {
   it('is the same picture every time', () => {
     expect(Array.from(puffPixels().subarray(0, 4000))).toEqual(Array.from(pixels.subarray(0, 4000)));
   });
+  it('has the same shapes without the rich surface, which Low does not use', () => {
+    const plain = puffPixels(false);
+    expect(plain.length).toBe(pixels.length);
+    for (let i = 0; i < pixels.length; i += 4 * 101) {
+      expect(plain[i + 3]).toBe(pixels[i + 3]);
+      expect(plain[i]).toBeGreaterThanOrEqual(140);
+    }
+  });
   it('leans every surface by less than a right angle, and thins to nothing at the rim', () => {
     for (let i = 0; i < pixels.length; i += 4 * 37) {
       const x = pixels[i] / 127.5 - 1, y = pixels[i + 1] / 127.5 - 1;

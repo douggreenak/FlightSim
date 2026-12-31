@@ -28,8 +28,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
     composer.setPixelRatio(ratio);
     composer.setSize(size.x, size.y);
     composer.addPass(new RenderPass(scene, camera));
-    // Only what is brighter than the paper white of a sunlit page glows: the sun's disc, lamps, stars.
-    bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.4, 0.55, 1.05);
+    // Only what is far brighter than sunlit white paint (which reaches about 1.3 here) glows: the sun's disc, lamps, stars.
+    bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.4, 0.55, 2.0);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
   }

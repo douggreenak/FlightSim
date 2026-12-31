@@ -142,7 +142,7 @@ export function createSkyDome(air: Atmosphere) {
           }
         }
         // Kept a warm yellow-orange when low, rather than blown out to white.
-        colour = mix(colour, sunColor * 2.3 * sunDisc, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
+        colour = mix(colour, sunColor * 4.0 * sunDisc, clear * smoothstep(0.99985, 0.99993, near) * step(-0.01, sunDir.y));
         // The moon: a ball lit by the sun, so that it shows the right phase. A touch larger than life.
         float to = dot(d, moonDir);
         if (to > 0.9999 - 0.00003 && moonDir.y > -0.02) {
