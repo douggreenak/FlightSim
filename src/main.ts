@@ -83,7 +83,7 @@ async function main() {
   const main = fai.runways.find(r => r.id === '02L/20R')!;
   const [south, north] = main.ends;
   const starts: [string, Start][] = [
-    ['Fairbanks, runway 02L', { lat: south.lat + (north.lat - south.lat) * 0.02, lon: south.lon + (north.lon - south.lon) * 0.02, headingTrue: 38, groundElevFt: fai.elevFt }],
+    ['Fairbanks, runway 02L', { lat: south.lat + (north.lat - south.lat) * 0.04, lon: south.lon + (north.lon - south.lon) * 0.04, headingTrue: 38, groundElevFt: fai.elevFt }],
     ['In the air, south of Fairbanks, 4500 ft', { lat: 64.6, lon: -147.9, headingTrue: 0, groundElevFt: fai.elevFt, altFt: 4500 }],
     ['In the air, toward Nenana, 5500 ft', { lat: 64.7, lon: -148.4, headingTrue: 240, groundElevFt: fai.elevFt, altFt: 5500 }],
   ];
@@ -106,7 +106,7 @@ async function main() {
   const far = eielson?.runways[0]?.ends.find(e => e.id === '32');
   if (eielson && threshold && far) {
     const heading = bearingTrue(threshold, far);
-    starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.1), headingTrue: heading, groundElevFt: threshold.elevFt ?? eielson.elevFt }]);
+    starts.push(['Eielson AFB, runway 14', { ...destination(threshold, heading, 0.17), headingTrue: heading, groundElevFt: threshold.elevFt ?? eielson.elevFt }]);
     approach('ILS approach to Eielson runway 14, 8 miles out', 'I-EIL', threshold, eielson.elevFt);
   }
   // Other fields with a VOR close by, each on its longest runway, facing the way the first end does.
@@ -116,7 +116,8 @@ async function main() {
       .sort((a, b) => distanceNm(b.ends[0], b.ends[1]) - distanceNm(a.ends[0], a.ends[1]))[0];
     if (!field || !longest) continue;
     const [a, b] = longest.ends, heading = bearingTrue(a, b);
-    const start: Start = { ...destination(a, heading, 0.05), headingTrue: heading, groundElevFt: a.elevFt ?? field.elevFt };
+    // Past the numbers, or a sixth of the way along a strip too short for that.
+    const start: Start = { ...destination(a, heading, Math.min(0.14, distanceNm(a, b) / 6)), headingTrue: heading, groundElevFt: a.elevFt ?? field.elevFt };
     const vor = navaids.find(n => n.id === id && n.type.startsWith('VOR'));
     if (vor) localStation.set(start, vor);
     starts.push([`${name}, runway ${a.id}`, start]);
@@ -340,7 +341,7 @@ async function main() {
   try { flown = localStorage.getItem('flown') === '1'; } catch { /* storage disabled */ }
   const fingers = matchMedia('(pointer: coarse)').matches;
   // Only a takeoff counts: starting in the air teaches nothing about leaving the ground.
-  let fromRunway = false;
+  let fromRunway = false, hintSince = 0;
   // When a map server was first found to be out of reach: the warning shows for half a minute.
   let cutOff = 0;
   async function restart(from?: Start) {
@@ -357,6 +358,7 @@ async function main() {
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
     controls = await fdm.reset(start);
     fromRunway = start.altFt === undefined && !start.approach;
+    hintSince = 0;
     sight.clear();
     gyroError = 0;
     pressure = livePressure ?? Math.round((29.7 + Math.random() * 0.5) * 100) / 100;
@@ -919,7 +921,8 @@ async function main() {
       $<HTMLInputElement>('explain').checked && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${fps > 0 && fps < 20 && quality.value !== 'low' ? ' · slow? Try Low graphics' : ''}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
-    const hint = !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
+    hintSince ||= now;
+    const hint = now - hintSince < 25_000 && !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
     if (hint) {
       $('status').textContent = aircraft.jet
         ? `To take off: ${fingers ? 'set flaps 5 with the flap button, slide the throttle up, and drag the stick toward you' : 'tap ] until the flaps read 5, hold R for full power, and pull back with the Down arrow'} at about 145 knots.`

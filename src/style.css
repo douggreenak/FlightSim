@@ -14,7 +14,7 @@ footer { max-height: calc(100vh - 120px); }
 footer[hidden] { display: none; }
 body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display: none; }
 #status:empty { display: none; }
-#status.hint { top: 17%; font-size: 14px; pointer-events: none; }
+#status.hint { top: 96px; font-size: 13px; opacity: 0.85; max-width: min(560px, 60vw); pointer-events: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }
 /* Firefox's arrows sit over the digits of a frequency; the radios have buttons and the wheel for turning. */
@@ -187,3 +187,9 @@ dialog a { color: #7cc4ff; }
 @media (max-width: 1100px) { #status.hint { left: 8px; right: auto; transform: none; top: auto; bottom: 45%; max-width: min(320px, 50vw); } }
 /* Looking at the aircraft from outside, the instruments draw back. */
 @media (min-height: 601px) and (min-width: 761px) { body.outside footer { zoom: 0.68; } }
+/* Names on the touch sliders, and room for whole names on a narrow screen. */
+#touch .label { font-size: 10px; text-shadow: 0 0 3px #000; pointer-events: none; }
+#touch .label.power { writing-mode: vertical-rl; align-self: center; margin-right: -6px; }
+#touch .rest .label { width: 100%; text-align: center; margin-bottom: -5px; }
+@media (max-width: 760px) { header #start, header #aircraft { text-overflow: ellipsis; max-width: 240px; } }
+@media (max-width: 760px) { #credits:focus { white-space: normal; background: #000c; } }

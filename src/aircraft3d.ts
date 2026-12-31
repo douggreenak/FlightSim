@@ -28,7 +28,7 @@ function texture(name: string) {
 }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
-async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glow?: { on: string; map: string };
+async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; glass?: string; glow?: { on: string; map: string };
   /** Colours for surfaces the model left plain, by material number. */
   trim?: Record<number, string> }) {
   const [gltf, list] = await Promise.all([
@@ -57,6 +57,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       // Cut-out parts of textures, without sorting trouble.
       alphaTest: info.map && !see ? 0.4 : info.decal ? 0.02 : 0,
     });
+    // The Cessna's glass is painted green in its file: tinted windows are a dark blue grey.
+    if (solid && paint.glass) m.color.set(paint.glass);
     const trim = paint.trim?.[number];
     if (trim) {
       m.color.set(trim);
@@ -121,7 +123,7 @@ function halo(colour: string) {
 }
 /** How dark it is, 0 to 1: glare shows far more at night. */
 export function setLampGlare(dark: number) {
-  for (const material of halos) material.opacity = 0.12 + 0.85 * dark;
+  for (const material of halos) material.opacity = 0.02 + 0.95 * dark;
 }
 
 /** Red and green wingtips, a white tail light and a flashing beacon. */
@@ -299,7 +301,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   };
 
   void Promise.all([
-    load('c172', envMap, { roughness: 0.3, env: 0.8 }),
+    load('c172', envMap, { roughness: 0.3, env: 0.8, solidGlass: true, glass: '#27333d' }),
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, { roughness: 0.75, env: 0.35, trim: { 2: '#7b766d', 11: '#8d877c', 15: '#7b766d', 23: '#8d877c' } }),
   ]).then(([a, b]) => {

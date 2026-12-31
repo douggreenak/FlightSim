@@ -208,8 +208,8 @@ function altimeter(g: G, d: PanelData) {
   words(g, 'ALT', 0, -25, 10);
   words(g, '100 FEET', 0, -15, 7);
   // Kollsman window: the pressure scale turns past an index at three o'clock.
-  g.save(); g.beginPath(); g.rect(21, -13, 21, 26); g.clip();
-  g.fillStyle = '#000'; g.fillRect(21, -13, 21, 26);
+  g.save(); g.beginPath(); g.rect(23, -9, 19, 18); g.clip();
+  g.fillStyle = '#000'; g.fillRect(23, -9, 19, 18);
   const inches = Math.floor(d.setting * 10);
   for (let k = -2; k <= 2; k++) words(g, ((inches + k) / 10).toFixed(1), 31.5, (k - (d.setting * 10 - inches)) * 9, 7.5);
   g.restore();
@@ -333,6 +333,7 @@ function courseIndicator(g: G, d: PanelData, which: 0 | 1) {
     g.beginPath(); g.arc(k * 7.6, 0, 1.6, 0, 7); g.fill();
     g.beginPath(); g.arc(0, k * 6.4, 1.6, 0, 7); g.fill();
   }
+  words(g, `${bearing3(obs)}°`, 20, -27, 10, '#e8e8e8', true);
   const gps = which === 0 && !!d.gps;
   words(g, gps ? 'GPS' : `VOR ${which + 1}`, -19, -27, 9, gps ? '#e858e8' : '#b9bbc0', gps);
   // TO, FROM or the red warning flag.
@@ -361,12 +362,12 @@ function courseIndicator(g: G, d: PanelData, which: 0 | 1) {
   if (reading.glide != null) bar(-36, -reading.glide * 32, 33, -reading.glide * 32);
   if (reading.glide == null) words(g, 'GS', -23, 17, 9, '#77797e');
   // The knob that turns the course card.
-  g.fillStyle = '#26282b'; g.beginPath(); g.arc(-55, 55, 12, 0, 7); g.fill();
+  g.fillStyle = '#26282b'; g.beginPath(); g.arc(-51, 51, 11, 0, 7); g.fill();
   g.strokeStyle = '#66686c'; g.lineWidth = 1.5; g.stroke();
   for (let a = 0; a < 360; a += 30) {
-    g.beginPath(); g.moveTo(-55 + 9 * Math.cos(a * RAD), 55 + 9 * Math.sin(a * RAD)); g.lineTo(-55 + 12 * Math.cos(a * RAD), 55 + 12 * Math.sin(a * RAD)); g.stroke();
+    g.beginPath(); g.moveTo(-51 + 8 * Math.cos(a * RAD), 51 + 8 * Math.sin(a * RAD)); g.lineTo(-51 + 11 * Math.cos(a * RAD), 51 + 11 * Math.sin(a * RAD)); g.stroke();
   }
-  words(g, 'OBS', -55, 55.5, 8, INK, true);
+  words(g, 'OBS', -51, 51.5, 8, INK, true);
   close(g);
 }
 
@@ -385,6 +386,9 @@ function radioMagnetic(g: G, d: PanelData) {
   compassCard(g, d.headingMag);
   g.fillStyle = AMBER; g.beginPath(); g.moveTo(0, -64); g.lineTo(-5, -75); g.lineTo(5, -75); g.fill();
   words(g, 'RMI', 0, 30, 10);
+  // Which needle is which.
+  words(g, 'VOR 2', 0, -30, 9, '#4fe3ee', true);
+  words(g, 'ADF', 0, -19, 9, AMBER, true);
   if (d.vorBearing !== null) arrow(g, d.vorBearing - d.headingMag, '#4fe3ee', true);
   if (d.adf !== null) arrow(g, d.adf, AMBER);
   hub(g);

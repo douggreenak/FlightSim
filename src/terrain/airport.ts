@@ -170,10 +170,13 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const painted = paintwork();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color }[] = [];
   let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
+  let beacons: THREE.BufferAttribute[] = [];
+  /** Ploughed snow along the runway edges, there only in winter. */
+  let berms: THREE.Mesh[] = [];
   let brightness = 1, snow = 0;
   /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
   const lampMaterial = dwindle(new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }));
-  const papiMaterial = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
+  const papiMaterial = new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false });
 
   const lights = (points: THREE.Vector3[], colours: THREE.Color[], material: THREE.PointsMaterial) => {
     const geometry = new THREE.BufferGeometry().setFromPoints(points);
@@ -195,6 +198,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     group.clear();
     surfaces.length = 0;
     papis = [];
+    beacons = [];
+    berms = [];
   }
 
   function shadeSurfaces() {
@@ -236,6 +241,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           shoulder.add(-half - 5, half + 5, -40, length + 40, [0, 0, (width + 10) / 24, (length + 80) / 24]);
           // Lighter and browner than the runway: the gravel edge.
           surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
+          const banks = patches(point, 0.37);
+          for (const s of [-1, 1]) banks.add(s * (half + 3), s * (half + 9), -40, length + 40, [0, 0, 1, 1]);
+          surface(banks.geometry(), null, { color: new THREE.Color('#e4eaf0') });
+          const bank = group.children[group.children.length - 1] as THREE.Mesh;
+          bank.visible = snow > 0.9;
+          berms.push(bank);
           const paved = patches(point, 0.4);
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
           surface(paved.geometry(), tarmac);
@@ -289,7 +300,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           if (width < 30) continue;
           for (const [from, dir] of [[0, 1], [length, -1]]) {
             const side = -dir * (width / 2 + 15);
-            const boxes = [0, 1, 2, 3].map(i => point(from + dir * 300, side - dir * i * 9, 1.2));
+            const boxes = [0, 1, 2, 3].map(i => point(from + dir * 300, side - dir * i * 9, 0.6));
             const white = new THREE.Color('#fff');
             const g = lights(boxes, [white, white, white, white], papiMaterial);
             papis.push({ at: boxes[0], lamps: g.getAttribute('color') as THREE.BufferAttribute });
@@ -297,9 +308,18 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
         }
       }
       shadeSurfaces();
+      // A rotating beacon beside every field with a long runway, flashing white and green by turns.
+      for (const ap of airports) {
+        const long = ap.runways.find(r => r.widthFt * M_PER_FT > 40);
+        if (!long || distanceNm(origin, long.ends[0]) > 40) continue;
+        const [a, b] = long.ends.map(e => local(e).setY((e.elevFt ?? ap.elevFt) * M_PER_FT));
+        const at = a.clone().lerp(b, 0.5).add(new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(260)).setY(a.y + 22);
+        beacons.push(lights([at], [new THREE.Color('#fff')], papiMaterial).getAttribute('color') as THREE.BufferAttribute);
+      }
     },
     setSnow(value: number) {
       snow = value;
+      for (const bank of berms) bank.visible = snow > 0.9;
       shadeSurfaces();
     },
     setBrightness(value: number) {
@@ -308,6 +328,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     },
     /** Colours the PAPI lamps for where the eye is. */
     update(eye: THREE.Vector3) {
+      // By night and dusk only, a flash each second or so.
+      const beat = (performance.now() / 750) % 4, lit = brightness < 0.75 && beat % 1 < 0.25;
+      for (const lamp of beacons) {
+        lamp.setXYZ(0, lit ? (beat < 2 ? 1 : 0.1) : 0, lit ? 1 : 0, lit ? (beat < 2 ? 1 : 0.3) : 0);
+        lamp.needsUpdate = true;
+      }
       for (const { at, lamps } of papis) {
         const angle = (Math.atan2(eye.y - at.y, Math.hypot(eye.x - at.x, eye.z - at.z)) * 180) / Math.PI;
         const reds = papiReds(angle);

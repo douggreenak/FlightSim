@@ -60,7 +60,7 @@ const three = (deg: number) => String(Math.round(wrap360(deg)) % 360 || 360).pad
 function roll(g: G, value: number, step: number, x: number, y: number, digits: number, size: number) {
   const at = value / step, below = Math.floor(at), part = at - below;
   g.save();
-  g.beginPath(); g.rect(x - digits * size * 0.35, y - size * 0.9, digits * size * 0.7, size * 1.8); g.clip();
+  g.beginPath(); g.rect(x - digits * size * 0.35, y - size * 0.65, digits * size * 0.7, size * 1.3); g.clip();
   for (let k = -1; k <= 2; k++) {
     const shown = (((below + k) * step) % 10 ** digits + 10 ** digits) % 10 ** digits;
     text(g, String(shown).padStart(digits, '0'), x, y - (k - part) * size * 1.15, size);
@@ -125,6 +125,8 @@ function attitude(g: G, d: Panel737Data) {
 }
 
 /** Speed and height tapes either side of the attitude display. */
+let trend = { at: 0, ias: 0, rate: 0 };
+
 function tapes(g: G, d: Panel737Data) {
   const { s } = d, mid = ADI.y, top = 44, bottom = 252;
   const tape = (x: number, width: number) => { g.fillStyle = GREY; g.fillRect(x, top, width, bottom - top); g.save(); g.beginPath(); g.rect(x - 14, top, width + 28, bottom - top); g.clip(); };
@@ -145,6 +147,28 @@ function tapes(g: G, d: Panel737Data) {
       g.fillRect(110, mid - (v + 4 - ias) * 2, 7, 8.5);
     }
   }
+  // Reference speeds for a typical weight: rotate and climb-out on the take-off roll,
+  // and the approach speed once the landing flaps are down.
+  const marks: [number, string][] = s.onGround && s.ias < 160 && d.flapsDeg > 0 && d.flapsDeg <= 15
+    ? [[138, 'V1'], [145, 'VR'], [155, 'V2']]
+    : !s.onGround && d.flapsDeg >= 30 ? [[d.flapsDeg >= 40 ? 138 : 143, 'REF']] : [];
+  for (const [v, name] of marks) {
+    const y = mid - (v - ias) * 2;
+    line(g, 104, y, 112, y, GREEN, 2);
+    text(g, name, 123, y, 11, GREEN);
+  }
+  // Where the speed will be ten seconds from now.
+  const now = performance.now(), dt = (now - trend.at) / 1000;
+  if (dt > 0.2) {
+    const rate = dt < 2 ? (s.ias - trend.ias) / dt : 0;
+    trend = { at: now, ias: s.ias, rate: trend.rate * 0.6 + rate * 0.4 };
+  }
+  const ahead = Math.max(-40, Math.min(40, trend.rate * 10));
+  if (Math.abs(ahead) > 4 && !s.onGround) {
+    const tip = mid - ahead * 2;
+    line(g, 98, mid, 98, tip, GREEN, 2);
+    shape(g, [[94, tip + Math.sign(ahead) * 6], [98, tip], [102, tip + Math.sign(ahead) * 6]], null, GREEN, 2);
+  }
   if (d.spdBug !== null) {
     const y = Math.max(top, Math.min(bottom, mid - (d.spdBug - ias) * 2));
     shape(g, [[110, y], [118, y - 8], [124, y - 8], [124, y + 8], [118, y + 8]], null, MAGENTA, 2);
@@ -154,7 +178,8 @@ function tapes(g: G, d: Panel737Data) {
   text(g, String(Math.floor(ias / 10)), 68, mid + 0.5, 19, INK, 'center');
   roll(g, ias, 1, 85, mid, 1, 19);
   if (d.spdBug !== null) text(g, String(Math.round(d.spdBug)), 84, top - 11, 17, MAGENTA);
-  text(g, s.mach > 0.4 ? `.${Math.round(s.mach * 1000)}` : `GS ${Math.round(s.groundKts)}`, 82, bottom + 13, 14);
+  // Ground speed belongs to the navigation display beside this one.
+  if (s.mach > 0.4) text(g, `.${Math.round(s.mach * 1000)}`, 82, bottom + 13, 14);
 
   tape(334, 64);
   for (let v = Math.floor(d.altFt / 100 - 6) * 100; v <= d.altFt + 600; v += 100) {
@@ -283,7 +308,8 @@ export function drawNd(g: G, d: Panel737Data) {
     line(g, one.reading.needle * 56, -55, one.reading.needle * 56, 55, colour, 5);
     if (one.reading.flag !== 'LOC') {
       const up = one.reading.flag === 'TO' ? -1 : 1;
-      shape(g, [[26, up * 30], [44, up * 30], [35, up * 46]], null, INK, 2);
+      shape(g, [[31, up * 36], [41, up * 36], [36, up * 46]], colour);
+      text(g, one.reading.flag, 36, up * 24, 12, colour);
     }
   });
   if (two.bearing !== null) turned(two.bearing, () => {

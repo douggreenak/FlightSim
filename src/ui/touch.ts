@@ -10,8 +10,10 @@ export const soften = (v: number) => 0.4 * v + 0.6 * v * Math.abs(v);
 export function createTouch(box: HTMLElement, act: (what: 'flapsDown' | 'flapsUp' | 'view' | 'gear' | 'speedbrake' | 'reverse') => void) {
   box.innerHTML = `
     <div class="stick" aria-label="Stick"><i></i></div>
+    <span class="label power">Power</span>
     <input class="throttle" type="range" min="0" max="100" value="0" aria-label="Throttle">
     <div class="rest">
+      <span class="label">◀ Rudder ▶</span>
       <input class="rudder" type="range" min="-100" max="100" value="0" aria-label="Rudder">
       <button data-do="brake">Brake</button> <button data-do="view">View</button> <button data-do="gear" data-jet>Gear</button>
       <button data-do="flapsUp">Flaps ▲</button> <button data-do="flapsDown">Flaps ▼</button>
