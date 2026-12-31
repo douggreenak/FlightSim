@@ -11,7 +11,8 @@ import { createTreeKinds } from './trees';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
 import { createWater, type Water } from './water';
-import { createElevation, imagery, type Dem } from './source';
+import { createElevation, download, imagery, type Dem } from './source';
+import { remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
 import { roofColour, type Rgb } from './roofs';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, rootTiles, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
@@ -32,6 +33,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   dry.needsUpdate = true;
   const detailMap = noiseTexture();
+  /** Land cover and tree height; the ground shader reads a slice of it for each tile. */
+  const vegetation = remoteVegetation(import.meta.env.BASE_URL, download);
+  const noVeg = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  noVeg.needsUpdate = true;
+  /** The slice of the data over a tile as a nearest-filtered texture, or null where there is none. */
+  const vegTexture = (slice: Slice | null) => {
+    if (!slice) return null;
+    const texture = new THREE.DataTexture(slice.rgba, slice.size, slice.size);
+    texture.magFilter = texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    return texture;
+  };
   /** How much the dark ground in the distant pictures is brightened to meet the close ones; learned as tiles arrive. */
   const coarseGain = { value: new THREE.Vector3(...DEFAULT_GAIN) };
   let built: (lat: number, lon: number) => boolean = () => false;
@@ -45,8 +59,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: tileWidthM({ z: RING_ZOOM - 2, x: 0, y: 1071 }) * DETAIL.normal.reach * 0.95 };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
-    Object.assign(shader.uniforms, air, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
+  const dress = (mask: THREE.Texture, coarse: boolean, planted = 0, texel = 1, lite = false, veg: THREE.Texture = noVeg, tileM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+    Object.assign(shader.uniforms, air, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, detailMap: { value: detailMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: Math.min(4, Math.max(0, Math.log2(25 / texel))) } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -55,12 +69,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // The lite variant leaves out the finest layers of noise and most of the extra texture reads, for weak graphics chips.
     shader.fragmentShader = `
       ${lite ? '#define LITE\n#define BLUR3 blur3\n#define AROUND dot(blur3, vec3(0.299, 0.587, 0.114))' : '#define BLUR3 texture2D(map, vMapUv, 3.0).rgb\n#define AROUND dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114))'}
-      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade;
+      uniform float shallows, snow, autumn, daylight, dull, time, coarse, planted, treeReach, ringReach, cloudBase, cloudShade, tileM;
       uniform vec3 coarseGain;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform sampler2D waterMask, detailMap;
+      uniform sampler2D waterMask, detailMap, vegMap;
       varying vec3 vSlope, vAt;
       ${BEAM}
       float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
@@ -128,6 +142,36 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= 1.0 + near * tuft * 0.8 + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
+      // What grows here, and how tall, from land cover and canopy height data where the tile has any; elsewhere
+      // the picture's own darkness stands in for it. The place the data is read from is wandered a little, so that
+      // the 100 m cells it comes in do not show as squares.
+      vec2 vwarp = (vec2(texture2D(detailMap, vAt.xz / 190.0).r, texture2D(detailMap, vAt.zx / 190.0 + 0.37).r) - 0.5) * 110.0
+        + (vec2(texture2D(detailMap, vAt.xz / 43.0).r, texture2D(detailMap, vAt.zx / 43.0 + 0.71).r) - 0.5) * 30.0;
+      vec4 vraw = texture2D(vegMap, vMapUv + vwarp / tileM);
+      float vg = floor(vraw.r * 255.0 + 0.5), vh = vraw.g * 255.0;
+      float gWhite = step(abs(vg - 2.0), 0.5), gBlack = step(abs(vg - 3.0), 0.5), gBirch = step(abs(vg - 4.0), 0.5), gPoplar = step(abs(vg - 5.0), 0.5);
+      float gMixed = step(abs(vg - 6.0), 0.5), gShrub = step(abs(vg - 7.0), 0.5), gTundra = step(abs(vg - 8.0), 0.5), gFen = step(abs(vg - 9.0), 0.5);
+      float gCrop = step(abs(vg - 13.0), 0.5);
+      vec3 vmap = texture2D(waterMask, vMapUv).rgb;
+      // Roads and town lots keep the picture's reading; so does ground the data has nothing on.
+      float vSure = step(0.5, vraw.b) * (1.0 - max(smoothstep(0.25, 0.6, vmap.b), smoothstep(0.25, 0.6, vmap.g)));
+      // Tall spruce is a dense canopy; bog spruce and shrub are open and low.
+      float vForest = min((gWhite + gBlack + gBirch + gPoplar + gMixed) * (0.6 + 0.4 * smoothstep(1.0, 6.0, vh)) + gShrub * 0.25, 1.0);
+      float vLeaf = min(gBirch + gPoplar + gMixed * 0.7 + gShrub * 0.9 + gTundra * 0.8 + gFen * 0.6 + gCrop * 0.6, 1.0);
+      // White spruce is dark blue-green and darker the taller it is; black spruce of the bogs is pale olive; birch and
+      // aspen are bright yellow-green, the poplar and willow of the floodplains brighter still; tundra is tan.
+      vec3 vTone = vec3(1.0);
+      vTone = mix(vTone, vec3(0.78, 0.9, 0.82) * (1.0 - 0.1 * smoothstep(8.0, 18.0, vh)), gWhite);
+      vTone = mix(vTone, vec3(1.18, 1.08, 0.78), gBlack);
+      vTone = mix(vTone, vec3(1.2, 1.2, 0.72), gBirch);
+      vTone = mix(vTone, vec3(1.1, 1.25, 0.78) * 1.05, gPoplar);
+      vTone = mix(vTone, vec3(1.02, 1.08, 0.88), gMixed);
+      vTone = mix(vTone, vec3(1.12, 1.06, 0.8), gShrub);
+      vTone = mix(vTone, vec3(1.2, 1.08, 0.78), gTundra);
+      vTone = mix(vTone, vec3(1.15, 1.18, 0.78), gFen);
+      rich *= mix(vec3(1.0), vTone, vSure * 0.9 * (1.0 - snow));
+      // Fens and bogs are patched with wet, dark moss.
+      rich *= 1.0 - vSure * (gFen + gBlack * 0.5) * 0.14 * smoothstep(0.45, 0.8, grain(vAt.xz / 24.0) * 0.6 + grain(vAt.zx / 7.0) * 0.4) * (1.0 - snow);
       // Underfoot: clumps and single blades, each left out where it is too small for the screen
       // to draw, or it would sparkle.
 #ifdef LITE
@@ -198,8 +242,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, vec3(dot(rich, vec3(0.299, 0.587, 0.114))) * vec3(1.04, 1.0, 0.82), 0.3 * vivid * (1.0 - snow));
       // In autumn the birch, aspen and willow turn gold in stands; the black spruce stays dark.
       float leafy = smoothstep(0.0, 0.015, ground.g - max(ground.r, ground.b) * 0.92) * smoothstep(0.02, 0.09, light);
+      // The data says which are the leaves that turn: birch, aspen, poplar, willow and tundra, and not the spruce.
+      leafy = mix(leafy, vLeaf * smoothstep(0.02, 0.09, light), vSure);
       // Above the trees the tundra turns a quieter rust instead, and the grass everywhere warms.
       float tundra = smoothstep(750.0, 1100.0, vAt.y);
+      tundra = mix(tundra, min(gTundra + gShrub * 0.5 + gFen * 0.3, 1.0), vSure);
       // Only grass and leaves warm; spruce, roads and buildings keep their colour.
       vec3 inked = mapped;
       float built = max(smoothstep(0.25, 0.6, inked.b), smoothstep(0.25, 0.6, inked.g));
@@ -208,6 +255,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich *= mix(vec3(1.0), vec3(1.05, 0.98, 0.9), autumn * (1.0 - pale) * leafy * (1.0 - built) * noon);
       // Stands of birch and aspen, a few hundred metres across, between the spruce that stays dark.
       float stand = smoothstep(0.5, 0.72, grain(vAt.xz / 170.0) * 0.6 + grain(vAt.zx / 46.0) * 0.4);
+      stand = mix(stand, vLeaf * (0.8 + 0.2 * grain(vAt.zx / 46.0)), vSure);
       // Some turn yellow, some copper.
       vec3 gold = mix(vec3(1.75, 1.3, 0.42), vec3(1.85, 1.0, 0.36), grain(vAt.xz / 57.0));
       vec3 turned = light * mix(gold, vec3(1.5, 1.0, 0.62), tundra);
@@ -267,9 +315,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float faces = smoothstep(1300.0, 2200.0, vAt.y) * smoothstep(0.45, 0.95, steep) * (0.55 + 0.45 * strata);
       rich = mix(rich, vec3(0.2, 0.19, 0.19) * (0.7 + 0.6 * strata) + light * 0.25, faces * 0.5 * smoothstep(0.1, 0.3, halo));
       // Forest still reads dark through snow, out past where the trees are planted one by one.
-      float woods = (1.0 - smoothstep(0.03, 0.13, light)) * (1.0 - steep);
+      float woods = mix(1.0 - smoothstep(0.03, 0.13, light), vForest, vSure) * (1.0 - steep);
       // A dot for each tree, its size and place its own, blurring into an even shade far away.
-      vec2 cell = vAt.xz / 13.0, stem = floor(cell);
+      // Crowns are smaller and closer in low bog spruce than in tall white spruce.
+      float crownM = mix(13.0, clamp(7.0 + vh * 0.4, 8.0, 14.0), vSure);
+      vec2 cell = vAt.xz / crownM, stem = floor(cell);
       vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.6 + 0.2;
       float dotted = (1.0 - smoothstep(0.18, 0.36, length(fract(cell) - spot))) * step(0.25, speck(stem + 41.0));
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
@@ -287,17 +337,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float stands = step(1.5, planted), within = mix(treeReach, ringReach, stands);
       float standing = step(0.5, planted) * mix(1.0, 0.6, stands) * (1.0 - smoothstep(within * 0.65, within * 0.95, length(vAt - cameraPosition)));
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
-      float crowns = (1.0 - smoothstep(0.08, 0.2, light)) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
+      float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
       float lit = (1.0 - smoothstep(0.18, 0.4, length(fract(cell) - spot - normalize(sunDir.xz + 0.001) * 0.12))) * step(0.15, speck(stem + 41.0));
-      rich *= 1.0 + crowns * (dotted * 0.3 + lit * 0.3 - 0.3) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
+      rich *= 1.0 + crowns * (dotted * 0.3 + lit * 0.3 - 0.3) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
       // Spruce stays nearly black-green against it.
       rich = mix(rich, vec3(0.045, 0.062, 0.055), snow * woods * (1.0 - standing) * (0.12 + 0.75 * specks));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
-      float canopy = (1.0 - smoothstep(0.03, 0.2, light)) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
+      float canopy = mix(1.0 - smoothstep(0.03, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
       rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * crownGain * (0.7 + 0.6 * clump);
       // The forest's rolling crown shows the lie of the hills more than bare ground does.
-      float forested = (1.0 - smoothstep(0.08, 0.2, light)) * (1.0 - snow) * (1.0 - alpine);
+      float forested = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - snow) * (1.0 - alpine);
       float facing = max(dot(normalize(vSlope), sunDir), 0.0);
       float level = max(sunDir.y, 0.0);
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
@@ -556,7 +606,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     pending++;
     try {
       const ringTile = t.z >= RING_ZOOM - 1 && t.z < MAX_ZOOM && detail.scenery;
-      const [dem, { image, sentinel }] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM)]);
+      const [dem, { image, sentinel }, slice] = await Promise.all([elevation.load(demTile(t)), imagery(t, detail.sharp && t.z === MAX_ZOOM), vegetation.slice(t).catch(() => null)]);
       if (owner !== nodes) return; // The world moved while loading.
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
@@ -602,10 +652,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
+      const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite);
+      material.onBeforeCompile = dress(wet ?? dry, sentinel, t.z === MAX_ZOOM ? 1 : ringTile ? 2 : 0, tileWidthM(t) / 256, lite, veg ?? noVeg, tileWidthM(t));
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
+      mesh.userData.veg = veg;
       mesh.userData.wet = wet;
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
@@ -647,6 +699,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     material.dispose();
     node.mesh.geometry.dispose();
     (node.mesh.userData.wet as THREE.Texture | null)?.dispose();
+    (node.mesh.userData.veg as THREE.Texture | null)?.dispose();
   }
 
   function node(t: Tile) {
@@ -683,6 +736,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   return {
     group,
     coverAt,
+    /** Land cover group (see GROUP in vegetation.ts) and tree height in metres; null while the data is on its way. */
+    vegetationAt: (p: LatLon) => vegetation.classAt(p),
+    treeHeightAt: (p: LatLon) => vegetation.heightAt(p),
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
       return h === null ? null : flatten(p, h + relief(p, h, 17));

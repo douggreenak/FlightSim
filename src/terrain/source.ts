@@ -29,7 +29,7 @@ function tally(url: string, got: boolean) {
 export const unreachable = () => [...servers].filter(([, t]) => !t.got && t.lost >= 3).map(([host]) => host);
 
 /** Fetches a tile once and keeps it in the browser for later visits. */
-async function download(url: string): Promise<Blob> {
+export async function download(url: string): Promise<Blob> {
   // Cache storage is only available on https and localhost.
   const cache = 'caches' in self ? await caches.open('tiles-v1').catch(() => null) : null;
   const hit = await cache?.match(url);

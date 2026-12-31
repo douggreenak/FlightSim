@@ -81,6 +81,7 @@ Arrows pitch and roll, Z/X rudder, R/F throttle, 9/0 mixture, I/K trim nose down
 | Elevation | AWS Terrain Tiles (Mapzen) | [Attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Close imagery | USGS The National Map | Public domain per USGS. Its notes mention a license limit on downloading a 10 m Alaska product, worth confirming before wide release |
 | Distant imagery | [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX | CC BY 4.0 |
+| Forest type and height (ground colour, treeline, bogs, floodplains), shipped in `public/data/veg/` | [NLCD 2016 Alaska land cover](https://www.mrlc.gov/data) (USGS) with the [Meta and World Resources Institute Canopy Height Maps v2](https://registry.opendata.aws/dataforgood-fb-forests/) (imagery: Vantor/Maxar), made by `tools/import_vegetation.py` | NLCD public domain; canopy height CC BY 4.0 |
 
 The sky needs no data files: its scattering coefficients are the published values for Earth's atmosphere (Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", 2020, the method as described in the paper; the code is original, and no third-party sky library is used).
 
@@ -91,6 +92,8 @@ Tiles load from those servers straight to the player's browser, not through your
 Download the current CSV set from the [FAA NASR subscription](https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/), then run `python3 tools/import_nasr.py <zip>`.
 
 Buildings are rebuilt with `tools/import_overture.py` (DuckDB reads only the bounding boxes it needs from the pinned Overture release on S3 and keeps each in `.cache/`; it needs `pip install duckdb`; the older `tools/import_buildings.py` makes the same file from an Overpass download). Water and roads are refreshed with `tools/import_water.py`, `tools/import_aeroway.py`, `tools/import_roads.py` and `tools/import_fai.py` (each script gives its query). Trees are placed where the satellite picture shows forest.
+
+Forest type and height: `python3 tools/import_vegetation.py` (needs `numpy` and `rasterio`) reads the NLCD 2016 Alaska land cover (a 409 MB zip, fetched once into `.cache/veg/`) and the 4096-pixel overview of each Meta/WRI canopy height tile (about 32 m a pixel, by range requests, never the 200 to 400 MB files), and writes one small PNG for each 1 by 2 degrees (1024 x 1024 cells of about 100 m, one byte a cell: group, and height in 3 m steps) to `public/data/veg/v1/` with an `index.json`. About 6 MB in all, fetched a block at a time as the aircraft nears it and kept by the browser. The ground shader reads them for the colour and crowns of spruce, bog spruce, birch, floodplain poplar, shrub and tundra, and for where the trees stop; it works on Low graphics too, since it needs no tree geometry. Where a block is missing the shader falls back on the picture's darkness. Species are inferred from NLCD's classes and the canopy height, not measured, and LANDFIRE is not used.
 
 It is for learning and fun, not for real-world navigation.
 
