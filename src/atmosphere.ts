@@ -53,6 +53,8 @@ export function createAtmosphere() {
     /** Toward the moon, and how much of its face is lit. */
     moonDir: { value: new THREE.Vector3(0, -1, 0) },
     moonLit: { value: 0 },
+    /** The lit share of the moon's face when a link sets it (moon=phase,az,el); below 0 the face is lit by where the sun really is. */
+    moonPhase: { value: -1 },
     /** The landing light: where it is, where it points and whether it is on. */
     lampPos: { value: new THREE.Vector3() },
     lampDir: { value: new THREE.Vector3(0, 0, -1) },
@@ -157,7 +159,7 @@ export function createSkyDome(air: Atmosphere) {
       uniform sampler2D milkyWay, moonMap;
       uniform vec3 skyPole;
       uniform vec3 moonDir;
-      uniform float moonLit;
+      uniform float moonLit, moonPhase;
       uniform float time;
       uniform vec3 aerTint;
       varying vec3 vDir;
@@ -252,7 +254,15 @@ export function createSkyDome(air: Atmosphere) {
           float r = dot(across, across);
           if (r < 1.0) {
             vec3 face = across - moonDir * sqrt(1.0 - r);
-            float light = smoothstep(-0.08, 0.15, dot(face, sunDir));
+            // The sun as the moon's face sees it; a phase set by a link turns it to the angle that lights that share of the face (the side stays the sun's).
+            vec3 moonSun = sunDir;
+            if (moonPhase >= 0.0) {
+              float ce = 1.0 - 2.0 * moonPhase;
+              vec3 side = sunDir - moonDir * dot(sunDir, moonDir);
+              side = length(side) > 1e-3 ? normalize(side) : normalize(cross(moonDir, vec3(0.0, 1.0, 0.0)));
+              moonSun = ce * moonDir + sqrt(max(0.0, 1.0 - ce * ce)) * side;
+            }
+            float light = smoothstep(-0.08, 0.15, dot(face, moonSun));
             float seas = 0.8 + 0.2 * smoothstep(0.35, 0.65, layers(across.xy * 2.3 + across.z * 1.7 + 4.0));
             if (moonMapOn > 0.5) {
               // The near side as the camera sees it: north up as the sky has it, the map's east to the right.

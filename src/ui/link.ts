@@ -12,11 +12,11 @@ export function nearestChoice(value: number, choices: readonly number[]): number
 }
 
 /** The moon of a link, moon=phase,azimuth,elevation, or null when it is not three numbers. */
-export function moonFromLink(text: string | null): { lit: number; azimuth: number; elevation: number } | null {
+export function moonFromLink(text: string | null): { lit: number; azimuth: number; elevation: number; forced: true } | null {
   if (text === null) return null;
   const n = text.split(',').map(v => (v.trim() === '' ? NaN : Number(v)));
   if (n.length !== 3 || !n.every(Number.isFinite)) return null;
-  return { lit: Math.min(1, Math.max(0, n[0])), azimuth: ((n[1] % 360) + 360) % 360, elevation: Math.min(90, Math.max(-90, n[2])) };
+  return { lit: Math.min(1, Math.max(0, n[0])), azimuth: ((n[1] % 360) + 360) % 360, elevation: Math.min(90, Math.max(-90, n[2])), forced: true };
 }
 
 /**

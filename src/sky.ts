@@ -205,6 +205,8 @@ export interface Moon {
   azimuth: number;
   /** How much of the face is lit, 0 new to 1 full. */
   lit: number;
+  /** Set when a link put the moon here (moon=phase,az,el): the disc is then drawn with exactly this share lit, whatever the sun's place. */
+  forced?: boolean;
 }
 
 // The main periodic terms of the moon's longitude (sines, millionths of a degree) and distance (cosines, metres 1e-3 km)

@@ -85,8 +85,8 @@ describe('a fixed date and moon, for pictures that can be taken again', () => {
     expect(readLink('').date).toBeNull();
   });
   it('reads moon=phase,azimuth,elevation and keeps it in range', () => {
-    expect(readLink('?moon=1,90,25').moon).toEqual({ lit: 1, azimuth: 90, elevation: 25 });
-    expect(readLink('?moon=2,-90,120').moon).toEqual({ lit: 1, azimuth: 270, elevation: 90 });
+    expect(readLink('?moon=1,90,25').moon).toEqual({ lit: 1, azimuth: 90, elevation: 25, forced: true });
+    expect(readLink('?moon=2,-90,120').moon).toEqual({ lit: 1, azimuth: 270, elevation: 90, forced: true });
     expect(readLink('?moon=1,90').moon).toBeNull();
     expect(readLink('?moon=a,b,c').moon).toBeNull();
     expect(readLink('?moon=1,,3').moon).toBeNull();

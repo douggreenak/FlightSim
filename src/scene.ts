@@ -777,6 +777,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
     air.moonDir.value.copy(towards((moon.azimuth * Math.PI) / 180, (moon.elevation * Math.PI) / 180));
     air.moonLit.value = moon.lit;
+    air.moonPhase.value = moon.forced ? moon.lit : -1;
     moonLitNow = moon.lit;
     moonElevationNow = moon.elevation;
     // The night sky's floor (the dome's, and the haze far land melts into): faint blue, lifted by a moon that is up.

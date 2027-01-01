@@ -9,16 +9,6 @@ import type { Tier } from './quality';
 /** The longest side, in pixels, a picture may be drawn at. */
 export const TEXTURE_CAP: Record<Tier, number> = { low: 1024, medium: 2048, normal: 4096, high: 4096 };
 
-/**
- * Pictures that carry small print the pilot has to read (the CDU's key legends, the autopilot panel's labels) are drawn a size larger than
- * the tier's cap where that is cheap: the keypad's pictures are 2 MB to 12 MB each as drawn at 1536, and the thin strips of panel labels
- * cost almost nothing at their full width. Low and Medium would otherwise halve them and smear the legends.
- */
-export const LEGEND_CAP: { match: RegExp; cap: number }[] = [
-  { match: /FMC-GLARE/i, cap: 1536 },
-  { match: /mcp-base|MCP-buttons|fwd-pedestal-panel/i, cap: 2048 },
-];
-
 /** The size to draw a picture at: its own if it fits, otherwise scaled down evenly so that the longer side is `cap`. */
 export function fitSize(width: number, height: number, cap: number): [number, number] {
   const longest = Math.max(width, height);
@@ -34,13 +24,8 @@ export const textureBytes = (width: number, height: number, mips = true) => Math
 export const INTERIOR_CAP = 2048;
 const INTERIOR = /(^|[/-])(Cockpit|Interior|interior|cabin|panel|Panel|yoke|pedal)/;
 
-/**
- * The longest side to draw the picture in file `url` at: the tier's cap, or the larger one its small print earns (`LEGEND_CAP`), and
- * for a cabin or flight deck picture no more than `INTERIOR_CAP` either way.
- */
+/** The longest side to draw the picture in file `url` at: the tier's cap, and for a cabin or flight deck picture no more than `INTERIOR_CAP`. */
 export function capFor(url: string, cap: number): number {
   const name = url.slice(url.lastIndexOf('/') + 1);
-  let size = cap;
-  for (const legend of LEGEND_CAP) if (legend.match.test(name)) size = Math.max(size, legend.cap);
-  return INTERIOR.test(name) ? Math.min(size, INTERIOR_CAP) : size;
+  return INTERIOR.test(name) ? Math.min(cap, INTERIOR_CAP) : cap;
 }
