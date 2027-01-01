@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three';
 import { lampLit, type Atmosphere } from './atmosphere';
+import { pavementGrain } from './terrain/pavementGrain';
 
 export interface Wetness {
   /** A thin film of water over the pavement, 0 to 1. */
@@ -187,7 +188,7 @@ export const WET_GLSL = /* glsl */ `
     float fade = 1.0 - smoothstep(30.0, 150.0, dist);
     if (amount * fade <= 0.001) return vec3(0.0);
     vec3 eye = toEye / dist;
-    vec2 cell = floor(at.xz * 8.0);
+    vec2 cp = at.xz * 6.0, cell = floor(cp);
     float present = step(0.8, wHash(cell + 41.7));
     if (present <= 0.0) return vec3(0.0);
     // A flake is a soft round spot somewhere in its cell, not the whole square cell: a hard square reads as a sparkle quad.
@@ -204,13 +205,67 @@ export const WET_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * What asphalt looks like from a few metres: the stones lit by the sun (a tileable slope picture read at two turns and sizes, the place it is read
+ * from bent by soft noise so that no repeat shows), its grain, patches of newer or older pavement with a seam crack round their edge, and winding
+ * tar-sealed cracks. The relief and cracks are there within about 120 m; the patches fade out by 300 m. Needs `WET_NOISE_GLSL`, `sunDir` and `dull`.
+ */
+export const PAVE_DETAIL_GLSL = /* glsl */ `
+  uniform sampler2D padGrain;
+  uniform float padSnow;
+  vec3 padDetail(vec3 col, vec3 at) {
+    // The size of a pixel on the ground, read before any branch (derivatives are only safe where every pixel of a block takes the same path).
+    vec2 dp = fwidth(at.xz);
+    float px = dp.x + dp.y;
+    // The crack noise and how fast it changes over the ground, before any branch: the lines are drawn a fixed width in metres, not a fixed step of the noise.
+    float cn = wNoise(at.xz * 0.21) * 0.7 + wNoise(at.xz * 0.83 + 7.0) * 0.3;
+    float slopeN = max(fwidth(cn) / max(px, 1e-4), 0.05);
+    float d = distance(cameraPosition, at);
+    // Snow and frost bury the relief, the cracks and the patches.
+    float bare = 1.0 - 0.9 * padSnow;
+    float mid = (1.0 - smoothstep(70.0, 320.0, d)) * bare;
+    if (mid <= 0.0) return col;
+    float near = (1.0 - smoothstep(30.0, 125.0, d)) * bare;
+    // Patches: about one cell in five of 17 m holds a rectangle of pavement laid at another time, with a crack round its seam.
+    vec2 cell = floor(at.xz / 17.0);
+    if (wHash(cell + 3.7) > 0.8) {
+      vec2 centre = (cell + 0.3 + 0.4 * vec2(wHash(cell + 11.3), wHash(cell + 23.9))) * 17.0;
+      float turn = (wHash(cell + 31.1) - 0.5) * 0.9 + (wHash(cell + 2.2) > 0.5 ? 1.5708 : 0.0);
+      vec2 q = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * (at.xz - centre);
+      vec2 hs = vec2(1.0 + 1.6 * wHash(cell + 5.9), 0.7 + 1.0 * wHash(cell + 8.4));
+      vec2 e = abs(q) - hs;
+      float sd = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0);
+      float fw = max(px * 0.7, 0.02);
+      float inside = 1.0 - smoothstep(-fw, fw, sd);
+      float seam = 1.0 - smoothstep(fw * 0.5, fw * 1.6 + 0.03, abs(sd));
+      col *= mix(1.0, wHash(cell + 19.0) > 0.3 ? 0.9 : 1.07, inside * mid);
+      col *= 1.0 - 0.26 * seam * mid;
+    }
+    if (near <= 0.0) return col;
+    // Tar-sealed cracks: thin dark lines where a soft noise crosses one value, in stretches rather than everywhere.
+    float toLine = abs(cn - 0.54) / slopeN;
+    float crack = (1.0 - smoothstep(0.004 + px * 0.3, 0.02 + px * 0.9, toLine)) * smoothstep(0.5, 0.72, wNoise(at.xz / 23.0 + 3.0));
+    col *= 1.0 - 0.3 * crack * near;
+    // The stones: slopes lit by the sun, and the grain's own light and dark. The sun's light matters less under cloud, and none at night.
+    vec2 bend = vec2(wNoise(at.xz / 9.0), wNoise(at.zx / 9.0 + 4.0)) - 0.5;
+    vec4 a = texture2D(padGrain, at.xz / 2.9 + bend * 0.5), b = texture2D(padGrain, mat2(0.8, 0.6, -0.6, 0.8) * at.xz / 1.7 + 0.37);
+    vec2 slope = (a.xy + b.xy - 1.0) * 1.1;
+    vec3 nn = normalize(vec3(slope.x, 1.0, slope.y));
+    float sunny = (1.0 - dull) * step(0.0, sunDir.y);
+    float relief = 1.0 + (dot(nn, sunDir) - sunDir.y) * 2.6 * sunny / max(sunDir.y, 0.25);
+    float grain = (a.b + b.b - 1.0) * 1.3;
+    col *= mix(1.0, clamp(relief, 0.6, 1.4) * (1.0 + grain * 0.35), near);
+    return col;
+  }
+`;
+
 export type PavementKind = 'pave' | 'gravel' | 'snow';
 
 /**
  * Makes a basic material of the airports' pavement answer to rain, ice and light: `pave` (asphalt and its paint) darkens and mirrors,
  * `gravel` only darkens, `snow` glitters. It keeps what `lampLit` does (the landing light's pool).
  */
-export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air: Atmosphere, kind: PavementKind): M {
+export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air: Atmosphere, kind: PavementKind, detail = false): M {
   lampLit(material, air);
   const lamped = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
@@ -219,14 +274,16 @@ export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air:
       sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, zenith: air.zenith, moonDir: air.moonDir, daylight: air.daylight, dull: air.dull,
       aurora: air.aurora, moonLit: air.moonLit, wetFilm: air.wetFilm, wetPuddle: air.wetPuddle, wetIce: air.wetIce,
     });
+    const grainy = detail && kind === 'pave';
+    if (grainy) Object.assign(shader.uniforms, { padGrain: { value: pavementGrain() }, padSnow: air.snow });
     const last = kind === 'snow'
       ? 'outgoingLight += snowGlint(vAt, 1.0) * diffuseColor.a;'
-      : `outgoingLight = wetPave(outgoingLight, vAt, ${kind === 'pave' ? '1.0' : '0.0'});`;
+      : `${grainy ? 'outgoingLight = padDetail(outgoingLight, vAt);\n' : ''}outgoingLight = wetPave(outgoingLight, vAt, ${kind === 'pave' ? '1.0' : '0.0'});`;
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', `${WET_UNIFORMS}\n${WET_GLSL}\nvoid main() {`)
+      .replace('void main() {', `${WET_UNIFORMS}\n${WET_GLSL}\n${grainy ? PAVE_DETAIL_GLSL : ''}\nvoid main() {`)
       .replace('#include <opaque_fragment>', `${last}\n#include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => `pavement-${kind}`;
+  material.customProgramCacheKey = () => `pavement-${kind}${detail && kind === 'pave' ? '-detail' : ''}`;
   return material;
 }
 

@@ -12,7 +12,7 @@ import { ribbonTriangles } from './ribbon';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
+import { crossRunwayCentre, crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, leadOn, roundCorners, trackDirection, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -94,11 +94,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   /** Materials that dim with the daylight, with their full colour. */
   const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor: number }[] = [];
   /** `floor` is the least the colour dims to after dark: signs are lit from inside. */
-  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2, wets?: 'pave' | 'gravel') => {
-    const basic = new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide });
+  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2, wets?: 'pave' | 'gravel', side: THREE.Side = THREE.DoubleSide) => {
+    const basic = new THREE.MeshBasicMaterial({ map, color: colour, side });
     // Taxiways and aprons darken and mirror the sky when wet (wet.ts); signs keep to the landing light.
     // Taxiways, aprons and their paint rise with the distance, so that the terrain mesh does not stand through them (pavement.ts).
-    const material = wets ? pavementRise(pavementLit(basic, air, wets)) : lampLit(basic, air);
+    const material = wets ? pavementRise(pavementLit(basic, air, wets, map === tarmac)) : lampLit(basic, air);
     lit.push({ material, colour: material.color.clone(), floor });
     return material;
   };
@@ -112,9 +112,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
   // Beside it, yellow on black, the sign that says which taxiway this is.
   // Larger than the real thing (about half as big again), so that the lettering reads from 150 m.
-  const signBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
-  const placeBoard = new THREE.PlaneGeometry(1.8, 1.7).translate(0, 1.95, 0);
-  const directionBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
+  // Each board is two faces, front and back, each drawn from its own side only, so that the lettering reads the right way round
+  // from both (a single two-sided plane shows its picture in mirror image from behind).
+  const twoSided = (w: number, h: number) => mergeGeometries([
+    new THREE.PlaneGeometry(w, h).translate(0, 1.95, 0.03),
+    new THREE.PlaneGeometry(w, h).rotateY(Math.PI).translate(0, 1.95, -0.03),
+  ])!;
+  const signBoard = twoSided(5.6, 1.7);
+  const placeBoard = twoSided(1.8, 1.7);
+  const directionBoard = twoSided(5.6, 1.7);
   const signPost = new THREE.CylinderGeometry(0.08, 0.08, 1.2, 6).translate(0, 0.6, 0);
   const signs = new Map<string, THREE.MeshBasicMaterial>();
   const SIGN_BACK = { hold: '#b3121a', place: '#0b0b0c', direction: '#f2c500' }, SIGN_INK = { hold: '#ffffff', place: '#f2c500', direction: '#0b0b0c' };
@@ -431,15 +437,55 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // How much wider than the taxiway the pavement is at p, and how close it is to meeting the pavement it joins.
       const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => filletWiden(Math.hypot(...metres(t.at, p)) - t.edge, t.r)));
       const level = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t.at, p)) / 25)));
-      const points: THREE.Vector3[] = [], widen: number[] = [];
+      const allPoints: THREE.Vector3[] = [], widen: number[] = [];
       for (const p of densify(path)) {
         const at = ground(p, PAVE.taxiway + (PAVE.taxiwayAtRunway - PAVE.taxiway) * level(p)); // Rising to the runway's own level.
         if (!at) return undefined;
-        points.push(at);
+        allPoints.push(at);
         widen.push(flare(p));
       }
       const half = loose ? 5 : 8;
-      const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean) => {
+      /** The yellow centreline as polylines: the taxiway's own, cut short where it turns onto a runway's or another taxiway's centreline, and the curves that carry it there. */
+      const lineRuns = (): [number, number][][] => {
+        let runs: [number, number][][] = [path];
+        if (loose) return runs;
+        const others = site.data.taxiways.filter(t => t[1] !== whole).map(t => t[1]);
+        const turns: [number, number][][] = [];
+        const total = path.reduce((sum, p, i) => sum + (i ? Math.hypot(...metres(path[i - 1], p)) : 0), 0);
+        if (total < 14) return runs;
+        // Tail first, so that cutting it does not move the head's index.
+        for (const k of [1, 0]) {
+          const main = runs[0];
+          if (!hooked.meets[k] || main.length < 2) continue;
+          const tip = k ? main[main.length - 1] : main[0], inner = k ? main[main.length - 2] : main[1];
+          const [he0, hn0] = metres(inner, tip), len = Math.hypot(he0, hn0);
+          const dir = len ? trackDirection(tip, here, others) : null;
+          if (!dir) continue;
+          const heading: [number, number] = [he0 / len, hn0 / len];
+          const corner = joined.meets[k] ? crossRunwayCentre(tip, heading, here) ?? tip : tip;
+          // A shallow junction turns the way it points; a square one turns both ways.
+          const c = heading[0] * dir[0] + heading[1] * dir[1];
+          const dirs: [number, number][] = Math.abs(c) > 0.35 ? [c > 0 ? dir : [-dir[0], -dir[1]]] : [dir, [-dir[0], -dir[1]]];
+          let leg = 0;
+          const curves: [number, number][][] = [];
+          for (const d of dirs) {
+            const lead = leadOn(corner, heading, d, 22, Math.min(45, total * 0.4));
+            if (!lead) continue;
+            leg = Math.max(leg, lead.leg);
+            curves.push(lead.points);
+          }
+          if (!curves.length) continue;
+          // Keep the straight line up to where the curves begin.
+          const back = (p: [number, number]) => -(metres(corner, p)[0] * heading[0] + metres(corner, p)[1] * heading[1]);
+          const kept = k ? main.filter((p, i) => i < main.length - 1 && back(p) > leg + 0.5) : main.filter((p, i) => i > 0 && back(p) > leg + 0.5);
+          const start = curves[0][0];
+          runs[0] = k ? [...kept, start] : [start, ...kept];
+          for (const curve of curves) turns.push(k ? curve : [...curve].reverse());
+        }
+        return [...runs, ...turns].filter(r => r.length >= 2);
+      };
+      const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean, line?: THREE.Vector3[]) => {
+        const points = line ?? allPoints;
         // The pavement itself: one trapezoid to a stretch, so that it cannot twist at a bend or in a fillet's flare.
         ribbonTriangles(points, points.map((_, i) => width + (flared ? widen[i] : 0)), lift, v => push(kind, v), shapes[kind].i, flared ? offRunway : undefined);
         points.forEach((at, i) => {
@@ -457,7 +503,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);
       if (!loose) {
-        strip('line', 0.22, PAVE.taxiLine, false);
+        for (const run of lineRuns()) {
+          const line: THREE.Vector3[] = [];
+          for (const p of densify(run)) {
+            const at = ground(p, PAVE.taxiway + (PAVE.taxiwayAtRunway - PAVE.taxiway) * level(p));
+            if (!at) return undefined;
+            line.push(at);
+          }
+          strip('line', 0.22, PAVE.taxiLine, false, line);
+        }
         for (const h of holdPoints(joined.path, here)) holdShort(h, half, name);
         // Where this taxiway ends on a named one, say which way each goes.
         if (directions < 14) {
@@ -716,7 +770,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
         else {
           const shape = (c as THREE.Mesh).geometry;
-          if (![mast, sock, beaconShape, floats, standIn, signBoard, placeBoard, signPost, poolShape].includes(shape) && !towerShapes.has(shape)) shape.dispose();
+          if (![mast, sock, beaconShape, floats, standIn, signBoard, placeBoard, directionBoard, signPost, poolShape].includes(shape) && !towerShapes.has(shape)) shape.dispose();
         }
       });
       site.group = undefined;

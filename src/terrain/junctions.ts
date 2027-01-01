@@ -278,3 +278,63 @@ export function holdPoints(path: Pt[], runways: RunwayRect[]): HoldPoint[] {
 
 /** The four yellow lines of a holding position: where each lies, in metres towards the runway, and whether dashed. */
 export const HOLD_LINES = [{ along: -1.6, dashed: false }, { along: -0.8, dashed: false }, { along: 0, dashed: true }, { along: 0.8, dashed: true }];
+
+/** Unit step (east, north) along the runway's or the nearest taxiway's line at a place, or null where there is none within `reach` metres. */
+export function trackDirection(tip: Pt, runways: RunwayRect[], others: Pt[][], reach = 4): Pt | null {
+  // A runway first, if the tip lies on its pavement.
+  for (const r of runways) {
+    const f = frameOf(r), [m, x] = f.of(tip);
+    if (m < -5 || m > f.length + 5 || Math.abs(x) > f.half + reach) continue;
+    const [e, n] = metresFrom(r.a, r.b);
+    return [e / f.length, n / f.length];
+  }
+  let best: { d: number; dir: Pt } | null = null;
+  for (const other of others) {
+    for (let i = 0; i + 1 < other.length; i++) {
+      const [ae, an] = metresFrom(tip, other[i]), [be, bn] = metresFrom(tip, other[i + 1]);
+      const se = be - ae, sn = bn - an, size = se * se + sn * sn;
+      if (!size) continue;
+      const t = Math.max(0, Math.min(1, -(ae * se + an * sn) / size)), d = Math.hypot(ae + se * t, an + sn * t);
+      if (d > reach || (best && d >= best.d)) continue;
+      const length = Math.sqrt(size);
+      best = { d, dir: [se / length, sn / length] };
+    }
+  }
+  return best ? best.dir : null;
+}
+
+/**
+ * The lead-on line of a taxiway's centreline where it turns onto a runway's or another taxiway's centreline (which runs along `dir`, a unit step
+ * east and north, in the direction the line is to turn): a smooth curve (a quadratic Bezier with its corner at `corner`, the place where the two
+ * centrelines cross) with straight legs of about `radius` times the tangent of half the turn, at most `maxLeg` metres. Returns the points from the
+ * taxiway side to the far side, and the distance from the corner back along the taxiway where the curve starts, or null when the turn is too slight
+ * to need a curve. `heading` is the unit step along the taxiway towards the corner.
+ */
+export function leadOn(corner: Pt, heading: Pt, dir: Pt, radius = 22, maxLeg = 45, segments = 8): { points: Pt[]; leg: number } | null {
+  const cos = heading[0] * dir[0] + heading[1] * dir[1];
+  const turn = Math.acos(Math.max(-1, Math.min(1, cos)));
+  if (turn < 0.2) return null;
+  const leg = Math.max(4, Math.min(maxLeg, radius * Math.tan(Math.min(turn, 2.3) / 2)));
+  const start: Pt = [-heading[0] * leg, -heading[1] * leg], end: Pt = [dir[0] * leg, dir[1] * leg];
+  const points: Pt[] = [];
+  for (let k = 0; k <= segments; k++) {
+    const t = k / segments, u = 1 - t;
+    points.push(back(corner, u * u * start[0] + t * t * end[0], u * u * start[1] + t * t * end[1]));
+  }
+  return { points, leg };
+}
+
+/** Where a line from `tip` along `heading` (unit east, north) crosses a runway's centreline, if it does ahead of the tip. */
+export function crossRunwayCentre(tip: Pt, heading: Pt, runways: RunwayRect[]): Pt | null {
+  for (const r of runways) {
+    const f = frameOf(r), [m, x] = f.of(tip);
+    if (m < -5 || m > f.length + 5 || Math.abs(x) > f.half + 4) continue;
+    const [e, n] = metresFrom(r.a, r.b), u: Pt = [e / f.length, n / f.length], v: Pt = [-u[1], u[0]];
+    const across = heading[0] * v[0] + heading[1] * v[1];
+    if (Math.abs(across) < 0.05) return null;
+    const t = -x / across;
+    if (t < -1) return null;
+    return back(tip, heading[0] * Math.max(0, t), heading[1] * Math.max(0, t));
+  }
+  return null;
+}

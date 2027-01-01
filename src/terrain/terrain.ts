@@ -871,14 +871,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #ifndef LITE
       // Open country the data calls shrub, tundra or fen: dwarf birch, willow and tussocks, each a small
       // lit dome with a dark gap between, so that remote ground has relief where the picture has none.
-      float scrub = (gShrub + gTundra * 0.45 + gFen * 0.2 + gBlack * 0.15) * vSure * (1.0 - smoothstep(500.0, 2500.0, far));
+      float wild = (gShrub + gTundra * 0.45 + gFen * 0.2 + gBlack * 0.15) * vSure * (1.0 - smoothstep(500.0, 2500.0, far));
+      float scrub = wild;
       // Meadow, willow and low brush that the picture shows green but no woods stand on: the same domes, so that the ground
       // a few hundred metres below the wing is not a blur of the satellite's own pixels.
       float meadow = max(green, vLeaf * vSure) * (1.0 - built) * (1.0 - clamp(crowns + canopy, 0.0, 1.0)) * smoothstep(80.0, 300.0, far) * (1.0 - smoothstep(1500.0, 4500.0, far));
-      scrub = max(scrub, meadow * 0.75) * (1.0 - snow) * (1.0 - steep);
       // Low brush and tussocks in two sizes of patch, each dome its own size and tone, laid on the slope so that they
       // stay round on a hillside, and on a lattice of the class's own so that no grid shows.
-      vec2 bushP = onSlope + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 1.7;
+      // The places are bent by a wide, soft noise as well as a fine one (by about the size of a dome), so that the lattice does not show as rows of
+      // rings from above; and the meadow's domes come in drifts of their own, thick in places and thin in others, not evenly over the field.
+      vec2 bushP = onSlope + (vec2(grain(vAt.xz / 23.0 + 3.0), grain(vAt.zx / 23.0 + 9.0)) - 0.5) * 6.5 + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 1.7;
+      meadow *= 0.3 + 0.7 * smoothstep(0.3, 0.7, grain(vAt.xz / 47.0 + 13.0) * 0.6 + grain(vAt.zx / 19.0) * 0.4);
+      scrub = max(wild, meadow * 0.75) * (1.0 - snow) * (1.0 - steep);
       float bushAAa = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 3.0)));
       float bushAAb = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 7.0)));
       float bushBig = smoothstep(0.42, 0.58, grain(vAt.xz / 120.0) * 0.6 + grain(vAt.zx / 37.0) * 0.4);

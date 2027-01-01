@@ -18,9 +18,13 @@ export function strength(sunUp: number, dull: number, aglFt: number): number {
   return Math.max(0, Math.min(1, (0.85 - dull) / 0.3)) * sun * height;
 }
 
-/** Three soft copies, each seen through a slightly different sun: sharp where the aircraft touches the ground, blurred further up. */
-const BLUR: [number, number][] = [[0.09, 0], [-0.045, 0.078], [-0.045, -0.078]];
-const PER_COPY = 0.19;
+/**
+ * One copy of the aircraft's outline carried down the sun's rays. (It was three, each seen through a slightly different sun, to blur it: on
+ * a tall aircraft the three landed a metre apart and showed as stacked, stair-stepped ghosts of the wing and tail. The real sun's penumbra
+ * is a centimetre for every metre of height, so a single outline is the truer picture; the softness comes from the contact shadow below.)
+ */
+const BLUR: [number, number][] = [[0, 0]];
+const PER_COPY = 0.4;
 /**
  * Contact shadow: the skylight that the aircraft shuts out from the ground just under it. Each part is
  * carried straight down, darkest where it nearly touches (a nacelle, the belly, a gear door) and gone
@@ -29,10 +33,26 @@ const PER_COPY = 0.19;
 export const CONTACT_HEIGHT = 2.8;
 /** How dark the contact shadow is, as a share of full, for a part this high (metres) over the ground; `reach` is the height it fades out at, more for a bigger aircraft. */
 export const contactDark = (height: number, reach = CONTACT_HEIGHT) => Math.max(0, Math.min(1, 1 - Math.max(0, height) / reach)) ** 1.2;
-const CONTACT: [number, number][] = [[1.6, 1.1], [-1.6, -1.1]];
-const CONTACT_PER_COPY = 0.62;
+const CONTACT: [number, number][] = [[0, 0]];
+const CONTACT_PER_COPY = 0.5;
+/** The soft dark ellipse under the fuselage: how dark at most, and its width as a share of the aircraft's length (within limits, in metres). */
+const BLOB_DARK = 0.42, BLOB_WIDTH = 0.16, BLOB_MIN = 1.7, BLOB_MAX = 6.5;
+
+/** The size of the contact blob for an aircraft this long, as its half-length and half-width in metres. */
+export function blobSize(length: number): [number, number] {
+  return [length * 0.5, Math.max(BLOB_MIN, Math.min(BLOB_MAX, length * BLOB_WIDTH)) * 0.5 + length * 0.04];
+}
 /** The drawn ground lies this far above the terrain's height, under the runway's surfacing. */
 const LIFT = 0.6;
+
+/** Whether a part sits inside something that casts no shadow (the pilot, the cabin). */
+const isNoShadow = (node: THREE.Object3D, ancestor: THREE.Object3D) => {
+  for (let n: THREE.Object3D | null = node; n; n = n.parent) {
+    if (n.userData.noShadow) return true;
+    if (n === ancestor) break;
+  }
+  return false;
+};
 
 const isInside = (node: THREE.Object3D, ancestor: THREE.Object3D) => {
   for (let n: THREE.Object3D | null = node; n; n = n.parent) if (n === ancestor) return true;
@@ -116,6 +136,27 @@ export function createAircraftShadow(air: Atmosphere) {
     return new THREE.CanvasTexture(c);
   })();
   const spotMaterial = new THREE.MeshBasicMaterial({ map: spot, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0 });
+  // One soft ellipse under the fuselage and gear: the sky the airframe shuts out of the ground beneath it, whatever the sun does.
+  const blobMap = (() => {
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 128;
+    const g = c.getContext('2d')!;
+    const image = g.createImageData(64, 128);
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+      // A rounded box, softest at the rim, darkest along the middle (a long ridge under the fuselage).
+      const u = Math.abs((x + 0.5) / 32 - 1), v = Math.abs((y + 0.5) / 64 - 1);
+      const d = Math.max(0, 1 - (v ** 4 + u ** 2) ** 0.5);
+      image.data.set([0, 0, 0, Math.round(255 * Math.min(1, d * 1.6) ** 1.5)], (y * 64 + x) * 4);
+    }
+    g.putImageData(image, 0, 0);
+    return new THREE.CanvasTexture(c);
+  })();
+  const blobMaterial = new THREE.MeshBasicMaterial({ map: blobMap, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0 });
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), blobMaterial);
+  blob.renderOrder = 1;
+  blob.visible = false;
+  root.add(blob);
+  let blobFrom = { z: 0, half: [4, 1] as [number, number] };
   const spots: THREE.Mesh[] = [];
   const unit = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const scratch = new THREE.Vector3();
@@ -125,6 +166,20 @@ export function createAircraftShadow(air: Atmosphere) {
     /** Copies the aircraft's parts into shadow casters. */
     use(source: THREE.Object3D, wheels: [number, number, number][], contactReach = CONTACT_HEIGHT) {
       reach.value = contactReach;
+      // The fuselage's length and where it lies: from the parts that cast shadows (not lamps, glass or glare).
+      {
+        source.updateWorldMatrix(true, true);
+        const inverse = new THREE.Matrix4().copy(source.matrixWorld).invert(), box = new THREE.Box3(), corner = new THREE.Vector3();
+        source.traverse(o => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh || !m.geometry || isNoShadow(o, source) || m.material instanceof THREE.MeshBasicMaterial || (m.material as THREE.Material).transparent) return;
+          m.geometry.computeBoundingBox();
+          const b = m.geometry.boundingBox!, to = new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld);
+          for (let i = 0; i < 8; i++) box.expandByPoint(corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(to));
+        });
+        const length = box.isEmpty() ? 8 : box.max.z - box.min.z;
+        blobFrom = { z: box.isEmpty() ? 0 : (box.max.z + box.min.z) / 2, half: blobSize(Math.min(length, 60)) };
+      }
       for (const c of copies) root.remove(c);
       pairs = [];
       copies = [...materials, ...contact].map(material => {
@@ -177,6 +232,7 @@ export function createAircraftShadow(air: Atmosphere) {
     update(position: THREE.Vector3, attitude: THREE.Quaternion, height: number, power: number, soft = true, ambient = 0) {
       const shaded = ambient > 0.01 && soft;
       root.visible = (power > 0.01 || shaded) && copies.length > 0;
+      blob.visible = false;
       if (!root.visible) return;
       ground.value = height;
       // Seen from the cockpit, one copy at a time is enough.
@@ -210,6 +266,16 @@ export function createAircraftShadow(air: Atmosphere) {
         s.scale.set(width, 1, width * 1.9);
       }
       spotMaterial.opacity = 0.5 * Math.max(0.35, power) * near;
+      // The blob lies under the fuselage while the aircraft is close to the ground, and fades out as it climbs.
+      const lift = Math.max(0, position.y - height), close = Math.max(0, 1 - lift / (reach.value * 2.2));
+      if (shaded && close > 0.02) {
+        blob.visible = true;
+        scratch.set(0, 0, blobFrom.z).applyQuaternion(attitude).add(position);
+        blob.position.set(scratch.x, height + LIFT + 0.01, scratch.z);
+        blob.rotation.y = yaw;
+        blob.scale.set(blobFrom.half[1] * 2, 1, blobFrom.half[0] * 2);
+        blobMaterial.opacity = BLOB_DARK * ambient * close;
+      }
     },
   };
 }

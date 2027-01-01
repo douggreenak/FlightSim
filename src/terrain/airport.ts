@@ -168,17 +168,23 @@ export function boardCell(n: number): [number, number, number, number] {
   return [col / 3, 1 - (row + 1) / 4, (col + 1) / 3, 1 - row / 4];
 }
 
-const weathering = new Map<number, { chips: Float32Array; grime: Float32Array }>();
+const weathering = new Map<number, { chips: Float32Array; grime: Float32Array; speck: Float32Array }>();
 
 /** The chips and grime that wear every runway marking alike: the lines and the numbers share them. */
 function wear(size: number, i: number) {
   let fields = weathering.get(size);
-  if (!fields) weathering.set(size, fields = { chips: noiseField(size, 96, 41), grime: noiseField(size, 8, 57) });
-  return paintFade(fields.chips[i], fields.grime[i]);
+  if (!fields) weathering.set(size, fields = { chips: noiseField(size, 64, 41), grime: noiseField(size, 8, 57), speck: noiseField(size, 128, 43) });
+  return paintFade(fields.chips[i] * 0.5 + fields.speck[i] * 0.5, fields.grime[i]);
 }
 
-/** How much of the paint's brightness is left where the noise says it has chipped or gone grimy. */
-export const paintFade = (chip: number, grime: number) => (chip < 0.3 ? 0.55 : 1) * (1 - Math.max(0, grime - 0.45) * 0.45);
+/**
+ * How much of the paint's brightness is left where the noise says it has chipped or gone grimy. Gentle and smooth (the
+ * paint never drops below about 0.78 of white): hard, dark blotches read as mould from a few hundred metres, not as wear.
+ */
+export const paintFade = (chip: number, grime: number) => {
+  const t = Math.max(0, Math.min(1, (0.4 - chip) / 0.16));
+  return (1 - 0.14 * t * t * (3 - 2 * t)) * (1 - Math.max(0, grime - 0.45) * 0.22);
+};
 
 /** Runway paint: chalky, grimy and chipped, repeating every 12 m. */
 function paintwork() {
@@ -224,7 +230,7 @@ function lettering(text: string) {
     image.data[i * 4 + 1] *= worn;
     image.data[i * 4 + 2] *= worn;
     // Where the paint has chipped through, the pavement shows.
-    image.data[i * 4 + 3] *= worn < 0.6 ? 0.7 : 1;
+    image.data[i * 4 + 3] *= Math.min(1, 0.8 + (worn - 0.82) * 1.6);
   }
   s.putImageData(image, 0, 0);
   const t = new THREE.CanvasTexture(soft);
@@ -233,22 +239,55 @@ function lettering(text: string) {
   return t;
 }
 
-/** Black rubber laid down where wheels touch, fading at both ends. */
-function rubber() {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 512;
-  const g = c.getContext('2d')!;
+/**
+ * Black rubber laid down where wheels touch, a picture 16 m across by 490 m long: two bands either side of the centreline,
+ * thin at both ends and densest in the middle (about 370 m in, where most aircraft touch down), made of many short smears along the roll that overlap and darken.
+ * Where the paint crosses them they show through it a little, as they do on a real runway.
+ */
+export function rubberField(across = 128, along = 1024): Uint8ClampedArray {
   let seed = 17;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 260; i++) {
-    const side = i % 2 ? 40 : 88, x = side + (random() - 0.5) * 26, y = 60 + random() * 320, len = 30 + random() * 120;
-    const streak = g.createLinearGradient(0, y, 0, y + len);
-    streak.addColorStop(0, 'rgba(8,8,10,0)');
-    streak.addColorStop(0.5, `rgba(8,8,10,${0.05 + random() * 0.1})`);
-    streak.addColorStop(1, 'rgba(8,8,10,0)');
-    g.fillStyle = streak;
-    g.fillRect(x, y, 1 + random() * 3, len);
+  const dark = new Float32Array(across * along);
+  const mPerX = 16 / across, mPerY = 490 / along;
+  for (let n = 0; n < 2600; n++) {
+    // Along the zone, more in the middle than at the ends.
+    const t = Math.min(1, Math.max(0, (random() + random() + random()) / 3 * 1.0 + (random() - 0.5) * 0.15));
+    const track = random() < 0.5 ? -1 : 1;
+    // Two groups of tyres a side (the main gear's bogie and the lighter aircraft's wheel), a couple of metres wide each.
+    const centre = 8 + track * (random() < 0.6 ? 3.4 : 1.5), x = (centre + (random() - 0.5) * 2.6) / mPerX;
+    const y = t * along, len = (3 + random() * 14) / mPerY, width = (0.08 + random() * 0.3) / mPerX;
+    const strength = 0.05 + random() * 0.09;
+    for (let j = 0; j < len; j++) {
+      const v = Math.sin((j / len) * Math.PI) ** 0.5, yy = Math.round(y + j);
+      if (yy < 0 || yy >= along) continue;
+      for (let i = Math.floor(x - width); i <= Math.ceil(x + width); i++) {
+        if (i < 0 || i >= across) continue;
+        dark[yy * across + i] += strength * v * Math.max(0, 1 - Math.abs(i + 0.5 - x) / (width + 0.6));
+      }
+    }
   }
+  // A broad soft wash under the streaks, where many touchdowns smear the surface.
+  const out = new Uint8ClampedArray(across * along * 4);
+  for (let j = 0; j < along; j++) {
+    const along01 = j / along, zone = Math.sin(Math.min(1, along01 * 1.05) * Math.PI) ** 1.4;
+    for (let i = 0; i < across; i++) {
+      const x = (i + 0.5) * mPerX - 8, band = Math.exp(-(((Math.abs(x) - 2.6) / 2.4) ** 2));
+      const k = j * across + i, a = Math.min(0.5, dark[k] * 1.0 + 0.05 * band * zone);
+      out.set([10, 10, 12, Math.round(a * 255)], k * 4);
+    }
+  }
+  return out;
+}
+
+/** The rubber picture as a texture. */
+function rubber() {
+  const across = 128, along = 1024;
+  const c = document.createElement('canvas');
+  c.width = across; c.height = along;
+  const g = c.getContext('2d')!;
+  const image = g.createImageData(across, along);
+  image.data.set(rubberField(across, along));
+  g.putImageData(image, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 16;
@@ -348,6 +387,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const group = new THREE.Group();
   const lamp = glow();
   const painted = paintwork();
+  const marks = rubber();
   const rough = gravel();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor?: number }[] = [];
   const atlas = boardAtlas();
@@ -387,7 +427,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       mesh.geometry.dispose();
       if (child instanceof THREE.Mesh && mesh.material !== stubs && mesh.material !== lens) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture && material.map !== atlas) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture && material.map !== atlas && material.map !== marks) material.map?.dispose();
         material.dispose();
       }
     }
@@ -443,7 +483,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             const basic = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, forceSinglePass: true, ...extra });
             // Pavement and its paint take on rain and ice, snow glitters; boards, banks and gravel keep to the landing light (gravel only darkens).
             const material = map === snowTexture ? pavementLit(basic, air, 'snow') : map === rough ? pavementLit(basic, air, 'gravel')
-              : map && map !== atlas ? pavementLit(basic, air, 'pave') : lampLit(basic, air);
+              : map && map !== atlas ? pavementLit(basic, air, 'pave', map === tarmac) : lampLit(basic, air);
             surfaces.push({ material, colour: material.color.clone(), floor });
             group.add(new THREE.Mesh(shape, material));
           };
@@ -503,7 +543,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
               if (e) worn.add(8, -8, length - 130, length - 620);
               else worn.add(-8, 8, 130, 620);
             });
-            surface(worn.geometry(), rubber(), { transparent: true, depthWrite: false });
+            surface(worn.geometry(), marks, { transparent: true, depthWrite: false });
             surface(stripes.geometry(), painted);
           }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.

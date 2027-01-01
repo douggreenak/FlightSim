@@ -21,20 +21,28 @@ function toBytes(field: Float32Array, spread: number): Uint8Array {
   return Uint8Array.from(field, v => Math.max(0, Math.min(255, Math.round((0.5 + (v - mean) * k) * 255))));
 }
 
-/** Blades and needles: short thin strokes in every direction, light and dark, drawn onto a wrapping square, over soft clumps. */
+/**
+ * Blades and needles: thin strokes in every direction, light and dark, drawn onto a wrapping square over soft clumps. Each stroke is laid
+ * with its weight shared between the pixels it crosses (not rounded to one), so that it stays a clean, narrow line and a close-up read
+ * shows sharp blades instead of soft dots. A few lean over in an arc, as grass does, and the dark ones are shadow between the blades.
+ */
 export function grassField(size = LAND_SIZE): Float32Array {
   const random = generator(101);
   const out = new Float32Array(size * size);
   const clumps = noiseField(size, 8, 31);
-  for (let i = 0; i < out.length; i++) out[i] = (clumps[i] - 0.5) * 0.6;
-  for (let n = 0; n < size * size / 20; n++) {
-    const x0 = random() * size, y0 = random() * size, a = random() * Math.PI * 2, len = 5 + random() * 9;
-    const tone = random() < 0.5 ? -1 : 1, bright = (0.5 + random() * 0.5) * tone;
-    for (let t = 0; t <= len; t += 0.7) {
-      // A blade is widest in the middle and thin at the tip.
-      const x = x0 + Math.cos(a) * t + Math.sin(a) * 0.00015 * t * t, y = y0 + Math.sin(a) * t;
-      const fade = Math.sin((t / len) * Math.PI);
-      out[wrap(Math.round(y), size) * size + wrap(Math.round(x), size)] += bright * fade * 0.55;
+  for (let i = 0; i < out.length; i++) out[i] = (clumps[i] - 0.5) * 0.5;
+  const splat = (x: number, y: number, v: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) out[wrap(yi + j, size) * size + wrap(xi + i, size)] += v * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+  };
+  for (let n = 0; n < size * size / 14; n++) {
+    const x0 = random() * size, y0 = random() * size, a = random() * Math.PI * 2, len = 6 + random() * 11, bend = (random() - 0.5) * 0.05;
+    const tone = random() < 0.5 ? -1 : 1, bright = (0.55 + random() * 0.45) * tone;
+    for (let t = 0; t <= len; t += 0.5) {
+      // A blade is widest near the foot and thin at the tip.
+      const turn = a + bend * t;
+      const x = x0 + Math.cos(turn) * t, y = y0 + Math.sin(turn) * t;
+      splat(x, y, bright * Math.sin(Math.min(1, t / len) * Math.PI * 0.85 + 0.2) * 0.42);
     }
   }
   return out;

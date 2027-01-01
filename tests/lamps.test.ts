@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lampHaze, paintFade } from '../src/terrain/airport';
+import { lampHaze, paintFade, rubberField } from '../src/terrain/airport';
 import { lampDraw, lampWaver } from '../src/terrain/lamps';
 
 describe('runway lamps in haze', () => {
@@ -19,10 +19,41 @@ describe('runway lamps in haze', () => {
 });
 
 describe('runway paint wear', () => {
-  it('is full-bright where clean and dimmed where chipped or grimy', () => {
+  it('is full-bright where clean and only gently dimmed where chipped or grimy', () => {
     expect(paintFade(0.8, 0.2)).toBe(1);
-    expect(paintFade(0.1, 0.2)).toBeCloseTo(0.55);
-    expect(paintFade(0.8, 0.95)).toBeLessThan(0.85);
+    expect(paintFade(0.1, 0.2)).toBeGreaterThan(0.8);
+    expect(paintFade(0.1, 0.2)).toBeLessThan(0.9);
+    expect(paintFade(0.8, 0.95)).toBeLessThan(1);
+    expect(paintFade(0.1, 0.95)).toBeGreaterThan(0.7);
+  });
+  it('changes smoothly with the chip noise (no hard-edged blotches)', () => {
+    let last = paintFade(0, 0.2);
+    for (let c = 0.01; c <= 1; c += 0.01) {
+      const now = paintFade(c, 0.2);
+      expect(Math.abs(now - last)).toBeLessThan(0.02);
+      last = now;
+    }
+  });
+});
+
+describe('rubber in the touchdown zone', () => {
+  const across = 64, along = 256, field = rubberField(across, along);
+  const alpha = (j: number, i: number) => field[(j * across + i) * 4 + 3];
+  it('lies in the wheel tracks, more in the middle of the zone than at its ends, and not at the outer edge', () => {
+    let middle = 0, ends = 0, edge = 0;
+    for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) {
+      const a = alpha(j, i);
+      if (j > along * 0.35 && j < along * 0.65) middle += a; else if (j < along * 0.1 || j > along * 0.9) ends += a;
+      if (i < 2 || i >= across - 2) edge += a;
+    }
+    expect(middle / (along * 0.3)).toBeGreaterThan((ends / (along * 0.2)) * 2);
+    expect(edge).toBeLessThan(middle * 0.02);
+  });
+  it('is faint enough to read as wear, never a black slab', () => {
+    let top = 0;
+    for (let k = 3; k < field.length; k += 4) top = Math.max(top, field[k]);
+    expect(top).toBeLessThanOrEqual(128);
+    expect(top).toBeGreaterThan(40);
   });
 });
 

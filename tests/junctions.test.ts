@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossingAt, filletStops, filletWiden, finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, roundCorners, type RunwayRect } from '../src/terrain/junctions';
+import { crossRunwayCentre, crossingAt, leadOn, trackDirection, filletStops, filletWiden, finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, roundCorners, type RunwayRect } from '../src/terrain/junctions';
 import airports from '../public/data/airports.json';
 import aeroway from '../public/data/aeroway.json';
 
@@ -219,5 +219,48 @@ describe('splitAtRunways', () => {
     const f = frameOf(rect), part = out[0];
     expect(Math.abs(f.of(part[0])[1])).toBeGreaterThan(14);
     expect(Math.abs(f.of(part[part.length - 1])[1])).toBeGreaterThan(14);
+  });
+});
+
+describe('lead-on lines', () => {
+  const metresBetween = (a: [number, number], b: [number, number]): [number, number] => [(b[1] - a[1]) * M * Math.cos((64 * Math.PI) / 180), (b[0] - a[0]) * M];
+
+  it('finds the runway direction under a taxiway end, and the nearest taxiway elsewhere', () => {
+    const [e, n] = trackDirection(at(14, 500), [runway], [])!;
+    expect(e).toBeCloseTo(0, 2);
+    expect(n).toBeCloseTo(1, 2);
+    const side = trackDirection(at(200, 0), [], [[at(150, 0), at(250, 0)]])!;
+    expect(side[0]).toBeCloseTo(1, 2);
+    expect(trackDirection(at(200, 30), [], [[at(150, 0), at(250, 0)]])).toBeNull();
+  });
+
+  it('finds where a taxiway heading at the runway crosses its centreline', () => {
+    const corner = crossRunwayCentre(at(15, 500), [-0.8, 0.6], [runway])!;
+    const [, x] = frameOf(runway).of(corner);
+    expect(Math.abs(x)).toBeLessThan(0.1);
+  });
+
+  it('curves smoothly from the taxiway onto the other line, tangent to both', () => {
+    const corner = at(0, 500), heading: [number, number] = [-1, 0], dir: [number, number] = [0, 1];
+    const lead = leadOn(corner, heading, dir)!;
+    expect(lead.leg).toBeGreaterThan(10);
+    const pts = lead.points.map(p => metresBetween(corner, p));
+    // It starts on the taxiway's line, behind the corner, and ends on the runway's line, ahead of it.
+    expect(pts[0][1]).toBeCloseTo(0, 3);
+    expect(pts[0][0]).toBeGreaterThan(0);
+    const last = pts[pts.length - 1];
+    expect(last[0]).toBeCloseTo(0, 3);
+    expect(last[1]).toBeGreaterThan(0);
+    // Its first step runs along the taxiway and its last along the runway.
+    expect(Math.abs(pts[1][1] - pts[0][1])).toBeLessThan(Math.abs(pts[1][0] - pts[0][0]) * 0.5);
+    const n = pts.length;
+    expect(Math.abs(pts[n - 1][0] - pts[n - 2][0])).toBeLessThan(Math.abs(pts[n - 1][1] - pts[n - 2][1]) * 0.5);
+    // The turn never cuts the corner tighter than the straight legs allow: it stays inside the legs' triangle.
+    for (const [x, y] of pts) { expect(x).toBeGreaterThanOrEqual(-0.01); expect(y).toBeGreaterThanOrEqual(-0.01); }
+  });
+
+  it('leaves a line that is already straight alone, and bounds the legs of a hairpin', () => {
+    expect(leadOn(at(0, 0), [0, 1], [0, 1])).toBeNull();
+    expect(leadOn(at(0, 0), [1, 0], [-1, 0.05])!.leg).toBeLessThanOrEqual(45);
   });
 });
