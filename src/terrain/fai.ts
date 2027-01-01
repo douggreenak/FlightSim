@@ -325,7 +325,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     // The ground under every stand and tank first: a half-built field would be built a second time over itself.
     const tankAt = field.tanks.map(([lat, lon]) => heightAt({ lat, lon })), fuelAt = field.fuel.map(([lat, lon]) => heightAt({ lat, lon }));
     if ([...tankAt, ...fuelAt].includes(null)) return false;
-    field.group.add(...out.meshes());
+    // A field with a fuel stand but no buildings gathers nothing: add() with no argument is an error in three.js.
+    for (const mesh of out.meshes()) field.group.add(mesh);
     for (const [k, [lat, lon, radius]] of field.tanks.entries()) {
       const y = tankAt[k]!;
       // A steel tank: a drum a little taller than it is wide (12 m at most), a paler top, standing on its ring wall.
