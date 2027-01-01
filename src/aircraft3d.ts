@@ -408,21 +408,20 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       m.normalScale.setScalar(0.7);
     }
     if (info.dirt && !lowDetail) {
-      // Gravel and dust, where the paint is old, tiled over the picture; and weathering made in the shader from the position on
-      // the aircraft (so it needs no texture coordinates): panel seams with rivets, shade where the surface turns down or near the
-      // ground, and sooty exhaust and oil streaks along the belly behind the engine.
-      const dust = texture('c172p-Models-dirt.webp');
-      m.color.multiplyScalar(0.88);
+      // Weathering made in the shader from the position on the aircraft (so it needs no texture coordinates): panel seams with
+      // rivets, shade where the surface turns down or near the ground, baked-look ambient occlusion where struts, wheel pants and
+      // the wing root meet the skin, and a faint road-dust wear. The wear is a smooth, low-frequency mask streaked along the
+      // airflow (no picture, so no hard-edged dither), it fades out with distance and keeps the wing top clean; the sooty
+      // exhaust and oil streaks run along the belly behind the engine.
+      m.color.multiplyScalar(0.92);
       m.userData.gloss = true;
       m.onBeforeCompile = shader => {
-        shader.uniforms.dust = { value: dust };
         shader.uniforms.dustAmount = grime;
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 vSkin;\nvarying vec3 vSkinN;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = position;\nvSkinN = normal;');
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>
-          uniform sampler2D dust;
           uniform float dustAmount;
           varying vec3 vSkin;
           varying vec3 vSkinN;
@@ -430,13 +429,18 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
           float skinNoise(vec2 p) {
             vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             return mix(mix(skinHash(i), skinHash(i + vec2(1, 0)), f.x), mix(skinHash(i + vec2(0, 1)), skinHash(i + vec2(1, 1)), f.x), f.y);
-          }`)
+          }
+          // Ambient occlusion around a contact point: 1 far away, less near it.
+          float skinContact(vec3 p, vec3 at, vec3 size, float strength) {
+            vec3 d = (p - at) / size;
+            return 1.0 - strength * exp(-dot(d, d));
+          }
+          `)
           .replace('#include <map_fragment>', `#include <map_fragment>
-          vec4 grit = texture2D(dust, vMapUv * 7.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, grit.rgb * 1.3, grit.a * dustAmount);
           {
             vec3 sn = normalize(vSkinN), an = abs(sn);
-            float near = 1.0 - smoothstep(5.0, 16.0, length(vViewPosition));
+            float reach = length(vViewPosition);
+            float near = 1.0 - smoothstep(5.0, 16.0, reach);
             // Coordinates across the surface the part mostly faces: top and bottom by (x, z), sides by (z, y), ends by (x, y).
             vec2 uv2 = an.y >= an.x && an.y >= an.z ? vSkin.xz : an.x >= an.z ? vSkin.zy : vSkin.xy;
             vec2 cell = vec2(0.62, 0.43), g = uv2 / cell;
@@ -448,14 +452,30 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
             float rivet = 1.0 - smoothstep(0.0016, 0.0016 + 1.2 * fw, length(vec2((fract(along / 0.045) - 0.5) * 0.045, across)));
             diffuseColor.rgb *= 1.0 - near * (0.2 * seam + 0.28 * rivet);
             // Shade: surfaces that look down, and the lowest parts (wheel pants, strut roots) near the ground.
-            float ao = mix(0.7, 1.0, smoothstep(-0.9, 0.35, sn.y)) * mix(0.78, 1.0, smoothstep(-1.36, -0.85, vSkin.y));
+            float ao = mix(0.72, 1.0, smoothstep(-0.9, 0.35, sn.y)) * mix(0.8, 1.0, smoothstep(-1.36, -0.85, vSkin.y));
+            // Contact shadow where the parts meet the skin (the model's own coordinates, metres; the nose is at -z, the ground at y -1.36):
+            // the lift struts at the wing and at the fuselage, the wheel pants at their legs, the wing root at the cabin.
+            vec3 q = vec3(abs(vSkin.x), vSkin.y, vSkin.z);
+            vec3 strutLow = vec3(0.46, -0.76, -0.25), strutHigh = vec3(2.2, 0.4, 0.1);
+            ao *= 1.0 - 0.32 * exp(-dot(q - strutLow, q - strutLow) / 0.05) - 0.32 * exp(-dot(q - strutHigh, q - strutHigh) / 0.06);
+            ao *= skinContact(q, vec3(1.1, -0.95, 0.62), vec3(0.14, 0.1, 0.26), 0.35) * skinContact(q, vec3(0.5, -0.82, 0.62), vec3(0.18, 0.12, 0.26), 0.3);
+            ao *= skinContact(q, vec3(0.0, -1.0, -1.0), vec3(0.14, 0.12, 0.22), 0.3);
             diffuseColor.rgb *= ao;
+            // Wear: broad, soft patches of road dust, streaked along the airflow (the long axis of the aircraft); more on the lower
+            // surfaces and the leading edges, none on top of the wing; it fades out beyond a few metres and thins to nothing far away.
+            float lateral = vSkin.x * 1.3 + vSkin.y * 1.3;
+            float blotch = skinNoise(vec2(lateral * 1.7, vSkin.z * 0.35)) * 0.6 + skinNoise(vec2(lateral * 4.5 + 9.0, vSkin.z * 0.9)) * 0.4;
+            float wear = smoothstep(0.48, 0.9, blotch);
+            float facing = smoothstep(0.55, 0.92, sn.y);
+            float worn = wear * mix(1.0, 0.12, facing) * mix(1.0, 1.5, 1.0 - smoothstep(-0.6, 0.2, sn.y)) * (1.0 - smoothstep(8.0, 24.0, reach));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.56, 0.54, 0.5), clamp(worn * dustAmount * 0.9, 0.0, 0.26));
             // Exhaust soot along the belly behind the engine, a little to the right; oil under the cowl.
             float belly = 1.0 - smoothstep(-0.6, 0.0, sn.y);
-            float streak = skinNoise(vec2(vSkin.x * 14.0, vSkin.z * 2.2)) * 0.6 + skinNoise(vec2(vSkin.x * 40.0, vSkin.z * 5.0)) * 0.4;
+            float streak = skinNoise(vec2(vSkin.x * 7.0, vSkin.z * 1.1)) * 0.6 + skinNoise(vec2(vSkin.x * 20.0, vSkin.z * 2.5)) * 0.4;
             float soot = belly * smoothstep(-1.15, -0.8, vSkin.z) * (1.0 - smoothstep(0.0, 1.4, vSkin.z)) * exp(-((vSkin.x - 0.16) / 0.3) * ((vSkin.x - 0.16) / 0.3));
             float oil = belly * smoothstep(-1.5, -1.0, vSkin.z) * (1.0 - smoothstep(-0.8, -0.5, vSkin.z)) * exp(-((vSkin.x + 0.05) / 0.25) * ((vSkin.x + 0.05) / 0.25));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.14, 0.12), clamp(soot * (0.25 + 0.75 * streak) * 0.55 + oil * streak * 0.35, 0.0, 0.7));
+            float fade = 1.0 - smoothstep(10.0, 28.0, reach);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.14, 0.12), clamp((soot * (0.35 + 0.65 * streak) * 0.5 + oil * streak * 0.3) * fade, 0.0, 0.6));
           }`);
       };
     }
@@ -1272,6 +1292,11 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const child of group.children) if (child.userData.cabinCopy) child.visible = !on;
     // The outside model's own cabin, panel and trim would draw over the real thing at the same place.
     for (const n of [4, 5, 6]) if (outside?.materials[n]) outside.materials[n].visible = !on;
+    // The cockpit model carries its own copy of the skin (fuselage, wing, tail), at the very same place as the outside model's:
+    // drawn together, the two flicker through each other (a hard-edged mottle). The outside paint is the one seen.
+    inside?.list.forEach((info, i) => {
+      if (!info.glass && !info.decal && info.map?.includes('Liveries')) inside!.materials[i].visible = !on;
+    });
     // The propeller is turned and blurred on the outside model; the cockpit's copy is for the view from the seat.
     for (const name of ['propeller', 'disc']) {
       const node = inside?.parts.get(name)?.node;
@@ -1377,7 +1402,6 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.stern.position.copy(home).applyMatrix4(swung);
       // The Lycoming turns clockwise as the pilot sees it; the model's axis points at the pilot, so a positive turn is anticlockwise.
       model.turn('propeller', -spin);
-      model.turn('disc', -spin);
       // Slow blades are drawn as blades; the faster they go, the more they blur into a disc.
       const look = propLook(m.rpm);
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
@@ -1473,13 +1497,18 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     lampLens();
     const frame = windscreenFrame(kit);
     seat.push(frame);
-    cockpit.add(seatBelts(kit), frame, fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
+    // The belts and the fittings (roof visors, dome light) are made for the eye inside the cabin: from outside their roof ends
+    // would poke up through the wing and roof as dark ovals and straps.
+    const belts = seatBelts(kit);
+    seat.push(belts, fittings.group);
+    cockpit.add(belts, frame, fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
     cockpit.add(fuelSelector(kit));
     cockpit.add(seatDetails(kit));
     const wheel = b.parts.get('anim15')?.node;
     if (wheel) cockpit.add(trimWheelIndex(kit, wheel));
     pedalFittings(kit, ['anim31', 'anim32'].flatMap(n => { const node = b.parts.get(n)?.node; return node ? [node] : []; }));
-    // The spinning blades are a translucent blur: clearly a disc, with the background seen through it.
+    // The spinning blades are a translucent blur: clearly a disc, with the background seen through it (the outside model's own
+    // disc stays hidden: the code-drawn one in `src/propBlur.ts` replaces it there).
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
