@@ -9,6 +9,8 @@ export interface Motion {
   /** The marker beacon overhead while its signal is keyed on. */
   marker?: 'OM' | 'MM' | 'IM' | null;
   aileron: number; elevator: number; rudder: number;
+  /** The nose wheel's angle in degrees (positive right); without it, the rudder pedals' position stands in. */
+  steer?: number;
   /** Flap position, and the lever that commands it, 0 up to 1 full. */
   flaps: number; flapLever: number;
   /** Speed brake and ground spoiler panels, and the speed brake lever. */
@@ -45,7 +47,7 @@ export function cessnaValues(m: Motion): Values {
     'surface-positions/rudder-pos-norm': m.rudder * 1.25,
     'surface-positions/flap-pos-norm': m.flaps,
     'controls/flight/elevator-trim': m.trim,
-    'fdm/jsbsim/fcs/steer-pos-deg': m.rudder * 10,
+    'fdm/jsbsim/fcs/steer-pos-deg': m.steer ?? m.rudder * 10,
     'sim/model/c172p/cockpit/yoke-aileron': m.aileron,
     'sim/model/c172p/cockpit/yoke-elevator': m.elevator,
     'sim/model/c172p/cockpit/pedals-rudder': -m.rudder,

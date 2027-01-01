@@ -294,6 +294,31 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await key('KeyL');
   };
 
+  // The rudder steers the nose wheel on the ground (src/sim/steering.ts): at taxi speed the aircraft turns with it.
+  GROUPS[`${plane} taxi steering`] = async t => {
+    const { open, state, until, check, keyDown, keyUp } = t;
+    await open(`aircraft=${id}`);
+    // A little power to get rolling (releases the parking brake), then off again to coast at walking pace.
+    await keyDown('KeyR');
+    let s = await until(x => x.gs > 4, 60000);
+    await keyUp('KeyR');
+    await keyDown('KeyF');
+    await until(x => x.throttle < 0.05, 20000);
+    await keyUp('KeyF');
+    s = await state();
+    check('rolling on the apron', s.gs > 2 && s.gs < 30, s.gs);
+    const h0 = s.hdg;
+    await keyDown('KeyX');
+    let peak = 0;
+    s = await until(x => { peak = Math.max(peak, x.steerDeg); return ((x.hdg - h0 + 540) % 360) - 180 > 15; }, 40000);
+    await keyUp('KeyX');
+    check('full right rudder turns the nose wheel to the right', peak > (jet ? 8 : 3), peak);
+    check('and the aircraft turns right at taxi speed', ((s.hdg - h0 + 540) % 360) - 180 > 15, [h0, s.hdg, s.gs]);
+    s = await until(x => x.rudder === 0, 5000);
+    s = await until(x => Math.abs(x.steerDeg) < 1.5, 8000);
+    check('the wheel comes back to centre when the rudder is let go', Math.abs(s.steerDeg) < 1.5, s.steerDeg);
+  };
+
   GROUPS[`${plane} toolbar`] = async t => {
     const { open, state, until, check, click, enter, value, text, run, sleep } = t;
     await open(`aircraft=${id}`);

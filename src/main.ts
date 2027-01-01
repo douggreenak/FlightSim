@@ -1314,7 +1314,7 @@ async function main() {
     const keyed = beacon && markerKeyed(beacon, performance.now() / 1000) ? beacon : null;
     markerSound(paused || wreck || !$<HTMLInputElement>('sounds').checked ? null : beacon);
     const motion = {
-      aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, flaps: s.flapsNorm,
+      aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, steer: s.steerDeg, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
       flex: wingFlex(s.load, s.onGround, s.ias),
@@ -1457,7 +1457,7 @@ async function main() {
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
       systems: sys && { engines: sys.engines.map(e => e.state), apuRpm: Math.round(sys.apu.rpm), main: sys.power.main, standby: sys.power.standby, lamps: sys.power.lamps, ac: sys.buses.ac, battery: Math.round(sys.battery.pct), pumps: sys.switches.pumps, hyd: sys.hyd.map(Math.round) },
-      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, pitch: s.pitch, roll: s.roll, wreck, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
+      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, gs: s.groundKts, steerDeg: s.steerDeg, yawRate: s.yawRate, pitch: s.pitch, roll: s.roll, wreck, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
     if (scene.busy() === 0) uncover();
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;

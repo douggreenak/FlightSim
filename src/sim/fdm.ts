@@ -5,6 +5,7 @@ import { crashReason, type Impact } from './crash';
 import { egtC } from './egt';
 import { windmillRpm } from './engineSpeed';
 import { trackOf } from './instruments';
+import { nosewheelCommand, slew, STEER_RATE } from './steering';
 import { createGusts, type Roughness } from './air';
 
 export const STEP = 1 / 120;
@@ -76,6 +77,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     }
     used = true;
     parked = tapped = false;
+    steerCmd = 0;
     set('ic/lat-geod-deg', start.lat);
     set('ic/long-gc-deg', start.lon);
     set('ic/terrain-elevation-ft', start.groundElevFt);
@@ -141,7 +143,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   /** The parking brake holds a new flight on the ground until power is added or the brakes are tapped. */
   let parked = false, tapped = false;
 
-  let lifting = false, reverser = 0;
+  let lifting = false, reverser = 0, steerCmd = 0;
   const onGround = () => [0, 1, 2].some(i => get(`gear/unit[${i}]/WOW`) > 0);
 
   function apply(c: Controls) {
@@ -149,6 +151,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('fcs/aileron-cmd-norm', c.aileron);
     // JSBSim's rudder command is positive to the left.
     set('fcs/rudder-cmd-norm', -c.rudder);
+    // The nose wheel follows the rudder, a lot at taxi speed and a little in the take-off and landing roll.
+    steerCmd = slew(steerCmd, nosewheelCommand(c.rudder, get('velocities/vg-fps') / 1.68781, get('gear/unit[0]/WOW') > 0, aircraft.steer), STEER_RATE, STEP);
+    set('fcs/steer-cmd-norm', steerCmd);
     let throttle = c.throttle;
     if (aircraft.jet) {
       // The sleeves only open on the ground, taking two seconds, and then the engines spool up.
@@ -310,6 +315,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     speedbrakePos: aircraft.jet ? get('fcs/speedbrake-pos-norm') : 0,
     groundSpoilerPos: aircraft.jet ? get('fcs/spoiler-pos-norm') : 0,
     onGround: onGround(),
+    /** The nose wheel's angle in degrees, positive to the right. */
+    steerDeg: get('fcs/steer-pos-deg'),
     parked,
     reverserPos: reverser,
     /** Load factor: 1 in level flight. */
