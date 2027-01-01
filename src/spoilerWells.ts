@@ -94,10 +94,19 @@ function box(f: PanelFrame, s0: number, s1: number, t0: number, t1: number, h0: 
   quad(c[3], c[0], c[4], c[7]);
 }
 
-function toGeometry(flat: number[]): THREE.BufferGeometry {
+/** Builds a geometry from a flat list of triangle corners; `shade` gives each corner a grey level (a baked shade: crevices dark, edges lighter). */
+function toGeometry(flat: number[], shade?: (p: THREE.Vector3) => number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3));
   g.computeVertexNormals();
+  if (shade) {
+    const v = new THREE.Vector3(), colours: number[] = [];
+    for (let i = 0; i < flat.length; i += 3) {
+      const k = shade(v.set(flat[i], flat[i + 1], flat[i + 2]));
+      colours.push(k, k, k);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  }
   return g;
 }
 
@@ -121,11 +130,15 @@ export interface WellParts {
   well: THREE.BufferGeometry;
   /** What moves with the panel: its underside, ribs and hinge lugs. */
   under: THREE.BufferGeometry;
+  /** The cavity's floor drawn over the wing's skin, seen only while the panel is raised (null where no skin was found under the panel). */
+  bed: THREE.BufferGeometry | null;
+  /** The dark gap round the panel and the hinge slot in front of it, on the wing's skin: black, drawn just over the skin. */
+  gap: THREE.BufferGeometry;
   /** Where the actuator is fixed on the well floor, and where it holds the panel (both in the wing's rest frame). */
   foot: THREE.Vector3; head: THREE.Vector3;
 }
 
-export function wellParts(f: PanelFrame, floor: Floor): WellParts {
+export function wellParts(f: PanelFrame, floor: Floor, skin?: Floor): WellParts {
   const well: number[] = [], under: number[] = [];
   const inset = 0.012;
   const lo = inset / Math.max(0.3, f.front[1] - f.front[0]), lot = inset / f.wRear;
@@ -206,14 +219,92 @@ export function wellParts(f: PanelFrame, floor: Floor): WellParts {
   plate([panelPoint(f, 0.05, 0.5, f.hMin - 0.025), panelPoint(f, 0.95, 0.5, f.hMin - 0.025)], [panelPoint(f, 0.05, 0.5, f.hMin), panelPoint(f, 0.95, 0.5, f.hMin)], under);
   for (const s of [0.12, 0.5, 0.88]) box(f, s - 0.02, s + 0.02, 0.01, 0.05, f.hMin - 0.04, f.hMin, under);
   box(f, 0.47, 0.53, 0.46, 0.54, f.hMin - 0.03, f.hMin, under);
-  return { well: toGeometry(well), under: toGeometry(under), foot, head };
+  // The gap round the panel: a dark frame just outside its footprint, and the slot in front of the hinge, drawn over the skin.
+  const gap: number[] = [];
+  {
+    const w = 0.022, ds = w / Math.max(0.3, f.front[1] - f.front[0]), dt = w / f.wRear;
+    const ring = (s0: number, s1: number, t0: number, t1: number) => {
+      const a = panelPoint(f, s0, t0, 0.0012), b = panelPoint(f, s1, t0, 0.0012), c = panelPoint(f, s1, t1, 0.0012), d = panelPoint(f, s0, t1, 0.0012);
+      gap.push(...a.toArray(), ...b.toArray(), ...c.toArray(), ...a.toArray(), ...c.toArray(), ...d.toArray());
+    };
+    // Front (the wider slot over the hinge), the two sides and the rear.
+    ring(-ds, 1 + ds, -2.2 * dt, 0.012 / f.wRear);
+    ring(-ds, 0, 0, 1);
+    ring(1, 1 + ds, 0, 1);
+    ring(-ds, 1 + ds, 1 - 0.004 / f.wRear, 1 + dt);
+  }
+  // The bed: where the skin is not cut away under the panel, a floor laid on it (drawn only while the panel is up), dark at its
+  // edges and in the lee of the hinge, as a cavity is.
+  let bed: THREE.BufferGeometry | null = null;
+  if (skin) {
+    const N = 6, rows: THREE.Vector3[][] = [];
+    let missing = false, sum = 0, found = 0;
+    const heights: (number | null)[][] = [];
+    for (let i = 0; i <= N; i++) {
+      const row: (number | null)[] = [];
+      for (let j = 0; j <= N; j++) {
+        const s0 = lo + (1 - 2 * lo) * (i / N), t0 = lot + (1 - 2 * lot) * (j / N);
+        const top = panelPoint(f, s0, t0, 0);
+        const y = skin(top.x, top.y, top.z);
+        if (y !== null) { sum += y - top.y; found++; }
+        row.push(y);
+      }
+      heights.push(row);
+    }
+    // Where a ray found no skin (an edge), the mean height of the skin below the panel's top face stands in.
+    if (found < 0.5 * (N + 1) * (N + 1)) missing = true;
+    else {
+      const mean = sum / found;
+      for (let i = 0; i <= N; i++) {
+        const row: THREE.Vector3[] = [];
+        for (let j = 0; j <= N; j++) {
+          const s0 = lo + (1 - 2 * lo) * (i / N), t0 = lot + (1 - 2 * lot) * (j / N);
+          const top = panelPoint(f, s0, t0, 0);
+          row.push(new THREE.Vector3(top.x, (heights[i][j] ?? top.y + mean) + 0.003, top.z));
+        }
+        rows.push(row);
+      }
+    }
+    if (!missing) {
+      const tris: number[] = [], shade: number[] = [];
+      const dark = (i: number, j: number) => {
+        const e = Math.min(i, N - i, j, N - j) / (N / 2);
+        // Darkest along the hinge (j = 0) and at the edges, lighter toward the middle and the trailing side.
+        return 0.2 + 0.4 * Math.min(1, e) * (0.55 + 0.45 * (j / N));
+      };
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) {
+          const q = [[i, j], [i, j + 1], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i + 1, j]];
+          for (const [a, b] of q) { tris.push(...rows[a][b].toArray()); shade.push(dark(a, b)); }
+        }
+      }
+      bed = new THREE.BufferGeometry();
+      bed.setAttribute('position', new THREE.Float32BufferAttribute(tris, 3));
+      bed.setAttribute('color', new THREE.Float32BufferAttribute(shade.flatMap(k => [k, k, k]), 3));
+      bed.computeVertexNormals();
+    }
+  }
+  // Baked shade: the walls and the floor go darker with depth, the underside's ribs are dark at their roots.
+  const top = f.hMin - 0.004;
+  const depth = (p: THREE.Vector3) => Math.max(0, Math.min(1, (top - p.clone().sub(f.origin).dot(f.n)) / 0.06));
+  const wellShade = (p: THREE.Vector3) => 0.78 - 0.62 * depth(p);
+  const rib = (p: THREE.Vector3) => {
+    const h = p.clone().sub(f.origin).dot(f.n);
+    return h < f.hMin - 0.0025 ? 0.42 + 0.5 * Math.min(1, (f.hMin - 0.0025 - h) / 0.03) : 0.72;
+  };
+  return { well: toGeometry(well, wellShade), under: toGeometry(under, rib), gap: toGeometry(gap), bed, foot, head };
 }
 
-/** The colours: green primer on the wing's side (the real wells are painted so), a paler grey under the panel. */
+/** The colours: green primer on the wing's side (the real wells are painted so) shaded down to near black in the depths, a grey under the panel with dark ribs. */
 function materials(envMap: THREE.Texture | null) {
-  const make = (color: string, rough: number, metal: number) =>
-    new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, side: THREE.DoubleSide, envMap, envMapIntensity: 0.25 });
-  return { well: make('#59644a', 0.85, 0.1), under: make('#878d93', 0.7, 0.25), rod: make('#9aa0a6', 0.35, 0.85) };
+  const make = (color: string, rough: number, metal: number, vertexColors = false) =>
+    new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, side: THREE.DoubleSide, envMap, envMapIntensity: 0.25, vertexColors });
+  // The gap is near black and drawn over the wing's skin (a little in front of it, as the skin there has the same height).
+  const gap = new THREE.MeshBasicMaterial({ color: '#0b0d0a', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const well = make('#6f7f58', 0.95, 0.05, true);
+  const bed = make('#66774f', 0.95, 0.05, true);
+  Object.assign(bed, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  return { bed, well, under: make('#b9bfc6', 0.6, 0.25, true), rod: make('#9aa0a6', 0.35, 0.85), gap };
 }
 
 export interface Wells {
@@ -242,9 +333,16 @@ export function addSpoilerWells(scene: THREE.Object3D, envMap: THREE.Texture | n
     const hit = caster.intersectObjects(others, true)[0];
     return hit ? hit.point.y : null;
   };
+  // The wing's skin under a panel, found from above the panel's top face (the panels are not part of what is hit).
+  const skin: Floor = (x, y, z) => {
+    caster.set(new THREE.Vector3(x, y + 0.06, z), down);
+    caster.far = 0.2;
+    const hit = caster.intersectObjects(others, true)[0];
+    return hit ? hit.point.y : null;
+  };
   const mat = materials(envMap);
-  const groups = new Map<string, { flex: Step[]; wells: THREE.BufferGeometry[] }>();
-  const moving: { panel: Step[]; flex: Step[]; foot: THREE.Vector3; head: THREE.Vector3; rod: THREE.Mesh | null; last: string; home: THREE.Object3D }[] = [];
+  const groups = new Map<string, { flex: Step[]; wells: THREE.BufferGeometry[]; gaps: THREE.BufferGeometry[] }>();
+  const moving: { panel: Step[]; flex: Step[]; foot: THREE.Vector3; head: THREE.Vector3; rod: THREE.Mesh | null; last: string; home: THREE.Object3D; bed: THREE.Mesh | null }[] = [];
   let built = 0;
   const still = new THREE.Object3D();
   scene.add(still);
@@ -255,7 +353,7 @@ export function addSpoilerWells(scene: THREE.Object3D, envMap: THREE.Texture | n
     const flex = steps.filter(s => s !== move);
     const frame = panelFrame(panel.geometry, new THREE.Vector3(...move.p!), new THREE.Vector3(...move.a));
     if (!footprintOk(frame)) continue;
-    const parts = wellParts(frame, floor);
+    const parts = wellParts(frame, floor, skin);
     built++;
     // The underside moves exactly as the panel does.
     const under = new THREE.Mesh(parts.under, mat.under);
@@ -265,20 +363,29 @@ export function addSpoilerWells(scene: THREE.Object3D, envMap: THREE.Texture | n
     scene.add(under);
     // The well stays with the wing, bending as it does: wells that bend alike are one mesh.
     const key = JSON.stringify(flex);
-    (groups.get(key) ?? groups.set(key, { flex, wells: [] }).get(key)!).wells.push(parts.well);
+    const group = groups.get(key) ?? groups.set(key, { flex, wells: [], gaps: [] }).get(key)!;
+    group.wells.push(parts.well);
+    group.gaps.push(parts.gap);
     let rod: THREE.Mesh | null = null;
     if (detailed) {
       const g = new THREE.CylinderGeometry(0.011, 0.024, 1, 8, 1, false);
       rod = new THREE.Mesh(g, mat.rod);
       rod.frustumCulled = false;
     }
-    moving.push({ panel: [move], flex, foot: parts.foot, head: parts.head, rod, last: '', home: still });
+    const bed = parts.bed ? new THREE.Mesh(parts.bed, mat.bed) : null;
+    if (bed) { bed.visible = false; bed.name = 'spoiler-bed'; bed.receiveShadow = true; }
+    moving.push({ panel: [move], flex, foot: parts.foot, head: parts.head, rod, last: '', home: still, bed });
   }
   // One mesh for each way the wing bends; the parts that hold the rods stay in the same frames.
   const homes = new Map<string, THREE.Object3D>();
-  for (const [key, { flex, wells }] of groups) {
+  for (const [key, { flex, wells, gaps }] of groups) {
     const merged = mergeGeometries(wells)!;
     const mesh = new THREE.Mesh(merged, mat.well);
+    // The gap frames bend with the wing as the wells do: a child of the well mesh, in the same frame.
+    const dark = new THREE.Mesh(mergeGeometries(gaps.map(g => { g.deleteAttribute('normal'); return g; }))!, mat.gap);
+    dark.name = 'spoiler-gaps';
+    dark.renderOrder = 1;
+    mesh.add(dark);
     mesh.name = 'spoiler-wells';
     mesh.receiveShadow = true;
     mesh.userData = { axis: [1, 0, 0], ...(flex.length ? { anim: flex } : {}) };
@@ -289,12 +396,15 @@ export function addSpoilerWells(scene: THREE.Object3D, envMap: THREE.Texture | n
     const home = homes.get(JSON.stringify(m.flex)) ?? still;
     m.home = home;
     if (m.rod) home.add(m.rod);
+    if (m.bed) home.add(m.bed);
   }
   const head = new THREE.Vector3(), dir = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   return {
     panels: built,
     update(values) {
       for (const m of moving) {
+        // The cavity's floor shows only while the panel is up (closed, it would poke through the panel's top face).
+        if (m.bed) m.bed.visible = Math.abs(values[m.panel[0].v] ?? 0) > 0.02;
         if (!m.rod) continue;
         const angle = (values[m.panel[0].v] ?? 0).toFixed(3);
         if (angle === m.last) continue;

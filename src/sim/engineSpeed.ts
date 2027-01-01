@@ -46,6 +46,25 @@ export function fanDrawnRpm(n1: number) {
   return Math.min(FAN_DRAWN_MAX_RPM, 60 + (FAN_DRAWN_MAX_RPM - 60) * ((n - knee) / (N1_TAKEOFF - knee)));
 }
 
+/**
+ * How much of the fan is drawn as a motion blur, 0 to 1: the eighteen blades are crisp while the fan idles or windmills, and
+ * a translucent disc with slow, broad arms comes in over them from about 20% N1 and is nearly solid by 65%, so that at
+ * take-off power the fan is a turning blur and not eighteen blades that seem to stand still.
+ */
+export function fanBlur(n1: number) {
+  const t = Math.max(0, Math.min(1, (n1 - 18) / 47));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * How fast the blur's arms are drawn turning, rpm. There are three arms 120 degrees apart, so up to 300 rpm is 30 degrees a
+ * picture at 60 Hz, a quarter of the gap: the arms always seem to turn the right way, and nothing flickers.
+ */
+export const FAN_BLUR_MAX_RPM = 240;
+export function fanBlurRpm(n1: number) {
+  return Math.min(FAN_BLUR_MAX_RPM, fanDrawnRpm(n1) * 2.7);
+}
+
 /** Blade passing frequency of the fan in Hz: the tone of the fan's whine. 18 blades at 64 turns a second is the take-off buzz. */
 export const fanBladePassHz = (n1: number) => (FAN_BLADES * fanRpm(n1)) / 60;
 

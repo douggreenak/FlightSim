@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ParkedJet } from '../aircraft3d';
+import { gateRegistration } from '../registration';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, gatherer, glazing, lettering, lid, wall, type Corner, type Gather } from './builder';
 import { fromStand, standPose } from './gatePose';
@@ -271,6 +272,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
   function park(f: Field) {
     if (!jets || !f.built || f.planes.length) return;
     let first = true, n = 0;
+    const marks = new Set<string>();
     for (const g of f.data.gates) {
       // The Low tier keeps two airliners at a field: each is a full model.
       if (!g.occupied || (lite && n >= 2)) continue;
@@ -283,6 +285,10 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       first = false;
       plane.position.set(pose.origin.x, y + jets.height + PAVE.apron, pose.origin.z);
       plane.rotation.set(0, pose.yaw, 0);
+      // Each jet has its own registration, the same one at the same gate every time, and no two at a field alike.
+      const reg = gateRegistration(`${f.id}:${g.ref}`, marks);
+      marks.add(reg);
+      jets.register(plane, reg);
       f.group.add(plane);
       f.planes.push(plane);
     }

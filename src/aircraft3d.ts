@@ -21,6 +21,9 @@ import { createWindscreen, type WindscreenView } from './windscreen';
 import { backlightAt, cabinLight, deck, roomSeenFromOutside, shadeCabin } from './cabinShade';
 import { buildDecor } from './jetDecor';
 import { propAngle, propLook } from './sim/engineSpeed';
+import { createFanBlurs } from './fanBlur';
+import { createPropBlur } from './propBlur';
+import { PLAYER_REGISTRATION, registrationMaterial, registrationPatches } from './registration';
 import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
 
 export type AircraftId = 'c172' | 'b738max';
@@ -310,7 +313,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Material numbers of window glass, whose shapes are kept for the weather layer over the windscreen. */
   panes?: number[];
   /** Builds the wells, hinges and actuators under the 737's spoiler panels (only where the panels move). */
-  wells?: boolean }) {
+  wells?: boolean;
+  /** Letters this registration on the fuselage (the livery picture has it painted out), as decals that a parked copy can change. */
+  registration?: string }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
@@ -571,7 +576,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   // The 737's spoiler panels lie in wells with hinges, ribs and actuators under them, which the model leaves out.
   const wells = paint.wells ? addSpoilerWells(gltf.scene, envMap, !lowDetail) : null;
   const drive = rig(gltf.scene);
-  return { group: gltf.scene, parts, turn, drive: wells ? (values: Values, dt: number) => { drive(values, dt); wells.update(values); } : drive, glows, darken, backlit, materials, list, windows, yaw, repaint };
+  const lettering = paint.registration ? registrationDecals(gltf.scene, list, paint.registration) : null;
+  return { group: gltf.scene, parts, turn, lettering, drive: wells ? (values: Values, dt: number) => { drive(values, dt); wells.update(values); } : drive, glows, darken, backlit, materials, list, windows, yaw, repaint };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -1045,9 +1051,39 @@ const CESSNA_LABELS: Label[] = [
   { text: 'TAKE-OFF', at: [-0.06, -0.334, -0.3545], width: 0.07, height: 0.011 },
 ];
 
+/**
+ * The registration of a 737, drawn sharp on the fuselage: cut from the body's own triangles where the livery picture had the
+ * lettering (see `src/registration.ts`). `letter` changes the text of a copy; a cloned model shares the patches, so each clone
+ * is given its own materials with `letter`.
+ */
+function registrationDecals(scene: THREE.Object3D, list: MaterialInfo[], first: string) {
+  const meshes: THREE.Mesh[] = [];
+  scene.traverse(o => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+  const patches = registrationPatches(meshes, scene, m => !m.userData.anim && !(m.parent?.userData.anim) && /Liveries-9-ASA/.test(list[Number((m.material as THREE.Material).name)]?.map ?? '') && !list[Number((m.material as THREE.Material).name)]?.decal);
+  const group = new THREE.Group();
+  group.name = 'registration';
+  group.userData.noShadow = true;
+  const marks: THREE.Mesh[] = [];
+  for (const { geometry, box } of patches) {
+    const mesh = new THREE.Mesh(geometry, registrationMaterial(first, box));
+    mesh.userData.box = box;
+    mesh.renderOrder = 2;
+    marks.push(mesh);
+    group.add(mesh);
+  }
+  scene.add(group);
+  const letter = (root: THREE.Object3D, text: string) => root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && mesh.userData.box) mesh.material = registrationMaterial(text, mesh.userData.box);
+  });
+  return { group, letter, count: marks.length };
+}
+
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
+  /** The blur of the propeller at speed, seen from outside. */
+  let blur: ReturnType<typeof createPropBlur> | undefined;
   let darkness = 0, murkiness = 0, lettering: ReturnType<typeof placards> | undefined, domeLight: THREE.MeshStandardMaterial | undefined;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
   const home = lights.stern.position.clone(), swung = new THREE.Matrix4();
@@ -1174,7 +1210,11 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const look = propLook(m.rpm);
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
       if (blades) blades.node.visible = look.blades;
-      if (disc) {
+      if (model === outside && blur) {
+        // From outside the blur is the code-drawn disc (`src/propBlur.ts`); the model's own disc stays hidden.
+        if (disc) disc.node.visible = false;
+        blur.update(look.disc, Math.max(darkness, murkiness));
+      } else if (disc) {
         disc.node.visible = look.disc > 0.01;
         disc.node.traverse(o => { if (o instanceof THREE.Mesh && o.userData.discOpacity) (o.material as THREE.MeshStandardMaterial).opacity = o.userData.discOpacity * look.disc; });
       }
@@ -1228,6 +1268,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    blur = createPropBlur(a.group);
     for (const model of [a, b]) model.darken(Math.max(darkness, murkiness));
     b.backlit(darkness);
     wear();
@@ -1418,13 +1459,15 @@ function castLocal(into: THREE.Object3D, meshes: THREE.Object3D[], from: THREE.V
 /** An airliner standing at a gate: the same Alaska 737, wheels down and engines still. */
 export async function parkedJet(envMap: THREE.Texture) {
   const model = await load('max', envMap, {
-    roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
+    roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, registration: PLAYER_REGISTRATION,
   });
   const still: Motion = { aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
     gearLever: 1, gear: 1, throttle: 0, mixture: 0, trim: 0, reverser: 0, flex: 0, rpm: 0, fuelLbs: 0, clock: 12, dt: 0 };
   model.drive(jetValues(still), 0);
   return {
     group: model.group,
+    /** Letters a registration on a copy of the jet (`group.clone()` shares the decals' patches; this gives the copy its own text). */
+    register(copy: THREE.Object3D, text: string) { model.lettering?.letter(copy, text); },
     /** How far the model's wheels are below its origin, in metres. */
     height: 3.29,
     night(dark: number) {
@@ -1601,6 +1644,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let deckSeen = false;
   /** The landing gear legs, wheels and links of the outside model: not drawn while they are folded inside. */
   let gearParts: THREE.Object3D[] = [];
+  /** The blur over each fan at power. */
+  let fans: ReturnType<typeof createFanBlurs> | undefined;
   /** How brightly the panels' own lettering glows: with the dark, the electrics and the dimmer. */
   const glowLevel = () => (powered ? darkness * backlightAt(deck.level) : 0);
   /** The skylight that fills the flight deck: less under cloud and gone at night. */
@@ -1791,6 +1836,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const values = jetValues(m);
       model.drive(values, m.dt);
       if (deckSeen && !within) inside?.drive(values, m.dt);
+      if (!within) {
+        const n1 = m.n1s ?? [m.rpm, m.rpm];
+        fans?.update([n1[0] ?? m.rpm, n1[1] ?? n1[0] ?? m.rpm], m.dt, Math.max(darkness, murkiness));
+      }
       // About a third of the outside model's triangles are the landing gear: with it up and the bay doors shut, none is seen.
       const folded = m.gear < 0.02;
       if (!within && gearParts.length && gearParts[0].visible === folded) for (const part of gearParts) part.visible = !folded;
@@ -1848,13 +1897,14 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   void Promise.all([
     load('max', envMap, {
-      roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true,
+      roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true, registration: PLAYER_REGISTRATION,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
     load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
+    fans = createFanBlurs(a.group);
     gearParts = a.group.children.filter(n => (n.userData.anim as Step[] | undefined)?.some(step => step.v.startsWith('gear/gear[')));
     // The annunciators come lit in the model: leave only the dark, labelled panels, and light the master caution from the state.
     b.materials[4].visible = false;

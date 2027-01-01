@@ -1517,7 +1517,9 @@ async function main() {
       void scene.expect(json(file).then(arrive as (d: unknown) => void).catch(e => console.warn('No scenery', file, e)));
     }
     if (++auroraTick % 120 === 0) updateAurora(s.lat);
-    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), ...link.pose },
+    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), ...link.pose,
+      // pose=n1:90 holds both fans of the 737 at that N1, to look at them.
+      ...(link.pose.n1 !== undefined ? { n1s: [link.pose.n1, link.pose.n1] } : {}) },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({
       jet: aircraft.jet, rpm: shown?.m.rpm ?? (aircraft.jet ? s.engines.reduce((sum, e) => sum + e.n1, 0) / Math.max(1, s.engines.length) : s.rpm), kts: shown?.p.groundKts ?? s.ias, aglFt: shown?.p.aglFt ?? s.aglFt,

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { AIRCRAFT } from '../src/sim/aircraft';
-import { engineVoices, fanBladePassHz, fanDrawnRpm, fanRpm, propAngle, propLook, windmillRpm } from '../src/sim/engineSpeed';
+import { N1_TAKEOFF, engineVoices, fanBladePassHz, fanBlur, fanBlurRpm, fanDrawnRpm, fanRpm, propAngle, propLook, windmillRpm } from '../src/sim/engineSpeed';
 import { createFdm, STEP, type Controls } from '../src/sim/fdm';
 import { jetValues, type Motion } from '../src/motion';
 
@@ -146,4 +146,16 @@ describe('737 MAX engine in the flight model', () => {
     expect(down).toBeGreaterThan(4);
     expect(down).toBeLessThan(10);
   }, 60000);
+
+  it('draws the fan as crisp blades at idle and a turning blur at power', () => {
+    expect(fanBlur(0)).toBe(0);
+    expect(fanBlur(22)).toBeLessThan(0.15);
+    expect(fanBlur(N1_TAKEOFF)).toBeGreaterThan(0.99);
+    for (let n = 0; n < 110; n += 0.5) expect(fanBlur(n + 0.5)).toBeGreaterThanOrEqual(fanBlur(n));
+  });
+
+  it('turns the blur\'s three arms by under a quarter of their gap a picture at 60 Hz', () => {
+    for (let n = 0; n <= 110; n += 0.5) expect((fanBlurRpm(n) * 6) / 60).toBeLessThanOrEqual(30);
+    expect(fanBlurRpm(N1_TAKEOFF)).toBeGreaterThan(fanDrawnRpm(N1_TAKEOFF));
+  });
 });

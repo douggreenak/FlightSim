@@ -80,8 +80,18 @@ describe('the 737 model', () => {
     expect(gltf.scene.children.length - before).toBeGreaterThanOrEqual(12 + 2);
     expect(took).toBeLessThan(3000);
     const rods: THREE.Mesh[] = [];
-    gltf.scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.parent !== gltf.scene && o.parent?.name === 'spoiler-wells') rods.push(o as THREE.Mesh); });
+    gltf.scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.parent !== gltf.scene && o.parent?.name === 'spoiler-wells' && o.name !== 'spoiler-gaps' && o.name !== 'spoiler-bed') rods.push(o as THREE.Mesh); });
     expect(rods.length).toBe(12);
+    // Each wing's wells carry the dark gap frames, with no normals (black, unlit).
+    const gaps: THREE.Mesh[] = [];
+    gltf.scene.traverse(o => { if (o.name === 'spoiler-gaps') gaps.push(o as THREE.Mesh); });
+    expect(gaps.length).toBeGreaterThanOrEqual(2);
+    for (const g of gaps) expect(g.geometry.getAttribute('position').count).toBeGreaterThan(12 * 3);
+    // A panel raised shows its cavity's floor, a closed one does not.
+    const beds: THREE.Mesh[] = [];
+    gltf.scene.traverse(o => { if (o.name === 'spoiler-bed') beds.push(o as THREE.Mesh); });
+    expect(beds.length).toBeGreaterThanOrEqual(6);
+    expect(beds.every(b => !b.visible)).toBe(true);
     const rest = rods.map(r => r.scale.y);
     wells.update({});
     const closed = rods.map(r => r.scale.y);
@@ -89,6 +99,7 @@ describe('the 737 model', () => {
     // Forty degrees up (the inboard panels' steps are in degrees, the others' in fractions of their travel).
     for (const node of gltf.scene.children) for (const s of (node.userData.anim ?? []) as Step[]) if (s.v.startsWith('controls/flight/spoiler-')) values[s.v] = 40 / Math.abs(s.f);
     wells.update(values);
+    expect(beds.every(b => b.visible)).toBe(true);
     // Raised, each panel's attachment moves away from the foot of the rod, so the rod is longer.
     rods.forEach((r, i) => { expect(closed[i]).toBeGreaterThan(0.05); expect(r.scale.y, `rod ${i}`).not.toBeCloseTo(closed[i], 3); });
     expect(rest.every(y => y === 1)).toBe(true);

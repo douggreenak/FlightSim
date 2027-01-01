@@ -80,9 +80,11 @@ attribute vec2 edge;
 varying vec2 vPane;
 varying vec2 vEdge;
 varying vec3 vWorld;
+varying vec3 vLocal;
 void main() {
   vPane = pane;
   vEdge = edge;
+  vLocal = position;
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
@@ -105,6 +107,15 @@ uniform vec3 sunDir;
 varying vec2 vPane;
 varying vec2 vEdge;
 varying vec3 vWorld;
+varying vec3 vLocal;
+
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+// Noise in the cockpit's own 3D coordinates: continuous across the panes, which each have a flat system of their own.
+float noise3(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec2 hash2(vec2 p) { float h = hash(p); return vec2(h, hash(p + h * 17.0)); }
@@ -159,26 +170,57 @@ void main() {
     colour += vec3(0.5, 0.56, 0.62) * wet * 0.035 * light;
   }
 
+  // How far a pane reaches, in metres, from the rate its flat coordinates and its 0 to 1 edge coordinates change over the screen.
+  vec2 span = vec2(length(vec2(dFdx(vPane.x), dFdy(vPane.x))) / max(length(vec2(dFdx(vEdge.x), dFdy(vEdge.x))), 1e-5),
+                   length(vec2(dFdx(vPane.y), dFdy(vPane.y))) / max(length(vec2(dFdx(vEdge.y), dFdy(vEdge.y))), 1e-5));
+  span = clamp(span, 0.05, 3.0);
+  // Metres from each of the four edges.
+  vec4 toEdge = vec4(vEdge.x * span.x, (1.0 - vEdge.x) * span.x, vEdge.y * span.y, (1.0 - vEdge.y) * span.y);
+  float rimX = min(toEdge.x, toEdge.y), rimY = min(toEdge.z, toEdge.w);
+  float rimM = min(rimX, rimY);
+
   if (snow > 0.01) {
-    // Wet snow in clumps, thickest low on the glass.
-    float clumps = fbm(p * 70.0 + 11.0) * 0.7 + fbm(p * 230.0) * 0.3;
-    float low = 1.0 - smoothstep(0.0, 0.8, vEdge.y);
-    float edge = 0.72 - snow * 0.42 - low * 0.12;
-    float s = smoothstep(edge, edge + 0.2, clumps);
-    vec3 white = vec3(0.9, 0.93, 0.98) * (0.1 + 0.9 * light);
-    colour += white * s * 0.8;
-    alpha += s * 0.8;
+    // Snow lies on the glass from the bottom edge and the lower corners up: a soft, even drift with a fine grain, never separate lumps.
+    float lowM = toEdge.z;
+    float side = min(toEdge.x, toEdge.y);
+    float drift = snow * (0.07 + 0.22 * min(span.y, 0.6));
+    float slow = noise3(vLocal * 7.0 + 3.0) * 0.6 + noise3(vLocal * 15.0) * 0.4;
+    // The lower corners hold the most.
+    float corner = max(0.0, 0.6 * drift - length(vec2(side, lowM))) * 0.8;
+    float depth = drift * (0.55 + 0.9 * slow) - lowM + corner;
+    float soft = max(0.012, 1.6 * fwidth(depth));
+    float lie = smoothstep(-soft, soft * 2.5, depth);
+    float grain = noise3(vLocal * 420.0) * 0.5 + noise3(vLocal * 150.0 + 5.0) * 0.5;
+    float s = lie * clamp(0.45 + 0.55 * smoothstep(0.0, 0.5, depth / max(drift, 0.01)) + (grain - 0.5) * 0.35, 0.0, 0.92);
+    vec3 white = mix(vec3(0.74, 0.78, 0.84), vec3(0.95, 0.96, 0.99), grain) * (0.34 + 0.66 * light);
+    colour += white * s;
+    alpha += s;
   }
 
   if (ice > 0.01) {
-    // Frost grows in from the rim of each pane, in feathery crystals.
-    float rim = min(min(vEdge.x, 1.0 - vEdge.x), min(vEdge.y, 1.0 - vEdge.y));
-    float crystals = fbm(p * 70.0) * 0.6 + fbm(p * 22.0 + vec2(3.0, 9.0)) * 0.4;
-    float cover = ice * 2.3 - rim * 2.2 - 0.12 + (crystals - 0.5) * 0.9;
-    float f = smoothstep(0.0, 0.3, cover);
-    vec3 frost = mix(vec3(0.72, 0.8, 0.9), vec3(0.95, 0.97, 1.0), crystals) * (0.12 + 0.88 * light);
-    colour += frost * f * 0.78;
-    alpha += f * 0.78;
+    // Frost grows in from the rim of each pane as fine needles running away from the edge, branching like feathers; a thin
+    // whitening lies at the rim, and only a few specks reach further in. The glass stays clear inside.
+    bool fromSide = rimX < rimY;
+    float g = rimM;
+    float along = fromSide ? vPane.y : vPane.x;
+    float reach = (0.012 + ice * 0.5) * min(span.x, span.y);
+    float wander = 0.7 + 0.6 * (noise3(vLocal * 9.0 + 7.0) * 0.6 + noise3(vLocal * 21.0) * 0.4);
+    float d = clamp(1.0 - g / (reach * wander), 0.0, 1.0);
+    float n1 = noise(vec2(along * 260.0, g * 70.0));
+    float n2 = noise(vec2((along + g * 0.9) * 320.0 + 13.0, g * 95.0));
+    float n3 = noise(vec2((along - g * 0.9) * 320.0 + 29.0, g * 95.0));
+    float needles = 0.35 * n1 + 0.65 * max(n2, n3);
+    float grainy = noise3(vLocal * 900.0);
+    float t = d * 1.35 - (1.0 - needles) * 0.8;
+    float soft = max(0.15, 1.5 * fwidth(t));
+    float rime = smoothstep(0.0, soft, t);
+    float haze = smoothstep(0.35, 1.0, d) * 0.22;
+    float f = clamp(rime * (0.3 + 0.5 * needles + 0.2 * grainy) + haze, 0.0, 0.88);
+    // Crystal faces catch the light: a few bright flecks.
+    float fleck = step(0.93, hash3(floor(vLocal * 650.0))) * rime * 0.5;
+    vec3 frost = mix(vec3(0.7, 0.78, 0.88), vec3(0.96, 0.98, 1.0), needles) * (0.24 + 0.76 * light);
+    colour += frost * f + vec3(fleck) * (0.4 + 0.6 * light);
+    alpha += f + fleck * 0.4;
   }
 
   if (dirt > 0.01) {

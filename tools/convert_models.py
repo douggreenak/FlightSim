@@ -333,9 +333,10 @@ LIVERY = ["-stroke", "none",
 for strip in ("8192x130+0+415", "8192x130+0+1645"):
     # (A close match only: the grey stripe that crosses the rows is nearly the pale tone.)
     LIVERY += ["-region", strip, "-fuzz", "4%", "-fill", "#262d38", "-opaque", "#69686e", "-fuzz", "2%", "-fill", "#46505e", "-opaque", "#9c9ea9", "+region"]
-# The artwork is of a MAX 9, N926AK. It is relettered as N823AK, a real MAX 8:
-# the registrations, the nose gear doors (white on the real aircraft), and the
-# small figures at the nose. Sizes and places are in the artwork's own pixels.
+# The artwork is of a MAX 9, N926AK. Its registrations, the fleet number decals ('823' over the cockpit and the nose gear
+# door placard's text) are painted out to plain white here; the registration is drawn in code as a sharp decal on the
+# fuselage (src/registration.ts), so that each jet can have its own. tools/blank_livery_marks.py does the same to the
+# committed picture without the original artwork (ffmpeg only). Sizes and places are in the artwork's own pixels.
 FONT = "/usr/share/fonts/opentype/urw-base35/NimbusSans-Bold.otf"  # A free Helvetica.
 INK = "#00416a"  # One of the artwork's blues, so that it is recoloured with the rest.
 
@@ -345,12 +346,8 @@ def words(text, x, y, size, turn=0):
 
 
 LIVERY += ["-fill", "white", "-draw", "rectangle 2160,292 2545,385", "-draw", "rectangle 5625,1520 6015,1618",
-           *words("N823AK", 2174, 373, 90), *words("N823AK", 5642, 1606, 90),
-           "-fill", "white", "-draw", "rectangle 632,2452 934,2590",
-           *words("ETOPS", 694, 2476, 20), *words("823-MAX8", 690, 2516, 47),
-           *words("ETOPS", 934, 2566, 20, 180), *words("823-MAX8", 938, 2526, 47, 180),
-           "-fill", "white", "-draw", "rectangle 438,2462 482,2580", *words("MAX8", 474, 2573, 40, 270),
-           "-fill", "white", "-draw", "rectangle 576,1165 615,1243", *words("823", 583, 1174, 42, 90)]
+           "-draw", "rectangle 632,2452 934,2590", "-draw", "rectangle 576,1165 615,1243",
+           "-draw", "rectangle 438,2462 482,2580", *words("MAX8", 474, 2573, 40, 270)]
 # The aft doors are outlined in white, drawn last over the blue (in 4096 pixels).
 AFT_DOORS = ["-fill", "none", "-stroke", "#f4f6f8", "-strokewidth", "4",
              "-draw", "roundrectangle 700,149 768,314 13,13", "-draw", "roundrectangle 3320,765 3387,931 13,13",
