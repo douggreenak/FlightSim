@@ -3,6 +3,7 @@ import { createRampLight, type RampSpot } from './apronLight';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, corrugated, draped, gatherer, glazing, lettering, lid, picture, sign, wall, type Corner, type Gather } from './builder';
 import { pavementRise } from './pavement';
+import { APRON_TILE_M, apronTexture, varied } from './apronSurface';
 
 /** Fairbanks International as built: tools/import_fai.py, from OpenStreetMap outlines. */
 export interface FaiBuilding {
@@ -86,16 +87,6 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   const porch = solid('#d9762b', { emissive: '#e07a20', emissiveIntensity: 0 }); const flat = solid('#7d6e62'), concrete = solid('#b9b7b0');
   const glassLit = glazing(true);
   const glass = solid('#ffffff', { map: glazing(false), emissive: '#ffffff', emissiveMap: glassLit, emissiveIntensity: 0 });
-  // Poured concrete in panels eight metres square: a faint stain, and a joint along two edges.
-  const grit = picture(128, 128, g => {
-    for (let i = 0; i < 128 * 128; i += 1) {
-      const v = 226 + chance(i) * 22;
-      g.fillStyle = `rgb(${v},${v},${v})`;
-      g.fillRect(i % 128, Math.floor(i / 128), 1, 1);
-    }
-    g.fillStyle = 'rgba(60,60,60,0.55)';
-    g.fillRect(0, 0, 128, 1); g.fillRect(0, 0, 1, 128);
-  });
   const speckle = picture(128, 128, g => {
     for (let i = 0; i < 128 * 128; i += 1) {
       const v = 214 + chance(i + 9) * 41;
@@ -103,7 +94,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       g.fillRect(i % 128, Math.floor(i / 128), 1, 1);
     }
   });
-  const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = pavementRise(solid('#a9a8a0', { map: grit }));
+  const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = varied(pavementRise(solid('#ffffff')));
+  apronConcrete.color.setRGB(1.45, 1.45, 1.4);
   const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
   /** Sodium floodlights along the terminal: under the roof edge on the apron side, and under the kerbside canopy. */
   const ramp = createRampLight();
@@ -265,7 +257,9 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     // Laid on the ground, which slopes away from the terminal.
     const ground = (x: number, z: number) => { const [lat, lon] = latLon(new THREE.Vector3(x, 0, z)); return heightAt({ lat, lon }); };
     for (const lot of b.lots ?? []) draped(out, asphalt, outline(lot, y).ring, ground, 0.08);
-    for (const pad of b.pads ?? []) draped(out, apronConcrete, outline(pad, y).ring, ground, 0.07);
+    // The ramp's picture is painted the first time a ramp is drawn (it takes a few hundred milliseconds).
+    if ((b.pads?.length ?? 0) > 0 && !apronConcrete.map) { apronConcrete.map = apronTexture(); apronConcrete.needsUpdate = true; }
+    for (const pad of b.pads ?? []) draped(out, apronConcrete, outline(pad, y).ring, ground, 0.07, 10, APRON_TILE_M);
     carPark(out, b.rows ?? [], y);
   }
 
@@ -450,7 +444,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       brightness = daylight;
       ramp.set(brightness, lite);
       asphalt.color.set('#55575b').lerp(new THREE.Color('#c9d0d8'), snow * 0.6);
-      apronConcrete.color.set('#a9a8a0').lerp(new THREE.Color('#dfe5ec'), snow * 0.7);
+      apronConcrete.color.setRGB(1.45, 1.45, 1.4).lerp(new THREE.Color(2.6, 2.7, 2.8), snow * 0.8);
       flat.color.copy(flatColour).lerp(new THREE.Color('#dfe5ec'), snow * 0.9);
     },
     update(at: LatLon, show: boolean) {

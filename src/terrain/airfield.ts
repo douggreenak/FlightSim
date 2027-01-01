@@ -12,7 +12,7 @@ import { ribbonTriangles } from './ribbon';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { crossRunwayCentre, crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, leadOn, roundCorners, trackDirection, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
+import { crossRunwayCentre, crossingAt, filletWedges, holdPoints, joinEnds, joinTarget, joinToPaths, leadOn, roundCorners, trackDirection, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -431,29 +431,28 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     // A taxiway drawn on into or across a runway is cut at the runway's edges: the runway is there already.
     const pieces = site.data.taxiways.flatMap(([loose, whole, name]) => splitAtRunways(whole, here).map((raw, j, all) => ({ loose, raw, whole, name, /** Whether each end was cut where the taxiway crosses a runway (it goes on beyond it): no fillet there. */ crossing: [j > 0, j < all.length - 1] })));
     for (const { loose, raw, whole, name, crossing } of pieces) {
-      // Close the gap to a runway the line stops short of, and widen the pavement into it.
+      // Close the gap to a runway the line stops short of, and fill the corners into it.
       const joined = joinEnds(raw, here);
       // An end that stops short of another taxiway runs on to it.
       const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== whole).map(t => t[1]), 30, joined.meets);
-      // Each joined end gets a fillet: an arc of 24 m where it meets a runway, 14 m on another taxiway (whose own edge lies a few metres off the tip).
+      const half = loose ? 5 : 8;
+      // Each joined end gets a fillet: an arc where it meets a runway or another taxiway, tangent to both edges and never wider than the taxiway
+      // (it fills the corner only: the strip keeps its width, so that its edge runs straight to the arc).
       const fillets = [0, 1].map(k => {
         if (!hooked.meets[k] || crossing[k]) return null;
         const runway = joined.meets[k];
-        return { at: k ? hooked.path[hooked.path.length - 1] : hooked.path[0], r: runway ? 24 : 14, edge: runway ? 0 : 6.5 };
+        return { at: k ? hooked.path[hooked.path.length - 1] : hooked.path[0], r: Math.min(runway ? 24 : 14, half * 2), edge: runway ? 0 : 6.5, k };
       });
-      const path = finerEnds(hooked.path, [hooked.meets[0] && !crossing[0], hooked.meets[1] && !crossing[1]], 5, 25, fillets.flatMap(f => (f ? filletStops(f.r, f.edge) : [])));
+      const path = hooked.path;
       const tips = fillets.filter((f): f is NonNullable<typeof f> => !!f);
-      // How much wider than the taxiway the pavement is at p, and how close it is to meeting the pavement it joins.
-      const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => filletWiden(Math.hypot(...metres(t.at, p)) - t.edge, t.r)));
+      // How close p is to meeting the pavement it joins: the strip rises to the runway's own level there.
       const level = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t.at, p)) / 25)));
-      const allPoints: THREE.Vector3[] = [], widen: number[] = [];
+      const allPoints: THREE.Vector3[] = [];
       for (const p of densify(path)) {
         const at = ground(p, PAVE.taxiway + (PAVE.taxiwayAtRunway - PAVE.taxiway) * level(p)); // Rising to the runway's own level.
         if (!at) return undefined;
         allPoints.push(at);
-        widen.push(flare(p));
       }
-      const half = loose ? 5 : 8;
       /** The yellow centreline as polylines: the taxiway's own, cut short where it turns onto a runway's or another taxiway's centreline, and the curves that carry it there. */
       const lineRuns = (): [number, number][][] => {
         let runs: [number, number][][] = [path];
@@ -496,10 +495,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean, line?: THREE.Vector3[]) => {
         const points = line ?? allPoints;
         // The pavement itself: one trapezoid to a stretch, so that it cannot twist at a bend or in a fillet's flare.
-        ribbonTriangles(points, points.map((_, i) => width + (flared ? widen[i] : 0)), lift, v => push(kind, v), shapes[kind].i, flared ? offRunway : undefined);
+        ribbonTriangles(points, points.map((_, i) => width), lift, v => push(kind, v), shapes[kind].i, flared ? offRunway : undefined);
         points.forEach((at, i) => {
           const along = points[Math.min(i + 1, points.length - 1)].clone().sub(points[Math.max(i - 1, 0)]);
-          const across = width + (flared ? widen[i] : 0);
+          const across = width;
           const side = new THREE.Vector3(-along.z, 0, along.x).normalize().multiplyScalar(across);
           if (kind === 'line' && !loose) {
             // In-pavement green lamps every 12 m or so, facing along the taxiway both ways.
@@ -511,6 +510,28 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         });
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);
+      // The fillets: the corner between each edge of the strip and the edge of the pavement it joins, filled to an arc (the same height and material as the strip).
+      for (const f of tips) {
+        const tipAt = f.at, inner = f.k ? hooked.path[hooked.path.length - 2] : hooked.path[1];
+        const [he0, hn0] = metres(inner, tipAt), len = Math.hypot(he0, hn0);
+        if (!len) continue;
+        const heading: [number, number] = [he0 / len, hn0 / len];
+        const target = joinTarget(tipAt, heading, here, site.data.taxiways.filter(t => t[1] !== whole).map(t => t[1]), 8);
+        if (!target) continue;
+        for (const w of filletWedges(tipAt, heading, target.dir, target.edge, half, f.r)) {
+          const lift = (p: [number, number]) => PAVE.taxiway + (PAVE.taxiwayAtRunway - PAVE.taxiway) * level(p);
+          const rim = w.arc.map(p => ground(p, lift(p))), hub = ground(w.outline[0], lift(w.outline[0]));
+          if (!hub || rim.includes(null)) return undefined;
+          // Two rings (halfway to the corner, then the arc), so that a wide wedge still follows the ground.
+          const mid = rim.map(v => v!.clone().lerp(hub, 0.5));
+          const base = push(loose ? 'loose' : 'paved', hub), index = shapes[loose ? 'loose' : 'paved'].i;
+          const ring = (vs: THREE.Vector3[]) => vs.map(v => push(loose ? 'loose' : 'paved', v));
+          const a = ring(mid), b = ring(rim as THREE.Vector3[]);
+          for (let k = 0; k + 1 < a.length; k++) index.push(base, a[k], a[k + 1], a[k], b[k], a[k + 1], a[k + 1], b[k], b[k + 1]);
+          // Blue edge lamps round the arc.
+          if (!loose) for (let k = 1; k + 1 < w.arc.length; k += 2) lamps.push({ at: rim[k]!.clone().setY(rim[k]!.y + 0.35), colour: TAXI_BLUE, gain: 1.0 });
+        }
+      }
       if (!loose) {
         for (const run of lineRuns()) {
           const line: THREE.Vector3[] = [];

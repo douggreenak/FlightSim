@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossRunwayCentre, crossingAt, leadOn, trackDirection, filletStops, filletWiden, finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, roundCorners, type RunwayRect } from '../src/terrain/junctions';
+import { crossRunwayCentre, crossingAt, leadOn, trackDirection, filletStops, filletWedges, filletWiden, joinTarget, finerEnds, frameOf, holdDistance, holdPoints, joinEnds, joinToPaths, roundCorners, type RunwayRect } from '../src/terrain/junctions';
 import airports from '../public/data/airports.json';
 import aeroway from '../public/data/aeroway.json';
 
@@ -140,6 +140,32 @@ describe('the real maps', () => {
     expect(holds.length).toBeGreaterThan(5);
   });
 
+  it('fills every Fairbanks junction with a small, finite fillet that keeps to its corner', () => {
+    const paths = near.map(([, p]) => p);
+    let found = 0;
+    for (const p of paths) {
+      const joined = joinEnds(p, rects), hooked = joinToPaths(joined.path, paths.filter(o => o !== p), 30, joined.meets);
+      [0, 1].forEach(k => {
+        if (!hooked.meets[k]) return;
+        const tip = k ? hooked.path[hooked.path.length - 1] : hooked.path[0], inner = k ? hooked.path[hooked.path.length - 2] : hooked.path[1];
+        const e = (tip[1] - inner[1]) * M * Math.cos((tip[0] * Math.PI) / 180), n = (tip[0] - inner[0]) * M, len = Math.hypot(e, n);
+        if (!len) return;
+        const heading: [number, number] = [e / len, n / len];
+        const target = joinTarget(tip, heading, rects, paths.filter(o => o !== p));
+        if (!target) return;
+        for (const w of filletWedges(tip, heading, target.dir, target.edge, 8, joined.meets[k] ? 16 : 14)) {
+          found++;
+          expect(w.radius).toBeLessThanOrEqual(16.001);
+          for (const q of w.outline) {
+            expect(Number.isFinite(q[0]) && Number.isFinite(q[1])).toBe(true);
+            const dist = Math.hypot((q[0] - tip[0]) * M, (q[1] - tip[1]) * M * Math.cos((tip[0] * Math.PI) / 180)); expect(dist).toBeLessThan(60);
+          }
+        }
+      });
+    }
+    expect(found).toBeGreaterThan(20);
+  });
+
   it('never extends a taxiway more than the reach', () => {
     for (const [, p] of near) {
       const { path } = joinEnds(p, rects, 45);
@@ -262,5 +288,80 @@ describe('lead-on lines', () => {
   it('leaves a line that is already straight alone, and bounds the legs of a hairpin', () => {
     expect(leadOn(at(0, 0), [0, 1], [0, 1])).toBeNull();
     expect(leadOn(at(0, 0), [1, 0], [-1, 0.05])!.leg).toBeLessThanOrEqual(45);
+  });
+
+  describe('join targets', () => {
+    it('finds the runway edge nearest the side a taxiway comes from', () => {
+      const tip = at(15, 500);
+      const target = joinTarget(tip, [-1, 0], [runway], []);
+      expect(target).not.toBeNull();
+      // The runway runs north: its near edge is where the tip already is (distance 0 along the left-hand normal).
+      expect(target!.dir[1]).toBeCloseTo(1, 3);
+      expect(Math.abs(target!.edge)).toBeLessThan(0.2);
+      // From the other side, the near edge is still the one the tip is on.
+      const west = joinTarget(at(-15, 500), [1, 0], [runway], []);
+      expect(Math.abs(west!.edge)).toBeLessThan(0.2);
+    });
+
+    it('takes the crossing taxiway\'s direction and puts its edge half a width from its centreline', () => {
+      const cross = [at(-200, 500), at(200, 500)];
+      const tip = at(0, 500);
+      // A taxiway coming from the north (heading south) onto an east-west one.
+      const target = joinTarget(tip, [0, -1], [], [cross], 8);
+      expect(target).not.toBeNull();
+      expect(Math.abs(target!.dir[0])).toBeCloseTo(1, 3);
+      expect(Math.abs(target!.edge)).toBeCloseTo(8, 3);
+    });
+
+    it('returns nothing where the end touches neither', () => {
+      expect(joinTarget(at(100, 100), [0, 1], [runway], [])).toBeNull();
+    });
+  });
+
+  describe('fillet wedges', () => {
+    // A taxiway 16 m wide coming from the east at 90 degrees and ending on the runway's east edge (15 m from its centreline).
+    const tip = at(15, 500), heading: [number, number] = [-1, 0], dir: [number, number] = [0, 1];
+    const f = frameOf(runway);
+
+    it('fills a square corner on each side with an arc no wider than the taxiway', () => {
+      const wedges = filletWedges(tip, heading, dir, 0, 8, 16);
+      expect(wedges).toHaveLength(2);
+      for (const w of wedges) {
+        expect(w.radius).toBeCloseTo(16, 3);
+        const pts = w.arc.map(p => f.of(p)).map(([m, x]) => [m, Math.abs(x)] as [number, number]);
+        // The arc starts on the taxiway's edge 16 m back and ends on the runway's edge 16 m along it, and never leaves the corner.
+        const [m0, x0] = pts[0], [m1, x1] = pts[pts.length - 1];
+        expect(Math.abs(m0 - 500)).toBeCloseTo(8, 1);
+        expect(x0).toBeCloseTo(31, 1);
+        expect(x1).toBeCloseTo(15, 1);
+        expect(Math.abs(m1 - 500)).toBeCloseTo(8 + 16, 1);
+        for (const [m, x] of pts) {
+          expect(x).toBeGreaterThanOrEqual(15 - 0.01);
+          expect(x).toBeLessThanOrEqual(31 + 0.01);
+          expect(Math.abs(m - 500)).toBeGreaterThanOrEqual(8 - 0.01);
+        }
+        // The outline starts at the corner itself, where the two edges meet.
+        const [mc, xc] = f.of(w.outline[0]);
+        expect(Math.abs(xc)).toBeCloseTo(15, 1);
+        expect(Math.abs(mc - 500)).toBeCloseTo(8, 1);
+      }
+    });
+
+    it('cuts the radius back on a sharp junction so that the wedge stays short', () => {
+      // A taxiway joining at about 30 degrees to the runway: its acute side would need an arc 100 m long with the full radius.
+      const a = (30 * Math.PI) / 180;
+      const slim = filletWedges(tip, [-Math.sin(a), -Math.cos(a)], dir, 0, 8, 24, 28);
+      expect(slim.length).toBeGreaterThan(0);
+      for (const w of slim) {
+        const [p, q] = [w.arc[0], w.outline[0]];
+        const d = Math.hypot((p[0] - q[0]) * M, (p[1] - q[1]) * M * Math.cos((64 * Math.PI) / 180));
+        expect(d).toBeLessThanOrEqual(28.01);
+      }
+      expect(Math.min(...slim.map(w => w.radius))).toBeLessThan(24);
+    });
+
+    it('leaves a taxiway that runs alongside the other pavement alone', () => {
+      expect(filletWedges(tip, [0, 1], dir, 0, 8, 16)).toEqual([]);
+    });
   });
 });

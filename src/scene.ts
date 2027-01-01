@@ -132,7 +132,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(fieldFai.group);
   // The gates: jet bridges, markings and the airliners at them, at Fairbanks and Anchorage. One airliner model, made once.
   let jetModel: ReturnType<typeof parkedJet> | undefined;
-  const gates = createGates(local, terrain.heightAt, () => (jetModel ??= parkedJet(envMap)));
+  const gates = createGates(local, terrain.heightAt, () => (jetModel ??= parkedJet(envMap)), air);
   scene.add(gates.group);
   /** The terminals drawn at the gates, which the town's plain boxes must leave out. */
   let gateList: FaiBuilding[] = [];
@@ -421,6 +421,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The contact shadow needs no sun, so it stays under cloud; it fades out in the dark and when high or on the cloud tops.
     const contact = floor === null || onDeck || !windowLayer ? 0 : Math.max(0, Math.min(1, sunUp * 8 + 0.25)) * Math.max(0, Math.min(1, 1 - (p.aglFt - 40) / 160));
     shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside, contact);
+    // The airliners at the gates have the same shadow strengths as the aircraft flown.
+    gates.setShadow(strength(sunUp, air.dull.value, 0), Math.max(0, Math.min(1, sunUp * 8 + 0.25)));
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT, camera);
     sunShadow.update(renderer, scene, new THREE.Vector3(pos.x, ground ?? 0, pos.z), terrain.revision, air.dull.value, sunElevation, air.sunDir.value);

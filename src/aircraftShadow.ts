@@ -24,7 +24,7 @@ export function strength(sunUp: number, dull: number, aglFt: number): number {
  * is a centimetre for every metre of height, so a single outline is the truer picture; the softness comes from the contact shadow below.)
  */
 const BLUR: [number, number][] = [[0, 0]];
-const PER_COPY = 0.4;
+export const PER_COPY = 0.4;
 /**
  * Contact shadow: the skylight that the aircraft shuts out from the ground just under it. Each part is
  * carried straight down, darkest where it nearly touches (a nacelle, the belly, a gear door) and gone
@@ -34,9 +34,9 @@ export const CONTACT_HEIGHT = 2.8;
 /** How dark the contact shadow is, as a share of full, for a part this high (metres) over the ground; `reach` is the height it fades out at, more for a bigger aircraft. */
 export const contactDark = (height: number, reach = CONTACT_HEIGHT) => Math.max(0, Math.min(1, 1 - Math.max(0, height) / reach)) ** 1.2;
 const CONTACT: [number, number][] = [[0, 0]];
-const CONTACT_PER_COPY = 0.5;
+export const CONTACT_PER_COPY = 0.5;
 /** The soft dark ellipse under the fuselage: how dark at most, and its width as a share of the aircraft's length (within limits, in metres). */
-const BLOB_DARK = 0.42, BLOB_WIDTH = 0.16, BLOB_MIN = 1.7, BLOB_MAX = 6.5;
+export const BLOB_DARK = 0.42, BLOB_WIDTH = 0.16, BLOB_MIN = 1.7, BLOB_MAX = 6.5;
 
 /** The size of the contact blob for an aircraft this long, as its half-length and half-width in metres. */
 export function blobSize(length: number): [number, number] {
@@ -124,33 +124,10 @@ export function createAircraftShadow(air: Atmosphere) {
   let copies: THREE.Object3D[] = [];
 
   // A soft dark spot under each tyre.
-  const spot = (() => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!, soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    soft.addColorStop(0, 'rgba(0,0,0,1)');
-    soft.addColorStop(0.45, 'rgba(0,0,0,0.55)');
-    soft.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = soft;
-    g.fillRect(0, 0, 64, 64);
-    return new THREE.CanvasTexture(c);
-  })();
+  const spot = spotTexture();
   const spotMaterial = new THREE.MeshBasicMaterial({ map: spot, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0 });
   // One soft ellipse under the fuselage and gear: the sky the airframe shuts out of the ground beneath it, whatever the sun does.
-  const blobMap = (() => {
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 128;
-    const g = c.getContext('2d')!;
-    const image = g.createImageData(64, 128);
-    for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
-      // A rounded box, softest at the rim, darkest along the middle (a long ridge under the fuselage).
-      const u = Math.abs((x + 0.5) / 32 - 1), v = Math.abs((y + 0.5) / 64 - 1);
-      const d = Math.max(0, 1 - (v ** 4 + u ** 2) ** 0.5);
-      image.data.set([0, 0, 0, Math.round(255 * Math.min(1, d * 1.6) ** 1.5)], (y * 64 + x) * 4);
-    }
-    g.putImageData(image, 0, 0);
-    return new THREE.CanvasTexture(c);
-  })();
+  const blobMap = blobTexture();
   const blobMaterial = new THREE.MeshBasicMaterial({ map: blobMap, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0 });
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), blobMaterial);
   blob.renderOrder = 1;
@@ -278,4 +255,33 @@ export function createAircraftShadow(air: Atmosphere) {
       }
     },
   };
+}
+
+/** A soft dark spot, for under a tyre. */
+export function spotTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!, soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  soft.addColorStop(0, 'rgba(0,0,0,1)');
+  soft.addColorStop(0.45, 'rgba(0,0,0,0.55)');
+  soft.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = soft;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+/** The soft ellipse under a fuselage: the sky the airframe shuts out of the ground beneath it, whatever the sun does. */
+export function blobTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 128;
+  const g = c.getContext('2d')!;
+  const image = g.createImageData(64, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+    // A rounded box, softest at the rim, darkest along the middle (a long ridge under the fuselage).
+    const u = Math.abs((x + 0.5) / 32 - 1), v = Math.abs((y + 0.5) / 64 - 1);
+    const d = Math.max(0, 1 - (v ** 4 + u ** 2) ** 0.5);
+    image.data.set([0, 0, 0, Math.round(255 * Math.min(1, d * 1.6) ** 1.5)], (y * 64 + x) * 4);
+  }
+  g.putImageData(image, 0, 0);
+  return new THREE.CanvasTexture(c);
 }

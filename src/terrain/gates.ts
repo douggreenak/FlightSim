@@ -6,6 +6,22 @@ import { block, chance, gatherer, glazing, lettering, lid, wall, type Corner, ty
 import { fromStand, standPose } from './gatePose';
 import { PAVE, pavementRise } from './pavement';
 import { createRampLight, type RampSpot } from './apronLight';
+import { createParkedShadows } from './parkedShadow';
+import type { Atmosphere } from '../atmosphere';
+
+/** A terminal wall already built, for the walls of the next outline to be compared with. */
+interface DrawnWall { a: Corner; b: Corner; storeys: number }
+
+/** Whether the wall from c to d lies along the wall from a to b: both ends within 0.6 m of it (in the plan), and not beyond its ends by more than that. */
+export function alongWall(a: Corner, b: Corner, c: Corner, d: Corner, tolerance = 0.6): boolean {
+  const ex = b.x - a.x, ez = b.z - a.z, length = Math.hypot(ex, ez);
+  if (length < 1e-6) return false;
+  const near = (p: Corner) => {
+    const along = ((p.x - a.x) * ex + (p.z - a.z) * ez) / length, across = Math.abs(-(p.x - a.x) * ez + (p.z - a.z) * ex) / length;
+    return across <= tolerance && along >= -tolerance && along <= length + tolerance;
+  };
+  return near(c) && near(d);
+}
 
 /** One gate with a jet bridge, as tools/import_gates.py wrote it from the map. */
 export interface GateData {
@@ -64,13 +80,15 @@ const boardNumber = (ref: string) => {
   return m;
 };
 
-export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) => number | null, loadJet: () => Promise<ParkedJet>) {
+export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) => number | null, loadJet: () => Promise<ParkedJet>, air: Atmosphere) {
   const group = new THREE.Group();
   interface Field { id: string; at: LatLon; data: GateField; group: THREE.Group; planes: THREE.Object3D[]; built: boolean }
   let fields: Field[] = [];
   let jets: ParkedJet | undefined, asked = false, darkness = 0, lite = false, brightness = 1;
   /** Sodium floodlights along each bridge, with their pools on the stand: the apron at a gate would otherwise be dark after dark. */
   const ramp = createRampLight();
+  /** The shadows of the airliners at the gates, shown as the aircraft's own are. */
+  const shadows = createParkedShadows(air);
 
   // Bridge materials: pale painted steel, a glazed band, the black folding canopy, the yellow column and its tyres.
   const shell = standard('#d8dad8', 0.55, 0.15), shellDark = standard('#bcc0c1', 0.6, 0.15), roofPaint = standard('#8f9598', 0.6, 0.2);
@@ -221,7 +239,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
   }
 
   /** A concourse or terminal from its outline: spandrel base, two glazed bands, a deep roof edge, a flat roof. */
-  function massing(out: Gather, t: GateTerminal, y: number) {
+  function massing(out: Gather, t: GateTerminal, y: number, drawn: DrawnWall[]) {
     const ring = t.ring.map(([lat, lon]) => local({ lat, lon }).setY(y));
     const area = ring.reduce((sum, p, i) => sum + p.x * ring[(i + 1) % ring.length].z - ring[(i + 1) % ring.length].x * p.z, 0);
     const storeys = Math.max(2, t.levels || (t.size[0] > 200 && t.size[1] > 200 ? 3 : 2));
@@ -229,6 +247,10 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
       if (a.distanceTo(b) < 0.5) continue;
+      // A wall that lies along one already drawn (two outlines sharing a wall: a concourse against the terminal) is left out: two glass walls on one plane
+      // fight for every pixel, and show as a scatter of dots.
+      if (drawn.some(w => w.storeys >= storeys && alongWall(w.a, w.b, a, b))) continue;
+      drawn.push({ a, b, storeys });
       wall(out, spandrel, a, b, y - 0.5, y + 1.0, 4);
       for (let s = 0; s < storeys; s++) {
         wall(out, glass, a, b, y + 1.0 + s * 5.4, y + 4.4 + s * 5.4, 4);
@@ -264,13 +286,14 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
 
   function build(f: Field) {
     const out = gatherer();
+    const drawn: DrawnWall[] = [];
     const first = f.data.terminals[0];
     for (const t of f.data.terminals) {
       // FAI's own terminal is drawn by fai.ts.
       if (f.id === 'FAI') continue;
       const y = heightAt({ lat: t.ring[0][0], lon: t.ring[0][1] });
       if (y === null) return false;
-      massing(out, t, y);
+      massing(out, t, y, drawn);
     }
     void first;
     const spots: RampSpot[] = [];
@@ -322,6 +345,10 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       jets.register(plane, reg);
       f.group.add(plane);
       f.planes.push(plane);
+      // Its shadow and the shade under it, beside it (not inside it: the next jet is a clone of this one).
+      const shade = shadows.meshes(jets.proxy, plane.position, pose.yaw, lite);
+      f.group.add(shade);
+      f.planes.push(shade);
     }
   }
 
@@ -348,6 +375,8 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       ramp.set(brightness, lite);
       clear();
     },
+    /** How strongly the jets' shadows show: the sun's (0 to 1), and the sky-shade contact patches' (0 to 1), as for the aircraft flown. */
+    setShadow(power: number, ambient: number) { shadows.strength(power, ambient); },
     /** The outlines of the terminals drawn here, for the town's plain boxes to keep clear of. */
     outlines(): { ring: [number, number][] }[] { return fields.flatMap(f => f.data.terminals.map(t => ({ ring: t.ring }))); },
     load(file: GatesFile) {

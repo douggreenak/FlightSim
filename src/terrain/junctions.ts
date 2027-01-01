@@ -338,3 +338,80 @@ export function crossRunwayCentre(tip: Pt, heading: Pt, runways: RunwayRect[]): 
   }
   return null;
 }
+
+/** One corner of a junction that the fillet fills: the outline of the fill, starting at the corner where the two edges would meet (latitude, longitude). */
+export interface FilletWedge { side: 1 | -1; radius: number; outline: Pt[]; /** The arc alone, from the taxiway's edge to the other pavement's edge. */ arc: Pt[] }
+
+/**
+ * The two corners where a taxiway meets another pavement (a runway, or a crossing taxiway) that its end touches at `tip`, heading along `heading`
+ * (a unit step, east and north), filled as one shape with the pavements: a circular arc of up to `radius` metres tangent to the taxiway's edge
+ * and to the other pavement's near edge. The other pavement's edge is a straight line along `dir` (a unit step) that lies `edge` metres from `tip`,
+ * measured to the left of `dir` (negative to its right). The pavement is never drawn wider than the taxiway itself: the fill lies entirely in the
+ * corner, between the two edges and the arc, so the taxiway's edge stays straight right up to the arc (the old flare widened the strip itself and
+ * showed as a saw-tooth edge, a spike and a wedge at sharp angles).
+ *
+ * The arc's radius is cut back so that it never starts more than `reach` metres from the corner, which keeps a shallow junction (a Y) a tidy small
+ * wedge and not a long sliver; a corner sharper than about 20 degrees, or a taxiway that runs nearly alongside the other pavement, is left alone.
+ * `half` is the taxiway's half width in metres.
+ */
+export function filletWedges(tip: Pt, heading: Pt, dir: Pt, edge: number, half: number, radius: number, reach = 28, segments = 8): FilletWedge[] {
+  const m: Pt = [-dir[1], dir[0]], n: Pt = [-heading[1], heading[0]];
+  const hm = heading[0] * m[0] + heading[1] * m[1];
+  if (Math.abs(hm) < 0.3) return [];
+  const wedges: FilletWedge[] = [];
+  for (const side of [1, -1] as const) {
+    // The taxiway's edge, side * half to its left, meets the other edge `t` metres on along the heading.
+    const t = (edge - side * half * (n[0] * m[0] + n[1] * m[1])) / hm;
+    const corner: Pt = [side * half * n[0] + t * heading[0], side * half * n[1] + t * heading[1]];
+    // A corner far from the tip means a shallow junction whose edges meet a long way off: no fillet (the two pavements already overlap there).
+    if (Math.hypot(...corner) > 30) continue;
+    // Away from the corner along the taxiway's edge (back the way it came), and along the other edge to the side that the taxiway's side faces.
+    const a: Pt = [-heading[0], -heading[1]];
+    const sign = Math.sign(side * (n[0] * dir[0] + n[1] * dir[1])) || 1;
+    const b: Pt = [dir[0] * sign, dir[1] * sign];
+    const cosTheta = a[0] * b[0] + a[1] * b[1], theta = Math.acos(Math.max(-1, Math.min(1, cosTheta)));
+    if (theta < 0.35 || theta > 3.0) continue;
+    const tan = Math.tan(theta / 2), r = Math.min(radius, reach * tan);
+    if (r < 2) continue;
+    const d = r / tan;
+    const p1: Pt = [corner[0] + a[0] * d, corner[1] + a[1] * d], p2: Pt = [corner[0] + b[0] * d, corner[1] + b[1] * d];
+    // The arc's centre lies on the bisector of the corner, r / sin(theta / 2) from it.
+    const bis: Pt = [a[0] + b[0], a[1] + b[1]], bl = Math.hypot(...bis);
+    const centre: Pt = [corner[0] + (bis[0] / bl) * (r / Math.sin(theta / 2)), corner[1] + (bis[1] / bl) * (r / Math.sin(theta / 2))];
+    const from = Math.atan2(p1[1] - centre[1], p1[0] - centre[0]);
+    let sweep = Math.atan2(p2[1] - centre[1], p2[0] - centre[0]) - from;
+    while (sweep > Math.PI) sweep -= 2 * Math.PI;
+    while (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const arc: Pt[] = [];
+    for (let k = 0; k <= segments; k++) {
+      const ang = from + (sweep * k) / segments;
+      arc.push([centre[0] + r * Math.cos(ang), centre[1] + r * Math.sin(ang)]);
+    }
+    arc[0] = p1;
+    arc[segments] = p2;
+    const place = (p: Pt) => back(tip, p[0], p[1]);
+    wedges.push({ side, radius: r, outline: [place(corner), ...arc.map(place)], arc: arc.map(place) });
+  }
+  return wedges;
+}
+
+/** The pavement a taxiway's end meets: the way it runs, and where its near edge lies (`edge` metres to the left of `dir` from the tip, as `filletWedges` takes it). */
+export interface JoinTarget { dir: Pt; edge: number }
+
+/**
+ * What the end `tip` of a taxiway heading `heading` (a unit step, east and north) touches: the runway it lies on, or else the nearest other taxiway
+ * within `reach` metres (`half` is its half width), or null. The near edge is the one on the side the taxiway comes from.
+ */
+export function joinTarget(tip: Pt, heading: Pt, runways: RunwayRect[], others: Pt[][], half = 8, reach = 4): JoinTarget | null {
+  for (const r of runways) {
+    const f = frameOf(r), [m, x] = f.of(tip);
+    if (m < -5 || m > f.length + 5 || Math.abs(x) > f.half + reach) continue;
+    const [e, n] = metresFrom(r.a, r.b), u: Pt = [e / f.length, n / f.length], v: Pt = [-u[1], u[0]];
+    const side = heading[0] * v[0] + heading[1] * v[1] > 0 ? -1 : 1;
+    return { dir: u, edge: side * f.half - x };
+  }
+  const dir = trackDirection(tip, [], others, reach);
+  if (!dir) return null;
+  const v: Pt = [-dir[1], dir[0]];
+  return { dir, edge: (heading[0] * v[0] + heading[1] * v[1] > 0 ? -1 : 1) * half };
+}

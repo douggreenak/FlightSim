@@ -19,16 +19,50 @@ export const corrugated = () => picture(128, 32, g => {
   }
 });
 
-/** A bay of the terminal's glass, four metres wide, with its frames. */
-export const glazing = (lit: boolean) => picture(128, 128, g => {
-  g.fillStyle = lit ? '#000' : '#4a5052'; g.fillRect(0, 0, 128, 128);
-  for (let x = 4; x < 128; x += 42) {
-    const pane = g.createLinearGradient(0, 0, 0, 128);
-    pane.addColorStop(0, lit ? '#ffca7a' : '#8fb0c8');
-    pane.addColorStop(1, lit ? '#b87830' : '#27394a');
-    g.fillStyle = pane; g.fillRect(x, 6, 36, 116);
+/**
+ * Mip levels of a picture that lose contrast as they shrink: each level is the one above it halved, then mixed `fade` of a step further towards the
+ * picture's average colour. Thin bright frames and panes over a dark ground averaged the plain way still beat against the pixel grid at a distance, and
+ * showed as crawling pixel dots on a long band of glass; a far band of glass is one even colour, as it is in life.
+ */
+export function softMips(base: HTMLCanvasElement, fade = 0.22): HTMLCanvasElement[] {
+  const data = base.getContext('2d')!.getImageData(0, 0, base.width, base.height).data;
+  const mean = [0, 0, 0, 0];
+  for (let i = 0; i < data.length; i += 4) for (let k = 0; k < 4; k++) mean[k] += data[i + k];
+  const n = data.length / 4, colour = `rgb(${Math.round(mean[0] / n)},${Math.round(mean[1] / n)},${Math.round(mean[2] / n)})`;
+  const levels = [base];
+  for (let size = Math.max(base.width, base.height) >> 1, level = 1; size >= 1; size >>= 1, level++) {
+    const c = document.createElement('canvas'), g = c.getContext('2d')!, prev = levels[levels.length - 1];
+    c.width = Math.max(1, base.width >> level); c.height = Math.max(1, base.height >> level);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(prev, 0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = colour;
+    g.globalAlpha = Math.min(0.9, fade * level);
+    g.fillRect(0, 0, c.width, c.height);
+    levels.push(c);
   }
-});
+  return levels;
+}
+
+/** A bay of the terminal's glass, four metres wide, with its frames. */
+export const glazing = (lit: boolean) => {
+  const t = picture(128, 128, g => {
+    g.fillStyle = lit ? '#000' : '#4a5052'; g.fillRect(0, 0, 128, 128);
+    for (let x = 4; x < 128; x += 42) {
+      const pane = g.createLinearGradient(0, 0, 0, 128);
+      pane.addColorStop(0, lit ? '#ffca7a' : '#8fb0c8');
+      pane.addColorStop(1, lit ? '#b87830' : '#27394a');
+      g.fillStyle = pane; g.fillRect(x, 6, 36, 116);
+    }
+  });
+  // Own mip levels that fade to the average, filtered trilinear and anisotropic: no pixel dots on a long band of glass seen from afar.
+  t.mipmaps = softMips(t.image as HTMLCanvasElement);
+  t.generateMipmaps = false;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 16;
+  return t;
+};
 
 export const lettering = (text: string, colour: string, back: string | null, width = 1024, height = 96) => picture(width, height, g => {
   if (back) { g.fillStyle = back; g.fillRect(0, 0, width, height); }
@@ -108,7 +142,7 @@ export function lid(out: Gather, m: THREE.Material, ring: Corner[], y: number) {
  * A flat shape laid on the ground, following it: triangles cut down to about `step` metres, each corner at the
  * ground's height plus `lift` (`ground` gives null where the ground is not known; the shape's own height is used there).
  */
-export function draped(out: Gather, m: THREE.Material, ring: Corner[], ground: (x: number, z: number) => number | null, lift: number, step = 10) {
+export function draped(out: Gather, m: THREE.Material, ring: Corner[], ground: (x: number, z: number) => number | null, lift: number, step = 10, tile = 8) {
   const shape = ring.map(p => new THREE.Vector2(p.x, p.z));
   const fallback = ring[0].y;
   const at = (x: number, z: number) => new THREE.Vector3(x, (ground(x, z) ?? fallback - lift) + lift, z);
@@ -116,7 +150,7 @@ export function draped(out: Gather, m: THREE.Material, ring: Corner[], ground: (
     const longest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
     if (longest <= step || depth > 6) {
       const corners = [a, b, c].map(p => at(p.x, p.y));
-      out.face(m, corners, corners.map(q => [q.x / 8, q.z / 8]));
+      out.face(m, corners, corners.map(q => [q.x / tile, q.z / tile]));
       return;
     }
     // Split the longest side.

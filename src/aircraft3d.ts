@@ -25,6 +25,7 @@ import { createFanBlurs } from './fanBlur';
 import { createPropBlur } from './propBlur';
 import { PLAYER_REGISTRATION, registrationMaterial, registrationPatches } from './registration';
 import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
+import { STAND_HEIGHT, bakeProxy, contactPatches, type ParkedProxy } from './terrain/parkedShadow';
 
 export type AircraftId = 'c172' | 'b738max';
 
@@ -1667,6 +1668,9 @@ function castLocal(into: THREE.Object3D, meshes: THREE.Object3D[], from: THREE.V
   return { point: into.worldToLocal(hit.point.clone()), normal: out };
 }
 
+/** Where the 737's nose and main wheels touch, in the aircraft's own frame (the same as its flight model's, whose ground is 1.1 m below the reference point). */
+const JET_WHEELS: [number, number, number][] = [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]];
+
 /** An airliner standing at a gate: the same Alaska 737, wheels down and engines still. */
 export async function parkedJet(envMap: THREE.Texture) {
   const model = await load('max', envMap, {
@@ -1675,12 +1679,16 @@ export async function parkedJet(envMap: THREE.Texture) {
   const still: Motion = { aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0,
     gearLever: 1, gear: 1, throttle: 0, mixture: 0, trim: 0, reverser: 0, flex: 0, rpm: 0, fuelLbs: 0, clock: 12, dt: 0 };
   model.drive(jetValues(still), 0);
+  // The coarse silhouette to shadow, and the contact patches, measured once for every jet at every gate.
+  const baked = bakeProxy(model.group);
+  const proxy: ParkedProxy = { geometry: baked.geometry, patches: contactPatches(baked.box, JET_WHEELS, -STAND_HEIGHT + 0.12) };
   return {
     group: model.group,
+    proxy,
     /** Letters a registration on a copy of the jet (`group.clone()` shares the decals' patches; this gives the copy its own text). */
     register(copy: THREE.Object3D, text: string) { model.lettering?.letter(copy, text); },
     /** How far the model's wheels are below its origin, in metres. */
-    height: 3.29,
+    height: STAND_HEIGHT,
     night(dark: number) {
       for (const m of model.glows) m.emissiveIntensity = dark;
       model.darken(dark);
