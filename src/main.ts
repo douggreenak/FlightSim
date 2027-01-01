@@ -964,7 +964,7 @@ async function main() {
     if (on === slowShown) return;
     slowShown = on;
     slowNote.hidden = !on;
-    if (on) slowNote.querySelector('span')!.innerHTML = `<b>Running slowly</b> (${liveFps} frames/s on ${NAMES[tier]} graphics). Try:`;
+    if (on) slowNote.querySelector('span')!.innerHTML = `<b>Running slowly</b> (${liveFps} frames/s). Try:`;
   };
   const chooseGraphics = (value: Choice) => { quality.value = value; quality.onchange?.(new Event('change')); showSlow(false); };
   $('slowAuto').onclick = () => chooseGraphics('auto');

@@ -493,7 +493,7 @@ body.idle.outside:not(.cockpit) footer:not(:hover) #panel { opacity: 0.85; }
 #settings #quality { flex: 1 1 100%; max-width: 100%; text-overflow: ellipsis; }
 
 /* The hint that the picture is running slowly: an amber bar under the top bar, where it is seen, with the one click that helps. */
-#slowNote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 560px; padding: 7px 10px; border-radius: 10px; border: 1px solid #ffc857aa; background: #3a2c0cf2; color: #ffe2a0; font-size: 13px; box-shadow: 0 4px 16px #0006; }
+#slowNote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 640px; padding: 7px 10px; border-radius: 10px; border: 1px solid #ffc857aa; background: #3a2c0cf2; color: #ffe2a0; font-size: 13px; box-shadow: 0 4px 16px #0006; }
 #slowNote[hidden] { display: none; }
 #slowNote b { color: #fff; }
 #slowNote button { padding: 3px 10px; }
