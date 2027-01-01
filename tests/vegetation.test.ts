@@ -91,9 +91,30 @@ describe('vegetation', () => {
     }
   });
 
+  it('gives the wide tiles a slice too, each cell the commonest class of its points, so that no tile edge lacks land cover', async () => {
+    const { veg } = make();
+    const c = tileXY({ lat: 64.5, lon: -147.2 }, 10), t = { z: 10, x: Math.floor(c.x), y: Math.floor(c.y) };
+    expect(sliceSize(9)).toBe(128);
+    expect(sliceSize(10)).toBe(128);
+    expect(sliceSize(8)).toBe(0);
+    const slice = (await veg.slice(t))!;
+    expect(slice.size).toBe(128);
+    // Everything in it that has data is one of the classes of the blocks under the tile, with the flag set.
+    let flagged = 0;
+    for (let k = 0; k < slice.size * slice.size; k++) {
+      const g = slice.rgba[k * 4];
+      if (slice.rgba[k * 4 + 2] === 255) { flagged++; expect([GROUP.whiteSpruce, GROUP.blackSpruce, GROUP.ice, GROUP.tundra]).toContain(g); }
+    }
+    expect(flagged).toBeGreaterThan(slice.size * slice.size * 0.5);
+    // A wide tile over the 64N 148W block's north and south halves has both kinds of spruce in it.
+    const groups = new Set<number>();
+    for (let k = 0; k < slice.size * slice.size; k++) if (slice.rgba[k * 4 + 2] === 255) groups.add(slice.rgba[k * 4]);
+    expect(groups.has(GROUP.whiteSpruce) || groups.has(GROUP.blackSpruce)).toBe(true);
+  });
+
   it('gives no slice to wide tiles, tiles with no data, or when the fetch fails', async () => {
     const { veg } = make();
-    expect(await veg.slice({ z: 8, x: 0, y: 0 })).toBeNull();
+    expect(await veg.slice({ z: 7, x: 0, y: 0 })).toBeNull();
     expect(await veg.slice({ z: 13, x: 100, y: 100 })).toBeNull();
     const t = (() => { const c = tileXY({ lat: 64.5, lon: -147.2 }, 13); return { z: 13, x: Math.floor(c.x), y: Math.floor(c.y) }; })();
     expect(sliceSize(13)).toBe(32);

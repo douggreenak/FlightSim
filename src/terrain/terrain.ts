@@ -209,7 +209,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         g += sg * weight;
         gully += sy * weight;
       }
-      float speck(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
+      // A hash of the cell a point lies in. Not the sine hash: its argument runs to millions once the ground is tens of
+      // kilometres from the origin, where the sine loses its low bits and the hash falls into diagonal rows (the cross-hatch on far forest).
+      float speck(vec2 p) {
+        vec3 q = fract(vec3(floor(p).xyx) * 0.1031);
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
       // How much of the land cover round uv is glacier ice, as the bilinear blend of the four cells.
       float softIce(vec2 uv) {
         vec2 size = vec2(textureSize(vegMap, 0)), q = uv * size - 0.5, f = fract(q), o = (floor(q) + 0.5) / size;
@@ -252,9 +258,16 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // crown's own tone. Each has its own size (about half to one and a half times the average, kept inside its square so
       // that no crown is cut flat), a lumpy outline, and is left out with probability gap. The seed moves a class of forest
       // onto a lattice of its own.
+      // The lattice is turned by an angle of its own for each seed and bent by a slow wander (up to about half a cell, with a
+      // gradient under one so that it never folds), so that its rows run in no one direction and two of them never beat
+      // together into a cross-hatch.
       vec3 crownLattice(vec2 p, float m, float seed, float gap) {
+        float turn = 0.4 + seed * 0.737, ct = cos(turn), st = sin(turn);
+        p = mat2(ct, -st, st, ct) * p;
+        float bend = grain(p / (m * 5.3) + seed * 0.37) * 6.2832;
+        p += m * 0.46 * vec2(cos(bend), sin(bend));
         vec2 cell = p / m, stem = floor(cell) + seed;
-        vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.5 + 0.25;
+        vec2 spot = vec2(speck(stem), speck(stem + 17.0)) * 0.6 + 0.2;
         float room = min(min(spot.x, 1.0 - spot.x), min(spot.y, 1.0 - spot.y));
         float r = min(0.16 + 0.3 * speck(stem + 23.0) * speck(stem + 29.0) + 0.06 * speck(stem + 31.0), room * 0.96 + 0.02);
         // The outline wanders with a second, finer noise, so that crowns are not all discs.
@@ -420,6 +433,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float patchy = texture2D(detailMap, (vAt.xz + bend * 16.0) / 430.0).r - 0.5;
       float near = 1.0 - smoothstep(120.0, 700.0, far);
       float mid = 1.0 - smoothstep(900.0, 5000.0, far);
+      // A hayfield's own colour is smoother than the meadow's tussocks: what the fields are drawn from is kept before the lumps go on.
+      vec3 bareRich = rich;
       rich *= 1.0 + near * (tuft * 0.55 + tuft2 * 0.45) + mid * clump * 0.4 + patchy * 0.18;
       // Grass and brush differ in tint as well as brightness.
       rich *= mix(vec3(1.0), vec3(1.0 + clump * 0.12, 1.0, 1.0 - tuft * 0.15), near);
@@ -434,6 +449,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Small swings only, and over long waves: a big swing over a short wave folds the edge over itself and leaves speckle.
         vec2 calm = (vec2(textureLod(detailMap, vAt.xz / 520.0, 4.0).r, textureLod(detailMap, vAt.zx / 520.0 + 0.37, 4.0).r) - 0.5) * 70.0;
         vwarp = mix(vwarp, calm, smoothstep(800.0, 1100.0, vAt.y));
+      }
+      // On a wide tile a cell of the data is a few hundred metres; the wander grows with it so that its edges are not squares.
+      float texelM = tileM / float(textureSize(vegMap, 0).x);
+      vwarp *= 1.0 + max(texelM - 140.0, 0.0) / 250.0;
+      float coarseCells = smoothstep(140.0, 260.0, texelM);
+      if (coarseCells > 0.0) {
+        float cw = texelM * 1.7;
+        vwarp += (vec2(textureLod(detailMap, vAt.xz / cw, 2.0).r, textureLod(detailMap, vAt.zx / (cw * 0.73) + 0.37, 2.0).r) - 0.5) * texelM * 1.5 * coarseCells;
       }
       vec4 vraw = texture2D(vegMap, vMapUv + vwarp / tileM);
       float vg = floor(vraw.r * 255.0 + 0.5), vh = vraw.g * 255.0;
@@ -531,19 +554,29 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float crop = evenness * greenish * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.78, 0.92, light));
       // Hay and pasture that the picture shows as pale grey-green: smooth, middling bright, not warm (sand, dry gravel) and not blue,
       // flat ground, and not forest or bare ground where the data says what grows.
-      float neutralCrop = evenness * calmWide * smoothstep(0.25, 0.35, light) * (1.0 - smoothstep(0.62, 0.74, light))
+      float hayLook = evenness * calmWide * smoothstep(0.25, 0.35, light) * (1.0 - smoothstep(0.62, 0.74, light))
         * (1.0 - smoothstep(0.012, 0.03, ground.r - ground.g)) * (1.0 - smoothstep(0.03, 0.06, ground.b - ground.g))
-        * smoothstep(0.97, 0.99, normalize(vSlope).y) * (1.0 - vSure * max(vForest, step(abs(vg - 10.0), 0.5)));
+        * smoothstep(0.97, 0.99, normalize(vSlope).y);
+      // Where the data says forest (or grass or brush, at low height) but the picture shows bright, smooth, flat open ground (a canopy is dark and rough in the
+      // pictures, 0.1 to 0.2 in brightness), the data is out of date or wrong (the Delta Junction farms): the picture decides.
+      // (Grassland and brush the data names at low height are the same: hay is often mapped as grass. They need the brighter look, since fen and tundra are smooth too.)
+      float staleData = min(vForest + gTundra + gShrub * 0.75 + gFen, 1.0) * (1.0 - smoothstep(420.0, 520.0, vAt.y));
+      vSure *= 1.0 - vSure * staleData * max(hayLook, crop * 0.9) * mix(smoothstep(0.3, 0.4, light), smoothstep(0.2, 0.3, light), min(vForest, 1.0));
+      float neutralCrop = hayLook * (1.0 - vSure * max(vForest, step(abs(vg - 10.0), 0.5)));
       // Where the land cover has data it decides: a hayfield guessed from the picture is only for ground with none (forest and brush
       // that the picture shows evenly lit are not fields, and they come out as orange rectangles).
       float notCrop = 1.0 - vSure;
-      crop = max(max(crop * 0.8, neutralCrop * 0.95) * notCrop, gCrop * vSure);
+      // Mown fields on university and institutional land are mapped as developed open space: where the land cover says so and the picture
+      // shows smooth, middling ground with no buildings on it, they are fields too.
+      float devField = neutralCrop * gDeveloped * vSure * (1.0 - smoothstep(0.02, 0.2, vmap.b));
+      crop = max(max(max(crop * 0.8, neutralCrop * 0.95) * notCrop, gCrop * vSure), devField * 0.95);
       crop *= (1.0 - mapped.g) * (1.0 - snow) * (1.0 - smoothstep(500.0, 700.0, vAt.y));
 #endif
       if (crop > 0.0) {
         // The edges of the fields wander a little, as ploughed and fenced land does, instead of running as ruled lines.
-        vec2 farmAt = vAt.xz + (vec2(texture2D(detailMap, vAt.xz / 210.0).r, texture2D(detailMap, vAt.zx / 175.0 + 0.2).r) - 0.5) * 34.0
-          + (vec2(texture2D(detailMap, vAt.xz / 47.0).r, texture2D(detailMap, vAt.zx / 53.0 + 0.5).r) - 0.5) * 7.0;
+        // (Coarse levels of the noise only: its fine octaves have steep slopes, and bent the rows into a wash.)
+        vec2 farmAt = vAt.xz + (vec2(textureLod(detailMap, vAt.xz / 210.0, 3.5).r, textureLod(detailMap, vAt.zx / 175.0 + 0.2, 3.5).r) - 0.5) * 34.0
+          + (vec2(textureLod(detailMap, vAt.xz / 47.0, 3.0).r, textureLod(detailMap, vAt.zx / 53.0 + 0.5, 3.0).r) - 0.5) * 7.0;
         vec2 fieldAt = farmAt / vec2(430.0, 310.0) + 0.37;
         vec2 fid = floor(fieldAt), fin = fract(fieldAt);
         float kind = speck(fid + 21.0), across = step(0.5, speck(fid + 3.0));
@@ -556,8 +589,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Rows run across or along the field, a little off square.
         float lean = (speck(fid + 61.0) - 0.5) * 0.12;
         vec2 along = across > 0.5 ? vec2(1.0, lean) : vec2(lean, 1.0);
-        float rows = dot(farmAt, normalize(along)) / spacing;
-        float rowed = (abs(fract(rows) - 0.5) * 4.0 - 1.0) * (1.0 - smoothstep(0.3, 0.8, fwidth(rows)));
+        // Rows follow the edges' wander only a little: they are drilled straight, a little off square.
+        float rows = dot(vAt.xz + (farmAt - vAt.xz) * 0.07, normalize(along)) / spacing;
+        float rowed = (abs(fract(rows) - 0.5) * 4.0 - 1.0) * (1.0 - smoothstep(0.25, 0.7, fwidth(rows)));
+        // Tramlines: the sprayer's wheel tracks, a dark line every six rows, only in green crops.
+        float tram = smoothstep(0.9, 0.98, fract(rows / 6.0)) * (1.0 - smoothstep(0.15, 0.4, fwidth(rows / 6.0))) * step(kind2, 0.42);
         // Mown fields show broad light and dark stripes, as the mower went up and down.
         float mowed = (fract(rows / 3.0) < 0.5 ? 1.0 : -1.0) * step(0.42, kind2) * step(kind2, 0.72) * (1.0 - smoothstep(0.1, 0.35, fwidth(rows / 3.0)));
         // Row by row the drill passes are too fine to see from a few hundred feet up, but the machine's swaths (about 12 rows
@@ -572,12 +608,24 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float strip = 1.0 - smoothstep(2.0, 6.0, edgeD);
         float hedged = step(0.4, speck(fid + 71.0));
         float hedge = (1.0 - smoothstep(0.8, 2.6, abs(edgeD - 2.0))) * hedged * (1.0 - smoothstep(0.3, 0.9, fwidth(edgeD) / 2.0));
+        // The boundary itself, a ditch or fence line and the headland track that the strip round each field lies beside,
+        // drawn at least a pixel wide so that a field is bounded from any height. The rows' ends have a turning strip of their own.
+        float pixM = max(length(fwidth(farmAt)), 0.05);
+        float boundary = (1.0 - smoothstep(0.0, max(1.3, pixM * 1.4), abs(edgeD - 3.2))) * (1.0 - smoothstep(60.0, 140.0, pixM));
+        float headland = 1.0 - smoothstep(10.0, 22.0, across > 0.5 ? edgeM.y : edgeM.x);
         // Pale, hazy fields in the pictures are darker and more saturated on the ground.
         float washed = smoothstep(0.42, 0.7, light);
-        vec3 field = rich * tint * lum * (1.0 + rowed * 0.3 + mowed * 0.18 + swaths * 0.5) * (1.0 - 0.32 * washed);
+        // Pale, hazy hayfields keep their rows: the row contrast is kept in step with the pale ground it sits on.
+        float rowGain = 0.3 + 0.24 * washed;
+        // The picture's own blotches (cream and green patches of a real hayfield, a few metres across) are flattened toward its blur,
+        // so that the rows and swaths are what shows.
+        vec3 flatter = clamp(BLUR3 / max(ground.rgb, vec3(0.03)), 0.65, 1.6);
+        vec3 base = mix(rich, bareRich, 0.7 * smoothstep(0.3, 0.8, crop)) * mix(vec3(1.0), flatter, 0.85 * smoothstep(0.3, 0.8, crop));
+        vec3 field = base * tint * lum * (1.0 + rowed * rowGain + mowed * 0.22 + swaths * 0.6 - tram * 0.16 - headland * 0.07) * (1.0 - 0.4 * washed);
         field = mix(field, vec3(dot(field, vec3(0.299, 0.587, 0.114))) + (field - vec3(dot(field, vec3(0.299, 0.587, 0.114)))) * 1.5, washed * 0.6);
-        field = mix(field, rich * vec3(0.92, 1.05, 0.78), strip);
-        field = mix(field, rich * vec3(0.5, 0.68, 0.42), hedge * 0.75);
+        field = mix(field, base * vec3(0.92, 1.05, 0.78), strip);
+        field = mix(field, base * vec3(0.5, 0.68, 0.42), hedge * 0.75);
+        field = mix(field, field * vec3(0.5, 0.52, 0.42), boundary * 0.7);
         rich = mix(rich, field, crop * 0.85);
       }
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
@@ -597,6 +645,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Tundra, shrub and fen are not gravel, however pale the picture makes them (dry lichen and late-summer grass are cream in
       // the satellite's eyes); the higher the ground, the surer that is.
       pale *= 1.0 - vSure * min(gShrub + gTundra + gFen, 1.0) * (0.6 + 0.4 * smoothstep(250.0, 600.0, vAt.y));
+      // A field is not gravel, however pale its crop or stubble shows in the picture.
+      pale *= 1.0 - crop * 0.92;
       // Keep the picture's own cast (warm sand here, grey stone there) but not the satellite's saturation: dry tundra and
       // gravel are tan and grey, not yellow, so most of the colour is taken out of it again and the brightness taken off the glare.
       float glare = pale * (1.0 - snow) * (1.0 - alpine);
@@ -635,7 +685,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // pixels. Small seamless patterns (grass blades, pebbles, lichen and moss; see landDetail.ts) are laid over it by what the
       // land cover says is there, falling back on the picture's own colour. Each stretch of ground has its own turn of the pattern.
       vec4 lcd = vec4(0.5);
-      float landFade = 1.0 - smoothstep(300.0, 1700.0, far);
+      float landFade = 1.0 - smoothstep(250.0, 1300.0, far);
       if (landFade > 0.0) {
 #ifdef LITE
         // The light tiers read the pattern once. Each 61 m square of ground has its own turn and place in it: the pattern is
@@ -650,7 +700,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float turnA = speck(sqi + 5.0) * 6.2832, ca = cos(turnA), sa = sin(turnA);
         float inner = smoothstep(0.0, 0.3, min(min(inSq.x, 1.0 - inSq.x), min(inSq.y, 1.0 - inSq.y)));
         float wA = inner * (0.35 + 0.3 * smoothstep(0.3, 0.7, texture2D(detailMap, vAt.xz / 83.0, 2.0).r));
-        vec2 pA = mat2(ca, -sa, sa, ca) * vAt.xz / 5.9 + speck(sqi + 9.0) * 7.0, pB = mat2(0.8, 0.6, -0.6, 0.8) * vAt.xz / 4.3;
+        vec2 pA = mat2(ca, -sa, sa, ca) * vAt.xz / 5.9 + speck(sqi + 9.0) * 7.0, pB = mat2(0.8, 0.6, -0.6, 0.8) * (vAt.xz + bend * 10.0 + 4.0 * vec2(sin(vAt.z / 29.0), cos(vAt.x / 31.0))) / 4.3;
         vec4 la = texture2D(landMap, pA), lb = texture2D(landMap, pB);
         lcd = (mix(lb, la, wA) - 0.5) / sqrt(wA * wA + (1.0 - wA) * (1.0 - wA)) + 0.5;
         vec4 lc = texture2D(landMap, mat2(0.28, -0.96, 0.96, 0.28) * vAt.xz / 23.0 + 0.4);
@@ -659,7 +709,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       {
         float notRoad = (1.0 - smoothstep(0.05, 0.25, mapped.b)) * (1.0 - smoothstep(0.25, 0.75, mapped.r)) * (1.0 - 0.5 * smoothstep(0.3, 0.7, mapped.g));
-        float lit = landFade * notRoad * (1.0 - alpine);
+        float lit = landFade * notRoad * (1.0 - alpine) * (1.0 - 0.7 * crop);
         float stony = clamp(bare * 0.9 + gBarrenW * vSure, 0.0, 1.0);
         float mossy = clamp(vSure * (gTundra * 0.8 + gShrub * 0.35 + gFen * 0.5 + vForest * 0.5) + (1.0 - vSure) * (1.0 - smoothstep(0.03, 0.2, light)) * 0.5, 0.0, 1.0);
         float grassy = clamp(max(green * (1.0 - stony), vSure * (gTundra * 0.55 + gShrub * 0.55 + gFen * 0.6 + gCrop + gDeveloped * 0.7))
@@ -875,7 +925,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float lying = mix(smoothstep(0.82 - snow, 1.18 - snow, drifts), 1.0, step(0.99, snow)) * step(0.001, snow);
       rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
       // Wind ripples and crust in the snow, close to.
-      rich *= 1.0 + (lcd.a - 0.5) * lying * landFade * (1.0 - steep) * 0.55;
+      rich *= 1.0 + (lcd.a - 0.5) * lying * landFade * (1.0 - steep) * 0.55 * (1.0 - 0.95 * vForest * vSure);
       // Shadows on snow come out a flat bright blue in the pictures; they are greyer than that.
       float bluish = smoothstep(0.02, 0.14, ground.b - ground.r);
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);
@@ -968,16 +1018,23 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float seed = gBlack * 101.0 + gBirch * 211.0 + gPoplar * 307.0 + gMixed * 401.0 + gShrub * 503.0 + gTundra * 601.0 + gFen * 709.0;
       // Low canopy is open, with gaps; tall canopy closes up.
       float gap = mix(0.3, mix(0.5, 0.14, smoothstep(2.0, 12.0, vh)), vSure);
+      // Stands cluster: patches a few hundred metres wide are dense, the ground between them is thin and open.
+#ifdef LITE
+      float thick = grain(vAt.xz / 210.0);
+#else
+      float thick = grain(vAt.xz / 240.0) * 0.6 + grain(vAt.zx / 73.0 + 0.41) * 0.4;
+#endif
+      gap = clamp(gap + (0.5 - thick) * 0.6 * woods, 0.02, 0.9);
       float mA = crownM * 0.62;
       vec3 crownA = crownLattice(onSlope, mA, seed, gap);
-      float aaA = 1.0 - smoothstep(0.4, 1.2, length(fwidth(onSlope / mA)));
+      float aaA = 1.0 - smoothstep(0.28, 0.85, length(fwidth(onSlope / mA)));
       vec3 crown = crownA;
       float crownAA = aaA;
 #ifndef LITE
       // Two scales of crown, in patches a few hundred metres across: small young trees and a few old, broad ones.
       float mB = crownM * 1.5;
       vec3 crownB = crownLattice(onSlope + 37.0, mB, seed + 5.0, gap * 0.6);
-      float aaB = 1.0 - smoothstep(0.4, 1.2, length(fwidth(onSlope / mB)));
+      float aaB = 1.0 - smoothstep(0.28, 0.85, length(fwidth(onSlope / mB)));
       float crownBroad = smoothstep(0.44, 0.56, grain(vAt.xz / 190.0) * 0.65 + grain(vAt.zx / 67.0) * 0.35 + 0.12 * smoothstep(8.0, 18.0, vh));
       crown = mix(crownA, crownB, crownBroad);
       crownAA = mix(aaA, aaB, crownBroad);
@@ -1021,12 +1078,27 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
       // Spruce stays nearly black-green against it: from high up a snowy forest is mottled dark, each crown carrying
       // only part of a cover of snow, more so on the black spruce of the bogs. The sunlit side of a crown is a little paler.
-      float conifer = min(gWhite + gBlack + gMixed * 0.6, 1.0) * vSure;
-      float underSnow = snow * woods * (1.0 - standing);
-      float snowMottle = (0.12 + 0.75 * specks) * (1.0 + 0.5 * conifer + 0.4 * gBlack * vSure) * (1.0 - 0.25 * crown.y * crownAA);
-      rich = mix(rich, vec3(0.045, 0.062, 0.055), clamp(underSnow * snowMottle, 0.0, 0.78));
+      // A dark mass of conifer by land cover: tall white spruce nearly black, black spruce of the bogs thinner and lower, mixed
+      // forest and birch paler (their bare twigs are grey-brown), and canopy height darkens it. Clustering makes dense stands
+      // and thin ones; the painted crowns pick the snow off the tops of the trees, shade falls blue, and the side toward the sun is warm.
+      float conifer = min(gWhite + gBlack * 0.85 + gMixed * 0.55 + (gBirch + gPoplar) * 0.42 + gShrub * 0.12, 1.0);
+      float massHere = mix(0.6 * woods, conifer * (0.72 + 0.28 * smoothstep(2.0, 14.0, vh)), vSure);
+      float density = smoothstep(0.2, 0.75, thick);
+      // (The mix is in linear light, where half way to black is still a mid grey on the screen: dense stands go nearly all the way.)
+      float fleck = mix(0.5, grain(vAt.xz / 9.0), 1.0 - smoothstep(0.35, 1.0, length(fwidth(vAt.xz / 9.0)))) - 0.5;
+      float snowMottle = massHere * 1.18 * (0.62 + 0.4 * density + 0.24 * specks + 0.3 * fleck) * (1.0 - 0.15 * crown.y * crownAA);
+      vec3 shadeSide = vec3(0.034, 0.046, 0.05), sunSide = vec3(0.105, 0.088, 0.066) * (0.5 + 0.5 * sunColor);
+      // Blue in the gaps and on the far side, warm where the low sun strikes the crown; gone when the sun is down.
+      float warmSide = smoothstep(0.35, 0.95, crown.y) * crownAA * smoothstep(0.0, 0.12, sunDir.y) * (1.0 - dull);
+      vec3 massColour = mix(shadeSide, sunSide, warmSide * crown.x);
+      // Bare birch and aspen are a grey-brown haze of twigs, not the blue-black of spruce.
+      massColour = mix(massColour, vec3(0.2, 0.175, 0.165), vSure * min(gBirch + gPoplar, 1.0) * 0.8);
+      // The trees drawn one by one stand on a forest floor that is itself dark with shade and fallen needles, so only part of it is lifted.
+      // (A distance and not the tile's own standing value: that one is set for the whole tile, and it left a straight edge along the tiles that carry trees.)
+      float underSnow = snow * smoothstep(0.1, 0.55, woods) * (1.0 - 0.35 * (1.0 - smoothstep(treeReach * 0.5, treeReach * 1.1, far)));
+      rich = mix(rich, massColour, clamp(underSnow * snowMottle, 0.0, 0.9));
       // The gaps between crowns and the shaded side of each lie in the blue of the sky.
-      rich *= mix(vec3(1.0), vec3(0.9, 0.97, 1.1), underSnow * 0.6 * (1.0 - smoothstep(0.0, 0.5, specks)) * (1.0 - smoothstep(6000.0, 20000.0, far)));
+      rich *= mix(vec3(1.0), vec3(0.94, 0.98, 1.06), underSnow * 0.4 * (1.0 - smoothstep(0.0, 0.5, specks)) * (1.0 - smoothstep(6000.0, 20000.0, far)));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
       float canopy = mix(1.0 - smoothstep(0.03, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
@@ -1046,8 +1118,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec2 bushP = onSlope + (vec2(grain(vAt.xz / 23.0 + 3.0), grain(vAt.zx / 23.0 + 9.0)) - 0.5) * 6.5 + (vec2(grain(vAt.xz / 9.0), grain(vAt.zx / 9.0)) - 0.5) * 1.7;
       meadow *= 0.3 + 0.7 * smoothstep(0.3, 0.7, grain(vAt.xz / 47.0 + 13.0) * 0.6 + grain(vAt.zx / 19.0) * 0.4);
       scrub = max(wild, meadow * 0.75) * (1.0 - snow) * (1.0 - steep);
-      float bushAAa = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 3.0)));
-      float bushAAb = 1.0 - smoothstep(0.35, 1.0, length(fwidth(bushP / 7.0)));
+      float bushAAa = 1.0 - smoothstep(0.25, 0.8, length(fwidth(bushP / 3.0)));
+      float bushAAb = 1.0 - smoothstep(0.25, 0.8, length(fwidth(bushP / 7.0)));
       float bushBig = smoothstep(0.42, 0.58, grain(vAt.xz / 120.0) * 0.6 + grain(vAt.zx / 37.0) * 0.4);
       float bushAA = mix(bushAAa, bushAAb, bushBig);
       if (scrub > 0.0) {

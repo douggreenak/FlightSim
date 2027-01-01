@@ -38,9 +38,13 @@ export interface Slice {
   rgba: Uint8Array;
 }
 
-/** Slice sizes: finer than the cells (about 100 m) on the closer tiles, and none for tiles too wide for it to show. */
-export const MIN_SLICE_ZOOM = 11;
-export const sliceSize = (z: number) => (z < MIN_SLICE_ZOOM ? 0 : z >= 13 ? 32 : 64);
+/**
+ * Slice sizes: finer than the cells (about 100 m) on the closer tiles. The wide tiles (zoom 9 and 10) have one too, 128 cells a
+ * side, each the commonest class of four points: without it the far ground has no land cover, and where a tile that has it meets
+ * one that has not the colour changes along the tile's straight edge (#57).
+ */
+export const MIN_SLICE_ZOOM = 9;
+export const sliceSize = (z: number) => (z < MIN_SLICE_ZOOM ? 0 : z >= 13 ? 32 : z >= 11 ? 64 : 128);
 
 const MAX_BLOCKS = 12;
 
@@ -131,19 +135,33 @@ export function createVegetation(loadIndex: () => Promise<VegIndex>, loadBlock: 
       const ix = await getIndex();
       if (!ix) return null;
       const spots: LatLon[] = [];
-      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) spots.push(tilePoint(t, u * 0.999, v * 0.999));
+      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]) spots.push(tilePoint(t, u * 0.999, v * 0.999));
       await Promise.all(spots.map(p => ensure(ix, p)));
       const rgba = new Uint8Array(size * size * 4);
       let any = false;
+      // A wide tile's cell holds several of the data's; it takes the commonest class (a forest seen from far is the
+      // forest, not the lake that happens to lie at the cell's centre) and the mean height of that class.
+      const grid = t.z < 11 ? 2 : 1;
+      const counts = new Map<number, number>(), tall = new Map<number, number>();
       for (let j = 0; j < size; j++) {
-        // Texture rows run from the south edge up.
-        const v = 1 - (j + 0.5) / size;
         for (let i = 0; i < size; i++) {
-          const byte = byteIn(ix, tilePoint(t, (i + 0.5) / size, v));
+          counts.clear();
+          tall.clear();
+          for (let b = 0; b < grid * grid; b++) {
+            // Texture rows run from the south edge up.
+            const u = (i + (b % grid + 0.5) / grid) / size, v = 1 - (j + ((b / grid | 0) + 0.5) / grid) / size;
+            const byte = byteIn(ix, tilePoint(t, u, v));
+            const g = byte >> 4;
+            if (!g) continue;
+            counts.set(g, (counts.get(g) ?? 0) + 1);
+            tall.set(g, (tall.get(g) ?? 0) + (byte & 15) * HEIGHT_STEP);
+          }
+          let best = 0, most = 0;
+          for (const [g, n] of counts) if (n > most) { best = g; most = n; }
           const o = (j * size + i) * 4;
-          if (byte >> 4) {
-            rgba[o] = byte >> 4;
-            rgba[o + 1] = (byte & 15) * HEIGHT_STEP;
+          if (best) {
+            rgba[o] = best;
+            rgba[o + 1] = Math.round(tall.get(best)! / most);
             rgba[o + 2] = 255;
             any = true;
           }
