@@ -51,3 +51,15 @@ describe('gatePad', () => {
     expect(y).toBeLessThan(Math.max(...ys));
   });
 });
+
+describe('barePad', () => {
+  it('is a closed square round the point', async () => {
+    const { barePad } = await import('../src/terrain/gatePose');
+    const ring = barePad([61.17, -149.98], 38);
+    expect(ring.length).toBe(5);
+    expect(ring[4]).toEqual(ring[0]);
+    const m = (p: [number, number]) => [(p[1] + 149.98) * 111320 * Math.cos((61.17 * Math.PI) / 180), (p[0] - 61.17) * 111320];
+    expect(Math.abs(m(ring[0])[0])).toBeCloseTo(38, 0);
+    expect(Math.abs(m(ring[2])[1])).toBeCloseTo(38, 0);
+  });
+});

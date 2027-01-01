@@ -43,10 +43,11 @@ export function standLatLon(cab: { lat: number; lon: number }, headingDeg: numbe
 
 /**
  * The pavement of one stand, as an outline of latitude and longitude (the first point repeated at the end): from under the
- * end of the bridge to the taxilane in front, wide enough for the wings and the ground crew. The map draws only scraps of
+ * end of the bridge to the taxilane in front, wide enough for the wings and the ground crew, and wide enough that the stands of a
+ * concourse (45 to 55 m apart) overlap into one ramp. The map draws only scraps of
  * the airline ramps, and the ground showed through between them; these pads, side by side along a concourse, make the ramp.
  */
-export function gatePad(bridge: [number, number][], headingDeg: number, behind = 28, ahead = 70, half = 26): [number, number][] {
+export function gatePad(bridge: [number, number][], headingDeg: number, behind = 36, ahead = 78, half = 44): [number, number][] {
   const cab = bridge[bridge.length - 1];
   // A pose with the bridge's end at the origin: scene axes, x east and z south.
   const pose = standPose({ x: 0, z: 0 }, headingDeg);
@@ -57,5 +58,12 @@ export function gatePad(bridge: [number, number][], headingDeg: number, behind =
   // Along the nose, measured from the model's origin (the door is DOOR_AHEAD ahead of it).
   const from = DOOR_AHEAD - behind, to = ahead;
   const ring = [at(from, -half), at(to, -half), at(to, half), at(from, half)];
+  return [...ring, ring[0]];
+}
+
+/** The pavement of a stand the map gives only a point for (a number painted on the apron): a square of `half` metres a side round it. */
+export function barePad(at: [number, number], half = 38): [number, number][] {
+  const dLat = half / 111320, dLon = half / (111320 * Math.cos((at[0] * Math.PI) / 180));
+  const ring: [number, number][] = [[at[0] - dLat, at[1] - dLon], [at[0] - dLat, at[1] + dLon], [at[0] + dLat, at[1] + dLon], [at[0] + dLat, at[1] - dLon]];
   return [...ring, ring[0]];
 }

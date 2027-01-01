@@ -21,7 +21,7 @@ import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
 import { createGates, type GatesFile } from './terrain/gates';
-import { gatePad } from './terrain/gatePose';
+import { barePad, gatePad } from './terrain/gatePose';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
@@ -988,7 +988,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadGates: (file: GatesFile) => {
     gates.load(file);
     // The map has only scraps of the airline ramp at Anchorage: pave the stands so that no ground shows through.
-    if (file.ANC && typeof file.ANC !== 'string') airfields.addAprons(file.ANC.gates.map(g => gatePad(g.bridge, g.head)));
+    if (file.ANC && typeof file.ANC !== 'string') airfields.addAprons([...file.ANC.gates.map(g => gatePad(g.bridge, g.head)), ...file.ANC.bare.map(b => barePad(b.at))]);
     gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
   }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
     // The concourses and terminals drawn at the gates replace any box the map has under or against them.
