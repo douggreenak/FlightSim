@@ -48,10 +48,15 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     }
     for (const [up, down] of [['KeyI', 'KeyK'], ['Home', 'End']]) {
       const was = (await state()).trim;
-      s = await key(up, 1000);
+      // Held until the trim has moved (on a slow runner a second of holding is a fraction of a second of flight).
+      await t.keyDown(up);
+      s = await until(x => x.trim > was + 0.05, 20000);
+      await t.keyUp(up);
       check(`${up} trims nose down/up one way`, s.trim > was + 0.05, [was, s.trim]);
       const high = s.trim;
-      s = await key(down, 1000);
+      await t.keyDown(down);
+      s = await until(x => x.trim < high - 0.05, 20000);
+      await t.keyUp(down);
       check(`${down} trims the other way`, s.trim < high - 0.05, [high, s.trim]);
     }
     const steps = jet ? 8 : 3;
