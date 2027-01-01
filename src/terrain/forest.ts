@@ -4,6 +4,24 @@ import { GROUP, type Slice } from './vegetation';
 export const GRID = 40;
 /** Metres a grid square covers on the finest tiles; wider tiles keep GRID squares and ask for more trees in each. */
 export const CELL_M = 13;
+/** The same on the finest tiles of the tiers that draw a great many trees: crowns about as close as the painted ones of the ground. */
+export const CELL_M_DENSE = 11;
+/** The most squares across a tile. */
+export const MAX_GRID = 96;
+/** How far out, in metres, stands of cheap trees and their thinning edge reach on every tier that draws trees. */
+export const RING_M = 6800;
+/** Metres a grid square covers on the tiles of the canopy ring: each square holds a crown about this wide. */
+export const RING_CELL_M = 48;
+
+/** Squares across a tile `widthM` metres wide: finest tiles by `cellM`, the tiles of the canopy ring by `RING_CELL_M`. */
+export const gridFor = (widthM: number, ring: boolean, cellM = CELL_M) =>
+  Math.max(GRID, Math.min(MAX_GRID, Math.round(widthM / (ring ? RING_CELL_M : cellM))));
+
+/**
+ * Whether a tile wider than the finest one carries the canopy ring: it does when the nearest it is ever drawn
+ * (`widthM * reach`, since a tile is split into four closer than that) is within the ring's range.
+ */
+export const carriesRing = (widthM: number, reach: number, ringM = RING_M) => widthM * reach < ringM * 0.97;
 
 /** The tree models (see trees.ts): index into a stand's plantings. */
 export const SPECIES = { spruce: 0, birch: 1, blackSpruce: 2, shrub: 3 } as const;
@@ -115,11 +133,26 @@ export function standAt(ground: Ground, looks: boolean, pick: number, clump: num
 }
 
 /**
+ * How many shrubs grow in a grid square of a wood: `trees` is what the square has, `thicket` a noise from 0 to 1 that is
+ * high in the patches where the undergrowth is thick, `jitter` the square's own numbers.
+ * Dense spruce shades its floor; birch and poplar let the light through; a clearing grows thickets.
+ */
+export function underGrowth(species: number, height: number, trees: number, thicket: number, jitter: (n: number) => number) {
+  if (height < 3) return 0;
+  const light = species === SPECIES.spruce ? 0.22 : species === SPECIES.blackSpruce ? 0.3 : 0.6;
+  // Thickets where the trees are few, and at the edges of stands.
+  const want = light * (0.25 + 1.5 * thicket * thicket) * (trees ? 1 : 1.7);
+  return Math.floor(want) + (jitter(40) < want - Math.floor(want) ? 1 : 0);
+}
+
+/**
  * Trees for a tile from a `grid` x `grid` copy of its imagery (top row north) and the land-cover slice over it, if any.
  * Where there is no data the picture alone decides, as it always did: dark, green and grainy ground is forest.
  * Wide tiles ask for `extra` more trees in each square, to keep their stands as thick as the close ones.
+ * With `undergrowth`, willow, alder and young spruce (the shrub model) come up under and between the trees of a wood: few
+ * under dense spruce, many in thickets in the gaps and under birch and poplar, and a few in the open between.
  */
-export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | null = null, grid = GRID): Spot[] {
+export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | null = null, grid = GRID, undergrowth = false): Spot[] {
   const luma = (x: number, y: number) => {
     const i = (Math.max(0, Math.min(grid - 1, y)) * grid + Math.max(0, Math.min(grid - 1, x))) * 4;
     return 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
@@ -137,7 +170,8 @@ export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | nul
       const jitter = (n: number) => hash(x, y, n);
       // Stands of trees with gaps between, and a second scale of clumping within the stands.
       const stand = patches(x, y, 4.5, 3), grove = patches(x, y, 11, 5);
-      const clump = (stand > 0.45 ? 1.7 : 0.95) * (0.75 + 0.5 * grove);
+      // Denser stands and clearer gaps between them, so that the wood is clustered and not evenly sown.
+      const clump = (stand > 0.48 ? 1.95 : 0.6) * (0.7 + 0.6 * grove);
       const ground = groundAt(slice, (x + 0.5) / grid, (y + 0.5) / grid);
       let what: ReturnType<typeof standAt>;
       if (ground.sure) {
@@ -163,6 +197,15 @@ export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | nul
           height: Math.max(0.6, what.height * (0.78 + 0.44 * jitter(20 + e))),
           tone: Math.max(0, Math.min(1, what.tone + (jitter(30 + e) - 0.5) * 0.3)),
         });
+      }
+      if (undergrowth && what.species !== SPECIES.shrub && what.density > 0.05) {
+        const under = underGrowth(what.species, what.height, count, patches(x, y, 3.4, 17), jitter);
+        for (let e = 0; e < under; e++) {
+          spots.push({
+            u: within((x + jitter(50 + 2 * e) * 2.2 - 0.6) / grid), v: within((y + jitter(51 + 2 * e) * 2.2 - 0.6) / grid),
+            species: SPECIES.shrub, height: 0.9 + 1.5 * jitter(60 + e) * jitter(62 + e) + 0.4 * jitter(64 + e), tone: 0.4 + 0.4 * jitter(66 + e),
+          });
+        }
       }
     }
   }

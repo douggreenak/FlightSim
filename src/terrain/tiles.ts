@@ -90,9 +90,9 @@ export const segmentsFor = (z: number, span: number, detail = DETAIL.normal) =>
  */
 export const DETAIL = {
   low: { aniso: 2, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 13, reach: 0.7, pixelRatio: 1, lightRatio: 0.75, scenery: false, towns: true, sharp: false, lite: true, shadowSize: 0, msaa: false, tiles: 90, trees: { near: 0, shadow: 0, far: 0, ring: 0, shadowM: 0, held: 0 } },
-  medium: { aniso: 4, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 14, reach: 0.85, pixelRatio: 1.25, lightRatio: 0.85, scenery: true, towns: true, sharp: false, lite: true, shadowSize: 1024, msaa: false, tiles: 150, trees: { near: 6000, shadow: 3000, far: 24000, ring: 40000, shadowM: 120, held: 120000 } },
-  normal: { aniso: 8, rootZoom: 7, alpine: 1.6, rockSegments: 48, maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1.5, lightRatio: 1, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 220, trees: { near: 12000, shadow: 6000, far: 40000, ring: 72000, shadowM: 200, held: 250000 } },
-  high: { aniso: 16, rootZoom: 7, alpine: 2.2, rockSegments: 64, maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, lightRatio: 1.5, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 360, trees: { near: 20000, shadow: 10000, far: 70000, ring: 120000, shadowM: 300, held: 450000 } },
+  medium: { aniso: 4, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 14, reach: 0.85, pixelRatio: 1.25, lightRatio: 0.85, scenery: true, towns: true, sharp: false, lite: true, shadowSize: 1024, msaa: false, tiles: 150, trees: { near: 6000, shadow: 3000, far: 24000, ring: 56000, shadowM: 120, held: 200000 } },
+  normal: { aniso: 8, rootZoom: 7, alpine: 1.6, rockSegments: 48, maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1.5, lightRatio: 1, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 220, trees: { near: 12000, shadow: 6000, far: 40000, ring: 90000, shadowM: 200, held: 320000 } },
+  high: { aniso: 16, rootZoom: 7, alpine: 2.2, rockSegments: 64, maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, lightRatio: 1.5, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 360, trees: { near: 20000, shadow: 10000, far: 70000, ring: 120000, shadowM: 300, held: 520000 } },
 };
 export type Detail = typeof DETAIL.normal;
 

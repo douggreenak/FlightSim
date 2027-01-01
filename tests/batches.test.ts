@@ -105,3 +105,39 @@ describe('tree layers', () => {
     expect(one.near).toEqual(two.near);
   });
 });
+
+describe('thinning a stand that only partly fits', () => {
+  const pool = () => createPool(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), true);
+  it('thins the last tile of the cheap layers to what is left of the budget and drops only what is far too big', () => {
+    const a = stand([0, 0, 0], 60, 0, true), b = stand([2000, 0, 0], 100, 0, true), c = stand([4000, 0, 0], 60, 0, true);
+    const c1 = choose([at(a, false, 1000), at(b, false, 2000), at(c, false, 3000)], { ...budget, ring: 130 }, everywhere);
+    expect(c1.ring).toEqual([a, b]);
+    expect(c1.share.get(a.id)).toBeUndefined();
+    expect(c1.share.get(b.id)).toBeCloseTo(0.7);
+    // Too little left to be worth a stand: skipped.
+    const c2 = choose([at(a, false, 1000), at(b, false, 2000)], { ...budget, ring: 70 }, everywhere);
+    expect(c2.ring).toEqual([a]);
+    expect(c2.share.size).toBe(0);
+  });
+  it('never takes more than the budget, over all kinds', () => {
+    const a = stand([0, 0, 0], 40, 40, true), b = stand([2000, 0, 0], 40, 40, true);
+    const c = choose([at(a, false, 1000), at(b, false, 2000)], { ...budget, ring: 150 }, everywhere);
+    const f = c.share.get(b.id)!;
+    expect(f).toBeGreaterThan(0);
+    expect(Math.floor(40 * f) * 2).toBeLessThanOrEqual(70);
+  });
+  it('draws the first part of each of those stands, and redraws when the fraction changes', () => {
+    const p = pool(), a = stand([0, 0, 0], 10), b = stand([500, 0, 0], 10);
+    p.set([a, b], 0, new Map([[b.id, 0.5]]));
+    expect(p.count).toBe(15);
+    const mesh = p.object.children[0] as THREE.InstancedMesh, version = mesh.instanceMatrix.version;
+    p.set([a, b], 0, new Map([[b.id, 0.5]]));
+    expect(mesh.instanceMatrix.version).toBe(version);
+    p.set([a, b], 0, new Map([[b.id, 0.8]]));
+    expect(p.count).toBe(18);
+    expect(mesh.instanceMatrix.version).toBeGreaterThan(version);
+    p.set([a, b], 0);
+    expect(p.count).toBe(20);
+  });
+});
+

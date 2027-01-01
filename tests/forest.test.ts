@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { GRID, SPECIES, treeSpots, groundAt, type Spot } from '../src/terrain/forest';
+import { carriesRing, CELL_M, CELL_M_DENSE, GRID, gridFor, MAX_GRID, RING_CELL_M, RING_M, SPECIES, treeSpots, groundAt, underGrowth, type Spot } from '../src/terrain/forest';
 import { GROUP, type Slice } from '../src/terrain/vegetation';
+import { DETAIL } from '../src/terrain/tiles';
 
 /** A GRID square filled with one colour, speckled by grain levels. */
 function ground([r, g, b]: number[], grain: number, grid = GRID) {
@@ -110,5 +111,101 @@ describe('forest from vegetation data', () => {
   it('lets the picture decide in towns, and nowhere else puts trees on a lawn', () => {
     expect(treeSpots(ground([70, 100, 70], 1), 0, slice(GROUP.developed, 8))).toHaveLength(0);
     expect(treeSpots(forestPicture(), 0, slice(GROUP.developed, 8)).length).toBeGreaterThan(GRID * GRID * 0.9);
+  });
+});
+
+describe('undergrowth', () => {
+  const jitter = () => 0.5;
+  it('is thicker in the thickets and gaps than under dense spruce, and thicker under birch than spruce', () => {
+    const mean = (species: number, thicket: number, trees = 1) => {
+      let n = 0;
+      for (let i = 0; i < 200; i++) n += underGrowth(species, 12, trees, thicket, () => (i % 20) / 20);
+      return n / 200;
+    };
+    expect(mean(SPECIES.birch, 1)).toBeGreaterThan(mean(SPECIES.birch, 0) * 3);
+    expect(mean(SPECIES.birch, 0.5)).toBeGreaterThan(mean(SPECIES.spruce, 0.5) * 2);
+    expect(mean(SPECIES.spruce, 0.5, 0)).toBeGreaterThan(mean(SPECIES.spruce, 0.5, 1));
+  });
+  it('grows nothing under scrub that is too low to shade anything', () => expect(underGrowth(SPECIES.birch, 2, 1, 1, jitter)).toBe(0));
+  it('puts shrubs among the trees of a wood, only when asked, within the tile, and the same every time', () => {
+    const picture = ground([50, 85, 55], 10), data = slice(GROUP.mixed, 12);
+    const plain = treeSpots(picture, 0, data), grown = treeSpots(picture, 0, data, GRID, true);
+    expect(count(plain, SPECIES.shrub)).toBe(0);
+    const shrubs = grown.filter(s => s.species === SPECIES.shrub);
+    expect(shrubs.length).toBeGreaterThan(GRID * GRID * 0.2);
+    expect(grown.length - shrubs.length).toBe(plain.length);
+    for (const { u, v, height } of shrubs) {
+      expect(u >= 0 && u < 1 && v >= 0 && v < 1).toBe(true);
+      expect(height).toBeGreaterThan(0.8);
+      expect(height).toBeLessThan(3.2);
+    }
+    expect(treeSpots(picture, 0, data, GRID, true)).toEqual(grown);
+  });
+  it('leaves open ground and pavement bare', () => expect(treeSpots(ground([150, 150, 155], 10), 0, null, GRID, true)).toHaveLength(0));
+});
+
+describe('stands', () => {
+  it('have dense parts and clear gaps, not an even sowing', () => {
+    const spots = treeSpots(forestPicture(), 0, slice(GROUP.whiteSpruce, 15));
+    const per = new Map<number, number>();
+    for (const s of spots) {
+      const key = Math.floor(s.v * 10) * 10 + Math.floor(s.u * 10);
+      per.set(key, (per.get(key) ?? 0) + 1);
+    }
+    const counts = Array.from({ length: 100 }, (_, k) => per.get(k) ?? 0);
+    const mean = counts.reduce((a, b) => a + b, 0) / 100;
+    expect(Math.max(...counts)).toBeGreaterThan(mean * 1.35);
+    expect(Math.min(...counts)).toBeLessThan(mean * 0.75);
+  });
+});
+
+describe('the canopy ring', () => {
+  it('reaches at least 6 km, and covers the wide tiles of every tier that has scenery', () => expect(RING_M).toBeGreaterThanOrEqual(6000));
+  it('counts a tile as ring when it is not drawn closer than the ring reaches', () => {
+    // Widths near Fairbanks: z11 8338, z12 4169, z13 2085, z14 1042 metres.
+    expect(carriesRing(4169, 1)).toBe(true); // Normal: z12 is drawn from 4.2 km out.
+    expect(carriesRing(8338, 1)).toBe(false);
+    expect(carriesRing(4169, 0.85)).toBe(true); // Medium.
+    expect(carriesRing(8338, 0.85)).toBe(false);
+    expect(carriesRing(2085, 1.6)).toBe(true); // High: z13 is drawn from 3.3 km, z12 from 6.7 km.
+    expect(carriesRing(4169, 1.6)).toBe(false);
+  });
+  it('plants the finest tiles of the dense tiers closer than the others, and the ring by its own cell', () => {
+    expect(CELL_M_DENSE).toBeLessThan(CELL_M);
+    expect(gridFor(522, false, CELL_M_DENSE)).toBe(47);
+    expect(gridFor(522, false, CELL_M)).toBe(GRID);
+    expect(gridFor(1042, false, CELL_M_DENSE)).toBe(MAX_GRID - 1);
+    expect(gridFor(4169, true)).toBe(Math.round(4169 / RING_CELL_M));
+    expect(gridFor(20000, true)).toBe(MAX_GRID);
+    expect(gridFor(2085, true)).toBe(Math.round(2085 / RING_CELL_M));
+    expect(gridFor(1042, true)).toBe(GRID);
+  });
+  it('is thick enough for the crowns of its squares to overlap', () => {
+    const spots = treeSpots(ground([50, 85, 55], 10, 55), 0, slice(GROUP.whiteSpruce, 14), 55);
+    // A crown is about 0.55 of a square in radius: coverage is trees times the crown's area over the tile's.
+    const cover = (spots.length * Math.PI * 0.55 ** 2) / (55 * 55);
+    expect(cover).toBeGreaterThan(0.8);
+  });
+});
+
+
+describe('tree budgets of the tiers', () => {
+  it('keeps Low free of trees, and gives every other tier the ring and a budget that grows with the tier', () => {
+    expect(DETAIL.low.scenery).toBe(false);
+    expect(Object.values(DETAIL.low.trees).every(n => n === 0)).toBe(true);
+    const tiers = [DETAIL.medium, DETAIL.normal, DETAIL.high];
+    for (const d of tiers) expect(d.scenery).toBe(true);
+    for (const key of ['near', 'shadow', 'far', 'ring', 'held'] as const) {
+      tiers.reduce((before, d) => {
+        expect(d.trees[key]).toBeGreaterThanOrEqual(before);
+        return d.trees[key];
+      }, 0);
+    }
+  });
+  it('keeps the ring on the cheap cones: at most a few triangles a tree over the whole budget', () => {
+    // The ring's cones have at most 8 triangles, so even the full budget is under a million on every tier.
+    for (const d of [DETAIL.medium, DETAIL.normal, DETAIL.high]) expect(d.trees.ring * 8).toBeLessThan(1_000_000);
+    // Medium stays the cheapest, about a third of High's.
+    expect(DETAIL.medium.trees.ring * 8).toBeLessThan(500_000);
   });
 });

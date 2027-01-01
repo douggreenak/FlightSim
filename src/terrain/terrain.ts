@@ -4,7 +4,7 @@ import { BEAM, type Atmosphere } from '../atmosphere';
 import { AURORA_GLSL } from '../auroraShader';
 import { SKY_VIEW_LOOKUP } from '../skyLut';
 import type { LatLon } from '../nav/geo';
-import { CELL_M, GRID, treeSpots } from './forest';
+import { carriesRing, CELL_M, CELL_M_DENSE, gridFor, RING_M, treeSpots } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
 import { noiseTexture } from './noise';
 import { landDetailTexture } from './landDetail';
@@ -31,7 +31,11 @@ const finestZoom = (d: { maxZoom: number }) => Math.min(MAX_ZOOM, d.maxZoom);
 const widthAt = (z: number) => tileWidthM({ z, x: 0, y: Math.floor(4286 * 2 ** (z - 14)) });
 /** How far single trees and the stands of cheap ones reach, in metres, for a tier. */
 const treeReachOf = (d: Detail) => widthAt(finestZoom(d) - 1) * d.reach * 1.2;
-const ringReachOf = (d: Detail) => widthAt(finestZoom(d) - 3) * d.reach * 0.95;
+const ringReachOf = (d: Detail) => Math.max(widthAt(finestZoom(d) - 3) * d.reach * 0.95, RING_M);
+/** Whether a tile wider than the finest one carries the canopy ring (every tier with scenery has one, out to `RING_M`). */
+const isRingTile = (t: { z: number }, d: Detail) => d.scenery && t.z < finestZoom(d) && carriesRing(widthAt(t.z), d.reach);
+/** Metres a grid square covers on the finest tiles: the tiers that draw many trees plant them as close as the painted crowns. */
+const cellOf = (d: Detail) => (d.trees.near >= 12000 ? CELL_M_DENSE : CELL_M);
 
 /** The trees of a tile, in one stand or (on wide finest tiles) one for each quarter, each with the tile it covers. */
 interface Planted { stand: Stand; tile: Tile }
@@ -351,7 +355,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 soft = (texture2D(map, vMapUv + px).rgb + texture2D(map, vMapUv - px).rgb + texture2D(map, vMapUv + vec2(px.x, -px.y)).rgb + texture2D(map, vMapUv + vec2(-px.x, px.y)).rgb) * 0.25;
         soft = mix(soft, texture2D(map, vMapUv, 1.2).rgb, 0.4);
         if (coarse > 0.5) soft = toUsgs(soft);
-        ground.rgb = max(ground.rgb + clamp((ground.rgb - soft) * 1.1 * closeBy * (1.0 - 0.35 * coarse), -0.12, 0.12), 0.0);
+        // Low (under about 1500 ft above the ground) the near ground is looked at across a long stretch, so it is sharpened harder and further.
+        float lowDown = 1.0 - smoothstep(300.0, 480.0, cameraPosition.y - vAt.y);
+        float nearLow = lowDown * (1.0 - smoothstep(250.0, 1800.0, length(vAt - cameraPosition)));
+        ground.rgb = max(ground.rgb + clamp((ground.rgb - soft) * (1.1 + 1.1 * nearLow) * closeBy * (1.0 - 0.35 * coarse), -0.12 - 0.07 * nearLow, 0.12 + 0.07 * nearLow), 0.0);
         light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       }
 #endif
@@ -718,7 +725,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #ifdef LITE
         float fineD = 0.0;
 #else
-        float nearFine = 1.0 - smoothstep(30.0, 260.0, far);
+        // Low flying sees the fine grain of the ground much further out than it does from high up.
+        float nearFine = 1.0 - smoothstep(30.0, 260.0 + 420.0 * (1.0 - smoothstep(300.0, 480.0, cameraPosition.y - vAt.y)), far);
         vec4 lf = texture2D(landMap, mat2(0.6, -0.8, 0.8, 0.6) * vAt.xz / 1.9 + 0.7);
         float fineD = ((lf.r - 0.5) * grassy * (1.0 - mossy * 0.5) + (lf.g - 0.5) * stony + (lf.b - 0.5) * mossy * 0.6) * nearFine * 0.9;
 #endif
@@ -1055,10 +1063,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const float crownGain = 1.0;
 #endif
       float stands = step(1.5, planted), within = mix(treeReach, ringReach, stands);
-      float standing = step(0.5, planted) * mix(1.0, 0.6, stands) * (1.0 - smoothstep(within * 0.65, within * 0.95, length(vAt - cameraPosition)));
+      // The canopy ring of the wide tiles stays whole longer (see trees.ts), and stands for the painted crowns in more of the ground.
+      float standing = step(0.5, planted) * mix(1.0, 0.5, stands) * (1.0 - smoothstep(within * mix(0.65, 0.82, stands), within * mix(0.95, 0.98, stands), length(vAt - cameraPosition)));
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
       float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
       rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
+      // Under a closed canopy the floor is in shade: where the trees stand, the ground showing between them is darker and browner
+      // (needle litter and moss), most under tall dense spruce and least under open brush; the grass detail above lies dim there too.
+      {
+        float closed = mix(1.0 - smoothstep(0.08, 0.2, light), (gWhite + gBlack * 0.7 + gBirch * 0.6 + gPoplar * 0.6 + gMixed * 0.85) * smoothstep(2.0, 9.0, vh), vSure);
+        float floorShade = clamp(closed, 0.0, 1.0) * standing * (1.0 - steep) * (1.0 - snow * 0.6) * (1.0 - built);
+        rich *= mix(vec3(1.0), vec3(0.62, 0.6, 0.55), floorShade * 0.75);
+      }
 #ifdef LITE
       // The lighter tiers have no crowns to draw: two octaves of noise (two more texture reads) light the canopy in lumps whose
       // size follows the trees' height, tall forest coarser and deeper than low scrub, and meadow and brush get the finer one,
@@ -1510,7 +1526,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
     const finest = finestZoom(detail), wide = t.z < finest;
     // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
-    const grid = wide ? GRID : Math.max(GRID, Math.min(96, Math.round(tileWidthM(t) / CELL_M)));
+    const grid = gridFor(tileWidthM(t), wide, cellOf(detail));
     const sampler = samplerFor(grid);
     // The bitmap was flipped for drawing on the ground; turn it back to north up.
     sampler.setTransform(1, 0, 0, -1, 0, grid);
@@ -1519,7 +1535,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // when the whole tile is more than the budget allows.
     const split = !wide && tileWidthM(t) > 700;
     const quarters: Placed[][] = split ? [[], [], [], []] : [[]];
-    for (const spot of treeSpots(sampler.getImageData(0, 0, grid, grid).data, wide ? 1 : 0, slice, grid)) {
+    for (const spot of treeSpots(sampler.getImageData(0, 0, grid, grid).data, 0, slice, grid, !wide)) {
       const { u, v } = spot, p = tilePoint(t, u, v);
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
       // Nothing is planted in the fields (hay and barley read as trees to the picture's speckle).
@@ -1533,7 +1549,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // Each tree stands for more ground the wider the tile, so it is drawn bigger.
     const out: Planted[] = [];
     quarters.forEach((places, q) => {
-      const stand = wide ? forest.plantRing(places, t.z === finest - 1 ? 1.4 : 2.2, centre) : forest.plant(places, centre);
+      const stand = wide ? forest.plantRing(places, tileWidthM(t) / grid, centre) : forest.plant(places, centre);
       if (stand) out.push({ stand, tile: split ? { z: t.z + 1, x: t.x * 2 + (q & 1), y: t.y * 2 + (q >> 1) } : t });
     });
     return out;
@@ -1571,7 +1587,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     node.loading = true;
     pending++;
     try {
-      const finest = finestZoom(detail), ringTile = t.z >= finest - 2 && t.z < finest && detail.scenery;
+      const finest = finestZoom(detail), ringTile = isRingTile(t, detail);
       const picture = imagery(t, detail.sharp && t.z === MAX_ZOOM), covered = vegetation.slice(t).catch(() => null);
       picture.catch(() => { /* reported where it is awaited */ });
       let dem = await elevation.load(demTile(t));

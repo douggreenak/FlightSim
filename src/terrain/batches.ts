@@ -19,6 +19,9 @@ export interface Stand {
 
 let ids = 0;
 
+/** How many of `count` trees a stand draws when it shows the fraction `f` of them. */
+export const portion = (count: number, f: number) => (f >= 1 ? count : Math.floor(count * f));
+
 /** Wraps the planted trees of a tile with the sphere that holds them, to cull and sort the stand as a whole. */
 export function makeStand(origin: THREE.Vector3, kinds: Planting[], ring: boolean): Stand | null {
   const total = kinds.reduce((sum, k) => sum + k.count, 0);
@@ -43,19 +46,23 @@ export function makeStand(origin: THREE.Vector3, kinds: Planting[], ring: boolea
  */
 export function createPool(geometry: THREE.BufferGeometry, material: THREE.Material, coloured: boolean) {
   const object = new THREE.Group();
-  let mesh: THREE.InstancedMesh | null = null, capacity = 0, shown: readonly Stand[] = [];
+  let mesh: THREE.InstancedMesh | null = null, capacity = 0, shown: readonly Stand[] = [], shownShare: number[] = [];
   let used = 0;
-  const same = (a: readonly Stand[], b: readonly Stand[]) => a.length === b.length && a.every((s, i) => s === b[i]);
+  const same = (a: readonly Stand[], b: readonly Stand[], fa: number[], fb: number[]) => a.length === b.length && a.every((s, i) => s === b[i] && fa[i] === fb[i]);
   return {
     object,
     /** Trees drawn now. */
     get count() { return used; },
     /** Slots in the buffer (graphics memory is this many matrices, and tints if coloured). */
     get capacity() { return capacity; },
-    set(stands: readonly Stand[], kind: number) {
-      if (same(stands, shown)) return;
+    /** `share` says, for stands that only partly fit the budget, what fraction of their trees to draw (the others draw all). */
+    set(stands: readonly Stand[], kind: number, share?: ReadonlyMap<number, number>) {
+      const fractions = stands.map(s => share?.get(s.id) ?? 1);
+      if (same(stands, shown, fractions, shownShare)) return;
       shown = stands.slice();
-      used = stands.reduce((sum, s) => sum + s.kinds[kind].count, 0);
+      shownShare = fractions;
+      const taken = stands.map((s, i) => portion(s.kinds[kind].count, fractions[i]));
+      used = taken.reduce((sum, n) => sum + n, 0);
       if (!used) {
         if (mesh) mesh.visible = false;
         used = 0;
@@ -84,17 +91,18 @@ export function createPool(geometry: THREE.BufferGeometry, material: THREE.Mater
       m.position.copy(anchor);
       m.updateMatrix();
       let at = 0;
-      for (const s of stands) {
-        const { count, matrices: from, colours: tints } = s.kinds[kind];
+      for (const [i, s] of stands.entries()) {
+        const { matrices: from, colours: tints } = s.kinds[kind], count = taken[i];
         if (!count) continue;
-        matrices.set(from.length === count * 16 ? from : from.subarray(0, count * 16), at * 16);
+        // The trees of a stand are in a random order, so the first of them are an even thinning of all.
+        matrices.set(from.subarray(0, count * 16), at * 16);
         const dx = s.origin.x - anchor.x, dy = s.origin.y - anchor.y, dz = s.origin.z - anchor.z;
         for (let i = at * 16 + 12, end = (at + count) * 16; i < end; i += 16) {
           matrices[i] += dx;
           matrices[i + 1] += dy;
           matrices[i + 2] += dz;
         }
-        if (colours) colours.set(tints, at * 3);
+        if (colours) colours.set(tints.subarray(0, count * 3), at * 3);
         at += count;
       }
       m.count = used;
@@ -129,7 +137,11 @@ export interface TreeBudget {
 
 /** `distance` is metres from the aircraft including its height; `ground` ignores the height. */
 export interface Shown { stand: Stand; close: boolean; distance: number; ground: number }
-export interface Chosen { near: Stand[]; shadow: Stand[]; far: Stand[]; ring: Stand[] }
+export interface Chosen {
+  near: Stand[]; shadow: Stand[]; far: Stand[]; ring: Stand[];
+  /** The fraction of the trees drawn for a stand (by id) of the far and ring layers that only partly fits the budget; the others are drawn whole. */
+  share: Map<number, number>;
+}
 
 /** A tree's shadow reaches no further than this from its foot, in metres, so a tile just out of view can still shade the picture. */
 export const SHADOW_PAD = 40;
@@ -140,13 +152,24 @@ export const SHADOW_PAD = 40;
  * a close tile that does not fit still shows as cones. `inView(stand, pad)` is the frustum test.
  */
 export function choose(shown: Shown[], budget: TreeBudget, inView: (s: Stand, pad: number) => boolean): Chosen {
-  const out: Chosen = { near: [], shadow: [], far: [], ring: [] };
+  const out: Chosen = { near: [], shadow: [], far: [], ring: [], share: new Map() };
   const used = { near: 0, shadow: 0, far: 0, ring: 0 };
-  const take = (layer: keyof Chosen, s: Stand) => {
-    if (used[layer] + s.total > budget[layer]) return false;
-    used[layer] += s.total;
-    out[layer].push(s);
-    return true;
+  const take = (layer: 'near' | 'shadow' | 'far' | 'ring', s: Stand) => {
+    const room = budget[layer] - used[layer];
+    if (s.total <= room) {
+      used[layer] += s.total;
+      out[layer].push(s);
+      return true;
+    }
+    // The cheap layers thin the last tile that fits instead of dropping it whole, so the wood thins out and does not stop at a tile's edge.
+    if ((layer === 'far' || layer === 'ring') && room >= Math.max(64, s.total * 0.15)) {
+      const f = room / s.total;
+      used[layer] += s.kinds.reduce((sum, k) => sum + portion(k.count, f), 0);
+      out[layer].push(s);
+      out.share.set(s.id, f);
+      return true;
+    }
+    return false;
   };
   for (const { stand, close, ground } of [...shown].sort((a, b) => a.distance - b.distance)) {
     if (stand.ring) {
