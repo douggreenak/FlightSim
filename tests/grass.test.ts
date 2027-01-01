@@ -1,5 +1,5 @@
 import { expect, test, it } from 'vitest';
-import { grassFade, grassiness, tuft } from '../src/terrain/grass';
+import { GRASS_TIERS, TUFT_SIZE, grassFade, grassiness, tuft, tuftBytes } from '../src/terrain/grass';
 
 test('grass grows on green ground, not on water, gravel or deep forest', () => {
   expect(grassiness(80, 100, 60)).toBe(1);
@@ -50,41 +50,67 @@ it('knows the middle of a building wider than a grid square', async () => {
 
 test('grass thins out smoothly with distance and its edge is not a circle', () => {
   // Full near the camera, gone at the far edge, never going back up on the way.
-  expect(grassFade(1, 5, 5)).toBe(0);
-  expect(grassFade(62, 5, 5)).toBe(1);
+  expect(grassFade(0.5, 5, 5)).toBe(0);
+  expect(grassFade(45, 5, 5)).toBe(1);
   let last = 0;
-  for (let d = 0; d <= 62; d += 1) {
+  for (let d = 0; d <= 45; d += 1) {
     const f = grassFade(d, 40, -17);
     expect(f).toBeGreaterThanOrEqual(last);
     last = f;
   }
   // At the same distance, different places along the edge are in different stages of the fade.
   const stages = new Set<number>();
-  for (let a = 0; a < 12; a++) stages.add(Math.round(grassFade(45, 45 * Math.cos(a), 45 * Math.sin(a)) * 100));
-  expect(stages.size).toBeGreaterThan(4);
+  for (let a = 0; a < 12; a++) stages.add(Math.round(grassFade(32, 32 * Math.cos(a), 32 * Math.sin(a)) * 100));
+  expect(stages.size).toBeGreaterThan(3);
 });
 
-test('a tuft is a clump of curved, tapering blades, not flat spikes', () => {
+test('the lighter tiers draw fewer, nearer tufts', () => {
+  const count = (t: { radius: number; spacing: number }) => (Math.PI * t.radius ** 2) / t.spacing ** 2;
+  expect(count(GRASS_TIERS.low)).toBeLessThan(count(GRASS_TIERS.medium));
+  expect(count(GRASS_TIERS.low)).toBeLessThan(count(GRASS_TIERS.normal) * 0.25);
+  expect(count(GRASS_TIERS.normal)).toBeLessThan(count(GRASS_TIERS.high));
+  // Normal grass reaches about forty metres.
+  expect(GRASS_TIERS.normal.radius).toBeGreaterThanOrEqual(40);
+  expect(GRASS_TIERS.normal.radius).toBeLessThanOrEqual(50);
+});
+
+test('a tuft is three crossed cards, six triangles, each a unit tall standing on the ground', () => {
   const g = tuft();
-  const p = g.getAttribute('position'), c = g.getAttribute('color');
-  // Six blades of three triangles each, a colour for every vertex.
-  expect(p.count).toBe(6 * 9);
-  expect(c.count).toBe(p.count);
-  let top = 0, rootWidth = 0;
+  const p = g.getAttribute('position'), uv = g.getAttribute('uv');
+  expect(p.count).toBe(18);
+  expect(uv.count).toBe(18);
+  let top = 0;
   for (let i = 0; i < p.count; i++) {
-    expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i))).toBe(true);
     expect(p.getY(i)).toBeGreaterThanOrEqual(0);
     top = Math.max(top, p.getY(i));
-    expect(Math.hypot(p.getX(i), p.getZ(i))).toBeLessThan(1);
+    expect(Math.hypot(p.getX(i), p.getZ(i))).toBeLessThanOrEqual(0.5 + 1e-6);
+    // The picture's foot is the card's foot.
+    expect(uv.getY(i)).toBe(p.getY(i));
   }
-  // One unit tall at most; the first blade's root is a pair of points a little apart.
-  expect(top).toBeLessThanOrEqual(1);
-  expect(top).toBeGreaterThan(0.8);
-  rootWidth = Math.hypot(p.getX(0) - p.getX(1), p.getZ(0) - p.getZ(1));
-  expect(rootWidth).toBeGreaterThan(0.15);
-  // Each blade has a bend: a ring of vertices part way up as well as the tip.
-  const mid = Array.from({ length: p.count }, (_, i) => p.getY(i)).filter(y => y > 0.2 && y < 0.6);
-  expect(mid.length).toBeGreaterThan(6 * 3);
-  // Darker at the root than at the tip.
-  expect(c.getX(0)).toBeLessThan(c.getX(8));
+  expect(top).toBe(1);
+});
+
+test('the picture of a tuft is blades on clear ground: thin, pointed and darker at the root', () => {
+  const b = tuftBytes();
+  const at = (x: number, y: number) => (y * TUFT_SIZE + x) * 4;
+  let covered = 0, rootAlpha = 0, tipAlpha = 0, rootLight = 0, rootN = 0, tipLight = 0, tipN = 0;
+  for (let y = 0; y < TUFT_SIZE; y++) {
+    for (let x = 0; x < TUFT_SIZE; x++) {
+      const a = b[at(x, y) + 3];
+      if (a > 128) covered++;
+      if (y < 12) rootAlpha += a;
+      if (y > TUFT_SIZE - 40 && y < TUFT_SIZE - 20) tipAlpha += a;
+      if (a > 200 && y < 20) { rootLight += b[at(x, y)]; rootN++; }
+      if (a > 200 && y > 60 && y < 90) { tipLight += b[at(x, y)]; tipN++; }
+    }
+  }
+  const share = covered / (TUFT_SIZE * TUFT_SIZE);
+  // Blades, not a solid card: well under half of it is covered, and more than a few specks.
+  expect(share).toBeGreaterThan(0.05);
+  expect(share).toBeLessThan(0.4);
+  // The foot is busier than the tip.
+  expect(rootAlpha).toBeGreaterThan(tipAlpha);
+  expect(rootN).toBeGreaterThan(0);
+  expect(tipN).toBeGreaterThan(0);
+  expect(tipLight / tipN).toBeGreaterThan(rootLight / rootN);
 });

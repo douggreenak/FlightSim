@@ -21,6 +21,7 @@ import { createElevation, download, imagery, type Dem } from './source';
 import { GROUP, remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
 import { PAVED_SINK_M } from './pavement';
+import { airMask, type AirZone } from './airZone';
 import { roofColour, type Rgb } from './roofs';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, MOUNTAIN_SPAN_M, rootTiles, segmentsFor, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
@@ -92,10 +93,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, shore: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+  const dress = (mask: THREE.Texture, shore: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1, airMap: THREE.Texture = dry) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
     const drawn = (mask.image as { width?: number } | null)?.width ?? 1, width = drawn > 1 ? drawn : 256;
     const reach = (metres: number) => maskReach(metres, tileM, width);
-    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, shoreMap: { value: shore }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: reach(25).lod }, bankLod: { value: reach(14).lod }, softLod: { value: reach(5).lod }, shoreStep: { value: reach(4.5).step } });
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, shoreMap: { value: shore }, vegMap: { value: veg }, airMap: { value: airMap }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: reach(25).lod }, bankLod: { value: reach(14).lod }, softLod: { value: reach(5).lod }, shoreStep: { value: reach(4.5).step } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -136,7 +137,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform float lutOn, exposure, skyDull;
       uniform vec2 twilightBand;
       ${SKY_VIEW_LOOKUP}
-      uniform sampler2D waterMask, shoreMap, detailMap, vegMap, landMap;
+      uniform sampler2D waterMask, shoreMap, detailMap, vegMap, landMap, airMap;
       varying vec3 vSlope, vAt;
       // The sky as the dome draws it in a direction (linear light), for water to mirror: the baked table as the sun lights it (and a faint
       // blue night once the sun is far down, where the table is only noise), greyed under cloud, with the Earth's shadow band after sunset.
@@ -288,6 +289,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The map's mask of water, roads and town at this place, read once.
       vec3 maskHere = texture2D(waterMask, vMapUv).rgb;
       satTint = mix(coarseGain, CLASS_TINT[int(veg0.r * 255.0 + 0.5)] * vec3(${DEFAULT_TINT.join(', ')}), step(0.5, veg0.b));
+      // Airport land (see airZone.ts): red inside pavement, green a shoulder round it, blue the land near it. The aerial pictures show the
+      // grass there as beige, swirled and ragged (the pavement was cut out of them): its brightness is taken from a calmer reading of
+      // the picture over a few metres, and its colour is that of mown grass, unless the picture says it is something pale (gravel, a pad).
+      vec4 airHere = texture2D(airMap, vMapUv);
+      float airLand = max(airHere.b, airHere.r) * (1.0 - smoothstep(1500.0, 4000.0, length(vAt - cameraPosition))) * (1.0 - smoothstep(0.25, 0.6, maskHere.b)) * (1.0 - snow);
+      if (airLand > 0.01) {
+        float photoLum = dot(ground.rgb, vec3(0.299, 0.587, 0.114)), calmLum = dot(textureLod(map, vMapUv, 3.2).rgb, vec3(0.299, 0.587, 0.114));
+        float lum = mix(photoLum, calmLum, 0.85);
+        // Grass is never as bright as the glare the picture makes of dry stalks.
+        lum = min(lum, 0.1 + 0.24 * max(lum - 0.1, 0.0));
+        ground.rgb = mix(ground.rgb, lum * vec3(0.82, 1.14, 0.4), airLand * 0.8 * (1.0 - smoothstep(0.42, 0.62, photoLum)));
+      }
 #ifdef LITE
       vec3 blur3 = texture2D(map, vMapUv, 3.0).rgb;
 #endif
@@ -905,6 +918,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           + tp.x * (textureLod(detailMap, tzy / 29.0, tl0).r * 0.6 + textureLod(detailMap, tzy / 9.0, tl1).r * 0.4)
           + tp.y * (textureLod(detailMap, vAt.xz / 29.0, tl0).r * 0.6 + textureLod(detailMap, vAt.xz / 9.0, tl1).r * 0.4);
         rich *= 1.0 + (tri - 0.5) * 0.55 * stretched * (1.0 - smoothstep(3000.0, 14000.0, far) * 0.7);
+        // Fine side-on stone on the leaning ground within a couple of kilometres (Normal and High): the picture there is stretched down the slope
+        // and reads as a smear, so the land-cover tile's pebbles are projected along the three axes (each by how much the slope faces it) at
+        // 6 m, at the mip where a texel is about a pixel, and laid over it. Forest keeps the picture; snow covers it.
+        float stoneNear = 1.0 - smoothstep(500.0, 2400.0, far);
+        if (stoneNear > 0.0) {
+          float sl = noiseLod(6.0, far);
+          vec2 sxy = vec2(vAt.x, vAt.y * 1.25) / 6.0, szy = vec2(vAt.z, vAt.y * 1.25) / 6.0 + 0.37, sxz = vAt.xz / 6.0 + 0.71;
+          vec4 st = tp.z * textureLod(landMap, sxy, sl) + tp.x * textureLod(landMap, szy, sl) + tp.y * textureLod(landMap, sxz, sl);
+          rich *= 1.0 + (st.g - 0.5) * 1.1 * stretched * stoneNear * (1.0 - 0.8 * vForest * vSure) * (1.0 - snow);
+          rich *= 1.0 + (st.b - 0.5) * 0.5 * stretched * stoneNear * (1.0 - 0.8 * vForest * vSure) * (1.0 - snow);
+        }
         // Broad mottle on the big faces of the high range (ledges, wind-scoured and sheltered snow), seen from far.
         float mottle3 = tp.z * (textureLod(detailMap, txy / 280.0, tl2).r * 0.6 + textureLod(detailMap, txy / 95.0, tl3).r * 0.4)
           + tp.x * (textureLod(detailMap, tzy / 280.0, tl2).r * 0.6 + textureLod(detailMap, tzy / 95.0, tl3).r * 0.4)
@@ -1362,13 +1386,24 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float wet = smoothstep(mix(0.2, 0.08, snow), mix(0.8, 0.92, snow), mix(mapR, softR, mix(0.6, 0.85, snow)));
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, track, gravel, asphalt, painted lines.
-      float road = smoothstep(0.44, 0.5, mapped.b);
-      float sheet = smoothstep(0.34, 0.37, mapped.b);
+      // The mask is filtered between its pixels, and a level that climbs from nothing to asphalt passes through the levels of shoulder,
+      // track and gravel on the way: a tan rim round every lot and road, stepped along the pixels. So the class is read from the nearest
+      // pixel (its place wandered a little by noise, so that the edge runs like a kerb and not along the pixel grid), and the filtered
+      // level only says how far into that pixel the edge has gone: a feather of about a pixel, and no class that the map does not hold.
+      vec2 maskPx = vec2(textureSize(waterMask, 0));
+      float nearRoad = 1.0 - smoothstep(300.0, 900.0, far);
+      vec2 kerbJitter = (vec2(texture2D(detailMap, vAt.xz / 2.3).r, texture2D(detailMap, vAt.zx / 3.1 + 0.37).r) - 0.5) * 1.3 * nearRoad;
+      float cls = texelFetch(waterMask, ivec2(clamp(floor(vMapUv * maskPx + kerbJitter), vec2(0.0), maskPx - 1.0)), 0).b;
+      float isAsphalt = step(0.5, cls), isGravel = step(0.34, cls) * (1.0 - isAsphalt), isTrack = step(0.26, cls) * (1.0 - step(0.34, cls)), isShoulder = step(0.1, cls) * (1.0 - step(0.26, cls));
+      // Only where a mask pixel is a few metres at most: on the wide far tiles a pixel is many times a road's width, and the filtered level is the honest one.
+      float finePx = 1.0 - smoothstep(2.5, 6.0, tileM / maskPx.x);
+      float road = mix(smoothstep(0.44, 0.5, mapped.b), isAsphalt * smoothstep(0.2, 0.46, mapped.b), finePx);
+      float sheet = mix(smoothstep(0.34, 0.37, mapped.b), isGravel * smoothstep(0.12, 0.34, mapped.b), finePx);
       float gravel = sheet * (1.0 - road);
-      float track = smoothstep(0.24, 0.27, mapped.b) * (1.0 - sheet);
+      float track = mix(smoothstep(0.24, 0.27, mapped.b), isTrack * smoothstep(0.08, 0.24, mapped.b), finePx) * (1.0 - sheet);
       if (mapped.b > 0.05) {
         // Gravel shoulders either side of the main roads, lighter than the ground they cut through.
-        float shoulder = smoothstep(0.08, 0.16, mapped.b) * (1.0 - sheet) * (1.0 - track) * (1.0 - snow * 0.6);
+        float shoulder = mix(smoothstep(0.08, 0.16, mapped.b), isShoulder * smoothstep(0.04, 0.15, mapped.b), finePx) * (1.0 - sheet) * (1.0 - track) * (1.0 - snow * 0.6);
         land = mix(land, mix(land, vec3(0.3, 0.28, 0.25) * warmth, 0.4), shoulder);
       }
       if (sheet > 0.0 || track > 0.0) {
@@ -1393,6 +1428,16 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         paved = mix(paved, mix(vec3(0.6, 0.61, 0.58), vec3(0.74, 0.58, 0.12), centre), line * 0.85 * wear);
         land = mix(land, paved * warmth, road * (1.0 - smoothstep(9000.0, 16000.0, far) * 0.6));
         wet *= 1.0 - road;
+      }
+      // A soft shoulder of earth along an airport's pavement, a few metres wide, so that the edge of the pavement is not a hard line on grass.
+      {
+        float airPx = tileM / float(textureSize(airMap, 0).x);
+        float shoulderA = airHere.g * (1.0 - airHere.r) * (1.0 - smoothstep(1.5, 5.0, airPx)) * (1.0 - smoothstep(200.0, 700.0, far)) * (1.0 - snow * 0.7) * (1.0 - wet);
+        if (shoulderA > 0.01) {
+          float sn = texture2D(detailMap, vAt.xz / 2.7).r * 0.6 + texture2D(detailMap, vAt.zx / 0.9 + 0.3).r * 0.4;
+          float a = clamp(shoulderA * (0.7 + 1.6 * (sn - 0.5)), 0.0, 1.0);
+          land = mix(land, vec3(0.2, 0.18, 0.14) * (0.7 + 0.6 * sn) * warmth, a * 0.7);
+        }
       }
       // What the map shows is surely water; a guessed pond is let show some of the ground it lies on.
       float known = wet;
@@ -1608,6 +1653,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Tiles on show this frame that have trees. */
   let shown: Shown[] = [];
   let paved = within([]);
+  /** The airports' pavement, for the mask that tells the ground shader where airport land is. */
+  let airZone: AirZone | null = null;
   /** The same outlines with their bounding boxes, so that a tile picks out the few that lie on it. */
   let pavedBoxes: { ring: [number, number][]; south: number; north: number; west: number; east: number }[] = [];
   const samplers = new Map<number, OffscreenCanvasRenderingContext2D>();
@@ -1620,11 +1667,25 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** A finer copy of a closest tile's picture, and its map outlines, for the grass to ask about. */
   const COVER = 128;
   const looker = new OffscreenCanvas(COVER, COVER).getContext('2d', { willReadFrequently: true })!;
-  function cover(image: ImageBitmap, mask: OffscreenCanvas | null) {
+  function cover(image: ImageBitmap, mask: OffscreenCanvas | null, airCanvas: OffscreenCanvas | null = null) {
     looker.setTransform(1, 0, 0, -1, 0, COVER);
     looker.drawImage(image, 0, 0, COVER, COVER);
+    const picture = looker.getImageData(0, 0, COVER, COVER).data;
+    // Airport land (the blue of the air mask), coarsely, north at the top like the outlines: the shader paints it as grass, so grass may stand on it.
+    let air: Uint8Array | null = null;
+    if (airCanvas) {
+      looker.setTransform(1, 0, 0, 1, 0, 0);
+      looker.clearRect(0, 0, COVER, COVER);
+      looker.drawImage(airCanvas, 0, 0, COVER, COVER);
+      const data = looker.getImageData(0, 0, COVER, COVER).data;
+      air = new Uint8Array(COVER * COVER);
+      for (let k = 0; k < air.length; k++) air[k] = data[k * 4 + 2];
+      // The picture's own pixels again for the next reader of the canvas.
+      looker.setTransform(1, 0, 0, -1, 0, COVER);
+    }
     return {
-      picture: looker.getImageData(0, 0, COVER, COVER).data,
+      picture,
+      air,
       mapped: mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height) ?? null,
     };
   }
@@ -1656,7 +1717,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const { x, y } = tileXY(p, MAX_ZOOM);
     const found = nodes.get(tileKey({ z: MAX_ZOOM, x: Math.floor(x), y: Math.floor(y) }))?.mesh?.userData.cover as ReturnType<typeof cover> | undefined;
     if (!found || paved(p.lat, p.lon)) return null;
-    const u = x % 1, v = y % 1, { picture, mapped } = found;
+    const u = x % 1, v = y % 1, { picture, mapped, air } = found;
     if (mapped) {
       const m = (Math.floor(v * mapped.height) * mapped.width + Math.floor(u * mapped.width)) * 4;
       if (mapped.data[m] > 60 || mapped.data[m + 1] > 60 || mapped.data[m + 2] > 60) return null;
@@ -1664,6 +1725,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const i = (Math.floor(v * COVER) * COVER + Math.floor(u * COVER)) * 4;
     // The shader paints the margin along mapped water as water where the picture is dark.
     if (mapped && 0.299 * picture[i] + 0.587 * picture[i + 1] + 0.114 * picture[i + 2] < 60 && nearWater(mapped, u, v)) return null;
+    // Airport land is painted as mown grass, whatever beige the picture makes of it (the same as the ground shader does): its brightness kept, its colour green.
+    if (air && air[i / 4] > 100) {
+      const y = 0.299 * picture[i] + 0.587 * picture[i + 1] + 0.114 * picture[i + 2];
+      if (y < 190) {
+        const k = Math.min(y, 70 + 0.5 * Math.max(y - 70, 0));
+        return [0.85 * k, 1.1 * k, 0.55 * k];
+      }
+    }
     return [picture[i], picture[i + 1], picture[i + 2]];
   }
 
@@ -1819,20 +1888,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           shoreTex.needsUpdate = true;
         }
       }
+      // Where an airport's pavement is near: the mask that lets the shader paint its unpaved land as grass and soften the pavement's edge.
+      let airTex: THREE.Texture | null = null, airDrawn: OffscreenCanvas | null = null;
+      if (airZone && t.z >= 13) {
+        const sw = tilePoint(t, 0, 1), ne = tilePoint(t, 1, 0);
+        const drawn = airMask(airZone, t, tileWidthM(t), { south: sw.lat, north: ne.lat, west: sw.lon, east: ne.lon });
+        if (drawn) { airTex = new THREE.CanvasTexture(drawn); airDrawn = drawn; }
+      }
       const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
+      material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS, airTex ?? dry);
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
       mesh.userData.zoom = t.z;
       mesh.userData.wet = wet;
+      mesh.userData.air = airTex;
       mesh.userData.shore = shoreTex === noShore ? null : shoreTex;
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
       mesh.position.set(centre.x, 0, centre.z);
       let stands: Planted[] = [];
-      if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline);
+      if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline, airDrawn);
       // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
       const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
       if (roofs) mesh.userData.roofs = roofPicture(image);
@@ -1870,6 +1947,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     material.dispose();
     node.mesh.geometry.dispose();
     (node.mesh.userData.wet as THREE.Texture | null)?.dispose();
+    (node.mesh.userData.air as THREE.Texture | null)?.dispose();
     (node.mesh.userData.shore as THREE.Texture | null)?.dispose();
     (node.mesh.userData.veg as THREE.Texture | null)?.dispose();
   }
@@ -1989,6 +2067,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setWater(data: Water) {
       water.load(data);
+      version++;
+    },
+    /** The airports' runways, taxiways and aprons: the unpaved land round them is painted as grass, with a soft shoulder along the pavement. */
+    setAirfield(zone: AirZone) {
+      airZone = zone;
       version++;
     },
     /** Outlines of pavement, where no trees grow. */

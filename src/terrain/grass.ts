@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import type { LatLon } from '../nav/geo';
 
-/** Tufts stand this far apart, out to this far from the camera. */
-const SPACING_M = 0.7, RADIUS_M = 62, MOVE_M = 8;
 const M_PER_DEG = 111320;
+
+/** How far tufts reach and how close they stand for a graphics tier: fewer and nearer on Low, a little more on High. */
+export const GRASS_TIERS = {
+  low: { radius: 30, spacing: 0.95 },
+  medium: { radius: 42, spacing: 0.7 },
+  normal: { radius: 45, spacing: 0.6 },
+  high: { radius: 52, spacing: 0.5 },
+} as const;
+export type GrassTier = keyof typeof GRASS_TIERS;
+/** The tufts are rebuilt when the camera has moved this far. */
+const MOVE_M = 8;
 
 export interface Ground {
   /** The aerial picture's colour there (0–255), or null on water, roads, buildings and pavement. */
@@ -51,12 +60,14 @@ function wander(x: number, z: number, size: number) {
   return top * (1 - v) + bottom * v;
 }
 
+
 /**
- * How far into its fade a tuft this far from the camera is, 0 (full grass) to 1 (none): the reach varies from 70 to
- * 100 percent of the radius from place to place, and the fade starts at a third of it.
+ * How far into its thinning a tuft this far from the camera is, 0 (full grass) to 1 (none): the reach varies from 75 to 100
+ * percent of the radius from place to place, and the thinning starts at 30 percent of it. (The blades also fade by themselves
+ * in the shader, so this only saves drawing what can no longer be seen.)
  */
-export function grassFade(dist: number, x: number, z: number): number {
-  const reach = (RADIUS_M - MOVE_M) * (0.7 + 0.3 * wander(x, z, 23));
+export function grassFade(dist: number, x: number, z: number, radius: number = GRASS_TIERS.normal.radius): number {
+  const reach = (radius - MOVE_M) * (0.75 + 0.25 * wander(x, z, 23));
   return smoothstep(0.3 * reach, reach, dist);
 }
 
@@ -66,50 +77,103 @@ function hash(i: number, j: number, k: number) {
   return v - Math.floor(v);
 }
 
-/** Blades in a tuft. */
-const BLADES = 6;
+/** Side in pixels of the picture of a tuft. */
+export const TUFT_SIZE = 128;
 
 /**
- * A small clump of blades, one unit tall with its foot at the origin. Each blade is a strip that narrows toward a point
- * and bends outward as it rises (a lower and an upper section, so that it curves instead of leaning like a flat spike),
- * darker at the root and straw-coloured at the tip. Blades fan out from the centre at their own angles, heights and
- * stances, so that a tuft is a loose clump from every side.
+ * The picture of a clump of blades, seen from the side, as RGBA bytes (row 0 is the foot). Each blade is a thin curved strip that
+ * narrows to a point, darker at the root and straw-coloured at the tip, fanning out from the foot at its own angle and height;
+ * the rest is clear. Where it is clear the colour is the clump's average, so that mip levels and filtering show no dark fringe.
+ */
+export function tuftBytes(size = TUFT_SIZE, blades = 16): Uint8Array {
+  const rgba = new Float32Array(size * size * 4);
+  const mean = [0.72, 0.76, 0.6];
+  for (let i = 0; i < size * size; i++) rgba.set([...mean, 0], i * 4);
+  for (let b = 0; b < blades; b++) {
+    const spread = (hash(b, 1, 40) - 0.5) * 2;
+    // The foot: near the middle, a little apart; the lean takes the tip out sideways; the height is the blade's own.
+    const x0 = 0.5 + spread * 0.12, lean = spread * (0.18 + 0.3 * hash(b, 2, 40)) + (hash(b, 3, 40) - 0.5) * 0.12;
+    const tall = 0.5 + 0.5 * hash(b, 4, 40) ** 0.7, curl = (hash(b, 5, 40) - 0.5) * 0.3 + lean * 0.5, wide = (0.022 + 0.02 * hash(b, 6, 40)) * size;
+    const tone = 0.8 + 0.3 * hash(b, 7, 40);
+    const steps = Math.ceil(size * tall * 2.2);
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      // Rises straight at first, then bends over toward the tip.
+      const cx = (x0 + lean * t + curl * t * t) * size, cy = t * tall * (size - 2) + 0.5;
+      const half = Math.max(0.45, wide * (1 - t) ** 0.8);
+      const colour = [tone * (0.5 + 0.55 * t), tone * (0.58 + 0.45 * t), tone * (0.4 + 0.35 * t)];
+      for (let px = Math.floor(cx - half - 1); px <= Math.ceil(cx + half + 1); px++) {
+        if (px < 0 || px >= size) continue;
+        const cover = Math.max(0, Math.min(1, half + 0.5 - Math.abs(px + 0.5 - cx)));
+        const py = Math.max(0, Math.min(size - 1, Math.round(cy)));
+        for (const row of [py, Math.min(size - 1, py + 1)]) {
+          const k = (row * size + px) * 4;
+          if (cover > rgba[k + 3] || cover > 0.6) {
+            rgba[k] = colour[0]; rgba[k + 1] = colour[1]; rgba[k + 2] = colour[2];
+            rgba[k + 3] = Math.max(rgba[k + 3], cover);
+          }
+        }
+      }
+    }
+  }
+  return Uint8Array.from(rgba, v => Math.round(Math.max(0, Math.min(1, v)) * 255));
+}
+
+let tuftTile: THREE.DataTexture | null = null;
+
+function tuftTexture(anisotropy = 4) {
+  if (!tuftTile) {
+    tuftTile = new THREE.DataTexture(tuftBytes(), TUFT_SIZE, TUFT_SIZE);
+    tuftTile.colorSpace = THREE.SRGBColorSpace;
+    tuftTile.wrapS = tuftTile.wrapT = THREE.ClampToEdgeWrapping;
+    tuftTile.magFilter = THREE.LinearFilter;
+    tuftTile.minFilter = THREE.LinearMipmapLinearFilter;
+    tuftTile.generateMipmaps = true;
+    tuftTile.anisotropy = anisotropy;
+    tuftTile.needsUpdate = true;
+  }
+  return tuftTile;
+}
+
+/**
+ * A tuft: three crossed cards a unit wide and a unit tall standing on the origin (turned 60 degrees apart), each carrying the
+ * picture of a clump of blades. Six triangles make a full clump from every side, where loose triangles for blades were flat green shards.
  */
 export function tuft() {
-  const position: number[] = [], colour: number[] = [];
-  const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number) => position.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-  for (let k = 0; k < BLADES; k++) {
-    const a = k * 2.4 + hash(k, 3, 0) * 0.6, out = 0.15 + 0.55 * hash(k, 1, 0), tall = 0.5 + 0.5 * hash(k, 2, 0);
-    // Where it leaves the ground, and the way it leans: its height splits at 0.55 where it starts to curve over.
-    const dx = Math.cos(a), dz = Math.sin(a), lean = 0.25 + 0.35 * hash(k, 4, 0);
-    const wx = -dz, wz = dx;
-    const bx = dx * out * 0.5, bz = dz * out * 0.5;
-    const mx = bx + dx * lean * 0.18 * tall, mz = bz + dz * lean * 0.18 * tall, my = tall * 0.55;
-    const tx = bx + dx * lean * 0.75 * tall, tz = bz + dz * lean * 0.75 * tall;
-    const w0 = 0.12, w1 = 0.085;
-    // Lower section: a quad of two triangles; upper section: one triangle to the tip.
-    quad(bx - wx * w0, 0, bz - wz * w0, bx + wx * w0, 0, bz + wz * w0, mx + wx * w1, my, mz + wz * w1);
-    quad(bx - wx * w0, 0, bz - wz * w0, mx + wx * w1, my, mz + wz * w1, mx - wx * w1, my, mz - wz * w1);
-    quad(mx - wx * w1, my, mz - wz * w1, mx + wx * w1, my, mz + wz * w1, tx, tall, tz);
-    colour.push(0.7, 0.72, 0.7, 0.7, 0.72, 0.7, 1.05, 1.08, 0.98, 0.7, 0.72, 0.7, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.05, 1.08, 0.98, 1.8, 1.8, 1.5);
+  const position: number[] = [], uv: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const a = (k * Math.PI) / 3, dx = Math.cos(a) * 0.5, dz = Math.sin(a) * 0.5;
+    position.push(-dx, 0, -dz, dx, 0, dz, dx, 1, dz, -dx, 0, -dz, dx, 1, dz, -dx, 1, -dz);
+    uv.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   return g;
 }
 
 /** Grass standing up round the camera when it is near the ground. */
 export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground) {
-  const max = Math.ceil((Math.PI * RADIUS_M ** 2) / SPACING_M ** 2);
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  let tier: GrassTier = 'normal';
+  const biggest = GRASS_TIERS.high;
+  const max = Math.ceil((Math.PI * biggest.radius ** 2) / biggest.spacing ** 2);
+  const material = new THREE.MeshBasicMaterial({ map: tuftTexture(), side: THREE.DoubleSide });
+  const uniforms = { reach: { value: GRASS_TIERS.normal.radius - MOVE_M }, high: { value: 1 } };
   material.onBeforeCompile = shader => {
-    shader.uniforms.reach = { value: RADIUS_M - MOVE_M };
-    shader.vertexShader = 'uniform float reach;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'uniform float reach;\nvarying float vGrassFade;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
-      // Sinks away toward the edge, so that there is no line where it stops.
+      // Each tuft fades out by itself over the last half of its reach (no line where the grass stops), by its foot's distance.
       vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-      transformed.y *= 1.0 - smoothstep(0.45, 1.0, length(foot.xz - cameraPosition.xz) / reach);
+      vGrassFade = 1.0 - smoothstep(0.5 * reach, 0.85 * reach, length(foot.xz - cameraPosition.xz));
+    `);
+    shader.fragmentShader = 'uniform float high;\nvarying float vGrassFade;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      // Blade edges and the fade are cut out against a fine screen pattern: no sorting, and no hard line of tufts ending.
+      float cut = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      diffuseColor.a *= vGrassFade * high;
+      if (diffuseColor.a < 0.06 + 0.88 * cut) discard;
+      diffuseColor.rgb *= 1.35;
     `);
   };
   const mesh = new THREE.InstancedMesh(tuft(), material, max);
@@ -123,36 +187,37 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
 
   /** p is where the aircraft is, and `at` the same place in the world. */
   function build(p: LatLon, at: THREE.Vector3, eye: THREE.Vector3) {
+    const { radius, spacing } = GRASS_TIERS[tier];
     const east = M_PER_DEG * Math.cos((p.lat * Math.PI) / 180);
     const place = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const size = new THREE.Vector3(), spot = new THREE.Vector3(), colour = new THREE.Color();
-    const cells = Math.floor(RADIUS_M / SPACING_M);
-    const ci = Math.round(eye.x / SPACING_M), cj = Math.round(eye.z / SPACING_M);
+    const cells = Math.floor(radius / spacing);
+    const ci = Math.round(eye.x / spacing), cj = Math.round(eye.z / spacing);
     let n = 0;
     for (let j = cj - cells; j <= cj + cells; j++) {
       for (let i = ci - cells; i <= ci + cells; i++) {
-        const x = (i + hash(i, j, 1)) * SPACING_M, z = (j + hash(i, j, 2)) * SPACING_M;
+        const x = (i + hash(i, j, 1)) * spacing, z = (j + hash(i, j, 2)) * spacing;
         const dist = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2);
-        if (dist > RADIUS_M || n >= max) continue;
+        if (dist > radius || n >= max) continue;
         const where = { lat: p.lat - (z - at.z) / M_PER_DEG, lon: p.lon + (x - at.x) / east };
         // How far the grass reaches wanders with the place, so that its edge is no circle round the camera, and it
-        // thins out gradually before then; the ground picture's own blades and tussocks carry on beyond.
-        const fade = grassFade(dist, x, z);
+        // thins out gradually before then; the ground picture's own blades and the shader's ground detail carry on beyond.
+        const fade = grassFade(dist, x, z, radius);
         if (hash(i, j, 7) < fade) continue;
         const rgb = ground.coverAt(where);
         if (!rgb || hash(i, j, 3) > grassiness(...rgb)) continue;
         const height = ground.heightAt(where);
         if (height === null) continue;
-        const tall = 0.2 + 0.3 * hash(i, j, 4) ** 2;
-        place.compose(spot.set(x, height - 0.02, z), turn.setFromAxisAngle(up, hash(i, j, 5) * 6.283), size.set(0.5, tall, 0.5));
+        // Wider than tall, in a loose clump: a card is a unit wide and the blades fan across it.
+        const tall = 0.2 + 0.3 * hash(i, j, 4) ** 2, wide = 0.5 + 0.35 * hash(i, j, 8);
+        place.compose(spot.set(x, height - 0.02, z), turn.setFromAxisAngle(up, hash(i, j, 5) * 6.283), size.set(wide, tall * 1.1, wide));
         mesh.setMatrixAt(n, place);
         // As the ground under it is painted, a little greener or more like straw from tuft to tuft.
         const straw = hash(i, j, 6) ** 3;
         colour.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
-        // and toward the edge more like the picture itself.
-        colour.r *= 1 + (0.35 + 0.7 * straw) * (1 - fade);
-        colour.g *= 1 + (0.3 + 0.3 * straw) * (1 - fade);
-        colour.b *= 1 - 0.18 * (1 - fade);
+        colour.r *= 1 + 0.55 * straw;
+        colour.g *= 1 + 0.4 * straw;
+        colour.b *= 1 - 0.15 * straw;
         mesh.setColorAt(n++, colour);
       }
     }
@@ -164,14 +229,24 @@ export function createGrass(local: (p: LatLon) => THREE.Vector3, ground: Ground)
 
   return {
     object: mesh,
+    /** Fewer, nearer tufts on the lighter tiers. */
+    setTier(name: GrassTier) {
+      if (name === tier) return;
+      tier = name;
+      uniforms.reach.value = GRASS_TIERS[name].radius - MOVE_M;
+      built.x = Infinity;
+    },
     clear() {
       mesh.count = 0;
       built.x = Infinity;
     },
     update(p: LatLon, eye: THREE.Vector3, show: boolean, tint: number) {
       const floor = show ? ground.heightAt(p) : null;
-      mesh.visible = floor !== null && eye.y - floor < 25;
+      const above = floor === null ? Infinity : eye.y - floor;
+      mesh.visible = above < 25;
       if (!mesh.visible) return;
+      // Seen from high up, the tufts thin out by themselves (the ground's own texture is enough from there).
+      uniforms.high.value = 1 - smoothstep(12, 25, above);
       material.color.setScalar(tint);
       // Again after moving on, and now and then as sharper pictures and elevation arrive.
       const now = performance.now();

@@ -892,6 +892,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     windowLayer = name !== 'low';
     quality = name;
     wetness.setTier(name);
+    grass.setTier(name);
     nightLights.setTier(name);
     setLowDetail(name === 'low');
     setTextureCap(TEXTURE_CAP[name]);
@@ -949,11 +950,18 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (pond) airfields.setPond(pond[0]);
   };
   /** The outlines of pavement the ground is sunk under (and where no trees stand): the map's aprons, then the stand pads at the gates. */
-  let apronRings: [number, number][][] = [], padRings: [number, number][][] = [];
+  let apronRings: [number, number][][] = [], padRings: [number, number][][] = [], taxiLines: { points: [number, number][]; widthM: number }[] = [];
+  /** The airports' land for the ground shader: every runway, the map's taxiways (a typical width) and the aprons and pads. */
+  const sendAirZone = () => terrain.setAirfield({
+    lines: [...strips.map(r => ({ points: [[r.a.lat, r.a.lon], [r.b.lat, r.b.lon]] as [number, number][], widthM: r.widthFt * 0.3048 })), ...taxiLines],
+    rings: [...apronRings, ...padRings],
+  });
   const loadAeroway = (data: Aeroway) => {
     airfields.load(data);
     apronRings = data.aprons.map(a => a[1]);
+    taxiLines = data.taxiways.map(([loose, points]) => ({ points, widthM: loose ? 9 : 16 }));
     terrain.setPaved([...apronRings, ...padRings]);
+    sendAirZone();
   };
   // Roads come in several files (the main ones, then tracks and unclassified roads, then a city's service roads and parking lots); each adds to the rest.
   let roadList: Road[] = [], lotList: Lot[] = [];
@@ -1024,6 +1032,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       airfields.addAprons(infill, INFILL);
       padRings = [...pads, ...infill];
       terrain.setPaved([...apronRings, ...padRings]);
+      sendAirZone();
     }
     gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
   }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][]; tanks?: [number, number, number][] }[] }) => {
