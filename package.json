@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "media": "node tools/media/run.mjs",
+    "media:draft": "node tools/media/run.mjs --quality draft"
   },
   "dependencies": {
     "@0x62/jsbsim-wasm": "^1.2.4-beta.4",

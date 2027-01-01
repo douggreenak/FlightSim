@@ -14,6 +14,7 @@ import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { crashLine, safeStartAlt, type CrashReport } from './sim/crash';
 import { createFlightGuard } from './sim/flightGuard';
+import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
 import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, fresh, interrupted, isChoice, NAMES, recall, seedTier, slowAdvice, startTier, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
@@ -316,6 +317,7 @@ async function main() {
   const setting = $<HTMLInputElement>('setting');
   $('sync').onclick = () => { gyroError = 0; $('sync').blur(); };
   let paused = false, radius = 40;
+  let cine: Cine | null = null;
   // The 737's glass displays are redrawn about twenty times a second, not every frame: they are
   // the heaviest 2D drawing there is, and the texture upload that follows is the heaviest copy.
   const GLASS_MS = 40;
@@ -689,13 +691,17 @@ async function main() {
   };
   $('surprise').onclick = surprise;
 
+  /** Set only by the film hook (src/cine.ts): the hour with its fraction. */
+  let filmHour: number | null = null;
   function conditions() {
-    const when = alaskaDate(+month.value, +hour.value);
+    // A film may ask for a time between the listed hours.
+    const clockHour = filmHour ?? +hour.value;
+    const when = alaskaDate(+month.value, clockHour);
     const sun = sunElevation(when, 64.815, -147.856);
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
       { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
-      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, +hour.value) }, when);
+      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, clockHour) }, when);
     // The real Kp is asked for once, the first time it could matter: a dark sky.
     // (A link that opens paused, as screenshots do, never asks, so that they are the same each time.)
     if (sun < -6 && !askedKp && auroraSelect.value === 'live' && !link.paused) askKp();
@@ -836,6 +842,22 @@ async function main() {
   const small = hints.touch && hints.shortSide <= 600;
   setView(link.view ?? (small ? 'panel' : 'cockpit'));
   if (link.paused) paused = true;
+  // The film hook (tools/media): with ?cine=1 a script draws the frames one at a time; the flight model stays paused.
+  if (wantsCine(location.search)) {
+    paused = true;
+    cine = installCine({
+      busy: () => scene.busy(), groundAt: p => scene.heightAt(p), wheelsFt: () => aircraft.groundHeightFt, look: look as unknown as Record<string, unknown>,
+      setView, controls: () => controls as unknown as Record<string, number>,
+      setWorld: w => {
+        if (w.month !== undefined) month.value = String(w.month);
+        if (w.hour !== undefined) { filmHour = w.hour; hour.value = String(Math.floor(w.hour)); }
+        if (w.clouds !== undefined) clouds.selectedIndex = w.clouds;
+        if (w.visibility !== undefined) visibility.value = String(w.visibility);
+        if (w.air !== undefined && AIR_KINDS.includes(w.air as AirKind)) airKind.value = w.air;
+        conditions();
+      },
+    });
+  }
   if (Object.keys(link.glass).length) scene.holdWindscreen(link.glass);
   if (link.bare) document.body.classList.add('bare');
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
@@ -1238,7 +1260,7 @@ async function main() {
         }
       }
     }
-    const state = fdm.state();
+    const state = cine ? cine.figures(fdm.state()) : fdm.state();
     // The 737's systems run beside the flight model: they start and stop its engines and say what has power.
     let sys: ReturnType<typeof systems.state> | null = null, sysMessages: ReturnType<typeof systems.messages> = [];
     let shownEngines = state.engines;
@@ -1283,7 +1305,7 @@ async function main() {
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
       flex: wingFlex(s.load, s.onGround, s.ias),
-      fuelLbs: s.fuelLbs, clock: +$<HTMLSelectElement>('hour').value + 0.17,
+      fuelLbs: s.fuelLbs, clock: (filmHour ?? +$<HTMLSelectElement>('hour').value) + 0.17,
       gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm,
       master: aircraft.jet && !wreck && !!sys?.power.lamps && masterCaution(allMessages(s, sysMessages)),
       powered: sys ? sys.power.lamps : true,
@@ -1316,7 +1338,7 @@ async function main() {
       void scene.expect(json(file).then(arrive as (d: unknown) => void).catch(e => console.warn('No scenery', file, e)));
     }
     if (++auroraTick % 120 === 0) updateAurora(s.lat);
-    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: shown ? played : paused || wreck ? 0 : dt, ...link.pose },
+    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), ...link.pose },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({
       jet: aircraft.jet, rpm: shown?.m.rpm ?? (aircraft.jet ? s.n1 : s.rpm), kts: shown?.p.groundKts ?? s.ias, aglFt: shown?.p.aglFt ?? s.aglFt,
@@ -1349,7 +1371,7 @@ async function main() {
     // Miles from each receiver's DME.
     const miles = radios.units.map(u => (u.sample.id && !u.radio.mystery ? u.sample.nm : null));
     // Whether the 737's displays are drawn this frame (see GLASS_MS); the Cessna's gauges move every frame.
-    const glassDue = aircraft.jet && now - glassAt >= GLASS_MS;
+    const glassDue = aircraft.jet && (now - glassAt >= GLASS_MS || !!cine);
     if (glassDue) {
       glassAt = now;
       const drawBegan = performance.now();
@@ -1381,7 +1403,7 @@ async function main() {
     } else if (!aircraft.jet) drawPanel(panel, {
       altFt: indicatedAltitude(s.altFt, +setting.value || pressure, pressure), setting: +setting.value || pressure,
       gyroHeading: wrap360(headingMag + gyroError), s, headingMag, flownS,
-      clock: +$<HTMLSelectElement>('hour').value + 0.17, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
+      clock: (filmHour ?? +$<HTMLSelectElement>('hour').value) + 0.17, gps: gpsDrives, bug: autopilot.modes.hdg, nav: readings, adf, vorBearing: bearingTo(tuned[1]), hsi: $<HTMLInputElement>('hsi').checked });
     const lit = radios.windows(), ap = autopilot.modes;
     // With no power on the transfer buses the autopilot panel, radios and control display units are blank.
     const dark = (figures: string[]) => (sys && !sys.power.main ? figures.map(() => '') : figures);
@@ -1450,6 +1472,7 @@ async function main() {
     if (warn) $('status').textContent = `Some scenery cannot be loaded: this network may be blocking ${lost.join(' and ')}. The instruments and radios still work.`;
     $('status').classList.toggle('hint', hint || warn || (atis && !wreck));
     if (replay) $('status').textContent = '';
+    cine?.drawn();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

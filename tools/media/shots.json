@@ -1,0 +1,176 @@
+{
+ "_about": "Hero screenshots. Each entry: name, caption, query (a simulator link as read by src/ui/link.ts, without ? and without paused/cine/quality: the pipeline adds those), optional group, tier (graphics tier, default high), resolution (default comes from --quality). See tools/media/README.md.",
+ "defaults": {
+  "tier": "high"
+ },
+ "shots": [
+  {
+   "name": "fairbanks-sunrise",
+   "caption": "Fairbanks at sunrise: the Chena and the Tanana catching the first light.",
+   "group": "outside-sun",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.83&lon=-147.62&alt=1800&hdg=75&month=5&hour=5&clouds=1&zoom=1.4&pitch=-6"
+  },
+  {
+   "name": "denali-summer-10k",
+   "caption": "Denali from 10,000 ft on a clear summer afternoon.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=63.45&lon=-150.9&alt=10000&hdg=195&month=7&hour=15&clouds=0&zoom=1.6&pitch=-3"
+  },
+  {
+   "name": "denali-winter-10k",
+   "caption": "Denali from 10,000 ft in deep winter, low sun on the snow.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=63.45&lon=-150.9&alt=10000&hdg=195&month=2&hour=12&clouds=0&zoom=1.6&pitch=-3"
+  },
+  {
+   "name": "denali-alpenglow",
+   "caption": "Alpenglow on the Alaska Range just after a late-winter sunrise.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=63.45&lon=-150.9&alt=10000&hdg=195&month=3&hour=8&clouds=0&zoom=1.6&pitch=-3"
+  },
+  {
+   "name": "anchorage-skyline",
+   "caption": "The Anchorage skyline and Cook Inlet on a summer evening.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=61.195&lon=-149.99&alt=1500&hdg=60&month=6&hour=20&clouds=0&zoom=1.6&pitch=-5"
+  },
+  {
+   "name": "fairbanks-runway-cessna-summer",
+   "caption": "Runway 02L at Fairbanks from the Cessna's seat, a summer afternoon.",
+   "group": "cockpit",
+   "query": "aircraft=c172&view=cockpit&bare=1&lat=64.80400&lon=-147.88400&hdg=38&elev=435.7&month=6&hour=14&clouds=1"
+  },
+  {
+   "name": "fairbanks-runway-cessna-winter",
+   "caption": "The same runway in January: snow on the fields, low sun.",
+   "group": "cockpit",
+   "query": "aircraft=c172&view=cockpit&bare=1&lat=64.80400&lon=-147.88400&hdg=38&elev=435.7&month=1&hour=12&clouds=0"
+  },
+  {
+   "name": "fairbanks-runway-cessna-night",
+   "caption": "The same runway at night under the runway lights.",
+   "group": "cockpit",
+   "query": "aircraft=c172&view=cockpit&bare=1&lat=64.80400&lon=-147.88400&hdg=38&elev=435.7&month=12&hour=22&clouds=0"
+  },
+  {
+   "name": "b737-final-dusk",
+   "caption": "A 737 MAX on a 3 degree glide to runway 02L at dusk.",
+   "group": "aircraft",
+   "query": "aircraft=b738max&approach=1&view=outside&bare=1&lat=64.7632&lon=-147.9582&alt=1385&hdg=38&month=9&hour=20&clouds=1&zoom=1.1&yaw=25&pitch=-4"
+  },
+  {
+   "name": "b737-flight-deck-day",
+   "caption": "The 737 flight deck in daylight: PFD, navigation display and engine display ahead.",
+   "group": "cockpit",
+   "query": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=6&hour=14&clouds=1"
+  },
+  {
+   "name": "b737-flight-deck-night",
+   "caption": "The 737 flight deck at night, screens glowing.",
+   "group": "cockpit",
+   "query": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=12&hour=22&clouds=0"
+  },
+  {
+   "name": "b737-pfd-nd-day",
+   "caption": "Primary flight display and navigation display close up.",
+   "group": "cockpit",
+   "query": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=6&hour=14&clouds=1&lens=0.5&pitch=-6&yaw=-4"
+  },
+  {
+   "name": "b737-overhead-night",
+   "caption": "The 737 overhead panel at night.",
+   "group": "cockpit",
+   "query": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=12&hour=22&clouds=0&pitch=62&yaw=-8&lens=0.7"
+  },
+  {
+   "name": "b737-pedestal-day",
+   "caption": "The 737 centre pedestal: throttles, flap lever and radios.",
+   "group": "cockpit",
+   "query": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=6&hour=14&clouds=1&pitch=-32&lens=0.7"
+  },
+  {
+   "name": "b737-gate-exterior",
+   "caption": "The 737 MAX in Alaska colours on the Fairbanks ramp.",
+   "group": "aircraft",
+   "query": "aircraft=b738max&view=outside&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=6&hour=14&clouds=1&zoom=0.7&yaw=60&pitch=-8"
+  },
+  {
+   "name": "c172-cockpit-day",
+   "caption": "The Cessna 172 cockpit in cruise over the Interior, midday.",
+   "group": "cockpit",
+   "query": "aircraft=c172&view=cockpit&bare=1&lat=64.9&lon=-147.5&alt=3500&hdg=80&month=7&hour=13&clouds=2"
+  },
+  {
+   "name": "c172-cockpit-night",
+   "caption": "The Cessna cockpit at night, instrument lamps lit.",
+   "group": "cockpit",
+   "query": "aircraft=c172&view=cockpit&bare=1&lat=64.9&lon=-147.5&alt=3500&hdg=80&month=11&hour=22&clouds=0"
+  },
+  {
+   "name": "braided-river-3000",
+   "caption": "Braided river channels and boreal forest from 3,000 ft.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.82&lon=-147.45&alt=3000&hdg=250&month=7&hour=16&clouds=0&zoom=1.5&pitch=-8"
+  },
+  {
+   "name": "september-colour",
+   "caption": "Birch and aspen gold in September.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.90&lon=-147.95&alt=1200&hdg=330&month=9&hour=14&clouds=1&zoom=1.4&pitch=-8"
+  },
+  {
+   "name": "aurora-kp9",
+   "caption": "A great aurora (Kp 9) over the Interior.",
+   "group": "sky",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.81&lon=-147.86&alt=3000&hdg=0&month=11&hour=1&clouds=0&kp=9&sky=0,35"
+  },
+  {
+   "name": "clouds-broken",
+   "caption": "Broken cumulus over the Tanana Flats seen from above.",
+   "group": "weather",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.6&lon=-148.0&alt=6500&hdg=20&month=7&hour=15&clouds=3&zoom=1.6&pitch=-8"
+  },
+  {
+   "name": "overcast-low",
+   "caption": "A low overcast sitting on the hills.",
+   "group": "weather",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.85&lon=-147.7&alt=1000&hdg=100&month=9&hour=13&clouds=5&zoom=1.5&pitch=-2"
+  },
+  {
+   "name": "storm-snow",
+   "caption": "Overcast with snow showers in October.",
+   "group": "weather",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.85&lon=-147.7&alt=1200&hdg=120&month=10&hour=14&clouds=7&vis=3&zoom=1.4&pitch=-4"
+  },
+  {
+   "name": "wildfire-smoke",
+   "caption": "Wildfire smoke turning the July sun red over the Tanana valley.",
+   "group": "weather",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.75&lon=-147.9&alt=2500&hdg=240&month=7&hour=18&clouds=0&air=smoke&vis=6&zoom=1.5&pitch=-3"
+  },
+  {
+   "name": "ice-fog",
+   "caption": "Ice fog over Fairbanks on a cold January noon.",
+   "group": "weather",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.84&lon=-147.78&alt=900&hdg=250&month=1&hour=12&clouds=0&air=fog&vis=2&zoom=1.4&pitch=-6"
+  },
+  {
+   "name": "winter-snow-landscape",
+   "caption": "Snow-covered Tanana valley and the Alaska Range in February.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.7&lon=-148.1&alt=2200&hdg=200&month=2&hour=12&clouds=0&zoom=1.6&pitch=-5"
+  },
+  {
+   "name": "night-city-lights",
+   "caption": "Fairbanks at night: street grids and the airport lights.",
+   "group": "night",
+   "query": "aircraft=c172&view=outside&bare=1&lat=64.84&lon=-147.72&alt=2500&hdg=200&month=11&hour=21&clouds=0&zoom=1.5&pitch=-12"
+  },
+  {
+   "name": "bush-strip-bettles",
+   "caption": "A gravel strip in the Brooks Range foothills: Bettles.",
+   "group": "landscape",
+   "query": "aircraft=c172&view=outside&bare=1&lat=66.906&lon=-151.535&alt=900&hdg=10&elev=647&month=6&hour=14&clouds=0&zoom=1.2&pitch=-18"
+  }
+ ]
+}

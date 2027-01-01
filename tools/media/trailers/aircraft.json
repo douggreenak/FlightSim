@@ -1,0 +1,237 @@
+{
+ "name": "aircraft",
+ "title": "The aircraft",
+ "fps": 60,
+ "size": [
+  1920,
+  1080
+ ],
+ "tier": "high",
+ "fade": 0.4,
+ "segments": [
+  {
+   "name": "b737-ramp",
+   "link": "aircraft=b738max&view=outside&bare=1&lat=64.80263&lon=-147.88588&hdg=38&elev=437&month=6&hour=14&clouds=1",
+   "duration": 8,
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.80263,
+     "lon": -147.88588,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 22,
+     "gear": 1,
+     "flaps": 0
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "keys": [
+     {
+      "t": 0,
+      "orbitR": 90,
+      "orbitAz": 130,
+      "orbitEl": 8,
+      "lookAt": "aircraft",
+      "fov": 45
+     },
+     {
+      "t": 8,
+      "orbitR": 60,
+      "orbitAz": 30,
+      "orbitEl": 14,
+      "lookAt": "aircraft",
+      "fov": 45
+     }
+    ]
+   }
+  },
+  {
+   "name": "b737-flight-deck-night",
+   "link": "aircraft=b738max&view=cockpit&bare=1&lat=64.8032&lon=-147.885&hdg=38&elev=439&month=12&hour=22&clouds=0",
+   "duration": 7,
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.8032,
+     "lon": -147.885,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 22,
+     "gear": 1
+    }
+   ],
+   "camera": {
+    "view": "cockpit",
+    "mode": "look",
+    "keys": [
+     {
+      "t": 0,
+      "yaw": 0,
+      "pitch": 0,
+      "lens": 0.9,
+      "ease": "smooth"
+     },
+     {
+      "t": 3,
+      "yaw": -4,
+      "pitch": -6,
+      "lens": 0.55,
+      "ease": "smooth"
+     },
+     {
+      "t": 5,
+      "yaw": -4,
+      "pitch": -6,
+      "lens": 0.55,
+      "ease": "smooth"
+     },
+     {
+      "t": 7,
+      "yaw": -6,
+      "pitch": 60,
+      "lens": 0.8
+     }
+    ]
+   }
+  },
+  {
+   "name": "b737-cruise",
+   "link": "aircraft=b738max&view=outside&bare=1&lat=64.95&lon=-148.2&alt=12000&hdg=30&month=7&hour=15&clouds=2",
+   "duration": 7,
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.95,
+     "lon": -148.2,
+     "alt": 12000,
+     "hdg": 30,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 260,
+     "ease": "linear",
+     "n1": 82,
+     "gear": 0,
+     "flaps": 0
+    },
+    {
+     "t": 7,
+     "lat": 64.957297,
+     "lon": -148.19005,
+     "alt": 12000,
+     "hdg": 30,
+     "pitch": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "keys": [
+     {
+      "t": 0,
+      "orbitR": 85,
+      "orbitAz": 100,
+      "orbitEl": 5,
+      "lookAt": "aircraft",
+      "fov": 40
+     },
+     {
+      "t": 7,
+      "orbitR": 100,
+      "orbitAz": 60,
+      "orbitEl": 9,
+      "lookAt": "aircraft",
+      "fov": 40
+     }
+    ]
+   }
+  },
+  {
+   "name": "cessna-cruise-cockpit",
+   "link": "aircraft=c172&view=cockpit&bare=1&lat=64.9&lon=-147.5&alt=3500&hdg=80&month=7&hour=13&clouds=2",
+   "duration": 8,
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.9,
+     "lon": -147.5,
+     "alt": 3500,
+     "hdg": 80,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "ease": "linear",
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 8,
+     "lat": 64.900643,
+     "lon": -147.491402,
+     "alt": 3500,
+     "hdg": 80,
+     "pitch": 2
+    }
+   ],
+   "camera": {
+    "view": "cockpit",
+    "mode": "look",
+    "keys": [
+     {
+      "t": 0,
+      "yaw": 0,
+      "pitch": 0,
+      "lens": 1
+     },
+     {
+      "t": 4,
+      "yaw": 0,
+      "pitch": -12,
+      "lens": 0.7,
+      "ease": "smooth"
+     },
+     {
+      "t": 8,
+      "yaw": -35,
+      "pitch": 2,
+      "lens": 1
+     }
+    ]
+   }
+  }
+ ],
+ "overlays": [
+  {
+   "text": "Boeing 737 MAX 8",
+   "sub": "Alaska Airlines colours",
+   "from": 0.7,
+   "to": 4.5,
+   "at": "lower-left",
+   "size": 52
+  },
+  {
+   "text": "Glass flight deck",
+   "from": 8.8,
+   "to": 12.5,
+   "at": "lower-left",
+   "size": 44
+  },
+  {
+   "text": "Cessna 172",
+   "sub": "Round dials, a real feel",
+   "from": 22.5,
+   "to": 26,
+   "at": "lower-left",
+   "size": 52
+  }
+ ]
+}

@@ -41,6 +41,7 @@ import { createPost, glareStrength } from './post';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
 import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
+import type { FreeCamera } from './cine';
 
 const M_PER_NM = 1852, M_PER_FT = 0.3048;
 
@@ -184,7 +185,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     cumulus.clear();
   }
 
-  let sized = '', lensed = 0;
+  let sized = '', lensed = 0, fovSet = 0;
   // The fly-by camera stands beside the path ahead, watches the aircraft pass, then moves on.
   let stand: THREE.Vector3 | null = null, reachM = 0;
   const lastPos = new THREE.Vector3();
@@ -213,16 +214,19 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Milliseconds the CPU takes to hand a frame to the graphics card, smoothed. */
   let submit = 0;
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
-    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[]; sky?: number[] }, covered = 0) {
+    motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[]; sky?: number[]; free?: FreeCamera }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
     // The fly-by camera zooms in as the aircraft draws away.
     // Outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
     const lens = view === 'outside' ? look.tele ?? 1 : view === 'flyby'
       ? (look.lens ?? 1) * Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))) / 70
       : (look.lens ?? 1) * (view === 'cockpit' ? model.lens : 1);
-    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}`;
+    const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}${look.free ? ':free' : ''}`;
+    // A film's own camera (tools/media) has its own field of view: vertical degrees.
+    const fovHeld = look.free?.fov ?? 0;
     // Easing in on a display changes the lens every frame: that must not resize the canvas each time.
-    if (size !== sized || lens !== lensed) {
+    if (size !== sized || lens !== lensed || fovHeld !== fovSet) {
+      fovSet = fovHeld;
       if (size !== sized) {
         renderer.setSize(w, h, false);
         post.setSize(w, h);
@@ -231,12 +235,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       lensed = lens;
       camera.aspect = w / h;
       // On a tall screen, such as a phone held upright, see more up and down to keep some width.
-      camera.fov = Math.max(70, Math.min(100, (Math.atan(0.6 / camera.aspect) * 360) / Math.PI)) * lens;
+      camera.fov = fovHeld || Math.max(70, Math.min(100, (Math.atan(0.6 / camera.aspect) * 360) / Math.PI)) * lens;
       // With the flat instrument panel showing, raise the horizon above it.
       // In the cockpit, centre the view in what the radios at the side leave clear.
       // Held upright, the radios lie along the bottom instead, so the panel is raised above them.
       if (view === 'cockpit') camera.setViewOffset(w, h, covered / 2, w < 600 && h > w ? h * 0.22 : 0, w, h);
-      else if (view === 'flyby') camera.clearViewOffset();
+      else if (view === 'flyby' || look.free) camera.clearViewOffset();
       else camera.setViewOffset(w, h, 0, h * 0.18, w, h);
       camera.updateProjectionMatrix();
     }
@@ -274,6 +278,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       camera.position.add(eye.applyQuaternion(turned));
       const glance = new THREE.Euler(look.pitch - (inside ? model.down : 0), look.yaw, 0, 'YXZ');
       camera.quaternion.copy(turned).multiply(new THREE.Quaternion().setFromEuler(glance));
+    }
+    if (look.free) {
+      // A film's camera: placed from the aircraft in metres (east, up, south is z), never under the ground.
+      const f = look.free, at = pos.clone().add(new THREE.Vector3(f.east, f.up, -f.north));
+      const low = terrain.heightAt({ lat: p.lat + f.north / 111320, lon: p.lon + f.east / (111320 * Math.cos((p.lat * Math.PI) / 180)) });
+      if (low !== null) at.y = Math.max(at.y, low + 2);
+      camera.position.copy(at);
+      camera.quaternion.setFromEuler(new THREE.Euler(f.pitch * rad, -f.heading * rad, -f.roll * rad, 'YXZ'));
     }
     model.animate(motion, inside);
     weather(pos, p.altFt);
