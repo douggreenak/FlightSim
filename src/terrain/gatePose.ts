@@ -40,3 +40,22 @@ export function standLatLon(cab: { lat: number; lon: number }, headingDeg: numbe
   // Scene axes: x east, z south.
   return { lat: cab.lat - pose.origin.z / 111320, lon: cab.lon + pose.origin.x / (111320 * Math.cos((cab.lat * Math.PI) / 180)) };
 }
+
+/**
+ * The pavement of one stand, as an outline of latitude and longitude (the first point repeated at the end): from under the
+ * end of the bridge to the taxilane in front, wide enough for the wings and the ground crew. The map draws only scraps of
+ * the airline ramps, and the ground showed through between them; these pads, side by side along a concourse, make the ramp.
+ */
+export function gatePad(bridge: [number, number][], headingDeg: number, behind = 28, ahead = 70, half = 26): [number, number][] {
+  const cab = bridge[bridge.length - 1];
+  // A pose with the bridge's end at the origin: scene axes, x east and z south.
+  const pose = standPose({ x: 0, z: 0 }, headingDeg);
+  const at = (along: number, right: number): [number, number] => {
+    const p = fromStand(pose, along, right);
+    return [Math.round((cab[0] - p.z / 111320) * 1e6) / 1e6, Math.round((cab[1] + p.x / (111320 * Math.cos((cab[0] * Math.PI) / 180))) * 1e6) / 1e6];
+  };
+  // Along the nose, measured from the model's origin (the door is DOOR_AHEAD ahead of it).
+  const from = DOOR_AHEAD - behind, to = ahead;
+  const ring = [at(from, -half), at(to, -half), at(to, half), at(from, half)];
+  return [...ring, ring[0]];
+}

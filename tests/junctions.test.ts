@@ -177,3 +177,37 @@ describe('taxiway to taxiway', () => {
     expect(path[1]).toEqual(stub[1]);
   });
 });
+
+describe('trimAtRunways', () => {
+  // A runway 1000 m long along a line of longitude, 30 m wide, its centre at latitude 64.8.
+  const lon = -147.8, mlat = 111320, mlon = 111320 * Math.cos((64.8 * Math.PI) / 180);
+  const rect = { name: '18/36', a: [64.8 + 500 / mlat, lon] as [number, number], b: [64.8 - 500 / mlat, lon] as [number, number], widthM: 30 };
+  const east = (m: number): number => lon + m / mlon;
+  it('cuts a taxiway drawn on across the runway back to its edge', async () => {
+    const { trimAtRunways, frameOf } = await import('../src/terrain/junctions');
+    // Comes in from the east and runs on to the runway's middle.
+    const path: [number, number][] = [[64.8, east(120)], [64.8, east(60)], [64.8, east(0)]];
+    const out = trimAtRunways(path, [rect]);
+    expect(out.length).toBe(3);
+    const [, x] = frameOf(rect).of(out[2]);
+    expect(Math.abs(x)).toBeGreaterThan(14);
+    expect(Math.abs(x)).toBeLessThan(15.01);
+    expect(out[0]).toEqual(path[0]);
+  });
+  it('drops points that lie on the runway and leaves a path that stops short alone', async () => {
+    const { trimAtRunways } = await import('../src/terrain/junctions');
+    const on: [number, number][] = [[64.8, east(120)], [64.8, east(10)], [64.8, east(0)], [64.8, east(-10)]];
+    const a = trimAtRunways(on, [rect]);
+    expect(a.length).toBe(2);
+    const short: [number, number][] = [[64.8, east(120)], [64.8, east(40)]];
+    expect(trimAtRunways(short, [rect])).toEqual(short);
+  });
+  it('cuts both ends', async () => {
+    const { trimAtRunways, frameOf } = await import('../src/terrain/junctions');
+    const path: [number, number][] = [[64.8, east(0)], [64.8, east(60)], [64.803, east(60)], [64.803, east(0)]];
+    const out = trimAtRunways(path, [rect]);
+    const f = frameOf(rect);
+    expect(Math.abs(f.of(out[0])[1])).toBeGreaterThan(14);
+    expect(Math.abs(f.of(out[3])[1])).toBeGreaterThan(14);
+  });
+});

@@ -8,10 +8,11 @@ import { lampGeometry, lampMaterial, type LampSpec } from './lamps';
 import { LAMP_COLOURS } from './lighting';
 import { pavementLit } from '../wet';
 import { APRON_DROP_M, PAVE } from './pavement';
+import { ribbonTriangles } from './ribbon';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
+import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, trimAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -21,6 +22,15 @@ export interface Aeroway {
   windsocks: [number, number][];
 }
 
+/** The first number of an apron: 0 paved, 1 loose (gravel), and this for a stand at a gate: paved, and with no floodlight mast of its own, so that a row of stands does not get a mast every few metres. */
+const PAD = 2;
+/** How far the airfield lamps are lit for a ground brightness (1 day, 0 night): out above 0.58, at full strength at 0.3 and below. */
+export function lampGlow(brightness: number): number {
+  const t = Math.max(0, Math.min(1, (0.58 - brightness) / 0.28));
+  return t * t * (3 - 2 * t);
+}
+/** How far apart the points of an apron lie at most, on the Normal and High tiers, metres (the terrain mesh at its finest is about 15 m). */
+const APRON_TRI_M = 15;
 /** An apron bigger than this is an airline ramp, where light aircraft are not tied down. */
 const BIG_APRON_M2 = 130000;
 const SHOW_NM = 6, CELL = 0.05;
@@ -271,12 +281,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const metres = (from: [number, number], to: [number, number]): [number, number] =>
     [(to[1] - from[1]) * M_PER_DEG * Math.cos((from[0] * Math.PI) / 180), (to[0] - from[0]) * M_PER_DEG];
 
-  /** Extra points every 25 m, so pavement follows the ground. */
-  function densify(path: [number, number][]) {
+  /** Extra points every `spacing` metres, so pavement follows the ground. */
+  function densify(path: [number, number][], spacing = 25) {
     const out: [number, number][] = [];
     for (let i = 0; i + 1 < path.length; i++) {
       const [a, b] = [path[i], path[i + 1]];
-      const steps = Math.max(1, Math.ceil(Math.hypot(...metres(a, b)) / 25));
+      const steps = Math.max(1, Math.ceil(Math.hypot(...metres(a, b)) / spacing));
       for (let k = 0; k < steps; k++) out.push([a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps]);
     }
     out.push(path[path.length - 1]);
@@ -355,6 +365,23 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
     };
 
+    // The runways as rectangles on the ground, to cut the square end of a strip of taxiway back to a runway's edge.
+    const rects = here.map(r => {
+      const a = local({ lat: r.a[0], lon: r.a[1] }), b = local({ lat: r.b[0], lon: r.b[1] }), length = Math.hypot(b.x - a.x, b.z - a.z);
+      return { a, ux: (b.x - a.x) / length, uz: (b.z - a.z) / length, length, half: r.widthM / 2 };
+    });
+    /** Pulls a corner of a strip's end that lies on a runway along the strip (`ix`, `iz`: the way the strip runs inwards from that end) to the runway's edge. */
+    const offRunway = (v: THREE.Vector3, ix: number, iz: number) => {
+      for (const r of rects) {
+        const px = v.x - r.a.x, pz = v.z - r.a.z, along = px * r.ux + pz * r.uz, across = -px * r.uz + pz * r.ux;
+        if (along < -2 || along > r.length + 2 || Math.abs(across) >= r.half - 0.3) continue;
+        const slope = ix * -r.uz + iz * r.ux; // How fast `across` changes per metre inwards.
+        if (Math.abs(slope) < 1e-3) continue;
+        const t = ((slope > 0 ? 1 : -1) * (r.half - 0.3) - across) / slope; // Metres inwards to the edge ahead.
+        if (t > 0 && t < 60) { v.x += ix * t; v.z += iz * t; }
+      }
+    };
+
     const named = site.data.taxiways.map(([, path, name]) => ({ path, name }));
     let directions = 0;
     /** A yellow direction sign short of a junction with a named taxiway, on the left of the pilot coming along `path`. */
@@ -379,7 +406,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
 
     for (const [loose, raw, name] of site.data.taxiways) {
       // Close the gap to a runway the line stops short of, and widen the pavement into it.
-      const joined = joinEnds(raw, here);
+      const joined = joinEnds(trimAtRunways(raw, here), here);
       // An end that stops short of another taxiway runs on to it.
       const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== raw).map(t => t[1]), 30, joined.meets);
       // Each joined end gets a fillet: an arc of 24 m where it meets a runway, 14 m on another taxiway (whose own edge lies a few metres off the tip).
@@ -402,14 +429,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
       const half = loose ? 5 : 8;
       const strip = (kind: keyof typeof shapes, width: number, lift: number, flared: boolean) => {
-        let last: [number, number] | null = null;
+        // The pavement itself: one trapezoid to a stretch, so that it cannot twist at a bend or in a fillet's flare.
+        ribbonTriangles(points, points.map((_, i) => width + (flared ? widen[i] : 0)), lift, v => push(kind, v), shapes[kind].i, flared ? offRunway : undefined);
         points.forEach((at, i) => {
           const along = points[Math.min(i + 1, points.length - 1)].clone().sub(points[Math.max(i - 1, 0)]);
           const across = width + (flared ? widen[i] : 0);
           const side = new THREE.Vector3(-along.z, 0, along.x).normalize().multiplyScalar(across);
-          const next: [number, number] = [push(kind, at.clone().sub(side).setY(at.y + lift)), push(kind, at.clone().add(side).setY(at.y + lift))];
-          if (last) shapes[kind].i.push(last[0], last[1], next[0], next[0], last[1], next[1]);
-          last = next;
           if (kind === 'line' && !loose) {
             // In-pavement green lamps every 12 m or so, facing along the taxiway both ways.
             const aim = along.clone().setY(0);
@@ -440,10 +465,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     for (const [loose, outline] of site.data.aprons) {
       // Real pavement has rounded corners.
       const path = roundCorners(outline, 9);
-      const ring = densify(path);
+      const ring = densify(path, lite ? 24 : APRON_TRI_M);
       ring.pop(); // The last point repeats the first.
       const flat = ring.map(p => new THREE.Vector2(...metres(path[0], p)));
-      const kind = loose ? 'loose' : 'apron';
+      const kind = loose === 1 ? 'loose' : 'apron';
       const corner = new Map<string, number>();
       /** A vertex at this many metres from the first point, resting on the ground. */
       const rest = (p: THREE.Vector2) => {
@@ -456,12 +481,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         }
         return k;
       };
-      // Cut big triangles up, so that the middle of an apron follows the ground too.
+      // Cut big triangles up, so that the middle of an apron follows the ground too: a ridge or a ditch in the elevation data
+      // between two corners would otherwise stand through the pavement, as ragged patches of bare ground (the mesh of the
+      // terrain follows it at every 15 m or so). The Low tier cuts them coarser.
+      const longest = lite ? 40 : APRON_TRI_M * 1.2;
       const lay = (a: THREE.Vector2, b: THREE.Vector2, c: THREE.Vector2): boolean => {
         const sides = [a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)];
-        const longest = sides.indexOf(Math.max(...sides));
-        if (sides[longest] > 45) {
-          const [from, to, other] = [[a, b, c], [b, c, a], [c, a, b]][longest];
+        const long = sides.indexOf(Math.max(...sides));
+        if (sides[long] > longest) {
+          const [from, to, other] = [[a, b, c], [b, c, a], [c, a, b]][long];
           const middle = from.clone().add(to).multiplyScalar(0.5);
           return lay(from, middle, other) && lay(middle, to, other);
         }
@@ -509,7 +537,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
       // Floodlight masts on a loose grid over the apron, well inside its edge; a big apron gets wider spacing and bigger pools,
       // so that every apron of a field has some light and none uses more than about 30 masts.
-      if (!loose) {
+      if (loose === 0) {
         const area = (Math.max(...us) - Math.min(...us)) * (Math.max(...vs) - Math.min(...vs));
         const step = Math.max(56, Math.sqrt(area / 28));
         for (let across = Math.min(...vs) + step / 3; across < Math.max(...vs) - 10; across += step) {
@@ -695,10 +723,16 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     });
     // The ramps are floodlit after dark.
     if (brightness < 0.5) materials.apron.color.lerp(new THREE.Color(0.6, 0.52, 0.4).multiply(frosted(snow * 0.5)), 1 - brightness * 2);
-    lamp.visible = centreLamp.visible = sodium.visible = guardLamp.visible = brightness < 0.6;
+    // The lamps come up with the dusk and are out in the day: a bright sky behind an additive halo shows it as a pale yellow blob,
+    // and a lamp at full strength in a winter noon or under dark cloud (brightness a little under 0.6) looked like a floodlight left on.
+    const glow = lampGlow(brightness);
+    for (const m of [lamp, centreLamp, sodium, guardLamp]) {
+      m.visible = glow > 0.002;
+      m.uniforms.level.value = glow;
+    }
     // The light pools on the ramps cost fill, so the Low tier has the lamp heads only.
-    poolMaterial.visible = brightness < 0.6 && !lite;
-    poolMaterial.opacity = Math.min(1, (0.6 - brightness) / 0.3);
+    poolMaterial.visible = glow > 0.002 && !lite;
+    poolMaterial.opacity = glow;
   };
   shade();
 
@@ -735,6 +769,16 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       data.aprons.forEach(a => site(a[1][0]).aprons.push(a));
       data.windsocks.forEach(w => site(w).windsocks.push(w));
       TOWERS.forEach(t => site(t).towers.push(t));
+    },
+    /** More aprons (rings of latitude and longitude, the first point repeated at the end), such as the stands at the gates. */
+    addAprons(rings: [number, number][][]) {
+      for (const ring of rings) {
+        const key = `${Math.floor(ring[0][0] / CELL)},${Math.floor(ring[0][1] / CELL / 2)}`;
+        let s = sites.get(key);
+        if (!s) sites.set(key, (s = { at: { lat: ring[0][0], lon: ring[0][1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        s.data.aprons.push([PAD, ring]);
+      }
+      clear();
     },
     /** The float pond whose shore floatplanes are tied to. */
     setPond(ring: number[]) {

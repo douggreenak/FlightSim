@@ -28,3 +28,26 @@ describe('an aircraft at its gate', () => {
     expect(Math.sin(yaw) * -1).toBeCloseTo(1);
   });
 });
+
+describe('gatePad', () => {
+  it('is a closed rectangle that holds the aircraft and the end of the bridge', async () => {
+    const { gatePad } = await import('../src/terrain/gatePose');
+    const bridge: [number, number][] = [[61.1728, -149.9832], [61.17275, -149.98274]];
+    const ring = gatePad(bridge, 288);
+    expect(ring.length).toBe(5);
+    expect(ring[4]).toEqual(ring[0]);
+    const m = (p: [number, number]) => [(p[1] - bridge[1][1]) * 111320 * Math.cos((61.17 * Math.PI) / 180), (p[0] - bridge[1][0]) * 111320];
+    // Long along the nose (heading 288: west-north-west), as wide as the wings.
+    const len = Math.hypot(m(ring[1])[0] - m(ring[0])[0], m(ring[1])[1] - m(ring[0])[1]);
+    const wid = Math.hypot(m(ring[2])[0] - m(ring[1])[0], m(ring[2])[1] - m(ring[1])[1]);
+    expect(len).toBeGreaterThan(70);
+    expect(wid).toBeGreaterThan(45);
+    // The end of the bridge lies inside it.
+    const [x, y] = m(bridge[1]);
+    const xs = ring.map(p => m(p)[0]), ys = ring.map(p => m(p)[1]);
+    expect(x).toBeGreaterThan(Math.min(...xs));
+    expect(x).toBeLessThan(Math.max(...xs));
+    expect(y).toBeGreaterThan(Math.min(...ys));
+    expect(y).toBeLessThan(Math.max(...ys));
+  });
+});

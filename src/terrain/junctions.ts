@@ -69,6 +69,36 @@ export function joinEnds(path: Pt[], runways: RunwayRect[], reach = 45): { path:
 }
 
 /**
+ * Cuts back an end of a path that lies on a runway (a taxiway the map draws on across the runway to its middle, or one that
+ * `joinEnds` found already on it) to the runway's edge: pavement drawn on over the runway covered its markings with dark
+ * spikes. Only the stretch that lies within the runway's length and width is cut; a path that lies wholly on a runway is left.
+ */
+export function trimAtRunways(path: Pt[], runways: RunwayRect[]): Pt[] {
+  const out = path.map(p => [...p] as Pt);
+  const frames = runways.map(r => frameOf(r));
+  const onRunway = (p: Pt) => frames.findIndex(f => { const [m, x] = f.of(p); return m > -2 && m < f.length + 2 && Math.abs(x) < f.half - 0.3; });
+  const trim = (end: 0 | 1) => {
+    while (out.length > 2) {
+      const last = end ? out.length - 1 : 0, inner = end ? last - 1 : 1;
+      const k = onRunway(out[last]);
+      if (k < 0) return;
+      if (onRunway(out[inner]) === k) { out.splice(last, 1); continue; } // The next one is on it too: drop this one.
+      // Find where the last stretch crosses the edge.
+      const f = frames[k], [, x0] = f.of(out[inner]), [, x1] = f.of(out[last]);
+      const side = x0 >= 0 ? 1 : -1, edge = side * (f.half - 0.3);
+      const t = Math.abs(x1 - x0) < 1e-9 ? 1 : (edge - x0) / (x1 - x0);
+      if (t <= 0 || t >= 1) return;
+      const [e, n] = metresFrom(out[inner], out[last]);
+      out[last] = back(out[inner], e * t, n * t);
+      return;
+    }
+  };
+  trim(0);
+  trim(1);
+  return out;
+}
+
+/**
  * Closes the gap between a taxiway's end and another taxiway it is heading for, within `reach`
  * metres, by running the end on to the other's centreline. An end already on one counts as meeting it.
  */
