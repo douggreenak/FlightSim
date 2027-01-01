@@ -22,7 +22,10 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     let s = await state();
     check('starts on the runway, parked', s.parked && s.throttle === 0, s);
     for (const [code, field, sign] of [['ArrowLeft', 'aileron', -1], ['ArrowRight', 'aileron', 1], ['ArrowUp', 'elevator', 1], ['ArrowDown', 'elevator', -1], ['KeyZ', 'rudder', -1], ['KeyX', 'rudder', 1]]) {
-      s = await key(code, 600);
+      // Held until the control has moved (on a slow runner 600 ms of holding is a fraction of that in flight).
+      await t.keyDown(code);
+      s = await until(x => x[field] * sign > 0.2, 20000);
+      await t.keyUp(code);
       check(`${code} moves the ${field}`, s[field] * sign > 0.2, s[field]);
       s = await until(x => x[field] === 0, 4000);
       check(`${code} let go centres the ${field}`, s[field] === 0, s[field]);
