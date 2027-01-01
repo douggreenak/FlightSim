@@ -62,6 +62,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
   const poolUniforms = { night: uniforms.night, reach: uniforms.reach };
   const poolMaterial = new THREE.ShaderMaterial({
     uniforms: poolUniforms,
+    side: THREE.DoubleSide,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -108,7 +109,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
   function lay(at: LatLon): boolean {
     const near: { lat: number; lon: number }[] = [];
     for (const cell of cells) {
-      if (distanceNm(at, cell.centre) > POOL_NM + 1.7) continue;
+      if (distanceNm(at, cell.centre) > POOL_NM + 2.3) continue;
       for (let i = 0; i < cell.data.length; i += 3) {
         const lat = cell.data[i], lon = cell.data[i + 1];
         if (Math.abs(lat - at.lat) < POOL_NM / 60 && distanceNm(at, { lat, lon }) < POOL_NM) near.push({ lat, lon });

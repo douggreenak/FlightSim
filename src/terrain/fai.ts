@@ -322,10 +322,12 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       if (b.kind === 'terminal') plain(out, b, y, n);
       else hangar(out, b, y, n, towardRunway(local({ lat: b.box[0], lon: b.box[1] })));
     }
+    // The ground under every stand and tank first: a half-built field would be built a second time over itself.
+    const tankAt = field.tanks.map(([lat, lon]) => heightAt({ lat, lon })), fuelAt = field.fuel.map(([lat, lon]) => heightAt({ lat, lon }));
+    if ([...tankAt, ...fuelAt].includes(null)) return false;
     field.group.add(...out.meshes());
-    for (const [lat, lon, radius] of field.tanks) {
-      const y = heightAt({ lat, lon });
-      if (y === null) return false;
+    for (const [k, [lat, lon, radius]] of field.tanks.entries()) {
+      const y = tankAt[k]!;
       // A steel tank: a drum a little taller than it is wide (12 m at most), a paler top, standing on its ring wall.
       const high = Math.max(3.5, Math.min(12, radius * 1.4));
       const drum = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, high, 16), tube);
@@ -334,9 +336,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       lid.position.copy(drum.position).setY(y + high - 0.1);
       field.group.add(drum, lid);
     }
-    for (const [lat, lon, heading] of field.fuel) {
-      const y = heightAt({ lat, lon });
-      if (y === null) return false;
+    for (const [k, [lat, lon, heading]] of field.fuel.entries()) {
+      const y = fuelAt[k]!;
       field.group.add(...fuelStand(local({ lat, lon }).setY(y), heading));
     }
     return true;
