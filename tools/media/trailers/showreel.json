@@ -1,0 +1,3432 @@
+{
+ "name": "showreel",
+ "title": "Showreel",
+ "fps": 30,
+ "size": [
+  2560,
+  1440
+ ],
+ "tier": "high",
+ "fadeIn": 1.2,
+ "fadeOut": 1.6,
+ "transition": "cut",
+ "look": {
+  "grade": 1,
+  "vignette": 1,
+  "grain": 1
+ },
+ "segments": [
+  {
+   "name": "sunrise-tanana",
+   "duration": 6,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.83&lon=-147.62&alt=1800&hdg=75&month=5&hour=4.7&clouds=1",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.83,
+     "lon": -147.62,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.83006,
+     "lon": -147.619475,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.83012,
+     "lon": -147.61895,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.830179,
+     "lon": -147.618426,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.830239,
+     "lon": -147.617901,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.830299,
+     "lon": -147.617376,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.830359,
+     "lon": -147.616851,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.830419,
+     "lon": -147.616327,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.830478,
+     "lon": -147.615802,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.830538,
+     "lon": -147.615277,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.830598,
+     "lon": -147.614752,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5.5,
+     "lat": 64.830658,
+     "lon": -147.614227,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 6,
+     "lat": 64.830718,
+     "lon": -147.613703,
+     "alt": 1800,
+     "hdg": 75,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "orbit",
+      "r": [
+       170,
+       55
+      ],
+      "az": [
+       125,
+       55
+      ],
+      "el": [
+       2,
+       7
+      ],
+      "fov": [
+       26,
+       46
+      ],
+      "ease": "smooth"
+     }
+    ],
+    "handheld": {
+     "pos": 0.05,
+     "rot": 0.08,
+     "seed": 3
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 4.7
+    },
+    {
+     "t": 6,
+     "hour": 5.3
+    }
+   ]
+  },
+  {
+   "name": "fairbanks-golden",
+   "duration": 5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.846015&lon=-147.716232&alt=1300&hdg=260&month=9&hour=19.3&clouds=1",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.846015,
+     "lon": -147.716232,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.845977,
+     "lon": -147.71674,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.845939,
+     "lon": -147.717249,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.8459,
+     "lon": -147.717758,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.845862,
+     "lon": -147.718266,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.845824,
+     "lon": -147.718775,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.845786,
+     "lon": -147.719283,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.845748,
+     "lon": -147.719792,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.84571,
+     "lon": -147.720301,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.845672,
+     "lon": -147.720809,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.845634,
+     "lon": -147.721318,
+     "alt": 1300,
+     "hdg": 260,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "flyby",
+      "at": 2.75,
+      "side": 75,
+      "up": 12,
+      "ahead": 0,
+      "fov": [
+       34,
+       24
+      ],
+      "lookUp": 2
+     }
+    ],
+    "handheld": {
+     "pos": 0.03,
+     "rot": 0.06,
+     "seed": 5
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 19.3
+    },
+    {
+     "t": 5,
+     "hour": 19.5
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 0.9
+   }
+  },
+  {
+   "name": "cessna-takeoff",
+   "duration": 6.5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.802738&lon=-147.88569&hdg=38&elev=436&month=6&hour=17&clouds=1",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.802738,
+     "lon": -147.88569,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 0.5,
+     "lat": 64.802738,
+     "lon": -147.88569,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 5,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 1,
+     "lat": 64.802747,
+     "lon": -147.885674,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 10,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 1.5,
+     "lat": 64.802764,
+     "lon": -147.885642,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 14,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 2,
+     "lat": 64.80279,
+     "lon": -147.885594,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 19,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 2.5,
+     "lat": 64.802825,
+     "lon": -147.885531,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 24,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 3,
+     "lat": 64.802868,
+     "lon": -147.885451,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 29,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 3.5,
+     "lat": 64.80292,
+     "lon": -147.885356,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 33,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 4,
+     "lat": 64.80298,
+     "lon": -147.885245,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 38,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 4.5,
+     "lat": 64.80305,
+     "lon": -147.885118,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 43,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 5,
+     "lat": 64.803127,
+     "lon": -147.884975,
+     "agl": 0,
+     "hdg": 38,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 48,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    },
+    {
+     "t": 5.5,
+     "lat": 64.803214,
+     "lon": -147.884817,
+     "agl": 1,
+     "hdg": 38,
+     "pitch": 0.5,
+     "roll": 0,
+     "ias": 52,
+     "rpm": 2350,
+     "throttle": 1,
+     "mixture": 1,
+     "gear": 1,
+     "flaps": 0.2
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "track",
+      "fromPos": {
+       "right": 20,
+       "fwd": -5,
+       "up": 0.9
+      },
+      "toPos": {
+       "right": 14,
+       "fwd": 9,
+       "up": 2.6
+      },
+      "fov": [
+       36,
+       44
+      ],
+      "ease": "smooth",
+      "ground": 0.5
+     }
+    ],
+    "handheld": {
+     "pos": 0.05,
+     "rot": 0.1,
+     "seed": 2
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 17
+    }
+   ],
+   "ramp": [
+    {
+     "t": 0,
+     "rate": 1
+    },
+    {
+     "t": 3.575,
+     "rate": 1
+    },
+    {
+     "t": 4.875,
+     "rate": 0.6
+    },
+    {
+     "t": 6.5,
+     "rate": 0.9
+    }
+   ],
+   "in": "cut"
+  },
+  {
+   "name": "denali-summer",
+   "duration": 5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=63.45&lon=-150.9&alt=10000&hdg=195&month=7&hour=15&clouds=0",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 63.45,
+     "lon": -150.9,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 63.449766,
+     "lon": -150.90014,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 63.449531,
+     "lon": -150.900281,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 63.449297,
+     "lon": -150.900421,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 63.449063,
+     "lon": -150.900562,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 63.448828,
+     "lon": -150.900702,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 63.448594,
+     "lon": -150.900843,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 63.44836,
+     "lon": -150.900983,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 63.448125,
+     "lon": -150.901124,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 63.447891,
+     "lon": -150.901264,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 63.447656,
+     "lon": -150.901405,
+     "alt": 10000,
+     "hdg": 195,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "track",
+      "fromPos": {
+       "right": -70,
+       "fwd": -300,
+       "up": 18
+      },
+      "toPos": {
+       "right": -60,
+       "fwd": -240,
+       "up": 12
+      },
+      "fov": [
+       11,
+       9
+      ],
+      "ease": "smooth"
+     }
+    ],
+    "handheld": {
+     "pos": 0.02,
+     "rot": 0.03,
+     "seed": 7
+    }
+   },
+   "in": "cut"
+  },
+  {
+   "name": "denali-winter-alpenglow",
+   "duration": 5.5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=63.3&lon=-150.95&alt=9000&hdg=190&month=3&hour=7.8&clouds=0",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 63.3,
+     "lon": -150.95,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 63.299761,
+     "lon": -150.950094,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 63.299522,
+     "lon": -150.950188,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 63.299283,
+     "lon": -150.950281,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 63.299044,
+     "lon": -150.950375,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 63.298805,
+     "lon": -150.950469,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 63.298566,
+     "lon": -150.950563,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 63.298327,
+     "lon": -150.950656,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 63.298089,
+     "lon": -150.95075,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 63.29785,
+     "lon": -150.950844,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 63.297611,
+     "lon": -150.950938,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5.5,
+     "lat": 63.297372,
+     "lon": -150.951031,
+     "alt": 9000,
+     "hdg": 190,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "orbit",
+      "r": [
+       75,
+       48
+      ],
+      "az": [
+       -55,
+       -135
+      ],
+      "el": [
+       3,
+       9
+      ],
+      "fov": [
+       38,
+       34
+      ]
+     }
+    ],
+    "handheld": {
+     "pos": 0.03,
+     "rot": 0.05,
+     "seed": 11
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 7.8
+    },
+    {
+     "t": 5.5,
+     "hour": 8.15
+    }
+   ],
+   "in": {
+    "type": "whip",
+    "d": 0.5
+   }
+  },
+  {
+   "name": "aurora-lake-cockpit",
+   "duration": 9,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.43&lon=-146.92&alt=1600&hdg=0&month=11&hour=1&clouds=0&kp=9",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.43,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.430208,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.430416,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.430624,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.430832,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.43104,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.431248,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.431456,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.431664,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.431872,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.43208,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5.5,
+     "lat": 64.432288,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 6,
+     "lat": 64.432496,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 6.5,
+     "lat": 64.432703,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 7,
+     "lat": 64.432911,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 7.5,
+     "lat": 64.433119,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 8,
+     "lat": 64.433327,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 8.5,
+     "lat": 64.433535,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 9,
+     "lat": 64.433743,
+     "lon": -146.92,
+     "alt": 1600,
+     "hdg": 0,
+     "pitch": 2,
+     "roll": 0,
+     "ias": 90,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "dolly",
+      "to": 4.23,
+      "fromPos": {
+       "right": -7,
+       "fwd": 1.5,
+       "up": 1.2
+      },
+      "toPos": {
+       "right": -0.23,
+       "fwd": -0.1,
+       "up": 0.32
+      },
+      "aim": {
+       "yaw": [
+        78,
+        4
+       ],
+       "pitch": [
+        -2,
+        6
+       ]
+      },
+      "fov": [
+       38,
+       70
+      ],
+      "ease": "inOut",
+      "ground": 0.5
+     },
+     {
+      "move": "dolly",
+      "fromPos": {
+       "right": -0.23,
+       "fwd": -0.1,
+       "up": 0.32
+      },
+      "toPos": {
+       "right": -0.23,
+       "fwd": -0.1,
+       "up": 0.32
+      },
+      "aim": {
+       "yaw": [
+        4,
+        0
+       ],
+       "pitch": [
+        6,
+        38
+       ]
+      },
+      "fov": [
+       70,
+       75
+      ],
+      "ease": "smooth",
+      "ground": 0.5
+     }
+    ],
+    "handheld": {
+     "pos": 0.01,
+     "rot": 0.05,
+     "seed": 13
+    }
+   },
+   "in": {
+    "type": "dip",
+    "d": 1
+   }
+  },
+  {
+   "name": "b737-gate-dusk",
+   "duration": 6,
+   "link": "aircraft=b738max&view=outside&bare=1&lat=64.816619&lon=-147.86765&hdg=355.7&elev=433&month=9&hour=20&clouds=1",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 0.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 1,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 1.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 2,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 2.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 3,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 3.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 4,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 4.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 5.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    },
+    {
+     "t": 6,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1,
+     "flaps": 0
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "crane",
+      "az": -115,
+      "r": 62,
+      "up": [
+       1.6,
+       24
+      ],
+      "fov": [
+       42,
+       36
+      ],
+      "lookUp": 3,
+      "ground": 0.5
+     }
+    ],
+    "handheld": {
+     "pos": 0.03,
+     "rot": 0.04,
+     "seed": 17
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 19.8
+    },
+    {
+     "t": 6,
+     "hour": 20.3
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 1
+   }
+  },
+  {
+   "name": "b737-night-final",
+   "duration": 8,
+   "link": "aircraft=b738max&view=outside&bare=1&lat=64.798243&lon=-147.893939&alt=650&hdg=38&month=10&hour=22&clouds=1&wet=1&approach=1",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.798243,
+     "lon": -147.893939,
+     "agl": 157,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 0.5,
+     "lat": 64.798489,
+     "lon": -147.893487,
+     "agl": 151,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 1,
+     "lat": 64.798735,
+     "lon": -147.893036,
+     "agl": 145,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 1.5,
+     "lat": 64.798981,
+     "lon": -147.892585,
+     "agl": 139,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 2,
+     "lat": 64.799227,
+     "lon": -147.892134,
+     "agl": 133,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 2.5,
+     "lat": 64.799472,
+     "lon": -147.891683,
+     "agl": 127,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 3,
+     "lat": 64.799718,
+     "lon": -147.891232,
+     "agl": 121,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 3.5,
+     "lat": 64.799964,
+     "lon": -147.890781,
+     "agl": 115,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 4,
+     "lat": 64.80021,
+     "lon": -147.89033,
+     "agl": 109,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 4.5,
+     "lat": 64.800456,
+     "lon": -147.889879,
+     "agl": 103,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 5,
+     "lat": 64.800701,
+     "lon": -147.889428,
+     "agl": 97,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 5.5,
+     "lat": 64.800947,
+     "lon": -147.888977,
+     "agl": 91,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    },
+    {
+     "t": 6,
+     "lat": 64.801193,
+     "lon": -147.888526,
+     "agl": 85,
+     "hdg": 38,
+     "pitch": 2.5,
+     "roll": 0,
+     "ias": 135,
+     "n1": 52,
+     "gear": 1,
+     "flaps": 0.8
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "flyby",
+      "at": 3.844,
+      "side": 62,
+      "up": 3,
+      "ahead": 0,
+      "fov": [
+       30,
+       22
+      ],
+      "lookUp": 2,
+      "ground": 0.4
+     }
+    ],
+    "handheld": {
+     "pos": 0.04,
+     "rot": 0.08,
+     "seed": 19
+    }
+   },
+   "ramp": [
+    {
+     "t": 0,
+     "rate": 1
+    },
+    {
+     "t": 4.4,
+     "rate": 0.55
+    },
+    {
+     "t": 8,
+     "rate": 1
+    }
+   ],
+   "in": "cut"
+  },
+  {
+   "name": "overcast",
+   "duration": 3,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.85&lon=-147.7&alt=1500&hdg=100&month=9&hour=13&clouds=5",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.85,
+     "lon": -147.7,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.849962,
+     "lon": -147.699491,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.849924,
+     "lon": -147.698983,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.849886,
+     "lon": -147.698474,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.849848,
+     "lon": -147.697965,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.849809,
+     "lon": -147.697457,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.849771,
+     "lon": -147.696948,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "orbit",
+      "r": 42,
+      "az": [
+       20,
+       32
+      ],
+      "el": 6,
+      "fov": 46,
+      "ease": "linear"
+     }
+    ],
+    "handheld": {
+     "pos": 0.04,
+     "rot": 0.06,
+     "seed": 23
+    }
+   },
+   "in": "cut"
+  },
+  {
+   "name": "breakup",
+   "duration": 3.5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.849863&lon=-147.698169&alt=1500&hdg=100&month=9&hour=13&clouds=3",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.849863,
+     "lon": -147.698169,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.849825,
+     "lon": -147.69766,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.849787,
+     "lon": -147.697151,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.849748,
+     "lon": -147.696643,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.84971,
+     "lon": -147.696134,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.849672,
+     "lon": -147.695626,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.849634,
+     "lon": -147.695117,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.849596,
+     "lon": -147.694608,
+     "alt": 1500,
+     "hdg": 100,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "orbit",
+      "r": 42,
+      "az": [
+       27.2,
+       70
+      ],
+      "el": [
+       6,
+       9
+      ],
+      "fov": 46,
+      "ease": "linear"
+     }
+    ],
+    "handheld": {
+     "pos": 0.04,
+     "rot": 0.06,
+     "seed": 23
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 13
+    },
+    {
+     "t": 3.5,
+     "hour": 13.3
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 1.2
+   }
+  },
+  {
+   "name": "sunset-over-clouds",
+   "duration": 5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.6&lon=-148&alt=8000&hdg=200&month=9&hour=19.5&clouds=3",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.6,
+     "lon": -148,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.599772,
+     "lon": -148.000193,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.599544,
+     "lon": -148.000387,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.599316,
+     "lon": -148.00058,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.599088,
+     "lon": -148.000774,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.59886,
+     "lon": -148.000967,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.598632,
+     "lon": -148.001161,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.598404,
+     "lon": -148.001354,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.598176,
+     "lon": -148.001548,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.597948,
+     "lon": -148.001741,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.59772,
+     "lon": -148.001934,
+     "alt": 8000,
+     "hdg": 200,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 105,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "track",
+      "fromPos": {
+       "right": -34,
+       "fwd": -14,
+       "up": 3
+      },
+      "toPos": {
+       "right": -24,
+       "fwd": 2,
+       "up": 1
+      },
+      "fov": [
+       36,
+       32
+      ],
+      "ease": "smooth"
+     }
+    ],
+    "handheld": {
+     "pos": 0.03,
+     "rot": 0.05,
+     "seed": 29
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 19.5
+    },
+    {
+     "t": 5,
+     "hour": 19.95
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 0.9
+   }
+  },
+  {
+   "name": "anchorage-skyline",
+   "duration": 5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=61.195&lon=-149.99&alt=1500&hdg=60&month=6&hour=20&clouds=0",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 61.195,
+     "lon": -149.99,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 61.195116,
+     "lon": -149.989585,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 61.195231,
+     "lon": -149.989169,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 61.195347,
+     "lon": -149.988754,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 61.195462,
+     "lon": -149.988339,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 61.195578,
+     "lon": -149.987923,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 61.195693,
+     "lon": -149.987508,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 61.195809,
+     "lon": -149.987093,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 61.195924,
+     "lon": -149.986677,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 61.19604,
+     "lon": -149.986262,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 61.196155,
+     "lon": -149.985847,
+     "alt": 1500,
+     "hdg": 60,
+     "pitch": 1,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "push",
+      "r": [
+       110,
+       60
+      ],
+      "az": [
+       28,
+       16
+      ],
+      "el": [
+       4,
+       6
+      ],
+      "fov": [
+       24,
+       22
+      ],
+      "lookUp": 0
+     }
+    ],
+    "handheld": {
+     "pos": 0.03,
+     "rot": 0.04,
+     "seed": 31
+    }
+   },
+   "in": {
+    "type": "whip",
+    "d": 0.5
+   }
+  },
+  {
+   "name": "bush-strip-landing",
+   "duration": 8,
+   "link": "aircraft=c172&view=outside&bare=1&lat=66.906037&lon=-151.541727&alt=720&hdg=32&month=6&hour=15&clouds=0",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 66.906037,
+     "lon": -151.541727,
+     "agl": 70,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 66.90615,
+     "lon": -151.541546,
+     "agl": 66,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 1,
+     "lat": 66.906264,
+     "lon": -151.541365,
+     "agl": 62,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 66.906378,
+     "lon": -151.541184,
+     "agl": 58,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 2,
+     "lat": 66.906491,
+     "lon": -151.541003,
+     "agl": 54,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 66.906605,
+     "lon": -151.540822,
+     "agl": 50,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 3,
+     "lat": 66.906719,
+     "lon": -151.540641,
+     "agl": 46,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 66.906832,
+     "lon": -151.54046,
+     "agl": 42,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 4,
+     "lat": 66.906946,
+     "lon": -151.540279,
+     "agl": 37,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 66.907059,
+     "lon": -151.540098,
+     "agl": 33,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 5,
+     "lat": 66.907173,
+     "lon": -151.539917,
+     "agl": 29,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 5.5,
+     "lat": 66.907287,
+     "lon": -151.539736,
+     "agl": 25,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 6,
+     "lat": 66.9074,
+     "lon": -151.539555,
+     "agl": 21,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 6.5,
+     "lat": 66.907514,
+     "lon": -151.539374,
+     "agl": 17,
+     "hdg": 32,
+     "pitch": 3,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 7,
+     "lat": 66.907628,
+     "lon": -151.539192,
+     "agl": 13,
+     "hdg": 32,
+     "pitch": 3.79,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 7.5,
+     "lat": 66.907741,
+     "lon": -151.539011,
+     "agl": 9,
+     "hdg": 32,
+     "pitch": 4.58,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    },
+    {
+     "t": 8,
+     "lat": 66.907855,
+     "lon": -151.53883,
+     "agl": 5,
+     "hdg": 32,
+     "pitch": 5.37,
+     "roll": 0,
+     "ias": 58,
+     "rpm": 2350,
+     "throttle": 0.2,
+     "mixture": 1,
+     "flaps": 0.85,
+     "gear": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "track",
+      "fromPos": {
+       "right": 16,
+       "fwd": -26,
+       "up": 3.2
+      },
+      "toPos": {
+       "right": 9,
+       "fwd": 6,
+       "up": 1.2
+      },
+      "fov": [
+       34,
+       40
+      ],
+      "ease": "smooth",
+      "ground": 0.4
+     }
+    ],
+    "handheld": {
+     "pos": 0.08,
+     "rot": 0.14,
+     "seed": 37
+    }
+   },
+   "in": "cut"
+  },
+  {
+   "name": "b737-flight-deck",
+   "duration": 5,
+   "link": "aircraft=b738max&view=cockpit&bare=1&lat=64.816619&lon=-147.86765&hdg=355.7&elev=433&month=12&hour=22&clouds=0",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.816619,
+     "lon": -147.86765,
+     "agl": 0,
+     "hdg": 355.7,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 0,
+     "n1": 20,
+     "gear": 1
+    }
+   ],
+   "camera": {
+    "view": "cockpit",
+    "mode": "look",
+    "moves": [
+     {
+      "move": "look",
+      "yaw": [
+       -16,
+       7
+      ],
+      "pitch": [
+       -9,
+       -5
+      ],
+      "lens": [
+       0.62,
+       0.78
+      ],
+      "ease": "smooth"
+     }
+    ],
+    "handheld": {
+     "pos": 0,
+     "rot": 0.12,
+     "hz": 0.5,
+     "seed": 41
+    }
+   },
+   "in": "match"
+  },
+  {
+   "name": "braided-river-track",
+   "duration": 5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.82&lon=-147.45&alt=1500&hdg=250&month=7&hour=16&clouds=2",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.82,
+     "lon": -147.45,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.819921,
+     "lon": -147.45051,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.819842,
+     "lon": -147.451021,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.819763,
+     "lon": -147.451531,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.819684,
+     "lon": -147.452041,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.819605,
+     "lon": -147.452552,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.819526,
+     "lon": -147.453062,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.819447,
+     "lon": -147.453572,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.819368,
+     "lon": -147.454083,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.819289,
+     "lon": -147.454593,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.81921,
+     "lon": -147.455103,
+     "alt": 1500,
+     "hdg": 250,
+     "pitch": 0,
+     "roll": 0,
+     "ias": 100,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "track",
+      "fromPos": {
+       "right": -24,
+       "fwd": 26,
+       "up": -9
+      },
+      "toPos": {
+       "right": -15,
+       "fwd": -12,
+       "up": -5
+      },
+      "fov": [
+       46,
+       40
+      ],
+      "ease": "smooth"
+     }
+    ],
+    "handheld": {
+     "pos": 0.05,
+     "rot": 0.08,
+     "seed": 43
+    }
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 16
+    },
+    {
+     "t": 5,
+     "hour": 16.3
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 0.8
+   }
+  },
+  {
+   "name": "closing-orbit",
+   "duration": 9.5,
+   "link": "aircraft=c172&view=outside&bare=1&lat=64.78&lon=-148.05&alt=3000&hdg=20&month=8&hour=20.6&clouds=2",
+   "aircraft": [
+    {
+     "t": 0,
+     "lat": 64.78,
+     "lon": -148.05,
+     "alt": 3000,
+     "hdg": 20,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 0.5,
+     "lat": 64.780206,
+     "lon": -148.049824,
+     "alt": 3000,
+     "hdg": 20.2,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1,
+     "lat": 64.780412,
+     "lon": -148.049646,
+     "alt": 3000,
+     "hdg": 20.4,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 1.5,
+     "lat": 64.780618,
+     "lon": -148.049466,
+     "alt": 3000,
+     "hdg": 20.6,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2,
+     "lat": 64.780824,
+     "lon": -148.049285,
+     "alt": 3000,
+     "hdg": 20.8,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 2.5,
+     "lat": 64.781029,
+     "lon": -148.049102,
+     "alt": 3000,
+     "hdg": 21,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3,
+     "lat": 64.781234,
+     "lon": -148.048917,
+     "alt": 3000,
+     "hdg": 21.2,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 3.5,
+     "lat": 64.781438,
+     "lon": -148.048731,
+     "alt": 3000,
+     "hdg": 21.4,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4,
+     "lat": 64.781643,
+     "lon": -148.048543,
+     "alt": 3000,
+     "hdg": 21.6,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 4.5,
+     "lat": 64.781847,
+     "lon": -148.048354,
+     "alt": 3000,
+     "hdg": 21.8,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5,
+     "lat": 64.782051,
+     "lon": -148.048162,
+     "alt": 3000,
+     "hdg": 22,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 5.5,
+     "lat": 64.782254,
+     "lon": -148.047969,
+     "alt": 3000,
+     "hdg": 22.2,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 6,
+     "lat": 64.782457,
+     "lon": -148.047775,
+     "alt": 3000,
+     "hdg": 22.4,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 6.5,
+     "lat": 64.78266,
+     "lon": -148.047578,
+     "alt": 3000,
+     "hdg": 22.6,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 7,
+     "lat": 64.782863,
+     "lon": -148.04738,
+     "alt": 3000,
+     "hdg": 22.8,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 7.5,
+     "lat": 64.783065,
+     "lon": -148.047181,
+     "alt": 3000,
+     "hdg": 23,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 8,
+     "lat": 64.783267,
+     "lon": -148.046979,
+     "alt": 3000,
+     "hdg": 23.2,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 8.5,
+     "lat": 64.783469,
+     "lon": -148.046776,
+     "alt": 3000,
+     "hdg": 23.4,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 9,
+     "lat": 64.783671,
+     "lon": -148.046572,
+     "alt": 3000,
+     "hdg": 23.6,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    },
+    {
+     "t": 9.5,
+     "lat": 64.783872,
+     "lon": -148.046365,
+     "alt": 3000,
+     "hdg": 23.8,
+     "pitch": 1,
+     "roll": 3,
+     "ias": 95,
+     "rpm": 2350,
+     "throttle": 0.78,
+     "mixture": 1
+    }
+   ],
+   "camera": {
+    "view": "outside",
+    "mode": "free",
+    "moves": [
+     {
+      "move": "orbit",
+      "r": [
+       55,
+       240
+      ],
+      "az": [
+       15,
+       200
+      ],
+      "el": [
+       5,
+       24
+      ],
+      "fov": [
+       48,
+       36
+      ],
+      "ease": "inOut"
+     }
+    ]
+   },
+   "world": [
+    {
+     "t": 0,
+     "hour": 20.6
+    },
+    {
+     "t": 9.5,
+     "hour": 21.2
+    }
+   ],
+   "in": {
+    "type": "dissolve",
+    "d": 1
+   }
+  }
+ ],
+ "overlays": [
+  {
+   "text": "{tagline}",
+   "from": 84.2,
+   "to": 87.6,
+   "at": "center",
+   "size": 56,
+   "fade": 0.9
+  }
+ ]
+}

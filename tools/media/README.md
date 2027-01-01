@@ -1,19 +1,36 @@
 # The media pipeline
 
-One command remakes every hero screenshot and trailer of FlightSim, the same way each time, so that after the simulator gets better you can run it again and get all the same pictures and films, only better.
+One command remakes every hero screenshot and every film of FlightSim, the same way each time, so that after the simulator gets better you can run it again and get all the same pictures and films, only better.
 
 ```bash
 npm run build                        # once, and again after you change the simulator
-npm run media                        # everything: 28 screenshots, then both trailers
+npm run media                        # everything: 28 screenshots, then ALL the films (showreel, aircraft, teaser)
 npm run media -- --only shots        # only the screenshots
-npm run media -- --only trailer      # only the trailers
-npm run media -- --only denali-winter-10k,alaska   # by name (shots and trailers share one list)
+npm run media -- --only trailer      # only the films
+npm run media -- --only denali-winter-10k,showreel   # by name (shots and films share one list)
 npm run media -- --quality draft     # quick and small, to see whether an idea works
-npm run media -- --list              # what there is
+npm run media -- --res 4k --codec h265 --bits 10     # the 4K master
+npm run media -- --list              # what there is, with the length of each film
 ```
 
-Look at the results in `media/out/index.html` (open it in a browser): every picture with its caption, and the films.
+A plain `npm run media` always makes the films: there is no switch to leave them out except `--only shots`. It prints the plan, a progress line for every segment with the estimated time to go, and a summary at the end (also in `media/out/summary.json`).
+
+Look at the results in `media/out/index.html` (open it in a browser): every picture with its caption, and the films (they play there, with a poster frame and their size and length).
 Everything in `media/` is ignored by git, so pictures and films never end up in the repository.
+
+## The films
+
+Three films, each a file in `tools/media/trailers/`, built from the camera-move library (below) and finished with the same film look:
+
+| Film | Length | What |
+| --- | --- | --- |
+| `showreel` | 88 s, 16 segments | A cold open on a slow sunrise over the Tanana, a low fly-by over Fairbanks at golden hour, a Cessna take-off with a tracking camera, Denali through a long lens in summer and in winter alpenglow, an aurora night over a lake with a dolly-in through the Cessna's window, a 737 at the gate at dusk (crane up), a 737 on final at night with a wet runway and a low fly-by, an overcast sky that breaks up (a matched dissolve), a sunset over clouds, the Anchorage skyline, a bush-strip landing at Bettles, the 737 flight deck, the braided river, and a wide orbit that rises and closes on the end card. |
+| `aircraft` | 43 s, 10 segments | The 737 (walk-around, dolly-in through the window, the lit glass flight deck, a wet roll-out with spoilers and reversers, gear and flaps coming down, the engines and lights at dusk) and the Cessna (walk-around, window dolly-in, the panel, the flaps and the propeller). |
+| `teaser` | 15 s, 6 segments | Six of the showreel's best moments for social media (16:9). |
+
+Every film ends on one line, the tagline "A free flight simulator in your browser". The owner has not chosen a name for the simulator (issue #232), so **no name appears anywhere in the films**, and the words "Interior Alaska" appear nowhere (no title card, no end card, no caption; `tests/media.test.ts` checks this). The tagline lives in ONE constant, `tools/media/title.mjs`; film files write `{tagline}`.
+
+The films are the story of the simulator, not a copy of anyone's trailer: no third-party footage, music or pictures are used or committed.
 
 ## What you get
 
@@ -21,29 +38,35 @@ Everything in `media/` is ignored by git, so pictures and films never end up in 
 | --- | --- |
 | `media/out/shots/NAME.png` | lossless master (2560x1440 by default) |
 | `media/out/web/NAME.webp`, `.jpg` | web copies, visually the same, about a tenth of the size |
-| `media/out/trailers/NAME.mp4` | the films (H.264, yuv420p, faststart; `--codec h265` or `vp9` for others) |
-| `media/out/index.html` | contact sheet of everything |
-| `media/out/timings.json`, `trailers/*.timings.json` | how long each took |
-| `media/tmp/` | working frames of a film, deleted after it is encoded |
+| `media/out/trailers/NAME.mp4` | the films (H.264, yuv420p, faststart; `--codec h265` or `vp9` for others; `--bits 10` for 10-bit) |
+| `media/out/trailers/NAME.jpg` | a poster frame of each film |
+| `media/out/index.html` | contact sheet of everything, with the films |
+| `media/out/timings.json`, `trailers/*.timings.json`, `summary.json` | how long each took |
+| `media/tmp/` | working pictures of the segment being drawn; each segment is encoded into a clip and its pictures deleted, and everything is deleted after the film is made |
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
-| `--quality draft` or `final` | draft: 1280x720 shots on the Normal tier, films 960x540 at 24 fps with a fast encode. final (default): 2560x1440 shots on High, films 1920x1080 at 60 fps, CRF 15, slow preset |
-| `--res 4k` (or `3840x2160`, `1440p`, `WxH`) | picture size; for films it replaces 1920x1080 |
+| `--quality draft` or `final` | draft: 1280x720 shots on the Normal tier, films 960x540, no motion blur, a fast encode. final (default): 2560x1440 shots on High, films 2560x1440 at 30 frames a second with 2 motion-blur sub-frames, CRF 15, slow preset |
+| `--res 4k` (or `3840x2160`, `1440p`, `WxH`) | picture size; for films it replaces 2560x1440 (a 2.39:1 film keeps its shape and takes the width) |
 | `--dsf 2` | device scale factor: draws a window half the size with twice the detail, as on a high-resolution screen; the pictures still come out at `--res` |
 | `--tier high` | force a graphics tier (low, medium, normal, high) |
-| `--fps 30` | film frame rate |
-| `--segment cessna-landing` | make only that segment of a film (no captions), to check one part quickly |
+| `--fps 60` | film frame rate (default 30, the cinematic rate; 60 is available and doubles the render time; draft films are 30 too) |
+| `--blur N` | motion blur: every film frame is N pictures spread over a 180-degree shutter (half a frame), blended by ffmpeg. 1 is off. Default 2 for final, 1 for draft; 3 is smoother and costs half as much again |
+| `--bits 10` | 10-bit colour (`yuv420p10le`). Use it with `--codec h265`: browsers do not play H.264 High 10 |
+| `--codec h265` / `vp9` | other film encoders (H.265 at CRF 19 is about the same quality as H.264 at 15 in half the bytes: for the 4K file) |
+| `--ambient` | add a quiet synthesised ambient sound bed (ffmpeg's own sine tones and filtered noise; no recordings, nothing to license) |
+| `--music song.mp3` | add a soundtrack of your own (faded out over the last 2 s); films have no sound by default. A film file can also name one in `"music"`. Never commit music you do not have the rights to |
+| `--no-look` | skip the colour grade, vignette and grain (a flat render, to judge the simulator's own picture) |
+| `--segment cessna-takeoff` | make only that segment of a film (no captions, no transitions), to check one part quickly |
 | `--limit 3` | make only the first 3 seconds of each film (a test clip) |
-| `--codec h265` / `vp9` | other film encoders |
-| `--music song.mp3` | add a soundtrack (faded out over the last 2 s); films have no sound by default. A trailer file can also name one in `"music"` |
-| `--pipe` | stream frames straight to ffmpeg instead of keeping them in `media/tmp` (no disk use, but an interrupted film cannot carry on) |
 | `--skip-existing` | leave screenshots that are already in `media/out/shots` alone (to carry on after an interruption) |
-| `--keep-frames` | keep the frames after encoding |
+| `--keep-frames` | keep the pictures after encoding |
 
-Environment variables (same as `tools/shots.mjs`): `CHROME` (browser program), `CHROME_GL` (its graphics flags, default `--use-angle=gl-egl`; on a machine without a card use `'--use-angle=swiftshader --enable-unsafe-swiftshader'`, which is very slow), `DIST` (another built copy of the simulator), `SLOT` (browser slot). The browser is started through `tools/browser-guard.mjs`, so it refuses to start when memory is low and shares the test browser slots and their saved map tiles (the first run downloads map pictures, later runs do not; it needs internet the first time).
+A cheap way to check a camera move or a transition: `--quality draft --fps 2 --segment NAME`: the move is a function of time, so two pictures a second show it all at a fiftieth of the cost.
+
+Environment variables (same as `tools/shots.mjs`): `CHROME` (browser program), `CHROME_GL` (its graphics flags, default `--use-angle=gl-egl`; on a machine without a card use `'--use-angle=swiftshader --enable-unsafe-swiftshader'`, which is very slow), `DIST` (another built copy of the simulator), `SLOT` (browser slot). The browser is started through `tools/browser-guard.mjs`, so it refuses to start when memory is low (and stops a film when it runs low; run the same command again and it carries on at the segment it stopped in) and shares the test browser slots and their saved map tiles (the first run downloads map pictures, later runs do not; it needs internet the first time).
 
 ## How it stays the same every time
 
@@ -65,29 +88,52 @@ One entry per picture:
 
 A handy way to find a view: open the simulator, fly there, and copy the numbers from a link. Then try it quickly with `npm run media -- --only my-new-shot --quality draft` and open `media/out/index.html`.
 
-## Editing the trailers: `tools/media/trailers/*.json`
+## Editing the films: `tools/media/trailers/*.json`
 
-A trailer is a list of **segments**. Each segment opens one link (aircraft, place, graphics) and then describes every frame by keyframes:
+A film is a list of **segments** (shots). Each segment opens one link (aircraft, place, graphics), then says where the aircraft is, what the camera does and what the sky does, second by second:
 
 ```json
-{ "name": "denali-flyby", "duration": 9,
+{ "name": "denali-summer", "duration": 5,
   "link": "aircraft=c172&view=outside&bare=1&lat=63.45&lon=-150.9&alt=10000&hdg=195&month=7&hour=15&clouds=0",
-  "aircraft": [ { "t": 0, "lat": 63.45, "lon": -150.9, "alt": 10000, "hdg": 195, "ias": 110, "ease": "linear" },
-                { "t": 9, "lat": 63.39, "lon": -150.92, "alt": 10000, "hdg": 195 } ],
-  "camera": { "view": "outside", "mode": "free", "keys": [
-      { "t": 0, "orbitR": 60, "orbitAz": -100, "orbitEl": 4, "lookAt": "aircraft", "fov": 50 },
-      { "t": 9, "orbitR": 45, "orbitAz": -170, "orbitEl": 8, "lookAt": "aircraft", "fov": 50 } ] },
-  "world": [ { "t": 0, "hour": 15 }, { "t": 9, "hour": 15.4 } ] }
+  "aircraft": [ { "t": 0, "lat": 63.45, "lon": -150.9, "alt": 10000, "hdg": 195, "ias": 105, "rpm": 2350, "throttle": 0.78, "mixture": 1 },
+                { "t": 5, "lat": 63.4478, "lon": -150.9, "alt": 10000, "hdg": 195 } ],
+  "camera": { "view": "outside", "mode": "free",
+              "moves": [ { "move": "track", "fromPos": { "right": -70, "fwd": -300, "up": 18 }, "toPos": { "right": -60, "fwd": -240, "up": 12 }, "fov": [11, 9], "ease": "smooth" } ],
+              "handheld": { "pos": 0.02, "rot": 0.03, "seed": 7 } },
+  "world": [ { "t": 0, "hour": 15 } ],
+  "in": { "type": "whip", "d": 0.5 } }
 ```
 
-* `aircraft` keys (each property is interpolated between the keys that mention it): `lat`, `lon`; `alt` (feet above the sea) **or** `agl` (feet the wheels are above the ground, 0 is on the ground: the height is worked out from the terrain once it has loaded, so runways are right); `hdg`, `pitch`, `roll` (degrees), `ias`, `gs`, `vs`, `gear` (0 to 1), `flaps` (0 to 1), `rpm` and `throttle`, `mixture` (Cessna), `n1` (737, percent).
-* `camera.view` is `outside`, `cockpit` or `flyby`. With `"mode": "look"` (the default) the keys are `yaw`, `pitch` (degrees), `distance`, `tele`, `lens` (like the link's `yaw`, `pitch`, `zoom`, `lens`). With `"mode": "free"` the camera is placed by: `orbitR` (metres), `orbitAz` (degrees from straight behind; 90 is off the right wing, negative the left), `orbitEl`; or `dx`, `dy`, `dz` (metres east, north, up of the aircraft); or `lat`, `lon`, `alt`. It looks by `hdg`, `pitch`, `roll`, or `"lookAt": "aircraft"` (or `{ "lat", "lon", "alt" }`, plus `lookUp` metres), and has `fov` (vertical degrees).
-* `world` keys: `hour` (fractions allowed, so a sunrise can move), `month`, `clouds` (0 to 7), `visibility` (miles), `air`. Discrete choices change at their key; `hour` blends.
-* A key's `ease` says how the stretch to the *next* key is travelled: `spline` (default, a smooth curve through the keys with no stops), `linear`, `smooth`, `in`, `out`, `inOut` or `hold`. Angles take the short way round.
-* Top level: `name`, `fps` (60), `size` ([1920, 1080]), `tier`, `fade` (dip to black at each segment's ends, seconds), `music`, and `overlays`: `{ "text", "sub", "from", "to", "at": "center" | "lower-left" | "lower-center", "size", "fade" }` in seconds of the film. Text is drawn by ffmpeg in B612 Bold (SIL OFL, unpacked from `public/fonts`).
-* The maths lives in `tools/media/path.mjs` and is tested without a browser (`tests/media.test.ts`).
+**Aircraft keys** (each property is interpolated between the keys that mention it): `lat`, `lon`; `alt` (feet above the sea) **or** `agl` (feet the wheels are above the ground, 0 is on the ground: the height is worked out from the terrain once it has loaded, so runways are right; do not mix the two in one segment); `hdg`, `pitch`, `roll` (degrees), `ias`, `gs`, `vs`, `gear` (0 to 1), `flaps` (0 to 1), `speedbrake` and `reverse` (737), `rpm` and `throttle`, `mixture` (Cessna), `n1` (737, percent). A key's `ease` says how the stretch to the *next* key is travelled: `spline` (default, a smooth curve with no stops), `linear`, `smooth`, `in`, `out`, `inOut` or `hold`. Angles take the short way round. The simulator's flight model is paused: the films describe the whole motion, so a moving aircraft needs positions that match its speed (a 100 kt Cessna goes 51 m a second).
 
-Add a trailer by adding a file; `npm run media` finds it. Segments with a 737 or the Cessna start with the right aircraft by their link; everything a segment changes is frame by frame, so a long flight is really a string of short segments.
+**Camera moves** (`camera.moves`, in `tools/media/moves.mjs`, tested without a browser): named, parameterised moves that expand into keyframes. Moves of one segment run one after the other (`from` and `to` in seconds; `from` defaults to where the last one stopped, so the first of several needs a `to`). A number written as a pair `[a, b]` goes from a to b over the move; `ease` shapes it. With `"mode": "free"` (the films' camera) the moves are:
+
+| Move | What it does |
+| --- | --- |
+| `orbit` | a drone circling the aircraft: `r` metres, `az` (0 is straight behind, 90 off the right wing, negative left), `el` degrees up, `fov` |
+| `push` | a push-in or pull-out: `r`, `az`, `el`, `fov`; `"dollyZoom": true` keeps the aircraft's size while the background stretches |
+| `crane` | a camera that stands on one spot of the ground and rises: `az`, `r` (where it stands), `up` metres above the aircraft |
+| `flyby` | a camera that stands still while the aircraft passes: `at` (second of the closest pass), `side` (metres to the right, negative left), `up`, `ahead`; it turns to follow |
+| `track` | alongside or behind, moving with the aircraft: `fromPos` and `toPos` as `{ right, fwd, up }` in metres, aimed at the aircraft or with `aim: { yaw, pitch }` |
+| `dolly` | the same, eased at both ends, for going in through a window; the last pose is the pilot's eye |
+| `hold` | fixed in the aircraft's frame: `pos` |
+| `whip` | a fast swing of the view from where the last move ended: `yaw`, `pitch` (ease `in` into a cut) |
+
+All of them take `fov` (vertical degrees), `lookUp` (aim that many metres above the aircraft), `roll` and `ground` (how close to the ground the camera may come, metres: 2 by default; a runway-level shot asks for 0.4, and a dolly through a window on the apron 0.3). With `"mode": "look"` (the simulator's own cockpit or chase camera) the move is `look` with `yaw`, `pitch`, `lens`, `distance`. The camera can also still be written as raw keys (`camera.keys`: `orbitR`, `orbitAz`, `dx`, `dy`, `dz`, `lat`, `lon`, `alt`, `hdg`, `pitch`, `roll`, `lookAt`, `fov`).
+
+`camera.handheld` (`{ pos metres, rot degrees, hz, seed }`) adds a small smooth shake that depends only on the time in the shot, so it is the same in every render at every frame rate. A segment's `ramp` (`[{ "t": 2, "rate": 0.5 }]`) is a speed ramp: the rate of the film's time against the shot's (1 is normal, 0.5 slow motion); the aircraft, the camera and the sky follow it, and the keys and moves are in the shot's own seconds.
+
+**World keys**: `hour` (fractions allowed, so a sunrise or a dusk moves; a ramp from 19.5 to 20 is half an hour), `month`, `clouds` (0 to 7), `visibility` (miles), `air`. Discrete choices change at their key; `hour` blends. Links can hold `wet=1` for a wet runway, `kp=9` for aurora and the rest of the list in the screenshot section.
+
+**Transitions** (`"in"` on a segment, or `"transition"` for the whole film; the default is a dip to black): `cut`, `match` (a cut between two shots made to line up), `dip` and `dipwhite` (out and in over `d`, no overlap), `dissolve` (crossfade over `d`, the two shots overlap by `d`), `whip` (a sideways swipe with blur over `d`), `zoom` (a push into the next shot). The film is shorter by `d` for each overlapping transition, and the checks refuse a transition longer than half of either shot.
+
+**Film options**: `fps` (30), `size`, `aspect` (2.39 draws the film at that shape, and `"bars": true` pads a 16:9 picture with bars instead), `fadeIn`, `fadeOut` (seconds), `look` (`{ "grade": 1, "vignette": 1, "grain": 1 }`, each 0 for off or more for stronger), `music`, `overlays` (`{ "text", "sub", "from", "to", "at": "center" | "lower-left" | "lower-center", "size", "fade" }` in seconds of the film) and per-segment `captions` (the same, counted from the start of the shot). Text is drawn by ffmpeg in B612 Bold (SIL OFL, unpacked from `public/fonts`); `{tagline}` becomes the one tagline.
+
+**The look** (`tools/media/look.mjs`, done in ffmpeg on the whole film so it works for every segment): a gentle S-curve, teal shadows and warm highlights, saturation held just above neutral, a soft vignette, very light film grain with a fixed seed (the same film every time), the fades and captions. `--no-look` switches it off.
+
+**Motion blur** (`--blur N`): each film frame is N pictures taken at fixed moments inside a half-frame shutter (the same moments every render), blended in ffmpeg; a whip transition also blurs sideways.
+
+Add a film by adding a file; `npm run media` finds it. To make a new shot quickly, try it with `--quality draft --fps 2 --segment NAME` and look at the film.
 
 ## How long it takes, how much disk
 

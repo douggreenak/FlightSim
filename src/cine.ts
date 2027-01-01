@@ -22,8 +22,11 @@
  */
 import type { FlightState } from './sim/fdm';
 
-/** A free camera, in metres east, north and up from the aircraft, heading/pitch/roll in degrees and a vertical field of view in degrees. */
-export interface FreeCamera { east: number; north: number; up: number; heading: number; pitch: number; roll: number; fov: number }
+/**
+ * A free camera, in metres east, north and up from the aircraft, heading/pitch/roll in degrees and a vertical field of view in degrees.
+ * `ground` is how close to the ground (metres) the camera may come: 2 unless a film asks for less (a low runway-level shot, a camera that goes in through a window on the apron).
+ */
+export interface FreeCamera { east: number; north: number; up: number; heading: number; pitch: number; roll: number; fov: number; ground?: number }
 
 export interface CineSpec {
   t?: number;

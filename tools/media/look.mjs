@@ -102,7 +102,7 @@ export function buildGraph(trailer, plan, rendered, { width, height, pixFmt = 'y
       if (tr.type === 'whip') blurAt.push([offset + (overlap / fps) * 0.2, offset + (overlap / fps) * 0.8]);
       accFrames += rendered[i] - overlap;
     } else {
-      parts.push(`[${acc}][c${i}]concat=n=2:v=1:a=0[${out}]`);
+      parts.push(`[${acc}][c${i}]concat=n=2:v=1:a=0,settb=1/${fps},setpts=N/(${fps}*TB)[${out}]`);
       accFrames += rendered[i];
     }
     acc = out;

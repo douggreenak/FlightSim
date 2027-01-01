@@ -18,16 +18,18 @@
  *   crane    a camera that stays over one spot of the ground and rises: az, r (where it stands, from the aircraft at `at`), up [from, to] above the aircraft, lookUp.
  *   flyby    a camera that stands still while the aircraft passes it: at (second of the closest pass), side (metres to the right of the
  *            track, negative left), up, ahead, fov. The aircraft flies by, and the camera turns to follow it.
- *   track    alongside the aircraft (moving with it): from / to as { right, fwd, up } in metres, aim "aircraft" or "forward".
- *   dolly    the same, a straight move in the aircraft's own frame, for going in through a window: aim { yaw, pitch } (degrees from the nose) or "aircraft".
- *   hold     a camera fixed in the aircraft's frame (track with the same start and end).
+ *   track    alongside the aircraft (moving with it): fromPos / toPos as { right, fwd, up } in metres in the aircraft's own frame; aim "aircraft" (default) or { yaw, pitch } (degrees from the nose; a pair [a, b] moves).
+ *   dolly    the same, eased at both ends, for going in through a window (the last pose is the pilot's eye).
+ *   hold     a camera fixed in the aircraft's frame: pos { right, fwd, up }.
+ *
+ * Any move may add `ground` (metres): how close to the ground the camera may come (default 2; a runway-level shot asks for 0.4).
  *   whip     a fast swing of the view, from the pose the last move ended at: yaw (degrees), pitch; ease "in" (into a cut) or "out".
  *   look     a look around in the cockpit or from the outside chase view ("look" camera mode): yaw / pitch / lens / distance pairs.
  *
  * `camera.handheld` ({ pos metres, rot degrees, hz, seed }) adds a low-amplitude smooth shake that depends only on the time in the
  * segment, so it is the same in every render, whatever the frame rate. `ramp` on a segment ([{ t, rate }]) is a speed ramp.
  */
-import { TAGLINE, TITLE } from './title.mjs';
+import { TAGLINE } from './title.mjs';
 import { EASE_FNS, freeCamera, handheldAt, M_PER_DEG, rampTime, sample, sampleAll, sourceDuration } from './path.mjs';
 
 const rad = Math.PI / 180;
@@ -70,9 +72,8 @@ export const MOVES = {
     let fov = span(p.fov ?? 45, u);
     if (p.dollyZoom) {
       // The field of view that keeps the subject the same size as the camera moves: the background stretches or squeezes.
-      const [r0, r1] = Array.isArray(p.r) ? p.r : [r, r], f0 = Array.isArray(p.fov) ? p.fov[0] : (p.fov ?? 45);
+      const r0 = Array.isArray(p.r) ? p.r[0] : r, f0 = Array.isArray(p.fov) ? p.fov[0] : (p.fov ?? 45);
       fov = (2 * Math.atan((Math.tan((f0 * rad) / 2) * r0) / r)) / rad;
-      void r1;
     }
     return { orbitR: r, orbitAz: span(p.az ?? 20, u), orbitEl: span(p.el ?? 6, u), fov, ...look(p, u) };
   },
@@ -96,17 +97,17 @@ export const MOVES = {
 
   track: (p, ctx) => bodyMove(p, ctx, { ease: 'linear', aim: 'aircraft' }),
   dolly: (p, ctx) => bodyMove(p, ctx, { ease: 'smooth', aim: 'aircraft' }),
-  hold: (p, ctx) => bodyMove({ ...p, to: p.from ?? p.at }, ctx, { ease: 'linear', aim: 'aircraft' }),
+  hold: (p, ctx) => bodyMove({ ...p, toPos: p.pos }, ctx, { ease: 'linear', aim: 'aircraft' }),
 
   whip: (p, ctx) => {
     const start = p.from ?? 0, pose = freeCamera(sampleAll(ctx.keys, start), ctx.ac(start));
-    return u => ({ lookAt: 'none', hdg: pose.heading + span(p.yaw ?? 70, u), pitch: pose.pitch + span(p.pitch ?? 0, u), roll: pose.roll, fov: span(p.fov ?? pose.fov, u) });
+    return u => ({ lookAt: 'none', hdg: pose.heading + (p.yaw ?? 70) * u, pitch: pose.pitch + (p.pitch ?? 0) * u, roll: pose.roll, fov: span(p.fov ?? pose.fov, u) });
   },
 };
 
 /** track / dolly / hold: a camera that moves in the aircraft's own frame. */
 function bodyMove(p, ctx, def) {
-  const aim = p.aim ?? def.aim, from = p.from ?? p.at ?? {}, to = p.to ?? from;
+  const aim = p.aim ?? def.aim, from = p.fromPos ?? p.pos ?? {}, to = p.toPos ?? from;
   return (u, t) => {
     const ac = ctx.ac(t), o = bodyToWorld({ right: span([from.right ?? 0, to.right ?? 0], u), fwd: span([from.fwd ?? 0, to.fwd ?? 0], u), up: span([from.up ?? 0, to.up ?? 0], u) }, ac.hdg ?? 0);
     const out = { dx: round(o.east), dy: round(o.north), dz: round(o.up), fov: span(p.fov ?? 45, u) };
@@ -148,9 +149,17 @@ export function expandMove(move, ctx) {
   const keys = [];
   for (let i = 0; i < n; i++) {
     const s = i / (n - 1), t = from + (to - from) * s;
-    const props = f(ease(s), t);
+    let props = f(ease(s), t);
+    // Every move is written as metres from the aircraft, so that moves of different kinds can follow one another in one shot.
+    if (props.orbitR !== undefined) {
+      const c = freeCamera(props, ctx.ac(t));
+      const { orbitR, orbitAz, orbitEl, ...rest } = props;
+      props = { dx: round(c.east), dy: round(c.north), dz: round(c.up), ...rest };
+      void orbitR; void orbitAz; void orbitEl;
+    }
+    if (move.ground !== undefined) props = { ...props, ground: move.ground };
     for (const [k, v] of Object.entries(props)) if (typeof v === 'number' && !Number.isFinite(v)) throw new Error(`move ${name}: ${k} is not a number at ${t.toFixed(2)} s`);
-    keys.push({ t: round(t, 4), ...props, ease: 'spline' });
+    keys.push({ t: Math.min(round(t, 4), ctx.duration), ...props, ease: 'spline' });
   }
   return keys;
 }
@@ -187,13 +196,13 @@ export function expandSegment(segment) {
   return { ...segment, camera: { ...cam, moves: undefined, keys } };
 }
 
-/** Film-wide constants in text (the title is in tools/media/title.mjs): `{title}` becomes the title, `{tagline}` the tagline. */
+/** Film-wide constants in text (tools/media/title.mjs): `{tagline}` becomes the tagline. */
 export function fillText(text, vars) {
   return String(text).replace(/\{(\w+)\}/g, (all, k) => vars[k] ?? all);
 }
 
-/** A film ready to draw: the moves turned into keys and `{title}` and `{tagline}` filled in (from tools/media/title.mjs unless given). */
-export function prepareTrailer(trailer, vars = { title: TITLE, tagline: TAGLINE }) {
+/** A film ready to draw: the moves turned into keys and `{tagline}` filled in (from tools/media/title.mjs unless given). */
+export function prepareTrailer(trailer, vars = { tagline: TAGLINE }) {
   const fill = o => ({ ...o, text: fillText(o.text, vars), ...(o.sub !== undefined ? { sub: fillText(o.sub, vars) } : {}) });
   return {
     ...trailer,

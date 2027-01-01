@@ -263,9 +263,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     return ground;
   }
   /** Lifts the camera to the floor if it is under it. Returns true if it moved. */
-  function keepAboveGround(inside: boolean): boolean {
+  function keepAboveGround(inside: boolean, filmGround?: number): boolean {
     const floor = floorUnder(camera.position), k = inside ? 'inside' : 'outside';
-    const y = aboveGround(camera.position.y, floor, CLEARANCE_M[k], SOFT_M[k]);
+    // A film may ask for a lower camera (a free camera with `ground`); everything else keeps the usual margins.
+    const y = filmGround !== undefined ? aboveGround(camera.position.y, floor, filmGround, 0.05) : aboveGround(camera.position.y, floor, CLEARANCE_M[k], SOFT_M[k]);
     if (y === camera.position.y) return false;
     camera.position.y = y;
     return true;
@@ -359,12 +360,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       const under = { lat: p.lat + f.north / 111320, lon: p.lon + f.east / (111320 * Math.cos((p.lat * Math.PI) / 180)) };
       // The coarse elevation stands in until the fine tile has come, so that the first frames are not spent inside the hill.
       const low = terrain.heightAt(under) ?? terrain.farHeightAt(under);
-      if (low !== null) at.y = Math.max(at.y, low + 2);
+      if (low !== null) at.y = Math.max(at.y, low + (f.ground ?? 2));
       camera.position.copy(at);
       camera.quaternion.setFromEuler(new THREE.Euler(f.pitch * rad, -f.heading * rad, -f.roll * rad, 'YXZ'));
     }
     // Never under the ground, in any view: dragged down, zoomed, or swung round the aircraft on the apron.
-    const lifted = keepAboveGround(inside);
+    const lifted = keepAboveGround(inside, look.free?.ground);
     if (lifted && aimAt && !look.free) camera.lookAt(aimAt);
     // Seen from outside through the windows: the flight deck itself, drawn at its place in the body while the camera is close
     // enough to make it out (beyond that the tinted glass hides it, and it is not drawn at all).

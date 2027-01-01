@@ -116,7 +116,9 @@ export function freeCamera(cam, ac) {
     heading = wrap360(Math.atan2(tx, ty) / rad);
     pitch = Math.atan2(tz, Math.hypot(tx, ty)) / rad;
   }
-  return { east, north, up, heading, pitch, roll, fov: cam.fov ?? 60 };
+  const out = { east, north, up, heading, pitch, roll, fov: cam.fov ?? 60 };
+  if (cam.ground !== undefined) out.ground = cam.ground;
+  return out;
 }
 
 
@@ -166,7 +168,7 @@ export function handheldAt(t, { pos = 0.04, rot = 0.1, hz = 0.6, seed = 1 } = {}
 /** What the flight model's figures are, from the aircraft's keys at one moment (a fuller set than the keys give). */
 export function aircraftState(ac) {
   const state = {};
-  const copy = { lat: 'lat', lon: 'lon', alt: 'altFt', agl: 'agl', hdg: 'headingTrue', pitch: 'pitch', roll: 'roll', ias: 'ias', gs: 'groundKts', vs: 'vsFpm', gear: 'gearPos', flaps: 'flapsNorm', rpm: 'rpm', n1: 'n1', speedbrake: 'speedbrakePos', reverser: 'reverserPos' };
+  const copy = { lat: 'lat', lon: 'lon', alt: 'altFt', agl: 'agl', hdg: 'headingTrue', pitch: 'pitch', roll: 'roll', ias: 'ias', gs: 'groundKts', vs: 'vsFpm', gear: 'gearPos', flaps: 'flapsNorm', rpm: 'rpm', n1: 'n1', speedbrake: 'speedbrakePos', reverser: 'reverserPos', reverse: 'reverserPos' };
   for (const [from, to] of Object.entries(copy)) if (ac[from] !== undefined) state[to] = ac[from];
   if (ac.hdg !== undefined) state.trackTrue = ac.hdg;
   if (ac.ias !== undefined && ac.gs === undefined) state.groundKts = ac.ias;
@@ -190,6 +192,8 @@ export function frameSpec(segment, filmT, film, dt) {
   if (ac.mixture !== undefined) controls.mixture = ac.mixture;
   if (ac.flaps !== undefined) controls.flaps = ac.flaps;
   if (ac.gear !== undefined) controls.gear = ac.gear;
+  if (ac.speedbrake !== undefined) controls.speedbrake = ac.speedbrake;
+  if (ac.reverse !== undefined) controls.reverse = ac.reverse;
   if (Object.keys(controls).length) spec.controls = controls;
   if (Object.keys(world).length) {
     spec.world = { ...world };
