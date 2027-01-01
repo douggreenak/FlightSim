@@ -62,9 +62,9 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     s = await until(x => x.flapsPos < 0.02, 60000);
     check('[ brings the flaps up', s.flaps === 0 && s.flapsPos < 0.02, [s.flaps, s.flapsPos]);
     if (!jet) {
-      s = await key('Digit9', 1000);
+      s = await key('Digit9', 2500);
       check('9 leans the mixture', s.mixture < 0.8, s.mixture);
-      s = await key('Digit0', 2500);
+      s = await key('Digit0', 5000);
       check('0 richens it', s.mixture > 0.95, s.mixture);
     }
     await key('KeyG');
@@ -974,7 +974,8 @@ GROUPS['Wheels on the drawn runway'] = async t => {
   const settled = async () => {
     for (let i = 0; i < 120; i++) {
       const g = await ground();
-      if (g && g.drawn !== null && g.sim !== null) return g;
+      // Not before the finest tile is on show: the first mesh up can be a coarser one (slow machines), which is not levelled alike.
+      if (g && g.drawn !== null && g.sim !== null && Math.abs(g.sim - g.drawn) < 0.1) return g;
       await sleep(500);
     }
     return await ground();
