@@ -127,7 +127,7 @@ export function lampMaterial(o: LampShader) {
         vColour = tint;
         vLevel = level * tune.x;
         float grow = clamp(within / max(-mv.z, 1.0), least, 1.0);
-        gl_PointSize = size * scale * grow * (0.72 + 0.28 * min(level * tune.x, 2.0)) * (1.0 + 1.5 * scatter + 0.5 * rain) * (0.85 + 0.15 * sqrt(tune.x));
+        gl_PointSize = size * scale * grow * (0.72 + 0.28 * min(level * tune.x, 2.0)) * (1.0 + 2.0 * scatter + 0.6 * rain) * (0.85 + 0.15 * sqrt(tune.x));
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */`
@@ -142,9 +142,9 @@ export function lampMaterial(o: LampShader) {
         float r2 = dot(q, q);
         if (r2 > 1.0) discard;
         // A small hot core, a coloured halo, and in haze a wide faint bloom.
-        float core = exp(-r2 * 30.0);
-        float halo = exp(-r2 * 6.0) * 0.5;
-        float bloom = exp(-r2 * 2.2) * 0.35 * vBloom;
+        float core = exp(-r2 * 12.0);
+        float halo = exp(-r2 * 2.8) * 0.75;
+        float bloom = exp(-r2 * 1.7) * 0.6 * vBloom;
         float flare = rain * exp(-q.x * q.x * 70.0) * exp(-abs(q.y) * 2.2) * 0.3;
         float strength = (core * (1.0 - 0.5 * vBloom) + halo * (1.0 + 0.6 * rain) + bloom + flare) * clamp(vLevel, 0.0, 3.0) * vHaze * level;
         vec3 rgb = mix(vColour, vec3(1.0), core * 0.55 * clamp(vLevel, 0.0, 1.0));

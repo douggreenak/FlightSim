@@ -22,6 +22,8 @@ export interface EndLights {
   tdz?: boolean;
 }
 
+// Checked against the FAA facility data as airnav.com lists it (one column per runway end; where only one column has an entry, only that end has the system):
+// FAI 2L ALSF-2 and 20R MALSR; ANC 7R ALSF-2, 7L MALSR, 15 MALSF (33 none), REIL on 33 only.
 /** Facts per airport and runway end (the end's id as in the data). Ends and airports not listed have edge lamps only. */
 export const FIELD_LIGHTS: Record<string, Record<string, EndLights>> = {
   FAI: {
@@ -32,11 +34,11 @@ export const FIELD_LIGHTS: Record<string, Record<string, EndLights>> = {
   },
   ANC: {
     '07R': { approach: 'ALSF2', papi: { side: 'R', deg: 3 }, tdz: true },
-    '25L': { approach: 'ALSF2', papi: { side: 'L', deg: 3 } },
+    '25L': { papi: { side: 'L', deg: 3 } },
     '07L': { approach: 'MALSR', papi: { side: 'R', deg: 3 }, tdz: true },
-    '25R': { approach: 'MALSR', papi: { side: 'L', deg: 3 } },
-    '15': { approach: 'MALSF', papi: { side: 'R', deg: 3.2 }, reil: true },
-    '33': { approach: 'MALSF', papi: { side: 'R', deg: 3 }, reil: true },
+    '25R': { papi: { side: 'L', deg: 3 } },
+    '15': { approach: 'MALSF', papi: { side: 'R', deg: 3.2 } },
+    '33': { papi: { side: 'R', deg: 3 }, reil: true },
   },
   MRI: {
     '08': { papi: { side: 'R', deg: 3.5 }, reil: true },

@@ -84,6 +84,12 @@ describe('runway lists', () => {
     expect(endLights('ANC', '07R')?.approach).toBe('ALSF2');
     expect(endLights('ANC', '15')?.approach).toBe('MALSF');
     expect(endLights('FAI', '02R')?.approach).toBeUndefined();
+    // The facility data lists an approach system for one end of these runways only.
+    expect(endLights('ANC', '25L')?.approach).toBeUndefined();
+    expect(endLights('ANC', '25R')?.approach).toBeUndefined();
+    expect(endLights('ANC', '33')?.approach).toBeUndefined();
+    expect(endLights('ANC', '33')?.reil).toBe(true);
+    expect(endLights('ANC', '15')?.reil).toBeUndefined();
   });
   it('have centreline lamps on the instrument runways only', () => {
     expect(hasCentreline('FAI', '02L/20R', 150)).toBe(true);

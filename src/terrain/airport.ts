@@ -364,7 +364,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const snowTexture = snowSheet();
   let brightness = 1, snow = 0;
   /** Runway, approach and threshold lamps: points with a halo that add their light, brightest along the beam. */
-  const lampMaterialSteady = lampMaterial({ size: 4.6, within: 700, least: 0.3, power: 1, additive: true });
+  const lampMaterialSteady = lampMaterial({ size: 5.6, within: 700, least: 0.3, power: 1, additive: true });
   /** Flashers and strobes: bigger and brighter, and there by day as well. */
   const strobeMaterial = lampMaterial({ size: 8, within: 2500, least: 0.55, power: 1.5, additive: true });
   /** The PAPI: drawn over the sky rather than added to it, so that its red stays red by day. */
@@ -409,7 +409,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     // By day only the PAPI and the flashers show from a distance; edge and approach lamps come on in poor light.
     const dusk = brightness < 0.75, night = brightness < 0.6;
     lampMaterialSteady.visible = dusk;
-    lampMaterialSteady.uniforms.size.value = night ? 5.2 : 3.6;
+    lampMaterialSteady.uniforms.size.value = night ? 6.2 : 4.4;
     lampMaterialSteady.uniforms.level.value = night ? 1 : 0.8;
     strobeMaterial.uniforms.level.value = night ? 1 : 0.8;
     strobeMaterial.uniforms.size.value = night ? 8 : 6.5;
@@ -509,7 +509,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             // Edge lamps every 200 ft, a little outside the pavement, white but yellow over the last 2000 ft that a pilot rolls down.
             // Each shines along the runway both ways (brightest along it, dimmer from the side) and shows the yellow only to the pilot it warns.
             for (const { m, from0, from1 } of edgeStations(length)) for (const x of [-width / 2 - 2, width / 2 + 2]) {
-              steady.push({ at: point(m, x, 0.62), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 2, floor: 0.42, gain: 1.1 });
+              steady.push({ at: point(m, x, 0.85), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 2, floor: 0.5, gain: 1.6 });
               posts.push({ at: point(m, x, 0.3), colour: LAMP_COLOURS[from0 === 'yellow' ? 'yellow' : 'white'] });
             }
             // Threshold and end lamps across the runway: green to an approaching pilot, red to one rolling out past them.

@@ -422,7 +422,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     const falling = !!cloud?.falling && p.altFt < cloud.topFt, snowing = (envMap.userData.snow as number) >= 0.5;
     precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight);
-    lampRain.value += ((falling ? 1 : 0) - lampRain.value) * Math.min(1, motion.dt * 0.8);
+    // (A paused frame has no time to ease in, so it takes the wet look at once.)
+    lampRain.value = motion.dt > 0 ? lampRain.value + ((falling ? 1 : 0) - lampRain.value) * Math.min(1, motion.dt * 0.8) : falling ? 1 : 0;
     if (inside) {
       // What is on the windscreen, and the sun in it.
       const glass = windscreenWeather.update(motion.dt, {
@@ -615,7 +616,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       reflections.update((envMap.userData.snow as number | undefined) ?? 0);
     }
     fog.color.copy(air.horizon.value);
-    mist.update(camera.position, thick, fog.color, fog.far);
+    // Wisps of cloud belong inside a layer: falling snow below one veils the distance, but does not put grey wisps over the lamps beside the aircraft.
+    mist.update(camera.position, within ? thick : 0, fog.color, fog.far);
     (scene.background as THREE.Color).copy(fog.color);
     cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
     above.forEach(l => l.cumulus.update(at, (l.cloud?.baseFt ?? 0) * M_PER_FT));

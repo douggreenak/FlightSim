@@ -192,7 +192,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   pen.fillRect(0, 0, 32, 32);
   const roundMap = new THREE.CanvasTexture(round);
   // Taxiway edge lamps are blue and small beside the runway's, and carry less far in haze; the centreline lamps are green.
-  const lamp = lampMaterial({ size: 3.4, within: 450, least: 0.5, power: 0.7, additive: true });
+  const lamp = lampMaterial({ size: 4.2, within: 450, least: 0.5, power: 0.7, additive: true });
   const centreLamp = lampMaterial({ size: 3.2, within: 380, least: 0.5, power: 0.6, additive: true });
   const sodium = lampMaterial({ size: 5.5, within: 900, least: 0.4, power: 1.0, additive: true });
   /** Runway guard lights at holding positions: a pair of yellow lamps that flash in turn. */
@@ -413,7 +413,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
             centre.push({ at: at.clone().setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
             if (i > 0) centre.push({ at: at.clone().lerp(points[i - 1], 0.5).setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
           }
-          if (kind !== 'line' && !loose && i % 2 === 0) for (const s of [1, -1]) lamps.push({ at: at.clone().addScaledVector(side, s).setY(at.y + 0.35), colour: TAXI_BLUE, gain: 0.55 });
+          if (kind !== 'line' && !loose && i % 2 === 0) for (const s of [1, -1]) lamps.push({ at: at.clone().addScaledVector(side, s).setY(at.y + 0.35), colour: TAXI_BLUE, gain: 1.5 });
         });
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);
