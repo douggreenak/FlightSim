@@ -7,7 +7,7 @@ import { createSkyBake } from './skyBake';
 import { deck as flightDeck, FLOOD_COLOUR, FLOOD_POWER } from './cabinShade';
 import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, textureUse, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { TEXTURE_CAP } from './textureBudget';
-import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
+import { createAtmosphere, createReflections, createSkyDome, createStars, faintStars, readStars } from './atmosphere';
 import { auroraFor, DEFAULT_KP, fieldLean, moonWash } from './aurora';
 import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
@@ -708,7 +708,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     skyLoading = true;
     const base = import.meta.env.BASE_URL + 'data/sky/';
     fetch(base + 'stars.bin').then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status))))).then(data => {
-      stars = createStars(air, readStars(data));
+      // Faint made-up stars (thickest along the Milky Way) add the grain of the real sky: fewer on the Low tier.
+      stars = createStars(air, readStars(data), faintStars(air.skyDetail.value > 0.5 ? 30000 : 5000));
       dome.add(stars);
       turnSky(lastWhen);
     }).catch(e => console.warn('No star catalogue: the sky stays plain', e));
@@ -762,6 +763,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.moonLit.value = moon.lit;
     moonLitNow = moon.lit;
     moonElevationNow = moon.elevation;
+    // The night sky's floor (the dome's, and the haze far land melts into): faint blue, lifted by a moon that is up.
+    const moonSky = 1 + 3.2 * moon.lit * Math.max(0, Math.sin((moon.elevation * Math.PI) / 180));
+    air.nightSky.value.set(0.0026 * moonSky, 0.0040 * moonSky, 0.0112 * moonSky);
     // A high bright moon on snow is light enough to see the country by.
     if (sunAt.elevation < -6) ground += 0.09 * moon.lit * Math.max(0, Math.min(1, moon.elevation / 30)) * (0.4 + 0.6 * snow);
     skyColour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);

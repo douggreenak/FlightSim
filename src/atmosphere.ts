@@ -24,6 +24,8 @@ export function createAtmosphere() {
     auroraStyle: { value: new THREE.Vector4(0.23, 0.3, 0, 0) },
     /** Surface wind for the water: x and z (the way it blows toward, scene axes) in metres per second. */
     wind: { value: new THREE.Vector2(0, 0) },
+    /** The colour of the night sky at the horizon in linear light (no sun, moon-lifted when the moon is up): the dome's floor, and the haze that far land melts into (aerial.ts shares this very vector). */
+    nightSky: { value: new THREE.Vector3(0.0026, 0.0040, 0.0112) },
     /** 1 for the fuller sky, 0 on the Low tier: fewer aurora arcs and no Milky Way. */
     skyDetail: { value: 1 },
     /** The sky at night: the stars' turn (J2000 equatorial to scene), the Milky Way and Moon pictures and whether they have arrived. */
@@ -146,6 +148,7 @@ export function createSkyDome(air: Atmosphere) {
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform float daylight, dull, aurora, lutOn, exposure, skyDull, skyGap, sunDisc, murkGlow, skyDetail, milkyOn, moonMapOn, starShow;
+      uniform vec3 nightSky;
       uniform vec3 auroraAt;
       uniform vec2 twilightBand;
       uniform mat3 skyTurn;
@@ -180,7 +183,9 @@ export function createSkyDome(air: Atmosphere) {
           // The physical sky. Where the sun is far below the horizon the table is dark, and a faint blue takes over.
           clear = 1.0 - skyDull;
           float lit = smoothstep(-0.30, -0.18, sunDir.y);
-          colour = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
+          // Night proper: a faint blue, a little brighter towards the horizon (airglow and the far lights of the land) than overhead.
+          vec3 night = nightSky * mix(1.0, 0.5, pow(up, 0.5));
+          colour = skyLookup(d, sunDir) * exposure * lit + night * (1.0 - lit);
           // Under cloud or inside it the sky is the grey of the murk.
           // (Under an overcast at dusk the clear gap at the horizon keeps its glow, and greys over the first few degrees: no ruler-straight edge to the orange band.)
           colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull * (1.0 - 0.85 * skyGap * (1.0 - smoothstep(0.0, 0.13, d.y))));
@@ -248,19 +253,23 @@ export function createSkyDome(air: Atmosphere) {
             colour = mix(colour, mix(vec3(0.93, 0.92, 0.86), colour + 0.3, daylight * 0.8) * seas, light * (1.0 - smoothstep(0.85, 1.0, r)) * clear * mix(1.0, 0.6, daylight));
           }
         }
-        // The moon's glow, weaker and bluer than the sun's, wider on a full moon.
-        float moonGlow = pow(max(to, 0.0), 1500.0) * 0.12 + pow(max(to, 0.0), 150.0) * 0.016 + pow(max(to, 0.0), 24.0) * 0.003;
-        colour += vec3(0.55, 0.6, 0.72) * mix(pow(max(to, 0.0), 1500.0) * 0.12, moonGlow, skyDetail) * moonLit * clear * (1.0 - daylight) * smoothstep(-0.03, 0.05, moonDir.y);
-        // The Milky Way, from a picture of the sky made from star counts, turned with the stars.
+        // The moon's glow, weaker and bluer than the sun's, wider on a full moon. Smooth falloffs only (no powers of a cosine: their steps, in 8 bits, read as rings round the moon).
+        float moonX = 1.0 - max(to, 0.0);
+        float moonGlow = 0.11 / (1.0 + moonX / 1.6e-4) + 0.012 / (1.0 + moonX / 3.0e-3) + 0.0028 / (1.0 + moonX / 5.0e-2);
+        colour += vec3(0.55, 0.6, 0.72) * mix(0.11 / (1.0 + moonX / 1.6e-4), moonGlow, skyDetail) * moonLit * clear * (1.0 - daylight) * smoothstep(-0.03, 0.05, moonDir.y) * step(0.0, to);
+        // The Milky Way: a smooth, soft picture of the band (tools/make_sky_data.py), turned with the stars. Its dark lanes are in the picture.
         if (milkyOn > 0.5 && skyDetail > 0.5 && d.y > 0.0) {
           vec3 eq = skyTurn * d;
           vec2 at = vec2(fract(atan(eq.y, eq.x) / 6.2831853), 0.5 + asin(clamp(eq.z, -1.0, 1.0)) / 3.14159265);
-          float dim = starShow * clear * (1.0 - 0.85 * moonLit * smoothstep(0.0, 0.35, moonDir.y)) * smoothstep(0.0, 0.25, d.y);
-          colour += texture2D(milkyWay, at).rgb * 0.3 * dim * (1.0 - 0.4 * min(aurora, 1.0));
+          float dim = starShow * clear * (1.0 - 0.85 * moonLit * smoothstep(0.0, 0.35, moonDir.y)) * smoothstep(0.0, 0.3, d.y);
+          colour += texture2D(milkyWay, at).rgb * 0.30 * dim * (1.0 - 0.4 * min(aurora, 1.0));
         }
         // The northern lights (auroraShader.ts): curtains you fly under, drawn from where the ray from the eye meets them.
         // They are added to the sky, so that the stars and the Milky Way still show through.
         if (aurora > 0.0 && d.y > 0.012) colour += auroraLight(d, pixelAngle) * clear;
+        // One code of dither (triangular noise, sized to the encoding's step at this brightness): the night sky is a slow dark gradient that 8 bits would show as bands and rings.
+        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + fract(0.7548776662 * gl_FragCoord.x + 0.5698402910 * gl_FragCoord.y) - 1.0;
+        colour += grain * 2.2 * pow(max(colour, vec3(0.0004)), vec3(0.545)) / 255.0;
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -297,18 +306,97 @@ export function starColour(bv: number): [number, number, number] {
   return [r, g, b];
 }
 
-/** The catalogued stars as one batch of points, turned by `air.skyTurn`'s inverse: add it to the dome, which follows the camera. */
-export function createStars(air: Atmosphere, stars: ReturnType<typeof readStars>) {
+/** Equatorial (J2000) to galactic axes, one row each for x (toward the centre, l = 0), y (l = 90) and z (the north galactic pole). */
+const TO_GALACTIC = [
+  -0.0548755604, -0.8734370902, -0.4838350155,
+  0.4941094279, -0.4448296300, 0.7469822445,
+  -0.8676661490, -0.1980763734, 0.4559837762,
+];
+
+/** A small seeded random generator (mulberry32), so that the faint stars are the same every time. */
+function seeded(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Where faint stars crowd, relative to the sky's average: thin over the poles, thick along the Milky Way and thickest toward the
+ * galactic centre. `x`, `y`, `z` is a unit direction in J2000 equatorial axes.
+ */
+export function starCrowding(x: number, y: number, z: number): number {
+  const M = TO_GALACTIC;
+  const gx = M[0] * x + M[1] * y + M[2] * z, gy = M[3] * x + M[4] * y + M[5] * z, gz = M[6] * x + M[7] * y + M[8] * z;
+  const b = Math.asin(Math.max(-1, Math.min(1, gz))) * 180 / Math.PI, l = Math.atan2(gy, gx) * 180 / Math.PI;
+  return 0.25 + 3.5 * Math.exp(-(b * b) / (2 * 9 * 9)) + 2 * Math.exp(-(l * l) / (2 * 40 * 40) - (b * b) / (2 * 14 * 14));
+}
+/** The most `starCrowding` can be (for rejection sampling). */
+const CROWDING_MAX = 5.8;
+
+/**
+ * Stars too faint for the catalogue in public/data/sky/stars.bin (which stops near magnitude 6.5), made up: `count` of them from
+ * magnitude 6.5 to 9.3 (three times as many for each magnitude fainter, as in the real sky), thickest along the Milky Way. They are
+ * not real stars' places, but at this brightness nobody can tell, and they give the band its grain. Same shape as `readStars`.
+ */
+export function faintStars(count: number, seed = 20260101): ReturnType<typeof readStars> {
+  const random = seeded(seed), direction = new Float32Array(count * 3), magnitude = new Float32Array(count), colour = new Float32Array(count);
+  const slope = 0.45, lo = Math.pow(10, slope * 6.5), hi = Math.pow(10, slope * 9.3);
+  for (let i = 0; i < count; i++) {
+    let x = 0, y = 0, z = 1;
+    for (let tries = 0; tries < 200; tries++) {
+      z = 2 * random() - 1;
+      const phi = 2 * Math.PI * random(), ring = Math.sqrt(1 - z * z);
+      x = ring * Math.cos(phi);
+      y = ring * Math.sin(phi);
+      if (random() * CROWDING_MAX < starCrowding(x, y, z)) break;
+    }
+    direction.set([x, y, z], i * 3);
+    magnitude[i] = Math.log10(lo + random() * (hi - lo)) / slope;
+    // Mostly orange and white dwarfs, as faint stars are.
+    colour[i] = 0.2 + 1.0 * random() * random();
+  }
+  return { direction, magnitude, colour, count };
+}
+
+/**
+ * How bright a star's core is, in linear light, from its magnitude: about 30 per cent less for each magnitude
+ * (gentler than the true 2.5 times a magnitude, so that the faintest stars still show on a screen and the brightest do not clip all alike).
+ */
+export function starCore(magnitude: number): number {
+  return Math.min(1, 1.1 * Math.pow(10, -0.16 * magnitude));
+}
+
+/**
+ * The catalogued stars (and the made-up faint ones, if `faint` is given) as one batch of points, turned by `air.skyTurn`'s inverse:
+ * add it to the dome, which follows the camera. Each is a point well under a pixel across (a small Gaussian), with the brightness
+ * set by its magnitude; the brightest also get a soft bloom that grows with brightness, so that Sirius and Vega look brighter
+ * than a 4th magnitude star and not merely bigger.
+ */
+export function createStars(air: Atmosphere, stars: ReturnType<typeof readStars>, faint?: ReturnType<typeof readStars>) {
+  const total = stars.count + (faint?.count ?? 0);
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(stars.direction, 3));
-  const rgb = new Float32Array(stars.count * 3);
+  const position = new Float32Array(total * 3), mags = new Float32Array(total), rgb = new Float32Array(total * 3);
+  position.set(stars.direction, 0);
+  mags.set(stars.magnitude, 0);
   for (let i = 0; i < stars.count; i++) rgb.set(starColour(stars.colour[i]), i * 3);
+  if (faint) {
+    position.set(faint.direction, stars.count * 3);
+    mags.set(faint.magnitude, stars.count);
+    for (let i = 0; i < faint.count; i++) rgb.set(starColour(faint.colour[i]), (stars.count + i) * 3);
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geometry.setAttribute('tint', new THREE.BufferAttribute(rgb, 3));
-  geometry.setAttribute('mag', new THREE.BufferAttribute(stars.magnitude, 1));
+  geometry.setAttribute('mag', new THREE.BufferAttribute(mags, 1));
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2);
   const material = new THREE.ShaderMaterial({
     uniforms: { turn: { value: new THREE.Matrix3() }, starShow: air.starShow, starScale: air.starScale, dull: air.dull, moonDir: air.moonDir, moonLit: air.moonLit },
-    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+    // Drawn on the far plane like the dome, so that land, cloud and the aircraft cover them.
+    transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec3 tint;
       attribute float mag;
@@ -316,24 +404,38 @@ export function createStars(air: Atmosphere, stars: ReturnType<typeof readStars>
       uniform float starShow, starScale, dull, moonLit;
       uniform vec3 moonDir;
       varying vec3 vTint;
-      varying float vLevel;
+      varying vec3 vLevel;
+      varying float vSize;
       void main() {
         vec3 d = turn * position;
-        // Brighter stars are larger and brighter; low ones are dimmed by the thick air along the way.
+        // Low stars are dimmed by the thick air along the way; the moon's glare takes some of the rest.
         float horizon = smoothstep(0.0, 0.2, d.y) * (0.35 + 0.65 * smoothstep(0.05, 0.4, d.y));
         float moon = 1.0 - 0.8 * moonLit * smoothstep(0.0, 0.35, moonDir.y) * (0.4 + 0.6 * smoothstep(0.9, 0.2, dot(d, moonDir)));
-        vLevel = clamp(1.3 * pow(10.0, -0.14 * (mag + 1.0)), 0.0, 1.0) * starShow * (1.0 - dull) * horizon * moon;
+        float seen = starShow * (1.0 - dull) * horizon * moon;
+        // x: the core, a point under a pixel across; y: the bloom round the bright ones; z: the bloom's radius in pixels.
+        float core = min(1.0, 1.1 * pow(10.0, -0.16 * mag));
+        float glare = max(pow(10.0, -0.4 * (mag - 1.0)), 0.0);
+        float bloom = min(0.35, 0.05 * glare);
+        float radius = min(16.0, 2.5 + 5.0 * sqrt(glare)) * starScale;
+        vLevel = vec3(core, bloom, radius) * vec3(seen, seen, 1.0);
         vTint = tint;
-        gl_PointSize = (1.6 + 1.5 * clamp(2.0 - 0.45 * mag, 0.0, 3.0)) * starScale;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(d * 900.0, 1.0);
+        vSize = max(4.0 * starScale, bloom > 0.002 ? 2.0 * radius : 0.0);
+        gl_PointSize = vSize;
+        gl_Position = (projectionMatrix * modelViewMatrix * vec4(d * 900.0, 1.0)).xyww;
       }`,
     fragmentShader: `
       varying vec3 vTint;
-      varying float vLevel;
+      varying vec3 vLevel;
+      varying float vSize;
+      uniform float starScale;
       void main() {
-        float r = length(gl_PointCoord - 0.5) * 2.0;
-        float disc = smoothstep(1.0, 0.0, r);
-        gl_FragColor = vec4(vTint * vLevel * disc * disc * 1.3, 1.0);
+        if (vLevel.x <= 0.0) discard;
+        float r = length(gl_PointCoord - 0.5) * vSize;
+        float sigma = 0.62 * starScale;
+        float core = exp(-r * r / (2.0 * sigma * sigma)) * vLevel.x;
+        float s = vLevel.z * 0.34;
+        float bloom = vLevel.y > 0.0 ? exp(-r * r / (2.0 * s * s)) * vLevel.y : 0.0;
+        gl_FragColor = vec4(vTint * (core + bloom), 1.0);
         #include <colorspace_fragment>
       }`,
   });

@@ -1,18 +1,20 @@
 """Builds the night-sky pictures and catalogue that the sim loads from public/data/sky/.
 
   stars.bin       about 9,000 stars brighter than magnitude 6.5, six bytes each
-  milkyway.jpg    the Milky Way, 1024 x 512 in right ascension and declination
+  milkyway.jpg    the Milky Way, 2048 x 1024 in right ascension and declination, a model made in code (no download)
   moon.jpg        the Moon's near side, 1024 x 512, centred on 0 degrees longitude
 
 Sources, all free to reuse with credit:
   Hipparcos Catalogue (ESA 1997), read through VizieR table I/239: positions, magnitude, colour, proper motion.
-  Tycho-2 Catalogue (Hoeg et al. 2000), VizieR table I/259: about 2.4 million fainter stars, only counted and
-    summed into a smooth map of starlight (no star is kept), which is where the Milky Way comes from.
+  The Milky Way picture is drawn by this script from a model of the Galaxy: the disc, bulge and big star clouds, and the
+    dust lanes (the Great Rift, the Pipe Nebula, the Rho Ophiuchi cloud, the Coalsack and others) placed at their published galactic
+    coordinates, with the Andromeda galaxy and the Magellanic Clouds at theirs. Nothing is copied from a photograph or a survey map.
+    (An earlier version summed Tycho-2 star counts, VizieR I/259; it was too blocky and is no longer used.)
   LROC Wide Angle Camera colour mosaic, NASA/GSFC/ASU, from the NASA Scientific Visualization Studio
     "CGI Moon Kit" (svs.gsfc.nasa.gov/4720).
 Not used, on purpose: HYG (CC BY-SA) and Gaia-derived maps (CC BY-SA IGO), which do not fit a GPL project cleanly.
 
-Downloads are kept in .cache/sky/ and each is made only once. Needs numpy and ffmpeg.
+Downloads (stars, moon) are kept in .cache/sky/ and each is made only once. Needs numpy and ffmpeg.
 Run from the repository root:  python3 tools/make_sky_data.py
 """
 import http.client
@@ -113,65 +115,141 @@ def jpeg(rgb, path, quality=3):
     subprocess.run(cmd, input=np.ascontiguousarray(rgb, np.uint8).tobytes(), check=True)
 
 
-def smooth(grid, sigma):
-    """Gaussian blur of a (dec, ra) grid: wrapping in right ascension, mirrored at the poles."""
-    n = int(sigma * 3) + 1
-    k = np.exp(-0.5 * (np.arange(-n, n + 1) / sigma) ** 2)
-    k /= k.sum()
-    padded = np.concatenate([grid[:, -n:], grid, grid[:, :n]], axis=1)
-    padded = sum(w * np.roll(padded, s, axis=1) for w, s in zip(k, range(n, -n - 1, -1)))[:, n:-n]
-    padded = np.pad(padded, ((n, n), (0, 0)), mode='reflect')
-    return sum(w * np.roll(padded, s, axis=0) for w, s in zip(k, range(n, -n - 1, -1)))[n:-n]
+# Equatorial (J2000) to galactic axes: rows are the galactic x (toward the centre), y and z (north galactic pole) in equatorial axes.
+TO_GALACTIC = np.array([
+    [-0.0548755604, -0.8734370902, -0.4838350155],
+    [0.4941094279, -0.4448296300, 0.7469822445],
+    [-0.8676661490, -0.1980763734, 0.4559837762],
+])
+
+
+class Noise3:
+    """Smooth 3-D value noise (periodic lattice of 64, seeded) for the Milky Way's cloud and dust structure."""
+
+    def __init__(self, seed):
+        self.grid = np.random.default_rng(seed).random((64, 64, 64))
+
+    def __call__(self, p):
+        i = np.floor(p).astype(int)
+        f = p - i
+        u = f * f * (3 - 2 * f)
+        out = 0
+        for dx in (0, 1):
+            for dy in (0, 1):
+                for dz in (0, 1):
+                    w = (u[..., 0] if dx else 1 - u[..., 0]) * (u[..., 1] if dy else 1 - u[..., 1]) * (u[..., 2] if dz else 1 - u[..., 2])
+                    out = out + w * self.grid[(i[..., 0] + dx) % 64, (i[..., 1] + dy) % 64, (i[..., 2] + dz) % 64]
+        return out
+
+
+def fbm(noise, p, octaves, gain=0.55):
+    """Fractal noise in 0..1 (each octave twice as fine, with an offset so that the octaves do not line up)."""
+    total, amp, norm = 0, 1.0, 0
+    for o in range(octaves):
+        total = total + amp * noise(p * (2.03 ** o) + 17.3 * o)
+        norm += amp
+        amp *= gain
+    return total / norm
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def wrap(x):
+    """Degrees to -180..180."""
+    return (x + 180) % 360 - 180
+
+
+def blob(l, b, l0, b0, sl, sb=None):
+    """A Gaussian patch of sky at galactic (l0, b0), widths in degrees."""
+    sb = sl if sb is None else sb
+    return np.exp(-0.5 * ((wrap(l - l0) / sl) ** 2 + ((b - b0) / sb) ** 2))
 
 
 def milky_way():
-    W, H = 1024, 512
-    flux_v = np.zeros((H, W))
-    flux_b = np.zeros((H, W))
-    count = np.zeros((H, W))
-    for lo in range(-90, 90, 10):
-        # Stars brighter than 6.5 are drawn one by one, so only fainter ones add to the glow.
-        where = f'DEmdeg=%3E={lo}%26%3C{lo + 10}&VTmag=%3E{LIMIT}'
-        path = vizier('I/259/tyc2', 'RAmdeg,DEmdeg,BTmag,VTmag', where, f'tyc2_{lo:+03d}.tsv')
-        rows = [r for r in table(path) if len(r) == 4]
-        a = np.array([[number(x) for x in r] for r in rows])
-        a = a[np.isfinite(a).all(axis=1)]
-        ix = np.clip((a[:, 0] / 360 * W).astype(int), 0, W - 1)
-        iy = np.clip(((a[:, 1] + 90) / 180 * H).astype(int), 0, H - 1)
-        np.add.at(count, (iy, ix), 1)
-        np.add.at(flux_v, (iy, ix), 10 ** (-0.4 * a[:, 3]))
-        np.add.at(flux_b, (iy, ix), 10 ** (-0.4 * a[:, 2]))
-        print(lo, len(a), 'faint stars', file=sys.stderr)
-    # Per unit of sky: cells near the poles cover less of it.
-    dec = np.radians((np.arange(H) + 0.5) / H * 180 - 90)
-    area = np.cos(dec)[:, None].clip(0.02)
-    # How many faint stars there are, not how bright they add up: a few bright ones would otherwise
-    # light single cells. The count falls off where dust hides the stars behind it, which is what the dark lanes are.
-    sv = smooth(count, 2.6) / area
-    sb = smooth(flux_b, 6.0) / area
-    sf = smooth(flux_v, 6.0) / area
-    # Near the poles a cell is a thin sliver and the counts are noise: there the picture is the row's own average,
-    # so that no rays run out from the pole.
-    lat = np.abs(np.degrees(dec))[:, None]
-    pole = np.clip((lat - 62) / 22, 0, 1)
-    pole = pole * pole * (3 - 2 * pole)
-    sv = sv * (1 - pole) + smooth(sv, 1.0).mean(axis=1, keepdims=True) * pole
-    # Round the pole a degree of sky is many cells of right ascension wide: blur those rows more, so that the
-    # picture is as smooth across the sky there as elsewhere.
-    spread = 1 / np.cos(dec).clip(0.05) - 1
-    freq = np.fft.rfftfreq(W)[None, :]
-    sv = np.fft.irfft(np.fft.rfft(sv, axis=1) * np.exp(-2 * np.pi ** 2 * (2.6 * spread[:, None]) ** 2 * freq ** 2), n=W, axis=1)
-    log = np.log10(sv.clip(1e-9))
-    lo_, hi_ = np.percentile(log, 8), np.percentile(log, 99.7)
-    level = np.clip((log - lo_) / (hi_ - lo_), 0, 1)
-    # Dark sky stays dark, and only the band carries light.
-    level = level ** 1.9
-    ratio = (sb / (sf + 1e-12)).clip(0.6, 1.4)
-    t = np.clip((ratio - 0.8) / 0.4, 0, 1)[..., None]  # 0 warm and yellow, 1 blue.
-    tint = np.array([1.0, 0.95, 0.88]) * (1 - t) + np.array([0.88, 0.94, 1.0]) * t
-    rgb = (level[..., None] * tint * 255).clip(0, 255)
+    """A model of the Milky Way as seen from the Sun, made in galactic longitude and latitude and written in right ascension and declination.
+
+    No download: the band is a thin disc that is brightest toward the centre (Sagittarius), with a bulge, the big star clouds
+    (Sagittarius, Scutum, Cygnus, Norma, Carina), broken-up patchy structure, and the dust that hides the stars behind it: the Great Rift
+    down the middle of the band from Cygnus to Sagittarius, the Pipe Nebula, the Rho Ophiuchi cloud, the Coalsack and the Taurus and
+    Cepheus clouds. The Andromeda galaxy is drawn where it is. Colour runs from warm white at the centre to blue-white in the disc.
+    The picture is smooth, in 2048 x 1024 (0.18 degrees a pixel), made gentle to the eye and stored as sRGB so that its dark levels do not band.
+    """
+    W, H = 2048, 1024
+    ra = (np.arange(W) + 0.5) / W * 360
+    dec = (np.arange(H) + 0.5) / H * 180 - 90
+    RA, DEC = np.meshgrid(np.radians(ra), np.radians(dec))
+    eq = np.stack([np.cos(DEC) * np.cos(RA), np.cos(DEC) * np.sin(RA), np.sin(DEC)], axis=-1)
+    g = eq @ TO_GALACTIC.T
+    l = np.degrees(np.arctan2(g[..., 1], g[..., 0]))
+    b = np.degrees(np.arcsin(np.clip(g[..., 2], -1, 1)))
+    ab = np.abs(b)
+
+    noise = Noise3(7)
+    # Structure lives in (l, b) drawn on a cylinder, stretched along the plane (features about twice as long as tall),
+    # and is calmed toward the galactic poles where longitude stops meaning anything.
+    R = 57.3 / 9.0
+    lr = np.radians(l)
+    cyl = np.stack([R * np.cos(lr), R * np.sin(lr), b / 4.5], axis=-1)
+    poles = 1 - smoothstep(55, 80, ab)
+    cloud = fbm(noise, cyl, 6)
+    fine = fbm(noise, cyl * 3.1 + 40, 4)
+
+    # The disc: brightest at the centre and thinning away from it, brighter in the inner Galaxy than toward the anticentre.
+    inner = 0.30 + 0.70 * (0.5 + 0.5 * np.cos(np.radians(l))) ** 1.3
+    height = 4.2 + 2.0 * inner
+    disc = inner * np.exp(-(ab / height) ** 1.4) * (0.62 + 0.9 * (cloud - 0.5) * poles + 0.35 * (fine - 0.5) * poles)
+    disc = np.clip(disc, 0, None)
+    # The bulge round the centre and the big star clouds.
+    bulge = 0.95 * blob(l, b, 0, 0, 13, 7) ** 1.0
+    clouds = (1.25 * blob(l, b, 3, -1.5, 7, 3.2) + 0.55 * blob(l, b, 14, -0.5, 6, 2.6) + 0.85 * blob(l, b, 27, -0.6, 3.0, 2.0)
+              + 0.65 * blob(l, b, 78, 0.8, 7, 2.6) + 0.55 * blob(l, b, 331, 0, 5, 2.4) + 0.45 * blob(l, b, 287, -0.8, 5, 2.2)
+              + 0.35 * blob(l, b, 104, -0.5, 6, 2.0))
+    light = disc + bulge * (0.7 + 0.5 * cloud) + clouds * (0.55 + 0.9 * fine) * np.exp(-ab / 6.0)
+
+    # Dust: the Great Rift splits the band from Cygnus to Sagittarius, broken into cloudy lumps; on top of it named dark clouds.
+    rift_centre = 1.4 + 2.2 * np.sin(np.radians(l * 1.3 + 15))
+    rift_strength = 1.9 * np.exp(-0.5 * (wrap(l - 20) / 45) ** 2) + 0.5 * np.exp(-0.5 * (wrap(l - 190) / 60) ** 2)
+    rift_lump = smoothstep(0.32, 0.62, fbm(noise, cyl * 1.4 + 90, 5))
+    dust = rift_strength * np.exp(-0.5 * ((b - rift_centre) / 2.0) ** 2) * (0.25 + 0.95 * rift_lump)
+    # Fine dark filaments along the disc.
+    dust += 0.7 * smoothstep(0.55, 0.78, fbm(noise, cyl * np.array([1.0, 1.0, 1.7]) + 200, 5)) * np.exp(-ab / 5.0)
+    dust += 2.2 * blob(l, b, 303, -1.5, 3.4, 2.4) + 1.5 * blob(l, b, 0.5, 5.0, 5.0, 1.6) + 1.3 * blob(l, b, 354, 16, 5.5, 4.5)
+    dust += 0.9 * blob(l, b, 172, -15, 8, 5) + 0.9 * blob(l, b, 105, 15, 9, 5) + 1.1 * blob(l, b, 32, 3.2, 6, 1.4)
+    dust += 0.8 * blob(l, b, 18, 6, 4, 2.5) + 0.8 * blob(l, b, 330, 4, 5, 2.0)
+    through = np.exp(-dust)
+
+    level = light * through
+    # The Andromeda galaxy (RA 0h42.7m, Dec +41.3), an ellipse a few degrees long tilted on the sky, and the Magellanic Clouds.
+    def galaxy(ra0, dec0, a, c, angle, amp):
+        dx = (wrap(np.degrees(RA) - ra0)) * np.cos(np.radians(dec0))
+        dy = np.degrees(DEC) - dec0
+        ca, sa = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        u, v = dx * ca + dy * sa, -dx * sa + dy * ca
+        return amp * np.exp(-0.5 * ((u / a) ** 2 + (v / c) ** 2))
+    extra = galaxy(10.68, 41.27, 1.2, 0.32, 40, 0.30) + galaxy(10.68, 41.27, 0.25, 0.18, 40, 0.45)
+    extra += galaxy(80.9, -69.8, 3.2, 2.2, 0, 0.32) + galaxy(13.2, -72.8, 1.4, 1.0, 0, 0.26)
+    level = level + extra
+
+    # Normalise so that the brightest part of the band (not the nearly-point galaxy cores) is 1.
+    level = level / np.percentile(level, 99.7)
+    # A soft shoulder (1 stays 1) keeps the centre and the galaxy cores from clipping flat.
+    level = 1.5 * np.clip(level, 0, 3) / (1 + 0.5 * np.clip(level, 0, 3))
+    # Colour: warm white near the centre and in the bulge, blue-white elsewhere, a little red at the edge of dust.
+    warm = np.clip(0.9 * blob(l, b, 0, 0, 30, 12) + 0.4 * blob(l, b, 3, -1.5, 9, 4), 0, 1)[..., None]
+    tint = np.array([0.80, 0.89, 1.0]) * (1 - warm) + np.array([1.0, 0.93, 0.80]) * warm
+    edge = np.clip(1 - through, 0, 1) * through * 4
+    tint = tint * (1 + edge[..., None] * np.array([0.10, -0.02, -0.14]))
+    rgb_lin = level[..., None] * tint
+    rgb_lin = np.clip(rgb_lin, 0, 1)
+    srgb = np.where(rgb_lin <= 0.0031308, rgb_lin * 12.92, 1.055 * rgb_lin ** (1 / 2.4) - 0.055)
+    # Dither before rounding (about one code) so that no contour shows in the dark gradients.
+    srgb = srgb + (np.random.default_rng(3).random(srgb.shape) - 0.5) / 255
+    rgb = (np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8)
     # The picture has dec +90 at the top, as WebGL reads a flipped texture.
-    jpeg(rgb[::-1], f'{OUT}/milkyway.jpg', 4)
+    jpeg(rgb[::-1], f'{OUT}/milkyway.jpg', 3)
     print('milkyway', os.path.getsize(f'{OUT}/milkyway.jpg'), 'bytes')
 
 

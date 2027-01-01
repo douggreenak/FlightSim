@@ -29,6 +29,8 @@ export const AERIAL = {
   aerSun: { value: new THREE.Vector3(0, 1, 0) },
   /** The Earth's shadow after sunset, shared with the sky dome (air.twilightBand): strength and the angular radius in degrees round the point opposite the sun. */
   aerBand: { value: new THREE.Vector2(0, 0) },
+  /** The night sky's colour at the horizon, linear: the haze far land melts into when the sun is well down (the sky dome's own floor, `air.nightSky`; skyLut.ts makes the two the same vector). */
+  aerNight: { value: new THREE.Vector3(0.0026, 0.0040, 0.0112) },
   /** Colour of the light the layer or cloud scatters, linear. */
   aerTint: { value: new THREE.Color(0.6, 0.65, 0.7) },
 };
@@ -68,6 +70,7 @@ const PARS_FRAGMENT = /* glsl */ `
   uniform vec3 aerSun;
   uniform vec2 aerBand;
   uniform vec3 aerTint;
+  uniform vec3 aerNight;
   ${LAYER_GLSL}
   // Light only: compresses highlights a little, as the tone mapping did, without touching the darks.
   vec3 aerSoft(vec3 c) {
@@ -141,14 +144,23 @@ const PARS_FRAGMENT = /* glsl */ `
       S = S * tl + mix(T, vec3(1.0), cloudShare) * tint * (1.0 - tl);
       T *= tl;
     }
+    // After sunset, and all night, the air between is lit by what is left of the sky and is not the table's sunlit air: the land's colour turns neutral
+    // (blue light is taken out of a long path, so a plain multiply by the table's transmittance turns far hills olive) and the haze gives the blue back.
+    float gone = 1.0 - smoothstep(-0.10, -0.01, aerSun.y);
+    T = mix(T, vec3(dot(T, vec3(0.3333))), gone * 0.9);
+    // The far end of the table is the sky's own colour at the horizon in this direction (what the dome shows there): the haze far land melts into.
+    // Once the sun is down it is read at the horizon itself and not below it (the ray towards far ground ends in the ground, and is dark).
+    // With the sun far down the table is noise and the dome uses the faint blue night (lit by the moon if it is up); the same blend here.
+    float xiHaze = mix(xi, 0.5 + (0.5 + 0.5 * sqrt(max(dir.y, 0.0) + 0.004)) * 31.0, gone);
+    float xFar = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xiHaze) / ${(AERIAL_SLICES * 32).toFixed(1)};
+    vec3 haze = mix(aerNight, texture2D(aerAtlas, vec2(xFar, yS)).rgb * aerCam.y, aerCam.z);
     // The colour arrives sRGB-encoded when drawing to the screen, and as linear light when drawing into post.ts's target (which encodes it afterwards).
     vec3 lin = (aerLinear > 0.5 ? max(col, vec3(0.0)) : pow(max(col, vec3(0.0)), vec3(2.2))) * T + S;
+    // Far land in twilight and at night: a glowing haze in the sky's colour, thicker the farther off, not black ridges and not the table's in-scattering (which is almost none with the sun down).
+    float thick = (1.0 - exp(-km / 42.0)) * 0.93 * gone * exp(-od);
+    lin = mix(lin, haze * (0.78 + 0.22 * smoothstep(30.0, 120.0, km)), thick);
     // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
-    if (km > 100.0) {
-      float xz = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
-      vec3 horizonFar = mix(vec3(0.0024, 0.0037, 0.0103), texture2D(aerAtlas, vec2(xz, yS)).rgb * aerCam.y, aerCam.z);
-      lin = mix(lin, horizonFar, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.95 * lift) * exp(-od));
-    }
+    if (km > 100.0) lin = mix(lin, haze, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.95 * lift) * exp(-od));
     return aerLinear > 0.5 ? aerSoft(lin) : pow(aerSoft(lin), vec3(0.4545));
   }
 #endif
