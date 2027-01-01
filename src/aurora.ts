@@ -36,18 +36,41 @@ export interface Aurora {
   strength: number;
   /** Kilometres from the observer to the main arc, along magnetic north: negative once the oval has moved south of him. */
   arcKm: number;
-  /** How widely the curtains are spread about the main arc: 1 when quiet, up to 4 in a great storm, when they come overhead and fill the sky. */
+  /** How widely the curtains are spread about the main arc: 1 when quiet, up to 3 in a great storm, when they come overhead and fill the sky. */
   spread: number;
+  /** How active the display is, 0 (a quiet, smooth arc) to 1 (a great storm: folds, rays, a pink hem, a red crown). */
+  activity: number;
 }
 
 /**
- * What an observer at a given latitude sees at a given Kp. The auroral oval's bright band lies near 69 degrees
- * geomagnetic latitude when it is quiet and moves about a degree toward the equator for each step of Kp (so it is
- * overhead at Fairbanks, 65 degrees, around Kp 4, and in the southern sky above it). Sources differ on the exact
- * figures, so this is a plain approximation; interior Alaska's geomagnetic latitude is taken as its latitude.
+ * How far the field lines lean from the vertical, as kilometres toward the magnetic south per kilometre up. The rays of the
+ * aurora follow the field, so they do not meet at the zenith but at the magnetic zenith: at Fairbanks, where the field dips
+ * 77 degrees, about 13 degrees south of it. For a dipole the dip I satisfies tan I = 2 tan(latitude), so the lean is 1 / tan I.
+ */
+export function fieldLean(latitude: number): number {
+  const lat = Math.max(30, Math.min(85, Math.abs(latitude)));
+  return 1 / (2 * Math.tan((lat * Math.PI) / 180));
+}
+
+/**
+ * What an observer at a given latitude sees at a given Kp. The auroral oval's bright band lies near 68.5 degrees geomagnetic
+ * latitude when it is quiet and moves about 0.8 of a degree toward the equator for each step of Kp. So from Fairbanks (65)
+ * a quiet night shows a low arc in the north, Kp 3 an arc at about 30 degrees up, Kp 5 the oval overhead, and a storm
+ * (Kp 7 to 9) an oval that has moved to the south with curtains all over the sky. Sources differ on the exact figures
+ * (it is a plain approximation); interior Alaska's geomagnetic latitude is taken as its latitude.
  */
 export function auroraFor(kp: number, latitude: number): Aurora {
-  if (kp < 0) return { strength: 0, arcKm: 0, spread: 1 }; // Turned off.
+  if (kp < 0) return { strength: 0, arcKm: 0, spread: 1, activity: 0 }; // Turned off.
   const k = Math.max(0, Math.min(9, kp));
-  return { strength: 0.3 + 0.13 * k, arcKm: (69 - k - latitude) * 111.2, spread: 1 + 0.6 * Math.max(0, k - 4) };
+  return {
+    strength: 0.3 + 0.13 * k,
+    arcKm: (68.5 - 0.8 * k - latitude) * 111.2,
+    spread: 1 + 0.4 * Math.max(0, k - 4),
+    activity: Math.max(0, Math.min(1, (k - 1) / 7)),
+  };
+}
+
+/** How much a moon washes the faint lights out: none with no moon or a low one, about a third for a full moon high up. */
+export function moonWash(lit: number, elevationDeg: number): number {
+  return 1 - 0.35 * Math.max(0, Math.min(1, lit)) * Math.max(0, Math.min(1, elevationDeg / 40));
 }

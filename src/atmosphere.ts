@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SKY_LOOKUP } from './skyLut';
 import { BAKE_LOOKUP } from './skyBake';
+import { AURORA_GLSL } from './auroraShader';
 
 /** Colours and sun used by the sky, the ground shading and the water. */
 export function createAtmosphere() {
@@ -19,6 +20,8 @@ export function createAtmosphere() {
     aurora: { value: 0 },
     /** Where the main arc lies: kilometres north of the observer along magnetic north, the magnetic declination in radians, and how widely the curtains spread (1 quiet, up to 4 in a storm). */
     auroraAt: { value: new THREE.Vector3(200, 0.26, 1) },
+    /** How the aurora leans with the magnetic field (x, km south per km up) and how active it is (y, 0 to 1). */
+    auroraStyle: { value: new THREE.Vector4(0.23, 0.3, 0, 0) },
     /** Surface wind for the water: x and z (the way it blows toward, scene axes) in metres per second. */
     wind: { value: new THREE.Vector2(0, 0) },
     /** 1 for the fuller sky, 0 on the Low tier: fewer aurora arcs and no Milky Way. */
@@ -163,8 +166,10 @@ export function createSkyDome(air: Atmosphere) {
         for (int i = 0; i < 4; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.52; }
         return v;
       }
+      ${AURORA_GLSL}
       void main() {
         vec3 d = normalize(vDir);
+        float pixelAngle = length(fwidth(d));
         float up = clamp(d.y, 0.0, 1.0);
         float near = max(dot(d, sunDir), 0.0);
         vec3 colour;
@@ -247,61 +252,9 @@ export function createSkyDome(air: Atmosphere) {
           float dim = starShow * clear * (1.0 - 0.85 * moonLit * smoothstep(0.0, 0.35, moonDir.y)) * smoothstep(0.0, 0.25, d.y);
           colour += texture2D(milkyWay, at).rgb * 0.3 * dim * (1.0 - 0.4 * min(aurora, 1.0));
         }
-        // The northern lights: thin curtains standing along the magnetic east-west line, seen from below. For each
-        // ray from the eye the stretch of its height that lies inside a curtain is found, and the glow of the air along
-        // that stretch (bright and green from 100 km, thinning upward, red above 200 km, pink at the lower fringe) is
-        // summed over the length of the ray's path through it. The sharp lower edge, the glow growing toward the horizon
-        // where the sheet is seen edge-on, the folds and the rays all follow. In a storm (auroraAt.z above 1) the curtains
-        // spread, so that some of them come overhead and the whole sky is alive.
-        if (aurora > 0.0 && d.y > 0.015) {
-          float k = length(d.xz) / d.y;            // Kilometres along the ground per kilometre of height.
-          float bearing = atan(d.x, -d.z) - auroraAt.y;
-          vec2 along = vec2(sin(bearing), cos(bearing)); // East and north in magnetic terms.
-          float den = k * along.y;
-          den = abs(den) < 1e-3 ? 1e-3 : den;
-          // The glow is measured along the ray, not up it: a ray low in the sky is a long way through a sheet.
-          float path = min(sqrt(1.0 + k * k), 7.0);
-          vec3 lights = vec3(0.0);
-          for (int i = 0; i < 4; i++) {
-            if (i > 0 && skyDetail < 0.5) break;
-            float j = float(i);
-            float offset = (i == 0 ? 0.0 : i == 1 ? -48.0 : i == 2 ? 62.0 : 170.0) * auroraAt.z;
-            // The fourth curtain only stands in a stronger display.
-            float present = i == 3 ? smoothstep(1.2, 2.2, auroraAt.z) : 1.0;
-            if (present <= 0.0) continue;
-            float h = 120.0, wall = 0.0;
-            // Where the ray meets the curtain depends on the curtain's folds, which depend on where it meets it: settled by a few damped steps.
-            for (int s = 0; s < 3; s++) {
-              float east = h * k * along.x;
-              // Big slow folds, and ripples along the curtain.
-              wall = auroraAt.x + offset + (noise(vec2(east / 170.0 + j * 5.0, time * 0.008 + j)) - 0.5) * 100.0 * min(auroraAt.z, 1.3)
-                   + (noise(vec2(east / 90.0 + j * 9.0, time * 0.03)) - 0.5) * 9.0
-                   + (noise(vec2(east / 22.0 + j * 13.0, time * 0.06)) - 0.5) * 2.5;
-              h = mix(h, clamp(wall / den, 95.0, 260.0), 0.75);
-            }
-            // The stretch of height inside a sheet 10 km thick.
-            float h1 = (wall - 5.0) / den, h2 = (wall + 5.0) / den;
-            float lo = min(h1, h2), hi = max(h1, h2);
-            float gl = clamp(lo, 100.0, 260.0), gh = clamp(hi, 100.0, 260.0);
-            float green = 50.0 * (exp(-(gl - 112.0) / 50.0) - exp(-(gh - 112.0) / 50.0)) / 50.0 / 1.22;
-            float rl = clamp(lo, 200.0, 420.0), rh = clamp(hi, 200.0, 420.0);
-            float red = 0.4 * (exp(-(rl - 200.0) / 90.0) - exp(-(rh - 200.0) / 90.0));
-            // The lower edge is the brightest, and pinkish.
-            float pink = 0.35 * (clamp(hi, 85.0, 105.0) - clamp(lo, 85.0, 105.0)) / 20.0;
-            float edge = exp(-max(lo - 100.0, 0.0) / 9.0) * (hi > 100.0 ? 1.0 : 0.0);
-            float reach = h * k;                      // How far off it is, in kilometres.
-            float east = h * k * along.x;
-            float rays = 0.3 + 1.1 * pow(noise(vec2(east / 2.6 + j * 31.0, time * 0.25 + j * 3.0)), 2.0);
-            rays = mix(1.0, rays, 1.0 / (1.0 + reach / 350.0));
-            float pulse = 0.75 + 0.25 * sin(time * 0.35 + j * 2.0 + east * 0.02);
-            float clump = 0.35 + 0.65 * smoothstep(0.2, 0.7, noise(vec2(east / 240.0 - time * 0.006, j * 3.0)));
-            float far = 1.0 - smoothstep(700.0, 1100.0, reach);
-            vec3 hue = green * vec3(0.07, 0.9, 0.33) * (1.0 + 0.7 * edge) + red * vec3(0.7, 0.07, 0.2) + pink * vec3(0.55, 0.15, 0.6);
-            lights += hue * path * rays * pulse * clump * far * present * (1.0 - 0.2 * j);
-          }
-          // Quieter on a bright night, but never lost: the moon and the Milky Way are far fainter than a curtain.
-          colour += lights * aurora * clear * smoothstep(0.015, 0.05, d.y) * 1.5;
-        }
+        // The northern lights (auroraShader.ts): curtains you fly under, drawn from where the ray from the eye meets them.
+        // They are added to the sky, so that the stars and the Milky Way still show through.
+        if (aurora > 0.0 && d.y > 0.012) colour += auroraLight(d, pixelAngle) * clear;
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
       }`,

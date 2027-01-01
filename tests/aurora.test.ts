@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { auroraFor, DEFAULT_KP, fetchKp, parseKp } from '../src/aurora';
+import { auroraFor, DEFAULT_KP, fetchKp, fieldLean, moonWash, parseKp } from '../src/aurora';
 import { readStars, starColour } from '../src/atmosphere';
 import { readFileSync } from 'node:fs';
 
@@ -37,8 +37,35 @@ describe('where the lights are', () => {
     expect(storm.arcKm).toBeLessThan(0);
     expect(storm.strength).toBeGreaterThan(quiet.strength);
   });
-  it('has the oval overhead at Fairbanks near Kp 4', () => {
-    expect(Math.abs(auroraFor(4, 64.8).arcKm)).toBeLessThan(60);
+  it('has the oval overhead at Fairbanks near Kp 5, low in the north before, and south of it in a storm', () => {
+    expect(Math.abs(auroraFor(5, 64.8).arcKm)).toBeLessThan(60);
+    // The arc's lower edge is at 100 km: its elevation is atan(100 / distance).
+    const elevation = (km: number) => (Math.atan2(100, km) * 180) / Math.PI;
+    expect(elevation(auroraFor(1, 64.8).arcKm)).toBeLessThan(25);
+    expect(elevation(auroraFor(3, 64.8).arcKm)).toBeGreaterThan(25);
+    expect(elevation(auroraFor(3, 64.8).arcKm)).toBeLessThan(50);
+    expect(auroraFor(8, 64.8).arcKm).toBeLessThan(-100);
+  });
+  it('makes a display more active, and more spread out, with Kp', () => {
+    expect(auroraFor(1, 64.8).activity).toBe(0);
+    expect(auroraFor(9, 64.8).activity).toBe(1);
+    expect(auroraFor(3, 64.8).activity).toBeGreaterThan(0);
+    expect(auroraFor(3, 64.8).activity).toBeLessThan(auroraFor(6, 64.8).activity);
+    expect(auroraFor(-1, 64.8).activity).toBe(0);
+  });
+  it('tilts the rays toward the magnetic zenith, 13 degrees south of the zenith at Fairbanks, and less the farther north', () => {
+    const lean = fieldLean(64.8);
+    expect(Math.atan(lean) * 180 / Math.PI).toBeGreaterThan(11.5);
+    expect(Math.atan(lean) * 180 / Math.PI).toBeLessThan(14.5);
+    expect(fieldLean(75)).toBeLessThan(lean);
+    expect(fieldLean(-64.8)).toBeCloseTo(lean);
+  });
+  it('dims the lights a little under a bright high moon, and not at all without one', () => {
+    expect(moonWash(0, 60)).toBe(1);
+    expect(moonWash(1, -10)).toBe(1);
+    expect(moonWash(1, 60)).toBeGreaterThan(0.6);
+    expect(moonWash(1, 60)).toBeLessThan(0.7);
+    expect(moonWash(0.5, 20)).toBeGreaterThan(moonWash(1, 60));
   });
   it('sees less of a quiet oval from farther south, and turns off', () => {
     expect(auroraFor(2, 61).arcKm).toBeGreaterThan(auroraFor(2, 66).arcKm);
@@ -73,7 +100,7 @@ describe('the star catalogue', () => {
   it('spreads the curtains wider the stronger the storm, so that they come overhead', () => {
     expect(auroraFor(2, 64.8).spread).toBe(1);
     expect(auroraFor(4, 64.8).spread).toBe(1);
-    expect(auroraFor(9, 64.8).spread).toBeGreaterThan(3);
+    expect(auroraFor(9, 64.8).spread).toBeGreaterThanOrEqual(3);
     expect(auroraFor(7, 64.8).spread).toBeGreaterThan(auroraFor(5, 64.8).spread);
     expect(auroraFor(-1, 64.8).spread).toBe(1);
   });

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { builtOn } from './buildings';
 import { BEAM, type Atmosphere } from '../atmosphere';
+import { AURORA_GLSL } from '../auroraShader';
 import type { LatLon } from '../nav/geo';
 import { CELL_M, GRID, treeSpots } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
@@ -118,7 +119,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       uniform vec2 wind;
       uniform vec3 moonDir;
-      uniform float moonLit, aurora;
+      uniform float moonLit, aurora, skyDetail;
+      uniform vec3 auroraAt;
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
@@ -127,6 +129,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       ${BEAM}
       uniform float wetFilm, wetPuddle, wetIce;
       ${WET_GLSL}
+      ${AURORA_GLSL}
       ${SUN_SHADOW_GLSL}
       // Ridged noise for mountain faces: creases run along one level of the soft noise, so they join up like ridge lines.
       float ridgeNoise(vec2 p) { return 1.0 - abs(2.0 * texture2D(detailMap, p).r - 1.0); }
@@ -1059,8 +1062,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         low *= charted;
         float toward = max(dot(bounce, sunDir), 0.0);
         vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
-        // Green light from the northern lights, mirrored in open water.
-        sky += vec3(0.01, 0.07, 0.03) * aurora * (1.0 - snow) * max(bounce.y, 0.0);
+        // The northern lights, mirrored in open water: the curtains themselves, broken up by the ripples (the night dimming
+        // below is made up for, so that a lake shows about what the sky above it does).
+        if (aurora > 0.0 && bounce.y > 0.012) sky += auroraLight(normalize(bounce), 0.004) * 4.5 * (1.0 - 0.6 * snow);
         // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
         // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
         // Ponds a few hundred metres apart differ too: the third term turns on a scale of single small bodies.
@@ -1158,7 +1162,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       land *= 1.0 - wetFilm * (0.16 * (1.0 - snow) + 0.1 * snow) * (1.0 - wet);
       diffuseColor *= vec4(land, ground.a);
       // Under the northern lights the snow, and the ice, takes on a faint green glow.
-      diffuseColor.rgb += vec3(0.003, 0.015, 0.007) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
+      diffuseColor.rgb += vec3(0.006, 0.03, 0.013) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
       diffuseColor.rgb += beamAdd(rich, vAt);
       // Wet roads mirror the sky and the lights; gravel only darkens. Snow and ice glitter close to (wet.ts).
       if (wetFilm + wetIce > 0.002 && road > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, wetPave(diffuseColor.rgb, vAt, 1.0), road);

@@ -8,7 +8,7 @@ import { deck as flightDeck, FLOOD_COLOUR, FLOOD_POWER } from './cabinShade';
 import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, textureUse, type AircraftId, type Motion, parkedJet } from './aircraft3d';
 import { TEXTURE_CAP } from './textureBudget';
 import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
-import { auroraFor, DEFAULT_KP } from './aurora';
+import { auroraFor, DEFAULT_KP, fieldLean, moonWash } from './aurora';
 import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
@@ -687,12 +687,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (air.skyDetail.value > 0.5) picture('milkyway.jpg', t => { air.milkyWay.value = t; air.milkyOn.value = 1; });
   }
   /** The northern lights follow the real Kp (or the default) and the latitude; they show only in a dark sky, and cloud hides them. */
+  let moonLitNow = 0, moonElevationNow = -90;
   function showAurora() {
     const night = Math.max(0, Math.min(1, (-lastSun - 7) / 7));
     const show = auroraFor(kp, northLat);
     air.auroraAt.value.x = show.arcKm;
     air.auroraAt.value.z = show.spread;
-    air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8;
+    air.auroraStyle.value.set(fieldLean(northLat), show.activity, 0, 0);
+    // A bright moon washes out some of it; cloud hides it.
+    air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8 * moonWash(moonLitNow, moonElevationNow);
   }
   /** Sets the planetary Kp index (0 to 9), the latitude of the aircraft and the magnetic declination (east positive), for the northern lights. */
   function setAurora(newKp: number, latitude: number, declinationDeg: number) {
@@ -720,6 +723,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const towards = (az: number, el: number) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
     air.moonDir.value.copy(towards((moon.azimuth * Math.PI) / 180, (moon.elevation * Math.PI) / 180));
     air.moonLit.value = moon.lit;
+    moonLitNow = moon.lit;
+    moonElevationNow = moon.elevation;
     // A high bright moon on snow is light enough to see the country by.
     if (sunAt.elevation < -6) ground += 0.09 * moon.lit * Math.max(0, Math.min(1, moon.elevation / 30)) * (0.4 + 0.6 * snow);
     skyColour = new THREE.Color().setRGB(sky[0] / 255, sky[1] / 255, sky[2] / 255, THREE.SRGBColorSpace);
