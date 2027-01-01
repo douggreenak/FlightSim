@@ -1,162 +1,184 @@
 /**
- * The trailer renderer: draws a film frame by frame, so a slow computer cannot make it stutter, and lets ffmpeg make the video.
+ * The film renderer: draws a film frame by frame, so a slow computer cannot make it stutter, and lets ffmpeg make the video.
  *
- *   npm run media -- --only alaska --quality draft --limit 3
+ *   npm run media -- --only showreel --quality draft --limit 3
  *
- * For every frame of the film the renderer gives the simulator an exact description of the moment (tools/media/path.mjs turns the
- * keyframes of tools/media/trailers/NAME.json into one, src/cine.ts draws it), waits until the scenery has arrived, and takes a
- * picture. Frames go to media/tmp/NAME/ (so that an interrupted film can carry on: run the same command again) and are deleted
- * after the encode, or stream straight into ffmpeg with --pipe. Title cards and captions are drawn by ffmpeg's drawtext in the
- * shipped B612 font (SIL OFL), with a dip to black at the ends of each segment.
+ * For every frame of every segment the renderer gives the simulator an exact description of the moment (tools/media/path.mjs turns
+ * the keyframes and camera moves of tools/media/trailers/NAME.json into one, src/cine.ts draws it), waits until the scenery has
+ * arrived, and takes a picture. With motion blur (--blur N) each film frame is N pictures taken a little apart inside a 180-degree
+ * shutter, blended by ffmpeg. The frames of one segment go to media/tmp/NAME/ and, when the segment is done, are encoded into a
+ * near-lossless clip of their own and deleted (so the disk holds one segment of pictures at a time, and an interrupted film carries
+ * on at the segment it stopped in: run the same command again). Then tools/media/look.mjs joins the clips with the film's
+ * transitions, grade, vignette, grain, captions and fades, and ffmpeg encodes the film.
  */
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fontFile } from './font.mjs';
+import { CODECS, ambientGraph, buildGraph } from './look.mjs';
 import { OUT, PRESETS, ROOT, TMP, openSession } from './lib.mjs';
+import { prepareTrailer } from './moves.mjs';
 import { frameSpec, timeline, validateTrailer } from './path.mjs';
 
 const WARM_DT = 0.5;
 /** The film's clock starts here, so that nothing sees a negative time. */
 const CLOCK0 = 100;
+/** The shutter is open for this fraction of a frame (180 degrees). */
+export const SHUTTER = 0.5;
 
 export const loadTrailer = name => JSON.parse(readFileSync(join(ROOT, 'tools/media/trailers', `${name}.json`), 'utf8'));
+export const trailerNames = () => readdirSync(join(ROOT, 'tools/media/trailers')).filter(f => f.endsWith('.json')).map(f => f.replace(/\.json$/, '')).sort();
 
-const CODECS = {
-  h264: (crf, preset) => ({ ext: 'mp4', args: ['-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart'] }),
-  h265: (crf, preset) => ({ ext: 'mp4', args: ['-c:v', 'libx265', '-preset', preset, '-crf', String(crf + 4), '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', '-movflags', '+faststart'] }),
-  vp9: crf => ({ ext: 'webm', args: ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', String(crf + 14), '-row-mt', '1', '-pix_fmt', 'yuv420p'] }),
-};
+const even = x => Math.round(x / 2) * 2;
 
-/** Where a caption sits, as drawtext x and y, for a picture h pixels high. */
-const PLACES = {
-  center: { x: '(w-text_w)/2', y: h => `(h-text_h)/2-${Math.round(h * 0.02)}` },
-  'lower-left': { x: 'w*0.06', y: h => `h*0.80` },
-  'lower-center': { x: '(w-text_w)/2', y: () => 'h*0.82' },
-};
-
-/**
- * The ffmpeg video filters: colour tagging, a dip to black at each segment's ends, and the text overlays.
- * Pure (it only builds strings), so the tests can look at it.
- */
-export function filterChain(trailer, plan, { width, height, fontPath, textDir, frames }) {
-  const fps = plan.fps, filters = [`scale=${width}:${height}:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int`];
-  const dip = trailer.fade ?? 0.4;
-  const last = Math.min(plan.frames, frames ?? plan.frames);
-  if (dip > 0) {
-    for (const { segment, start, frames: n } of plan.segments) {
-      if (start >= last) break;
-      const from = start / fps, to = Math.min(start + n, last) / fps, d = Math.min(dip, (to - from) / 2);
-      if (segment.fadeIn !== false) filters.push(`fade=t=in:st=${from.toFixed(3)}:d=${d.toFixed(3)}:enable='between(t,${from.toFixed(3)},${(from + d).toFixed(3)})'`);
-      if (segment.fadeOut !== false) filters.push(`fade=t=out:st=${(to - d).toFixed(3)}:d=${d.toFixed(3)}:enable='between(t,${(to - d).toFixed(3)},${to.toFixed(3)})'`);
-    }
-  }
-  (trailer.overlays ?? []).forEach((o, i) => {
-    const place = PLACES[o.at ?? 'center'];
-    if (!place) throw new Error(`overlay "${o.text}": at must be ${Object.keys(PLACES).join(', ')}`);
-    const fade = Math.min(o.fade ?? 0.6, (o.to - o.from) / 2);
-    const alpha = `if(lt(t,${o.from}+${fade}),(t-${o.from})/${fade},if(gt(t,${o.to}-${fade}),(${o.to}-t)/${fade},1))`;
-    const draw = (text, size, y, tag) => {
-      const file = join(textDir, `overlay-${i}${tag}.txt`);
-      writeFileSync(file, text);
-      return `drawtext=fontfile='${fontPath}':textfile='${file}':expansion=none:fontcolor=white:fontsize=${Math.round((size * height) / 1080)}:x=${place.x}:y=${y}:shadowcolor=black@0.55:shadowx=2:shadowy=2:alpha='${alpha}':enable='between(t,${o.from},${o.to})'`;
-    };
-    const size = o.size ?? 64, y = place.y(height);
-    filters.push(draw(o.text, size, y, 'a'));
-    if (o.sub) filters.push(draw(o.sub, Math.round(size * 0.45), `${y}+${Math.round(((size * 1.25) * height) / 1080)}`, 'b'));
-  });
-  filters.push('format=yuv420p');
-  return filters.join(',');
-}
-
-function ffmpegArgs({ trailer, plan, input, width, height, codec, crf, preset, out, music, fontPath, textDir, frames }) {
-  const c = CODECS[codec](crf, preset);
-  const file = `${out}.${c.ext}`;
-  const seconds = Math.min(plan.frames, frames ?? plan.frames) / plan.fps;
-  const args = ['-y', '-hide_banner', '-loglevel', 'error', ...input];
-  if (music) args.push('-i', music);
-  args.push('-vf', filterChain(trailer, plan, { width, height, fontPath, textDir, frames }));
-  if (music) args.push('-af', `afade=t=out:st=${Math.max(0, seconds - 2).toFixed(2)}:d=2`, '-c:a', 'aac', '-b:a', '192k', '-shortest');
-  args.push('-r', String(plan.fps), ...c.args, '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-t', seconds.toFixed(3), file);
-  return { args, file };
-}
-
-/** `opts`: { quality, width, height, fps, tier, codec, music, limit (seconds), pipe, keepFrames, dsf } */
-export async function renderTrailer(name, opts = {}) {
-  let trailer = loadTrailer(name);
-  // --segment: only some segments (their captions and dips are kept out, the film is a test clip).
-  if (opts.segments) {
-    const unknown = opts.segments.filter(n => !trailer.segments.some(s => s.name === n));
-    if (unknown.length) throw new Error(`No segment ${unknown.join(', ')} in ${name}. It has: ${trailer.segments.map(s => s.name).join(', ')}`);
-    trailer = { ...trailer, segments: trailer.segments.filter(s => opts.segments.includes(s.name)), overlays: [] };
-  }
+/** Size, frame rate, blur, codec and the rest of how a film is made, from the film, the quality preset and the command line. Pure. */
+export function resolveSettings(trailer, opts = {}) {
   const preset = PRESETS[opts.quality ?? 'final'].film;
-  const problems = validateTrailer(trailer);
-  if (problems.length) throw new Error(`Trailer ${name}:\n  ${problems.join('\n  ')}`);
-  const fps = opts.fps ?? preset.fps ?? trailer.fps ?? 60;
-  const [width, height] = opts.width ? [opts.width, opts.height ?? Math.round(opts.width * 9 / 16)] : (trailer.size && opts.quality !== 'draft' ? trailer.size : [preset.width, preset.height]);
-  const plan = timeline(trailer, fps);
-  const total = opts.limit ? Math.min(plan.frames, Math.round(opts.limit * fps)) : plan.frames;
-  const dir = join(TMP, opts.segments ? `${name}-${opts.segments.join('+')}` : name), ext = preset.frameFormat === 'jpeg' ? 'jpg' : 'png';
-  const outDir = join(OUT, 'trailers');
-  mkdirSync(outDir, { recursive: true });
-  if (!opts.pipe) mkdirSync(dir, { recursive: true });
-  const textDir = join(TMP, `${name}-text`);
-  mkdirSync(textDir, { recursive: true });
-  const fontPath = fontFile(join(ROOT, 'public/fonts/B612-Bold.woff2'), join(TMP, 'B612-Bold.ttf'));
-  const codec = opts.codec ?? 'h264';
-  const music = opts.music ?? (trailer.music ? join(ROOT, trailer.music) : null);
-  const base = join(outDir, `${name}${opts.segments ? `-${opts.segments.join('+')}` : ''}${opts.quality === 'draft' ? '-draft' : ''}`);
-  const common = { trailer, plan, width, height, codec, crf: preset.crf, preset: preset.preset, out: base, music, fontPath, textDir, frames: total };
-  console.log(`${name}: ${total} frames at ${fps} fps (${(total / fps).toFixed(1)} s), ${width}x${height}, ${opts.pipe ? 'streaming to ffmpeg' : `frames in ${dir}`}`);
+  const width = opts.width ?? preset.width;
+  // A film with an `aspect` (2.39 for cinemascope) is drawn at that shape: the same width, less height, and no pixels wasted on bars.
+  const height = trailer.aspect ? even(width / trailer.aspect) : (opts.height ?? even((width * 9) / 16));
+  return {
+    preset, width, height,
+    fps: opts.fps ?? trailer.fps ?? preset.fps,
+    blur: opts.blur ?? preset.blur ?? 1,
+    bits: opts.bits ?? preset.bits ?? 8,
+    codec: opts.codec ?? 'h264',
+    tier: opts.tier ?? preset.tier ?? trailer.tier ?? 'high',
+    dsf: opts.dsf ?? 1,
+    ext: preset.frameFormat === 'jpeg' ? 'jpg' : 'png',
+  };
+}
 
-  let encoder = null, encoded;
-  if (opts.pipe) {
-    const { args, file } = ffmpegArgs({ ...common, input: ['-f', 'image2pipe', '-framerate', String(fps), '-c:v', ext === 'jpg' ? 'mjpeg' : 'png', '-i', '-'] });
-    encoder = spawn('ffmpeg', args, { stdio: ['pipe', 'inherit', 'inherit'] });
-    encoded = new Promise(ok => encoder.on('close', ok));
-    encoder.file = file;
+/** The moments of the shutter inside one film frame, in seconds from the frame's own time: N of them, centred on it, spread over SHUTTER of a frame. */
+export function subframeOffsets(blur, fps) {
+  if (blur <= 1) return [0];
+  return Array.from({ length: blur }, (_, k) => ((k + 0.5) / blur - 0.5) * (SHUTTER / fps));
+}
+
+/** What makes a segment's clip the same as one drawn earlier (so that a resumed run reuses it, and a changed film redraws it). */
+const signature = (segment, settings, frames) => createHash('sha1').update(JSON.stringify([segment, settings.width, settings.height, settings.fps, settings.blur, settings.tier, settings.dsf, settings.ext, frames])).digest('hex').slice(0, 16);
+
+const run = (args, what) => {
+  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args], { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (r.status !== 0) throw new Error(`ffmpeg failed (${what})`);
+};
+
+/** Blends the sub-frames of one segment and writes its clip (RGB, H.264 at a quality that cannot be told from lossless). */
+export function clipArgs({ pattern, fps, blur, out }) {
+  const chain = blur > 1 ? [`tmix=frames=${blur}`, `select='eq(mod(n,${blur}),${blur - 1})'`, `setpts=N/(${fps}*TB)`] : [];
+  return [
+    '-framerate', String(fps * blur), '-i', pattern,
+    ...(chain.length ? ['-vf', chain.join(',')] : []),
+    '-r', String(fps), '-c:v', 'libx264rgb', '-crf', '6', '-preset', 'veryfast', '-pix_fmt', 'rgb24', out,
+  ];
+}
+
+/** The whole ffmpeg command that joins the clips. Pure, for the tests. */
+export function assembleArgs({ trailer, plan, rendered, clips, settings, textDir, fontPath, music, ambient, out, frames }) {
+  const c = CODECS[settings.codec](settings.preset.crf, settings.preset.preset, settings.bits);
+  const wide = trailer.bars && trailer.aspect;
+  const { graph, label, seconds } = buildGraph(trailer, plan, rendered, { width: settings.width, height: settings.height, pixFmt: c.pixFmt, fontPath, textDir, bars: !!wide, frames });
+  const args = ['-y', '-hide_banner', '-loglevel', 'error'];
+  for (const clip of clips) args.push('-i', clip);
+  if (music) args.push('-i', music);
+  let complex = graph;
+  if (ambient && !music) complex += `;\n${ambientGraph(seconds)}`;
+  args.push('-filter_complex', complex, '-map', `[${label}]`);
+  if (music) args.push('-map', `${clips.length}:a`, '-af', `afade=t=out:st=${Math.max(0, seconds - 2).toFixed(2)}:d=2`, '-c:a', 'aac', '-b:a', '192k', '-shortest');
+  else if (ambient) args.push('-map', '[aud]', '-c:a', 'aac', '-b:a', '160k');
+  args.push('-r', String(plan.fps), ...c.args, '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-t', seconds.toFixed(3));
+  return { args, ext: c.ext, seconds };
+}
+
+/** `opts`: { quality, width, height, fps, blur, bits, tier, codec, music, ambient, noLook, limit (seconds), keepFrames, dsf, segments } */
+export async function renderTrailer(name, opts = {}) {
+  let film = prepareTrailer(loadTrailer(name));
+  // --segment: only some segments, cut together (no captions, fades or transitions: a test clip).
+  if (opts.segments) {
+    const unknown = opts.segments.filter(n => !film.segments.some(s => s.name === n));
+    if (unknown.length) throw new Error(`No segment ${unknown.join(', ')} in ${name}. It has: ${film.segments.map(s => s.name).join(', ')}`);
+    film = { ...film, segments: film.segments.filter(s => opts.segments.includes(s.name)).map(s => ({ ...s, in: 'cut', captions: [] })), overlays: [], transition: 'cut', fadeIn: 0, fadeOut: 0 };
   }
+  if (opts.noLook) film = { ...film, look: { grade: 0, vignette: 0, grain: 0 } };
+  const problems = validateTrailer(film);
+  if (problems.length) throw new Error(`Trailer ${name}:\n  ${problems.join('\n  ')}`);
+  const settings = resolveSettings(film, opts);
+  const { fps, width, height, blur, codec, tier, ext } = settings;
+  const plan = timeline(film, fps);
+  const total = opts.limit ? Math.min(plan.frames, Math.round(opts.limit * fps)) : plan.frames;
+  const tag = `${opts.segments ? `-${opts.segments.join('+')}` : ''}${opts.quality === 'draft' ? '-draft' : ''}`;
+  const dir = join(TMP, `${name}${tag}`), outDir = join(OUT, 'trailers'), textDir = join(TMP, `${name}-text`);
+  for (const d of [dir, outDir, textDir]) mkdirSync(d, { recursive: true });
+  const fontPath = fontFile(join(ROOT, 'public/fonts/B612-Bold.woff2'), join(TMP, 'B612-Bold.ttf'));
+  const music = opts.music ?? (film.music ? join(ROOT, film.music) : null);
+  const base = join(outDir, `${name}${tag}`);
+  const offsets = subframeOffsets(blur, fps);
+  console.log(`${name}: ${total} frames at ${fps} fps (${(total / fps).toFixed(1)} s), ${width}x${height}, ${plan.segments.length} segments, ${blur > 1 ? `motion blur ${blur} pictures a frame` : 'no motion blur'}, frames in ${dir}`);
 
   const began = Date.now();
-  const tier = opts.tier ?? preset.tier ?? trailer.tier ?? 'high';
   const perSegment = [];
-  let done = 0, slowest = 0;
-  let session = null;
+  const rendered = [], clips = [];
+  let done = 0, slowest = 0, drawn = 0, session = null;
   try {
-    for (const { segment, start, frames } of plan.segments) {
+    for (const entry of plan.segments) {
+      const { segment, start } = entry;
       if (start >= total) break;
-      const mine = Math.min(frames, total - start);
-      const path = i => join(dir, `f${String(start + i).padStart(6, '0')}.${ext}`);
-      // An interrupted film carries on where it stopped.
-      let from = 0;
-      if (!opts.pipe) while (from < mine && existsSync(path(from)) && statSync(path(from)).size > 0) from++;
-      if (from >= mine) { done += mine; console.log(`  ${segment.name}: already drawn`); continue; }
-      // A fresh browser for each segment: one that has drawn many places grows large, and the guard stops a browser when memory runs low.
-      session?.close();
-      session = await openSession({ width, height, dsf: opts.dsf ?? 1 });
-      const opened = await session.open(`${segment.link}&quality=${tier}`);
-      const t0 = Date.now();
-      // Warm-up pictures at the first frame's pose, for the eye's adjustment to the light.
-      const first = frameSpec(segment, from / fps, CLOCK0 + (start + from) / fps, WARM_DT);
-      for (let j = preset.warm; j > 0; j--) await session.frame({ ...first, t: CLOCK0 + (start + from) / fps - j * WARM_DT, quick: true });
-      let waited = 0, unsettled = 0;
-      for (let i = from; i < mine; i++) {
-        const spec = frameSpec(segment, i / fps, CLOCK0 + (start + i) / fps, 1 / fps);
-        const r = await session.frame({ ...spec, limitMs: 120_000 });
-        waited += r.waitedMs;
-        if (!r.ok) unsettled++;
-        const picture = await session.picture(ext === 'jpg' ? { format: 'jpeg', quality: 92 } : { format: 'png', fast: true });
-        if (encoder) await new Promise(ok => (encoder.stdin.write(picture) ? ok() : encoder.stdin.once('drain', ok)));
-        else writeFileSync(path(i), picture);
-        done++;
-        slowest = Math.max(slowest, r.waitedMs);
-        if ((i - from) % 30 === 0 || i === mine - 1) {
-          const rate = (Date.now() - began) / 1000 / Math.max(1, done);
-          console.log(`  ${segment.name} ${i + 1}/${mine}  ${(rate).toFixed(2)} s per frame, about ${(((total - done) * rate) / 60).toFixed(1)} min to go${unsettled ? ` (${unsettled} frames taken before the scenery had settled)` : ''}`);
-        }
+      const mine = Math.min(entry.frames, total - start), sig = signature(segment, settings, mine);
+      const clip = join(dir, `clip-${String(entry.index).padStart(2, '0')}.mkv`), stamp = `${clip}.json`;
+      rendered.push(mine);
+      clips.push(clip);
+      if (existsSync(clip) && existsSync(stamp) && JSON.parse(readFileSync(stamp, 'utf8')).sig === sig && statSync(clip).size > 0) {
+        done += mine;
+        console.log(`  ${segment.name}: already drawn`);
+        continue;
       }
-      perSegment.push({ name: segment.name, frames: mine - from, openSeconds: +(opened / 1000).toFixed(1), seconds: +((Date.now() - t0) / 1000).toFixed(1), unsettled, meanWaitMs: Math.round(waited / Math.max(1, mine - from)) });
+      const frameDir = join(dir, `frames-${String(entry.index).padStart(2, '0')}`), frameStamp = join(frameDir, 'signature.json');
+      if (existsSync(frameStamp) && JSON.parse(readFileSync(frameStamp, 'utf8')).sig !== sig) rmSync(frameDir, { recursive: true, force: true });
+      mkdirSync(frameDir, { recursive: true });
+      writeFileSync(frameStamp, JSON.stringify({ sig }));
+      const path = n => join(frameDir, `f${String(n).padStart(7, '0')}.${ext}`);
+      // An interrupted segment carries on at the first picture that is missing.
+      const pictures = mine * blur;
+      let from = 0;
+      while (from < pictures && existsSync(path(from)) && statSync(path(from)).size > 0) from++;
+      from -= from % blur;
+      const began0 = Date.now();
+      let opened = 0, waited = 0, unsettled = 0, firstFrame = Math.floor(from / blur);
+      if (from < pictures) {
+        // A fresh browser for each segment: one that has drawn many places grows large, and the guard stops a browser when memory runs low.
+        session?.close();
+        session = await openSession({ width, height, dsf: settings.dsf });
+        opened = await session.open(`${segment.link}&quality=${tier}`);
+        // Warm-up pictures at the first frame's pose, for the eye's adjustment to the light.
+        const clock = i => CLOCK0 + (start + i) / fps;
+        const first = frameSpec(segment, Math.max(0, firstFrame / fps + offsets[0]), clock(firstFrame) + offsets[0], WARM_DT);
+        for (let j = settings.preset.warm; j > 0; j--) await session.frame({ ...first, t: clock(firstFrame) - j * WARM_DT, quick: true });
+        for (let i = firstFrame; i < mine; i++) {
+          for (let k = 0; k < blur; k++) {
+            const spec = frameSpec(segment, Math.max(0, i / fps + offsets[k]), clock(i) + offsets[k], 1 / fps / blur);
+            // The first picture of a frame waits for the scenery; the others only move the shutter a little on.
+            const r = await session.frame(k === 0 ? { ...spec, limitMs: 120_000 } : { ...spec, quick: true });
+            waited += r.waitedMs;
+            if (!r.ok) unsettled++;
+            writeFileSync(path(i * blur + k), await session.picture(ext === 'jpg' ? { format: 'jpeg', quality: 92 } : { format: 'png', fast: true }));
+            slowest = Math.max(slowest, r.waitedMs);
+          }
+          done++;
+          drawn++;
+          if ((i - firstFrame) % 30 === 0 || i === mine - 1) {
+            const rate = (Date.now() - began) / 1000 / Math.max(1, drawn);
+            console.log(`  ${segment.name} ${i + 1}/${mine}  ${rate.toFixed(2)} s per frame, about ${(((total - done) * rate) / 60).toFixed(1)} min to go${unsettled ? ` (${unsettled} pictures taken before the scenery had settled)` : ''}`);
+          }
+        }
+        session.close();
+        session = null;
+      }
+      const drawSeconds = (Date.now() - began0) / 1000;
+      run(clipArgs({ pattern: join(frameDir, `f%07d.${ext}`), fps, blur, out: clip }), `clip of ${segment.name}`);
+      writeFileSync(stamp, JSON.stringify({ sig }));
+      if (!opts.keepFrames) rmSync(frameDir, { recursive: true, force: true });
+      perSegment.push({ name: segment.name, frames: mine - firstFrame, openSeconds: +(opened / 1000).toFixed(1), seconds: +drawSeconds.toFixed(1), unsettled, meanWaitMs: Math.round(waited / Math.max(1, (mine - firstFrame) * blur)) });
     }
   } finally {
     if (session?.problems.length) console.log('page errors:', [...new Set(session.problems)].slice(0, 5).join(' | '));
@@ -164,23 +186,21 @@ export async function renderTrailer(name, opts = {}) {
   }
   const drawSeconds = (Date.now() - began) / 1000;
 
-  let file;
   const e0 = Date.now();
-  if (encoder) {
-    encoder.stdin.end();
-    if ((await encoded) !== 0) throw new Error('ffmpeg failed');
-    file = encoder.file;
-  } else {
-    const made = ffmpegArgs({ ...common, input: ['-framerate', String(fps), '-i', join(dir, `f%06d.${ext}`)] });
-    const r = spawnSync('ffmpeg', made.args, { stdio: 'inherit' });
-    if (r.status !== 0) throw new Error('ffmpeg failed');
-    file = made.file;
-    if (!opts.keepFrames) rmSync(dir, { recursive: true, force: true });
-  }
-  rmSync(textDir, { recursive: true, force: true });
-  const report = { name, frames: total, fps, width, height, tier, codec, drawSeconds: +drawSeconds.toFixed(0), secondsPerFrame: +(drawSeconds / Math.max(1, done)).toFixed(2), encodeSeconds: +((Date.now() - e0) / 1000).toFixed(1), bytes: statSync(file).size, segments: perSegment, slowestFrameMs: Math.round(slowest) };
+  const made = assembleArgs({ trailer: film, plan, rendered, clips, settings: { ...settings, preset: settings.preset }, textDir, fontPath, music, ambient: opts.ambient, out: base, frames: total });
+  const file = `${base}.${made.ext}`;
+  run([...made.args, file], 'the film');
+  const poster = `${base}.jpg`;
+  spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(Math.min(3, made.seconds / 3)), '-i', file, '-frames:v', '1', '-q:v', '3', '-vf', 'scale=960:-2', poster], { stdio: 'ignore' });
+  if (!opts.keepFrames) { rmSync(dir, { recursive: true, force: true }); rmSync(textDir, { recursive: true, force: true }); }
+  const framesDrawn = Math.max(1, drawn);
+  const report = {
+    name, frames: total, seconds: +made.seconds.toFixed(2), fps, width, height, blur, bits: settings.bits, tier, codec,
+    drawSeconds: +drawSeconds.toFixed(0), framesDrawn: drawn, secondsPerFrame: +(perSegment.reduce((a, s) => a + s.seconds - s.openSeconds, 0) / framesDrawn).toFixed(2),
+    encodeSeconds: +((Date.now() - e0) / 1000).toFixed(1), bytes: statSync(file).size, segments: perSegment, slowestFrameMs: Math.round(slowest),
+  };
   writeFileSync(`${base}.timings.json`, JSON.stringify(report, null, 1));
-  console.log(`${file}: ${(report.bytes / 1e6).toFixed(1)} MB; drawing ${report.drawSeconds} s (${report.secondsPerFrame} s per frame), encoding ${report.encodeSeconds} s`);
+  console.log(`${file}: ${(report.bytes / 1e6).toFixed(1)} MB, ${report.seconds} s; drawing ${report.drawSeconds} s (${report.secondsPerFrame} s per film frame), encoding ${report.encodeSeconds} s`);
   const { contactSheet } = await import('./capture.mjs');
   contactSheet();
   return report;

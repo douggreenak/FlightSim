@@ -23,11 +23,11 @@ export const TMP = join(ROOT, 'media/tmp');
 export const PRESETS = {
   draft: {
     shot: { width: 1280, height: 720, tier: 'normal', warm: 12, jpeg: 88, webp: 85 },
-    film: { width: 960, height: 540, fps: 24, crf: 24, preset: 'veryfast', tier: 'normal', frameFormat: 'jpeg', warm: 12 },
+    film: { width: 960, height: 540, fps: 24, crf: 24, preset: 'veryfast', tier: 'normal', frameFormat: 'jpeg', warm: 12, blur: 1, bits: 8 },
   },
   final: {
     shot: { width: 2560, height: 1440, tier: null, warm: 40, jpeg: 95, webp: 95 },
-    film: { width: 1920, height: 1080, fps: 60, crf: 15, preset: 'slow', tier: null, frameFormat: 'png', warm: 40 },
+    film: { width: 2560, height: 1440, fps: 30, crf: 15, preset: 'slow', tier: null, frameFormat: 'png', warm: 40, blur: 2, bits: 8 },
   },
 };
 

@@ -107,10 +107,15 @@ export function contactSheet(out = OUT) {
  · <a href="web/${s.name}.jpg">JPEG</a> · <a href="web/${s.name}.webp">WebP</a></small><br><code>?${escape(s.query)}</code></figcaption></figure>`;
   }).join('\n')}</div>`).join('\n');
   const films = existsSync(join(out, 'trailers')) ? readdirSync(join(out, 'trailers')).filter(f => f.endsWith('.mp4') || f.endsWith('.webm')) : [];
-  const videos = films.length ? `<h2>Trailers</h2><div class="grid">${films.map(f => `<figure><video controls preload="metadata" src="trailers/${f}"></video><figcaption><b>${escape(f)}</b> <small>${(statSync(join(out, 'trailers', f)).size / 1e6).toFixed(1)} MB</small></figcaption></figure>`).join('\n')}</div>` : '';
+  const videos = films.length ? `<h2>Films</h2><div class="grid films">${films.map(f => {
+    const base = f.replace(/\.[a-z0-9]+$/, ''), tf = join(out, 'trailers', `${base}.timings.json`);
+    const t = existsSync(tf) ? JSON.parse(readFileSync(tf, 'utf8')) : null, poster = existsSync(join(out, 'trailers', `${base}.jpg`)) ? ` poster="trailers/${base}.jpg"` : '';
+    const info = t ? `${t.seconds} s, ${t.width}x${t.height} at ${t.fps} fps${t.blur > 1 ? `, motion blur ${t.blur}` : ''}, made in ${Math.round(t.drawSeconds / 60)} min` : '';
+    return `<figure><video controls preload="metadata"${poster} src="trailers/${f}"></video><figcaption><b>${escape(base)}</b> <small>${info}${info ? ', ' : ''}${(statSync(join(out, 'trailers', f)).size / 1e6).toFixed(1)} MB</small></figcaption></figure>`;
+  }).join('\n')}</div>` : '';
   writeFileSync(join(out, 'index.html'), `<!doctype html><meta charset="utf-8"><title>FlightSim media</title>
 <style>body{font:15px system-ui,sans-serif;background:#10141a;color:#dde;margin:1.5rem}h1,h2{font-weight:500}h2{margin-top:2rem;text-transform:capitalize;border-bottom:1px solid #334}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:1rem}figure{margin:0;background:#181e27;border-radius:6px;overflow:hidden}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:1rem}.films{grid-template-columns:repeat(auto-fill,minmax(640px,1fr))}figure{margin:0;background:#181e27;border-radius:6px;overflow:hidden}
 img,video{width:100%;display:block;background:#000}figcaption{padding:.6rem .8rem}small{color:#99a}code{font-size:11px;color:#8a9;word-break:break-all}a{color:#8cf}</style>
 <h1>FlightSim hero pictures</h1><p>${shots.filter(s => existsSync(join(out, 'shots', `${s.name}.png`))).length} pictures. Click one for the lossless master. Made by <code>npm run media</code> (tools/media/README.md).</p>
 ${cards}

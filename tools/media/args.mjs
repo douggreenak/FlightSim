@@ -3,20 +3,23 @@ import { parseResolution } from './lib.mjs';
 
 export const HELP = `npm run media -- [options]
 
-  --only shots | trailer | NAME[,NAME]   what to make (default: everything). NAME is a shot name or a trailer name.
+  --only shots | trailer | NAME[,NAME]   what to make (default: everything: the screenshots, then ALL the films). NAME is a shot or a film name.
   --quality draft | final                 draft is quick and small (default final)
-  --res 2560x1440 | 1440p | 4k           picture size of the screenshots (films: 1080p, 4k or WxH)
+  --res 2560x1440 | 1440p | 4k           picture size of the screenshots and films (films default 2560x1440; 4k is 3840x2160)
   --dsf 2                                 device scale factor: draw at twice the detail on a window half the size
   --tier low|medium|normal|high           force one graphics tier (default: each shot's own, High for the masters)
-  --fps 30                                frame rate of the films
+  --fps 60                                frame rate of the films (default 30; draft 24)
+  --blur N                                motion blur: N sub-frames per film frame (180-degree shutter; 1 is off; default 2 final, 1 draft)
+  --bits 10                               10-bit colour (yuv420p10le; use with --codec h265)
+  --ambient                               add a synthesised ambient sound bed (no recorded audio)
+  --no-look                               skip the colour grade, vignette and grain (a flat render)
   --codec h264 | h265 | vp9               film codec (default h264)
   --music FILE                            add a soundtrack to the films (no audio by default)
   --segment NAME[,NAME]                   render only these segments of a film (a test clip)
   --limit SECONDS                         render only the first SECONDS of each film (for a test clip)
-  --pipe                                  send frames straight to ffmpeg, keeping none on disk (no resume)
   --keep-frames                           keep media/tmp frames after encoding
   --skip-existing                         keep screenshots already in media/out/shots (carry on after an interruption)
-  --list                                  list the shots and trailers and stop
+  --list                                  list the shots and the films (with their length) and stop
 `;
 
 export function parseArgs(argv) {
@@ -43,7 +46,10 @@ export function parseArgs(argv) {
     else if (a === '--music') o.music = need(i++, a);
     else if (a === '--segment') o.segments = need(i++, a).split(',');
     else if (a === '--limit') o.limit = +need(i++, a);
-    else if (a === '--pipe') o.pipe = true;
+    else if (a === '--blur') o.blur = Math.round(+need(i++, a));
+    else if (a === '--bits') o.bits = +need(i++, a);
+    else if (a === '--ambient') o.ambient = true;
+    else if (a === '--no-look') o.noLook = true;
     else if (a === '--keep-frames') o.keepFrames = true;
     else if (a === '--skip-existing') o.skipExisting = true;
     else if (a === '--list') o.list = true;
@@ -51,6 +57,9 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option ${a}\n\n${HELP}`);
   }
   if (o.dsf !== undefined && !(o.dsf >= 0.5 && o.dsf <= 4)) throw new Error('--dsf is between 0.5 and 4');
+  if (o.blur !== undefined && !(o.blur >= 1 && o.blur <= 8)) throw new Error('--blur is a whole number from 1 to 8');
+  if (o.bits !== undefined && ![8, 10].includes(o.bits)) throw new Error('--bits is 8 or 10');
+  if (o.fps !== undefined && !(o.fps >= 1 && o.fps <= 120)) throw new Error('--fps is between 1 and 120');
   if (o.tier !== undefined && !['low', 'medium', 'normal', 'high'].includes(o.tier)) throw new Error('--tier is low, medium, normal or high');
   if (o.codec !== undefined && !['h264', 'h265', 'vp9'].includes(o.codec)) throw new Error('--codec is h264, h265 or vp9');
   return o;
