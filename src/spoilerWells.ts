@@ -302,7 +302,7 @@ function materials(envMap: THREE.Texture | null) {
   // The gap is near black and drawn over the wing's skin (a little in front of it, as the skin there has the same height).
   const gap = new THREE.MeshBasicMaterial({ color: '#0b0d0a', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const well = make('#6f7f58', 0.95, 0.05, true);
-  const bed = make('#66774f', 0.95, 0.05, true);
+  const bed = make('#46553a', 0.95, 0.05, true);
   Object.assign(bed, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   return { bed, well, under: make('#b9bfc6', 0.6, 0.25, true), rod: make('#9aa0a6', 0.35, 0.85), gap };
 }
