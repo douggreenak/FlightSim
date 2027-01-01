@@ -17,7 +17,8 @@ import { asphalt, createAirports, lampRange, lampReach } from './terrain/airport
 import { type Moon, earthShadowBand, murkBrightness, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
-import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
+import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
+import { createGates, type GatesFile } from './terrain/gates';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
@@ -119,8 +120,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const campus = createCampus(local, terrain.heightAt, sceneryShadows);
   scene.add(campus.group);
   let campusList: CampusBuilding[] = [];
-  const fieldFai = createFai(local, terrain.heightAt, () => parkedJet(envMap));
+  const fieldFai = createFai(local, terrain.heightAt);
   scene.add(fieldFai.group);
+  // The gates: jet bridges, markings and the airliners at them, at Fairbanks and Anchorage. One airliner model, made once.
+  let jetModel: ReturnType<typeof parkedJet> | undefined;
+  const gates = createGates(local, terrain.heightAt, () => (jetModel ??= parkedJet(envMap)));
+  scene.add(gates.group);
+  /** The terminals drawn at the gates, which the town's plain boxes must leave out. */
+  let gateList: FaiBuilding[] = [];
   /** Its buildings, which the plain boxes of the town must leave out. */
   let faiList: FaiBuilding[] = [];
   /** Hangars and terminals of the other fields, which the town's plain boxes leave out as well. */
@@ -174,6 +181,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     buildings.clear();
     campus.clear();
     fieldFai.clear();
+    gates.clear();
     streets.clear();
     traffic.clear();
     landmarks.clear();
@@ -394,6 +402,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     buildings.update(p, towns);
     campus.update(p, towns);
     fieldFai.update(p, towns);
+    gates.update(p, towns);
     lampReach.value = lampRange((scene.fog as THREE.Fog).far);
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
@@ -723,6 +732,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     buildings.setConditions(ground, snow);
     campus.setConditions(ground, snow);
     fieldFai.setConditions(ground, snow);
+    gates.setConditions(ground, snow);
     runways.setBrightness(ground);
     runways.setSnow(snow);
     airfields.setSnow(snow);
@@ -773,6 +783,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     terrain.setDetail(DETAIL[name]);
     buildings.setLite(name === 'low');
     airfields.setLite(name === 'low');
+    gates.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
     towns = DETAIL[name].towns;
     const size = DETAIL[name].shadowSize;
@@ -815,7 +826,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Every list of buildings so far: the town mask and the trees' keep-out are made from all of them. */
   const town: Building[] = [];
   const loadBuildings = (list: Building[]) => {
-    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !withinAny(fieldList, b[0], b[1]) && !nearCampus(campusList, b[0], b[1])));
+    buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !withinAny(fieldList, b[0], b[1]) && !largelyWithin(gateList, b) && !nearCampus(campusList, b[0], b[1])));
     for (const b of list) town.push(b);
     terrain.setTown(town);
   };
@@ -892,7 +903,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
+  }, loadGates: (file: GatesFile) => {
+    gates.load(file);
+    gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
   }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
+    // The concourses and terminals drawn at the gates replace any box the map has under or against them.
+    const clash = (b: FaiBuilding) => withinAny(gateList, b.box[0], b.box[1]) || b.ring.some(([lat, lon]) => withinAny(gateList, lat, lon));
+    data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
     fieldList = data.fields.flatMap(f => f.buildings);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
   }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {

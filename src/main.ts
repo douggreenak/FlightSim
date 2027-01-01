@@ -20,6 +20,7 @@ import { createTouch } from './ui/touch';
 import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, fresh, interrupted, isChoice, NAMES, recall, seedTier, slowAdvice, startTier, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
 import { deviceHints } from './ui/device';
 import { DETAIL } from './terrain/tiles';
+import { standLatLon } from './terrain/gatePose';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
@@ -84,8 +85,8 @@ const readFile = async (path: string) => {
 
 async function main() {
   const assets = { moduleUrl, wasmUrl, readFile };
-  const [nav, apt, cessna, fixData, victor] = await Promise.all(
-    [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json'), json('data/airways.json')]);
+  const [nav, apt, cessna, fixData, victor, gateData] = await Promise.all(
+    [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json'), json('data/airways.json'), json('data/gates.json').catch(() => null)]);
   // The 737's flight model is loaded the first time it is chosen.
   const fdms: Partial<Record<Aircraft['id'], typeof cessna>> = { c172: cessna };
   let fdm = cessna, aircraft = AIRCRAFT.c172;
@@ -179,6 +180,37 @@ async function main() {
       groundElevFt: (threshold.elevFt ?? eielson.elevFt) + ((far.elevFt ?? eielson.elevFt) - (threshold.elevFt ?? eielson.elevFt)) * (0.17 / distanceNm(threshold, far)) }]);
     approach('ILS approach to Eielson runway 14, 8 miles out', 'I-EIL', threshold, eielson.elevFt);
   }
+  // Ted Stevens Anchorage International: two parallel runways and a crosswind one, its VOR on the field, and the
+  // ramp in front of the concourses. Runway ends and ILS courses come from the navigation data, as everywhere.
+  const anchorage = airports.find(a => a.id === 'ANC');
+  if (anchorage) {
+    const onRunway = (id: string, end: string, nm: number): { start: Start; threshold: LatLon } | null => {
+      const r = anchorage.runways.find(x => x.id === id);
+      const a = r?.ends.find(e => e.id === end), b = r?.ends.find(e => e.id !== end);
+      if (!r || !a || !b) return null;
+      const heading = bearingTrue(a, b), ea = a.elevFt ?? anchorage.elevFt, eb = b.elevFt ?? anchorage.elevFt;
+      return { threshold: a, start: { ...destination(a, heading, nm), headingTrue: heading, groundElevFt: ea + (eb - ea) * (nm / distanceNm(a, b)) } };
+    };
+    const ted = navaids.find(n => n.id === 'TED' && n.type.startsWith('VOR'));
+    for (const [id, end, label] of [['07R/25L', '07R', 'runway 07R'], ['15/33', '15', 'runway 15']]) {
+      const at = onRunway(id, end, 0.17);
+      if (!at) continue;
+      if (ted) localStation.set(at.start, ted);
+      starts.push([`Anchorage (PANC), ${label}`, at.start]);
+    }
+    // At a gate, nose toward the terminal: the aircraft stands where the bridge meets its front left door.
+    const gate = (gateData?.ANC as { gates: { ref: string; bridge: [number, number][]; head: number; start?: 1 }[] } | undefined)?.gates.find(g => g.start);
+    if (gate) {
+      const last = gate.bridge[gate.bridge.length - 1], spot = standLatLon({ lat: last[0], lon: last[1] }, gate.head);
+      const start: Start = { ...spot, headingTrue: gate.head, groundElevFt: 120 };
+      if (ted) localStation.set(start, ted);
+      starts.push([`Anchorage (PANC), at gate ${gate.ref}`, start]);
+    }
+    const final07 = onRunway('07R/25L', '07R', 0);
+    if (final07) approach('ILS approach to Anchorage runway 07R, 8 miles out', 'I-ANC', final07.threshold, anchorage.elevFt);
+    const final15 = onRunway('15/33', '15', 0);
+    if (final15) approach('ILS approach to Anchorage runway 15, 8 miles out', 'I-BSC', final15.threshold, anchorage.elevFt);
+  }
   // Other fields with a VOR close by, each on its longest runway, facing the way the first end does.
   for (const [name, id] of [['Nenana', 'ENN'], ['Delta Junction (Allen AAF)', 'BIG'], ['Fort Yukon', 'FYU'], ['Bettles', 'BTT']]) {
     const field = airports.find(a => a.id === id);
@@ -210,6 +242,7 @@ async function main() {
   if (link.aircraft && link.aircraft in AIRCRAFT) aircraftSelect.value = link.aircraft;
   // Scenery can arrive after the flight has started.
   // The airport first, so that the town's plain boxes can leave its buildings out.
+  if (gateData) scene.loadGates(gateData);
   json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
     .then(() => json('data/fields.json')).then(scene.loadFields).catch(e => console.warn('No models of the other fields', e))
     .then(() => json('data/campus.json')).then(scene.loadCampus).catch(e => console.warn('No campus model', e))
