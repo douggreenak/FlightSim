@@ -974,8 +974,8 @@ GROUPS['Wheels on the drawn runway'] = async t => {
   const settled = async () => {
     for (let i = 0; i < 120; i++) {
       const g = await ground();
-      // Not before the finest tile is on show: the first mesh up can be a coarser one (slow machines), which is not levelled alike.
-      if (g && g.drawn !== null && g.sim !== null && Math.abs(g.sim - g.drawn) < 0.1) return g;
+      // Not before the finest tile is on show: the first mesh up can be a coarser one (slow machines), which is not levelled alike, and the aircraft has settled from the published field elevation onto the ground.
+      if (g && g.drawn !== null && g.sim !== null && Math.abs(g.sim - g.drawn) < 0.1 && Math.abs(g.wheel - g.drawn) < 0.1) return g;
       await sleep(500);
     }
     return await ground();
