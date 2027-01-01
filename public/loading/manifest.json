@@ -1,0 +1,33 @@
+{
+ "_about": "The loading screen (src/loading.ts). Made by tools/loading-images.mjs. Drop loop.webm or loop.mp4 next to these and it plays instead of the stills.",
+ "slides": [
+  {
+   "file": "fairbanks-sunrise.webp",
+   "caption": "Fairbanks at sunrise"
+  },
+  {
+   "file": "denali-summer-10k.webp",
+   "caption": "Denali, 10,000 ft"
+  },
+  {
+   "file": "b737-final-dusk.webp",
+   "caption": "Final approach at dusk"
+  },
+  {
+   "file": "fairbanks-runway-cessna-summer.webp",
+   "caption": "Runway 02L, Fairbanks"
+  },
+  {
+   "file": "denali-alpenglow.webp",
+   "caption": "Alpenglow on the Alaska Range"
+  },
+  {
+   "file": "denali-winter-10k.webp",
+   "caption": "Denali in winter light"
+  },
+  {
+   "file": "aurora-kp9.webp",
+   "caption": "Northern lights over the Interior"
+  }
+ ]
+}

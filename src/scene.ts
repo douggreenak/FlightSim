@@ -912,6 +912,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** How much scenery is still loading. */
   const busy = () => expected + terrain.pending + (towns ? buildings.waiting + campus.waiting + airfields.waiting : 0) + (model.ready ? 0 : 1);
+  /** The same count in the parts the loading screen names: terrain tiles, the aircraft's model, and the rest of the scenery. */
+  const loadState = () => ({ terrain: terrain.pending, aircraft: model.ready, scenery: expected + (towns ? buildings.waiting + campus.waiting + airfields.waiting : 0) });
 
   /** Draws the flat instrument canvas onto the cockpit's instruments. */
   const instruments = (panel: HTMLCanvasElement, figures: string[]) => model.instruments(panel, figures);
@@ -934,7 +936,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const setFov = (deg: number | null) => { fovSetting = deg; sized = ''; };
   /** The cockpit's usual vertical field of view at this moment, degrees: what a lens of 1 shows. */
   const cockpitFov = () => viewFov('cockpit', camera.aspect);
-  return { project, cost, setDeckLights, setFov, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  return { project, cost, setDeckLights, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {

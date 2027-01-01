@@ -74,7 +74,7 @@ async function until(test, ms = 6000) {
   return s;
 }
 async function open(query = '') {
-  await send('Page.navigate', { url: `http://127.0.0.1:${browser.httpPort}/?quality=low&radios=all&${query}` });
+  await send('Page.navigate', { url: `http://127.0.0.1:${browser.httpPort}/?quality=low&radios=all&fastload=1&${query}` });
   await sleep(500);
   for (let i = 0; i < 200; i++) {
     await sleep(300);

@@ -6,10 +6,28 @@
   <title>FlightSim: VOR around Fairbanks</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9C%88%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/style.css">
+  <!--loading-script-->
 </head>
 <body>
   <canvas id="view"></canvas>
-  <div id="loading"><h1>Interior Alaska</h1><p id="loadingNote">Loading the flight model…</p><div class="bar"></div></div>
+  <div id="loading">
+    <div class="reel" aria-hidden="true"></div>
+    <div class="grade" aria-hidden="true"></div>
+    <div class="mark">FlightSim</div>
+    <div class="lower">
+      <div class="copy"><h1>Interior Alaska</h1><p id="loadingNote" role="status">Loading the flight model…</p></div>
+      <div class="side"><p id="loadingCaption"></p><p id="loadingTip"></p><p id="loadingSkip"></p></div>
+    </div>
+    <div class="foot">
+      <ol class="stages">
+        <li data-stage="model" class="active" style="flex:20">Flight model</li>
+        <li data-stage="terrain" class="wait" style="flex:30">Terrain</li>
+        <li data-stage="aircraft" class="wait" style="flex:20">Aircraft</li>
+        <li data-stage="scenery" class="wait" style="flex:30">Scenery</li>
+      </ol>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
   <script>
     // Should the simulator's own script never arrive, say so instead of waiting for ever.
     setTimeout(function () {
@@ -176,6 +194,7 @@
       if (!note) return;
       note.textContent = 'The simulator could not start: ' + (e.reason?.message ?? e.message ?? 'unknown error') + '. It needs a current browser with WebGL turned on.';
       document.querySelector('#loading .bar').remove();
+      document.getElementById('loading').classList.add('failed');
     });
   </script>
   <script type="module" src="./src/main.ts"></script>

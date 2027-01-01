@@ -64,6 +64,7 @@ import { createRadios } from './ui/radios';
 import { createMapBase } from './ui/mapBase';
 import { decodeRoads } from './terrain/roads';
 import { createRadioTabs } from './ui/radioTabs';
+import { loading as loadScreen } from './loading';
 
 /** The date of the navigation data as a flight management computer writes it: 24DEC26. */
 const cycleText = (iso: string) => {
@@ -87,6 +88,7 @@ async function main() {
   const assets = { moduleUrl, wasmUrl, readFile };
   const [nav, apt, cessna, fixData, victor, gateData] = await Promise.all(
     [json('data/navaids.json'), json('data/airports.json'), createFdm(assets), json('data/fixes.json'), json('data/airways.json'), json('data/gates.json').catch(() => null)]);
+  loadScreen.report({ model: true });
   // The 737's flight model is loaded the first time it is chosen.
   const fdms: Partial<Record<Aircraft['id'], typeof cessna>> = { c172: cessna };
   let fdm = cessna, aircraft = AIRCRAFT.c172;
@@ -747,19 +749,17 @@ async function main() {
     button.disabled = mapLocked;
     button.title = mapLocked ? 'This challenge is flown without the map. It comes back when you finish.' : '';
   };
-  $('loadingNote').textContent = 'Loading the aircraft and Fairbanks…';
   showTraining();
   await restart();
-  // The loading screen stays until the first scenery is in, or long enough that a slow line shows what it has.
-  let covered: HTMLElement | null = $('loading');
-  const uncover = () => {
-    const screen = covered;
-    if (!screen) return;
-    covered = null;
-    screen.classList.add('gone');
-    setTimeout(() => screen.remove(), 700);
+  // The loading screen stays until the first scenery is in (it shows Ready for a moment, and goes at a key or a click), or
+  // long enough that a slow line shows what it has.
+  let covered = true;
+  const uncover = (now = false) => {
+    if (!covered) return;
+    covered = false;
+    loadScreen.finish(now);
   };
-  setTimeout(uncover, 20000);
+  setTimeout(() => uncover(true), 20000);
 
   const toggleMap = () => setMap(!!$('map').hidden);
   // A phone starts with a clear view: the map and, held sideways, the radios wait to be asked for.
@@ -1598,7 +1598,10 @@ async function main() {
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
       systems: sys && { engines: sys.engines.map(e => e.state), apuRpm: Math.round(sys.apu.rpm), main: sys.power.main, standby: sys.power.standby, lamps: sys.power.lamps, ac: sys.buses.ac, battery: Math.round(sys.battery.pct), pumps: sys.switches.pumps, hyd: sys.hyd.map(Math.round) },
       lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, gs: s.groundKts, steerDeg: s.steerDeg, yawRate: s.yawRate, pitch: s.pitch, roll: s.roll, wreck, crashes, notice: !crashNotice.hidden, afterCrash: afterCrash.value, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
-    if (scene.busy() === 0) uncover();
+    if (covered) {
+      loadScreen.report(scene.loadState());
+      if (scene.busy() === 0) uncover();
+    }
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;
     drawMap(map, navaids, watched, watched.headingTrue, track, radius, gpsBox.gps.route, tuned.map(t => (t.mystery ? { obs: t.obs } : t)), airports,
@@ -1638,6 +1641,7 @@ main().catch(e => {
   // Still behind the loading screen, the message has to go on it.
   const note = document.getElementById('loadingNote');
   if (!note) return void ($('status').textContent = words);
+  loadScreen.fail();
   note.textContent = `${words}. Try reloading the page. It needs a recent browser with WebGL, and every file of the site uploaded.`;
   document.querySelector('#loading .bar')?.remove();
 });
