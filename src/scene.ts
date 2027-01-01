@@ -11,11 +11,12 @@ import { createAtmosphere, createReflections, createSkyDome, createStars, readSt
 import { auroraFor, DEFAULT_KP, fieldLean, moonWash } from './aurora';
 import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
+import { cloudAmbient, nearestTown, type CloudAmbient } from './cloudLight';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange } from './terrain/airport';
 import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
-import { type Moon, earthShadowBand, murkBrightness, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
+import { type Moon, earthShadowBand, murkBrightness, murkPockets, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
@@ -78,6 +79,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   // World axes in metres: x east, y up, z south, relative to the origin.
   let origin: LatLon = { lat: 64.815, lon: -147.856 };
+  /** Where the nearest town's glare on the cloud was last worked out (see townGlare). */
+  let townLooked: LatLon | null = null;
   const local = (p: LatLon) => {
     const d = distanceNm(origin, p) * M_PER_NM, b = (bearingTrue(origin, p) * Math.PI) / 180;
     return new THREE.Vector3(d * Math.sin(b), 0, -d * Math.cos(b));
@@ -184,6 +187,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
+    townLooked = null;
     terrain.clear();
     grass.clear();
     buildings.clear();
@@ -366,7 +370,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     deckSeen = seen;
     model.deck.show(seen);
     model.animate(motion, inside);
-    weather(pos, p.altFt);
+    weather(pos, p.altFt, p);
     dome.position.copy(camera.position);
     const reach = inside ? 1.8 : model.chase[0];
     const view3 = sun.shadow.camera;
@@ -540,17 +544,34 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** Every layer in the sky, the main one first. */
   const skyLayers = () => [cloud, ...above.map(l => l.cloud)].filter((c): c is Cloud => !!c);
 
-  /** Each layer is lit by the sun as it is seen at that height: gold and red at dusk, long after the ground is dark. */
+  /** Each layer is lit by the sun as it is seen at that height: gold and red at dusk, long after the ground is dark; its shade by the sky, moon and towns. */
   function lightClouds() {
     const light = (c: Cloud | null) => {
       const { colour, strength } = cloudSunlight(sunElevation, ((c?.baseFt ?? 0) + (c?.topFt ?? 0)) * 0.5 * M_PER_FT);
-      return new THREE.Color().setRGB(colour[0] * strength, colour[1] * strength, colour[2] * strength, THREE.SRGBColorSpace);
+      return {
+        sun: new THREE.Color().setRGB(colour[0] * strength, colour[1] * strength, colour[2] * strength, THREE.SRGBColorSpace),
+        ambient: cloudAmbient(sunElevation, colour, strength, moonLitNow, moonElevationNow),
+      };
     };
-    deck.setLight(light(cloud));
-    cumulus.setLight(light(cloud), fullClouds);
-    for (const layer of above) {
-      layer.deck.setLight(light(layer.cloud));
-      layer.cumulus.setLight(light(layer.cloud), fullClouds);
+    const set = (c: Cloud | null, deckSheet: { setLight: (colour: THREE.Color, full?: boolean, ambient?: CloudAmbient) => unknown }, heaps: { setLight: (colour: THREE.Color, full?: boolean, ambient?: CloudAmbient) => unknown }) => {
+      const { sun: colour, ambient } = light(c);
+      deckSheet.setLight(colour, fullClouds, ambient);
+      heaps.setLight(colour, fullClouds, ambient);
+    };
+    townLooked = null;
+    set(cloud, deck, cumulus);
+    for (const layer of above) set(layer.cloud, layer.deck, layer.cumulus);
+  }
+
+  /** The glare of the nearest town on cloud above it: none by day, growing as the sun sinks below about 6 degrees. */
+  function townGlare(p: LatLon, at: THREE.Vector3) {
+    if (townLooked && distanceNm(townLooked, p) < 0.5) return;
+    townLooked = { lat: p.lat, lon: p.lon };
+    const t = nearestTown(p), dark = 1 - Math.max(0, Math.min(1, (sunElevation + 12) / 8));
+    const sheets = [[deck, cumulus], ...above.map(l => [l.deck, l.cumulus] as const)] as const;
+    for (const [d, c] of sheets) {
+      if (t) { d.setTown(at.x + t.east, at.z - t.north, t.reach, dark * t.strength); c.setTown(at.x + t.east, at.z - t.north, t.reach, dark * t.strength); }
+      else { d.setTown(0, 0, 1, 0); c.setTown(0, 0, 1, 0); }
     }
   }
 
@@ -591,13 +612,18 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0, puffMurk = 0, puffMurkAt = 0;
   /** What the sun and sky would light the aircraft with in clear air. */
   let lighting = { hemisphere: 1.7, sun: 1.2 }, reflectedDull = 0;
-  function weather(at: THREE.Vector3, altFt: number) {
+  function weather(at: THREE.Vector3, altFt: number, where: LatLon) {
+    townGlare(where, at);
     const layers = skyLayers();
     // Inside a heap of cumulus the view fills with its murk, eased in and out as the aircraft passes through the puffs.
     const nowMs = performance.now(), heapped = Math.max(cumulus.density(at, (cloud?.baseFt ?? 0) * M_PER_FT), ...above.map(l => l.cumulus.density(at, (l.cloud?.baseFt ?? 0) * M_PER_FT)));
     puffMurk += (heapped - puffMurk) * (1 - Math.exp(-Math.min(0.25, (nowMs - puffMurkAt) / 1000) / 0.45));
     puffMurkAt = nowMs;
-    const visible = Math.min(visibilityInCloud(cloud, altFt, clearSm), ...above.map(l => visibilityInCloud(l.cloud, altFt, clearSm)), clearSm * Math.pow(0.08 / clearSm, puffMurk * 0.95)), far = visible * 1609;
+    let visible = Math.min(visibilityInCloud(cloud, altFt, clearSm), ...above.map(l => visibilityInCloud(l.cloud, altFt, clearSm)), clearSm * Math.pow(0.08 / clearSm, puffMurk * 0.95));
+    // Inside cloud there are large pockets of denser and thinner murk (murkPockets): the view thickens and thins as the aircraft flies through them.
+    const pocket = murkPockets(at.x, at.y, at.z);
+    if (visible < clearSm) visible = Math.min(clearSm, visible * (1 + (0.5 - pocket) * 0.8));
+    const far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
     fog.near = Math.min(4500, far * 0.1);
     fog.far = Math.min(58000, far);
@@ -605,7 +631,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const thick = visible < clearSm ? Math.min(1, Math.log(clearSm / visible) / Math.log(clearSm / 0.3)) : 0;
     // The murk inside a layer is darker near its base, brighter near its top, and patchy.
     const murkLight = layers.reduce((product, c) => product * murkBrightness(c, altFt, performance.now() / 1000), 1);
-    const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1) * (1 + (murkLight - 1) * thick));
+    const pocketLight = 1 + (0.5 - pocket) * 0.32 * thick;
+    const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1) * (1 + (murkLight - 1) * thick) * pocketLight);
     // How far under an overcast the aircraft is: 1 below the tops, easing to 0 over the top few hundred feet on the way out.
     const under = Math.max(0, ...layers.map(c => underCloud(c, altFt)));
     // How far up its layer the aircraft is: the murk glows where the sun shows through the thinner top.
@@ -619,6 +646,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       // The physical sky: haze is already in its colours, so only cloud and murk grey it.
       const murk = Math.max(thick, under);
       air.skyDull.value = murk;
+      air.skyGap.value = (1 - Math.max(0, Math.min(1, (sunElevation - 2) / 8))) * under * (1 - thick);
       air.horizon.value.copy(sky.horizon).lerp(grey, Math.max(thick, 0.8 * under));
       air.zenith.value.copy(sky.zenith).lerp(air.horizon.value, Math.max(thick, 0.85 * under));
       // Ice fog, inversion haze and the murk inside cloud, which the baked table does not hold.

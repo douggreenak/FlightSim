@@ -66,6 +66,8 @@ export function createAtmosphere() {
     skyBake: { value: null as THREE.Texture | null },
     /** How much cloud or murk hides the sky, 0 to 1 (haze is already in the physical sky). */
     skyDull: { value: 0 },
+    /** 0 to 1: under an overcast with the sun low, the clear gap at the horizon keeps the sky's own glow, fading up into the grey (no straight edge). */
+    skyGap: { value: 0 },
     /** How bright the sun's disc is, less in smoke. */
     sunDisc: { value: 1 },
     /** Inside a cloud layer: 0 in clear air to 1 near the layer's top, where the sun shows through as a soft glow in the murk. */
@@ -143,7 +145,7 @@ export function createSkyDome(air: Atmosphere) {
       }`,
     fragmentShader: `
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc, murkGlow, skyDetail, milkyOn, moonMapOn, starShow;
+      uniform float daylight, dull, aurora, lutOn, exposure, skyDull, skyGap, sunDisc, murkGlow, skyDetail, milkyOn, moonMapOn, starShow;
       uniform vec3 auroraAt;
       uniform vec2 twilightBand;
       uniform mat3 skyTurn;
@@ -180,7 +182,8 @@ export function createSkyDome(air: Atmosphere) {
           float lit = smoothstep(-0.30, -0.18, sunDir.y);
           colour = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
           // Under cloud or inside it the sky is the grey of the murk.
-          colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull);
+          // (Under an overcast at dusk the clear gap at the horizon keeps its glow, and greys over the first few degrees: no ruler-straight edge to the orange band.)
+          colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull * (1.0 - 0.85 * skyGap * (1.0 - smoothstep(0.0, 0.13, d.y))));
           // After sunset: the Earth's own shadow rises in the east as a blue-grey segment centred opposite the sun, with the pink belt of Venus above it.
           if (twilightBand.x > 0.0 && d.y > -0.02) {
             float angle = degrees(acos(clamp(dot(d, -sunDir), -1.0, 1.0))), radius = twilightBand.y;
@@ -198,7 +201,7 @@ export function createSkyDome(air: Atmosphere) {
           colour += sunColor * clear * above * hazy * skyDetail * (pow(near, 400.0) * 0.55 + pow(near, 64.0) * 0.07 + pow(near, 12.0) * 0.016) * (0.6 + 0.4 * smoothstep(-0.02, 0.2, d.y));
           // Inside cloud the sun is a bright smear in the murk, and the ceiling is brighter above than at the horizon (which stays exactly the fog's colour, so that no seam shows).
           float murkUp = smoothstep(0.0, 0.35, d.y);
-          colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.5 * pow(near, 14.0)) * min(daylight * 1.5, 1.0);
+          colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.2 * pow(near, 2.5) + 0.5 * pow(near, 14.0)) * min(daylight * 1.5, 1.0);
           // Ice fog or haze trapped near the ground, seen from inside it or from above.
           float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + d.y * 60000.0, 60000.0);
           if (od > 0.0) colour = mix(aerTint * (1.0 + 0.9 * pow(near, 8.0)), colour, exp(-od));
@@ -214,6 +217,9 @@ export function createSkyDome(air: Atmosphere) {
           vec4 baked = bakedSky(d);
           // Thin high cloud, lit by the sun and the sky.
           vec3 lit = mix(horizon * 1.15, sunColor * 1.05, 0.55 * smoothstep(0.1, 0.5, daylight)) * max(daylight, 0.03) + sunColor * pow(near, 6.0) * 0.35 * daylight;
+          // At night the veil is grey-blue, lit by the stars and the moon (as the cloud sprites are, cloudLight.ts), not the tan of the far land's horizon colour.
+          float nightVeil = 1.0 - smoothstep(-0.2, -0.08, sunDir.y);
+          lit = mix(lit, vec3(0.02, 0.027, 0.05) + vec3(0.05, 0.06, 0.09) * moonLit * smoothstep(-0.03, 0.4, moonDir.y), nightVeil);
           colour = mix(colour, lit, baked.a * clear * 0.6);
         }
         // Kept a warm yellow-orange when low, rather than blown out to white.

@@ -157,6 +157,18 @@ export function murkBrightness(cloud: Cloud | null, altFt: number, t: number): n
   return 1 + ((0.78 + 0.34 * high ** 1.5) * patches - 1) * depth;
 }
 
+/**
+ * Large pockets of thicker and thinner cloud inside a layer, 0 (thin, bright) to 1 (dense, dark), from the aircraft's place (metres, scene axes)
+ * alone: a few hundred metres to a kilometre across, so flying on, the murk thickens and thins in slow waves and a climb passes through
+ * sheets of it. Smooth, no texture, stored nowhere.
+ */
+export function murkPockets(x: number, y: number, z: number): number {
+  const a = Math.sin(x / 610 + 1.9 * Math.sin(z / 930 + 0.4) + y / 400);
+  const b = Math.sin(z / 470 - x / 1300 + y / 150 + 2.1);
+  const c = Math.sin((x + z) / 240 + y / 95 + 0.7 * Math.sin(x / 700));
+  return Math.max(0, Math.min(1, 0.5 + 0.27 * a + 0.2 * b + 0.1 * c));
+}
+
 /** How much of the sun's direct light reaches the aircraft: all in clear air, nearly none under overcast or in cloud (dull 1). */
 export const sunlight = (dull: number) => 1 - 0.92 * Math.max(0, Math.min(1, dull));
 

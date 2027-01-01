@@ -1155,8 +1155,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec2 under = vAt.xz + sunDir.xz * ((cloudBase + 150.0 - vAt.y) / max(sunDir.y, 0.18));
         vec2 at = (under - cloudArea.xy) / cloudArea.z;
         float edge = smoothstep(0.0, 0.1, min(min(at.x, at.y), min(1.0 - at.x, 1.0 - at.y)));
-        float covered = smoothstep(0.08, 0.6, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull);
-        land *= mix(vec3(1.0), vec3(0.34, 0.41, 0.58), covered);
+        float covered = smoothstep(0.05, 0.45, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull) * smoothstep(0.05, 0.14, sunDir.y);
+        land *= mix(vec3(1.0), vec3(0.3, 0.37, 0.55), covered);
       }
       // After rain the ground is darker, and slush on melting snow is greyer (wet.ts).
       land *= 1.0 - wetFilm * (0.16 * (1.0 - snow) + 0.1 * snow) * (1.0 - wet);

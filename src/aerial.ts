@@ -131,7 +131,8 @@ const PARS_FRAGMENT = /* glsl */ `
       S = mix(S, S * vec3(1.4, 0.9, 0.98), belt * kb * 0.6);
     }
     // Ice fog, inversion haze and cloud, in metres.
-    float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * dist;
+    // Inside cloud the aircraft itself fades toward the murk too: what is a few metres away is seen through 26 m of cloud more than it is (not the cockpit, within a few metres of the eye), so a close aircraft is half lost in it, not fully lit.
+    float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * (dist + 26.0 * smoothstep(0.0, 0.004, aerLayer.w) * smoothstep(2.5, 7.0, dist));
     if (od > 0.0) {
       float tl = exp(-od);
       vec3 tint = aerTint * (1.0 + 0.9 * pow(max(dot(dir, aerSun), 0.0), 8.0));
