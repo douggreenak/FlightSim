@@ -168,3 +168,15 @@ describe('the shore field', () => {
     expect(metres(bytes[31 * 32 + 5])).toBeLessThan(0);
   });
 });
+
+describe('which tiles the water touches', () => {
+  it('counts a tile that a body reaches, and not one beside it', () => {
+    const water = createWater();
+    // A small lake in the Fairbanks area (lat, lon pairs).
+    water.load([[[64.8, -147.9, 64.8, -147.8, 64.9, -147.8, 64.9, -147.9]]]);
+    const at = (lat: number, lon: number, z: number) => { const p = tileXY({ lat, lon }, z); return { z, x: Math.floor(p.x), y: Math.floor(p.y) }; };
+    expect(water.touches(at(64.85, -147.85, 12))).toBe(true);
+    expect(water.touches(at(64.3, -147.85, 12))).toBe(false);
+    expect(water.touches(at(64.85, -146.5, 12))).toBe(false);
+  });
+});

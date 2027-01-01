@@ -316,6 +316,13 @@ export function createWater() {
       }
       return false;
     },
+    /** Whether any mapped water reaches into the tile (its box, so a few tiles that only have a body's corner are counted too). */
+    touches(tile: Tile): boolean {
+      const lon = (x: number) => (x / 2 ** tile.z) * 360 - 180;
+      const lat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** tile.z))) * 180) / Math.PI;
+      const north = lat(tile.y), south = lat(tile.y + 1), west = lon(tile.x), east = lon(tile.x + 1);
+      return bodies.some(b => b.n > south && b.s < north && b.e > west && b.w < east);
+    },
     /** Red for water, green where built up and blue for roads, north at the top; null for none of them. */
     mask(tile: Tile): OffscreenCanvas | null {
       const lon = (x: number) => (x / 2 ** tile.z) * 360 - 180;

@@ -156,9 +156,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
             c = mix(c, c * vec3(1.4, 0.9, 0.98), belt * k * 0.6);
           }
           c += sunColor * (1.0 - skyDull) * above * (pow(near, 64.0) * 0.07 + pow(near, 12.0) * 0.016);
-          // In twilight the mirror takes some of the colour out of the glow (its brightness is the sky's, its saturation a little less):
-          // a lake is not painted in the sunset's own orange and pink.
-          c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.3 * (1.0 - smoothstep(-0.08, 0.12, sunDir.y)));
+          // In twilight the mirror keeps the sky's brightness and a third of its colour, cooled: a lake is steel-blue glass under the glow, not
+          // painted in the sunset's own orange and pink (the eye sees little colour in the dusk, as on the land).
+          c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * vec3(0.8, 0.92, 1.2), 0.65 * (1.0 - smoothstep(-0.08, 0.12, sunDir.y)));
         } else {
           c = mix(horizon, zenith, pow(up, 0.55)) + sunColor * (1.0 - dull) * above * pow(near, 8.0) * 0.12;
         }
@@ -1445,7 +1445,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
       // Distance to the mapped shore, for the shoals and the bank (water.ts, shoreField): only where the tile has water.
       let shoreTex = noShore;
-      if (outline) {
+      if (outline && water.touches(t)) {
         const mask = outline.getContext('2d')!.getImageData(0, 0, outline.width, outline.height).data, red = new Uint8Array(outline.width * outline.height);
         for (let i = 0; i < red.length; i++) red[i] = mask[i * 4];
         const bytes = shoreField(red, outline.width, tileWidthM(t));
