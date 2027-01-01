@@ -963,3 +963,45 @@ GROUPS['Aircraft paint'] = async t => {
   await sleep(1500);
   check('the 737 has one paint, so no choice is shown', await run("document.getElementById('livery').hidden"));
 };
+
+/**
+ * The aircraft must stand on the ground that is drawn: the wheels at the height of the terrain mesh (a ray cut through the mesh on
+ * show, see `probe=1` in src/ui/link.ts) and the eye a real height above it, on the Fairbanks runway and on another runway, in both aircraft.
+ */
+GROUPS['Wheels on the drawn runway'] = async t => {
+  const { open, run, check, sleep, key, until } = t;
+  const ground = async () => JSON.parse((await run('document.body.dataset.ground')) || 'null');
+  const settled = async () => {
+    for (let i = 0; i < 120; i++) {
+      const g = await ground();
+      if (g && g.drawn !== null && g.sim !== null) return g;
+      await sleep(500);
+    }
+    return await ground();
+  };
+  const places = [
+    ['Fairbanks 02L', 'lat=64.80365&lon=-147.88401&hdg=38&elev=435.7'],
+    ['Merrill Field 17', 'lat=61.21532&lon=-149.85251&hdg=180&elev=130.8'],
+    ['Bettles gravel strip', 'lat=66.90866&lon=-151.53754&hdg=32&elev=635.9'],
+  ];
+  for (const [plane, id, eyeAbove] of [['Cessna', 'c172', [1.4, 2.0]], ['737', 'b738max', [3.2, 4.2]]]) {
+    for (const [where, link] of places) {
+      if (id === 'b738max' && where !== 'Fairbanks 02L') continue;
+      await open(`aircraft=${id}&probe=1&${link}`);
+      const g = await settled();
+      check(`${plane} at ${where}: the ground under it is drawn`, !!g && g.drawn !== null, g);
+      if (!g || g.drawn === null) continue;
+      check(`${plane} at ${where}: the wheels rest on the drawn ground`, Math.abs(g.wheel - g.drawn) < 0.12, [g.wheel, g.drawn]);
+      check(`${plane} at ${where}: the flight model's ground is the drawn ground`, Math.abs(g.sim - g.drawn) < 0.15, [g.sim, g.drawn]);
+      check(`${plane} at ${where}: the eye is ${eyeAbove[0]} to ${eyeAbove[1]} m over the ground`, g.eye - g.drawn > eyeAbove[0] && g.eye - g.drawn < eyeAbove[1], g.eye - g.drawn);
+    }
+  }
+  // After rolling down the runway the same must hold.
+  await open('aircraft=c172&probe=1&lat=64.80365&lon=-147.88401&hdg=38&elev=435.7');
+  await settled();
+  await key('KeyR', 4000);
+  const s = await until(x => x.ias > 25, 20000);
+  await sleep(600);
+  const g = await ground();
+  check('Cessna rolling on the Fairbanks runway: the wheels stay on the drawn ground', !!g && g.drawn !== null && Math.abs(g.wheel - g.drawn) < 0.3, [s.ias, g]);
+};

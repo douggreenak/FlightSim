@@ -3,6 +3,7 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import type { Airport } from '../scene';
 import { noiseField } from './noise';
 import { lampLit, type Atmosphere } from '../atmosphere';
+import { PAVE } from './pavement';
 import { remainingBoards, remainingBoardsBack } from './signage';
 
 const M_PER_FT = 0.3048;
@@ -299,7 +300,7 @@ function ridge(point: Place, from: number, to: number, side: number, inner: numb
   const positions: number[] = [], colours: number[] = [], index: number[] = [];
   for (const m of [from, to]) {
     for (const [f, h, shade] of profile) {
-      const p = point(m, side * (inner + (outer - inner) * f), 0.34 + height * h);
+      const p = point(m, side * (inner + (outer - inner) * f), PAVE.berm + height * h);
       positions.push(p.x, p.y, p.z);
       colours.push(shade * 0.93, shade * 0.96, shade);
     }
@@ -447,7 +448,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const loose = isLoose(r.surface);
           if (!loose) {
             // Paved shoulders, then the runway itself with the texture repeating every 24 m.
-            const shoulder = patches(point, 0.34);
+            const shoulder = patches(point, PAVE.shoulder);
             shoulder.add(-half - 5, half + 5, -40, length + 40, [0, 0, (width + 10) / 24, (length + 80) / 24]);
             // Lighter and browner than the runway: the gravel edge.
             surface(shoulder.geometry(), tarmac, { color: new THREE.Color(2.3, 2.1, 1.75) });
@@ -459,18 +460,18 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             bank.visible = snow > 0.9;
             berms.push(bank);
           }
-          const paved = patches(point, 0.4);
+          const paved = patches(point, PAVE.runway);
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
           // Gravel and dirt strips are a plain, tan surface; grass ones take on green.
           surface(paved.geometry(), loose ? rough : tarmac, loose ? { color: r.surface === 'turf' ? new THREE.Color(0.95, 1.1, 0.6) : new THREE.Color(1.3, 1.2, 1.0) } : {});
           // Snow left on the pavement: a sheet over it, thin in the cleared middle, thick toward the edges.
-          const sheet = patches(point, 0.415);
+          const sheet = patches(point, PAVE.sheet);
           sheet.add(-half, half, 0, length, [0, 0, 1, length / 60]);
           surface(sheet.geometry(), snowTexture, { transparent: true, depthWrite: false });
           sheets.push(group.children[group.children.length - 1] as THREE.Mesh);
           // Paint, numbers and rubber are for pavement.
           if (!loose) {
-            const worn = patches(point, 0.43), stripes = patches(point, 0.46);
+            const worn = patches(point, PAVE.worn), stripes = patches(point, PAVE.paint);
             const paint = {
               add: (x0: number, x1: number, m0: number, m1: number) => stripes.add(x0, x1, m0, m1, [x0 / 12, m0 / 12, x1 / 12, m1 / 12]),
             };
@@ -484,7 +485,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
               for (let i = 1; i <= (width > 40 ? 6 : 4); i++) for (const s of [-1, 1]) bar(s * (i * 3.5 - 1), 6, 1.8, 45);
               const digits = end.id.replace(/[LRCW]$/, ''), side = end.id.slice(digits.length);
               const write = (text: string, along: number, wide: number, tall: number) => {
-                const block = patches(point, 0.47);
+                const block = patches(point, PAVE.text);
                 if (e) block.add(wide / 2, -wide / 2, length - along, length - along - tall);
                 else block.add(-wide / 2, wide / 2, along, along + tall);
                 const map = lettering(text);

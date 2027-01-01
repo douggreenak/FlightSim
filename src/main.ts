@@ -1087,6 +1087,7 @@ async function main() {
   });
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials(), ...pedestalRadios(), ...switchDials()] : cessnaDials), scene.project);
 
+  let probeTick = 0;
   function frame(now: number) {
     if (loading) {
       requestAnimationFrame(frame);
@@ -1352,6 +1353,11 @@ async function main() {
     document.body.dataset.flight = [s.ias, s.aglFt, s.headingTrue, s.pitch, s.roll, s.onGround].map(v => Math.round(Number(v))).join(' ');
     document.body.dataset.cost = scene.cost() + (aircraft.jet ? `, 737 glass ${glassMs.toFixed(1)} ms per redraw (every ${GLASS_MS} ms)` : '');
     document.body.dataset.busy = String(scene.busy());
+    if (link.probe && probeTick++ % 15 === 0) {
+      // The ground the aircraft stands on against the ground that is drawn, and where the wheels and the eye are (metres above sea level).
+      const m = scene.cockpit(), wheel = s.altFt * 0.3048 + (m.wheels[0]?.[1] ?? 0);
+      document.body.dataset.ground = JSON.stringify({ sim: scene.heightAt(s), drawn: scene.drawnHeightAt(s), wheel, eye: s.altFt * 0.3048 + m.eye[1] + m.lift, agl: s.aglFt });
+    }
     // And lets them check what every control does (tools/controls.mjs).
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,

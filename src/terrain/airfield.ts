@@ -5,6 +5,7 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
 import { dwindle } from './airport';
+import { APRON_DROP_M, PAVE } from './pavement';
 import { frosted } from './airport';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
 import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
@@ -305,7 +306,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const [te, tn] = h.toward, ne = -tn, nn = te;
       const quad = (along: number, across0: number, across1: number) => {
         const corners = [[-0.15, across0], [0.15, across0], [-0.15, across1], [0.15, across1]].map(([a, x]) =>
-          offset(h.at, te * (along + a) + ne * x, tn * (along + a) + nn * x, 0.37));
+          offset(h.at, te * (along + a) + ne * x, tn * (along + a) + nn * x, PAVE.hold));
         if (corners.includes(null)) return void (failed = true);
         const k = shapes.line.p.length / 3;
         for (const v of corners as THREE.Vector3[]) { shapes.line.p.push(v.x, v.y, v.z); shapes.line.uv.push(v.x / 24, v.z / 24); }
@@ -377,7 +378,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const level = (p: [number, number]) => Math.max(0, ...tips.map(t => 1 - Math.min(1, Math.hypot(...metres(t.at, p)) / 25)));
       const points: THREE.Vector3[] = [], widen: number[] = [];
       for (const p of densify(path)) {
-        const at = ground(p, 0.3 + 0.1 * level(p)); // Rising to the runway's own level.
+        const at = ground(p, PAVE.taxiway + (PAVE.taxiwayAtRunway - PAVE.taxiway) * level(p)); // Rising to the runway's own level.
         if (!at) return undefined;
         points.push(at);
         widen.push(flare(p));
@@ -398,7 +399,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);
       if (!loose) {
-        strip('line', 0.22, 0.05, false);
+        strip('line', 0.22, PAVE.taxiLine, false);
         for (const h of holdPoints(joined.path, here)) holdShort(h, half, name);
         // Where this taxiway ends on a named one, say which way each goes.
         if (directions < 14) {
@@ -427,7 +428,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         const key = `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
         let k = corner.get(key);
         if (k === undefined) {
-          const at = ground([path[0][0] + p.y / M_PER_DEG, path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180))], 0.28);
+          const at = ground([path[0][0] + p.y / M_PER_DEG, path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180))], PAVE.apron);
           if (!at) return null;
           corner.set(key, (k = push(kind, at)));
         }
@@ -503,7 +504,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (baseAt({ lat, lon }) || random() > share) continue;
       // The airliners' gates at Fairbanks are no place to tie down a light aircraft.
       if (Math.hypot((lat - 64.8172) * M_PER_DEG, (lon + 147.868) * 47400) < 160) continue;
-      const at = ground([lat, lon], PARKED_HEIGHT);
+      const at = ground([lat, lon], PARKED_HEIGHT - APRON_DROP_M);
       if (!at) return undefined;
       // Noses point across the row; the model faces north.
       const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle + (random() - 0.5) * 0.08);
@@ -513,7 +514,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     // The bases have their own aircraft.
     const ramp: Record<Kind, THREE.Matrix4[]> = { fighter: [], tanker: [], helicopter: [] };
     for (const { spot, kind } of parkMilitary(spots, random)) {
-      const at = ground([spot.lat, spot.lon], 0.3);
+      const at = ground([spot.lat, spot.lon], PAVE.rest);
       if (!at) return undefined;
       const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spot.angle + (random() - 0.5) * 0.08);
       ramp[kind].push(new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)));
@@ -593,7 +594,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const copies = new THREE.InstancedMesh(geometry, material, rows.places.length);
       copies.instanceMatrix = rows.near;
       copies.boundingSphere = rows.far.boundingSphere;
-      const shadow = shadows.of(copies, PARKED_HEIGHT);
+      const shadow = shadows.of(copies, afloat ? PARKED_HEIGHT : PARKED_HEIGHT - APRON_DROP_M);
       for (const m of [copies, shadow]) {
         m.count = rows.close;
         m.userData.parked = true;

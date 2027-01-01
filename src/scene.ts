@@ -12,6 +12,7 @@ import { auroraFor, DEFAULT_KP } from './aurora';
 import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
+import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange, lampReach } from './terrain/airport';
 import { type Moon, murkBrightness, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
@@ -139,7 +140,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   });
   scene.add(navSites.group);
   // Other aeroplanes, once their model has arrived.
-  const pattern = createPattern(local, airports, PARKED_HEIGHT);
+  const pattern = createPattern(local, airports, PARKED_HEIGHT - APRON_DROP_M);
   scene.add(pattern.group);
   const precipitation = createPrecipitation();
   scene.add(precipitation.object);
@@ -250,7 +251,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model.group.quaternion.copy(turned);
     model.group.visible = view === 'outside' || view === 'flyby';
     model.cockpit.visible = inside;
-    model.cockpit.position.copy(pos);
+    // The flight deck stands above the flight model's reference point by the same height as the drawn body (the 737's).
+    const flightDeckAt = pos.clone().add(new THREE.Vector3(0, model.lift, 0).applyQuaternion(turned));
+    model.cockpit.position.copy(flightDeckAt);
     model.cockpit.quaternion.copy(turned);
     if (view === 'flyby') {
       flyby(p, pos, model.chase[0]);
@@ -266,7 +269,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       camera.position.copy(target).add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
       camera.lookAt(target);
     } else {
-      const eye = inside ? new THREE.Vector3(...model.eye) : new THREE.Vector3(0, model.eye[1] + 0.4, -1.5);
+      const eye = (inside ? new THREE.Vector3(...model.eye) : new THREE.Vector3(0, model.eye[1] + 0.4, -1.5)).add(new THREE.Vector3(0, model.lift, 0));
       camera.position.add(eye.applyQuaternion(turned));
       const glance = new THREE.Euler(look.pitch - (inside ? model.down : 0), look.yaw, 0, 'YXZ');
       camera.quaternion.copy(turned).multiply(new THREE.Quaternion().setFromEuler(glance));
@@ -282,11 +285,13 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       // Inside, the picture covers 3.6 m: a larger normal offset keeps the small curved switches from speckling.
       sun.shadow.normalBias = inside ? 0.03 : 0.02;
     }
-    sun.target.position.copy(pos);
-    sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(pos);
+    // Inside, the sun's shadow picture covers the flight deck, which is where the eye is.
+    const shaded = inside ? flightDeckAt : pos;
+    sun.target.position.copy(shaded);
+    sun.position.copy(air.sunDir.value).multiplyScalar(reach * 3).add(shaded);
     floods.forEach((lamp, i) => {
       const at = model.lamps[i];
-      if (at) lamp.position.copy(pos).add(new THREE.Vector3(...at.at).applyQuaternion(turned));
+      if (at) lamp.position.copy(flightDeckAt).add(new THREE.Vector3(...at.at).applyQuaternion(turned));
     });
     // The landing and taxi light comes on after dark, from the nose gear, aimed a little below the nose. It is left on in the
     // air (its pool thins out and is gone by 900 m, so it lights only what is near) and goes off in the high air.
@@ -789,5 +794,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The water reads the wind it is blown by: toward, not from, in the scene's axes (x east, z south).
     const toward = ((from + 180) * Math.PI) / 180, ms = kts * 0.5144;
     air.wind.value.set(Math.sin(toward) * ms, -Math.cos(toward) * ms);
-  }, setAurora, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, farHeightAt: terrain.farHeightAt, farHeightReady: terrain.farHeightReady, mapHeightAt: terrain.mapHeightAt };
+  }, setAurora, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, drawnHeightAt: terrain.drawnHeightAt, farHeightAt: terrain.farHeightAt, farHeightReady: terrain.farHeightReady, mapHeightAt: terrain.mapHeightAt };
 }

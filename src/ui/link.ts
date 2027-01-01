@@ -41,6 +41,8 @@ export function readLink(search: string) {
     coldStage: (['battery', 'apu'] as const).find(v => v === q.get('cold')) ?? null,
     /** Lights every overhead annunciator and opens the systems page of the engine display, to look at them: lamps=all, eicas=sys */
     eicas: q.get('eicas') === 'sys',
+    /** Reports the ground as drawn against the ground the aircraft stands on, in the page's data (a test and screenshot aid): probe=1 */
+    probe: q.has('probe'),
     view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
     /** radios=all lays every radio out at once in the cockpit view, as before the folding bar (the browser tests rely on it). */
     allRadios: q.get('radios') === 'all',

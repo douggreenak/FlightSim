@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ParkedJet } from '../aircraft3d';
 import { distanceNm, type LatLon } from '../nav/geo';
+import { APRON_DROP_M } from './pavement';
 
 /** Fairbanks International as built: tools/import_fai.py, from OpenStreetMap outlines. */
 export interface FaiBuilding {
@@ -135,7 +136,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     for (const i of terminal_.occupied ?? []) {
       const [lat, lon] = terminal_.bridges[i][terminal_.bridges[i].length - 1];
       const plane = i === terminal_.occupied![0] ? jets.group : jets.group.clone();
-      plane.position.copy(local({ lat, lon })).addScaledVector(nose, -13).addScaledVector(left, -3.4).setY(y + jets.height + 0.45);
+      plane.position.copy(local({ lat, lon })).addScaledVector(nose, -13).addScaledVector(left, -3.4).setY(y + jets.height + 0.45 - APRON_DROP_M);
       plane.rotation.set(0, Math.atan2(-nose.x, -nose.z), 0);
       gates.add(plane);
     }

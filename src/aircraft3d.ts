@@ -849,6 +849,11 @@ export interface Aircraft3D {
   /** The pilot's eye within the cockpit, and how far down it naturally looks. */
   eye: [number, number, number];
   down: number;
+  /**
+   * Metres the flight deck and the eye stand above the flight model's own reference point (its centre of gravity). The 737's
+   * body is raised by this much so that its wheels meet the ground the flight model finds; the flight deck must rise with it.
+   */
+  lift: number;
   /** Where the tyres touch the ground, as the aircraft stands: for the shadow's contact spots. */
   wheels: [number, number, number][];
   /** Height in metres over the ground at which the contact shadow under the aircraft has faded out: more for a big aircraft. */
@@ -1092,7 +1097,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   ];
 
   const aircraft: Aircraft3D = {
-    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13],
+    group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13], lift: 0,
     // A little wider and less tilted down than the 737's, so that the windscreen pillar and the header frame the forward view.
     down: 0.14, lens: 1.1, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
@@ -1619,10 +1624,15 @@ function jetFinish(info: MaterialInfo, number: number): [number, number] | undef
   return [0.03, 0.65];
 }
 
+/** How far the 737's drawn body (and so its flight deck) is raised over the flight model's reference point: the model's wheels are 3.29 m below its origin, the flight model's 1.1 m. */
+export const BODY_LIFT_M = 2.19;
+/** Where the 737 model's wheels touch, metres below its own origin. */
+export const JET_MODEL_WHEELS_M = 3.29;
+
 function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), body = new THREE.Group(), cockpit = new THREE.Group();
   // The model's wheels are 3.29 m below its origin; the flight model's are 1.1 m.
-  body.position.y = 2.19;
+  body.position.y = BODY_LIFT_M;
   group.add(body);
   let outside: Loaded | undefined, inside: Loaded | undefined;
   let darkness = 0, murkiness = 0;
@@ -1781,7 +1791,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const aircraft: Aircraft3D = {
     // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
-    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], down: 0.27, lens: 0.92, ready: false,
+    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, down: 0.27, lens: 0.92, ready: false,
     // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],

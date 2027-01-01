@@ -35,7 +35,7 @@ interface Planted { stand: Stand; tile: Tile }
 interface Node { span?: number; mesh?: THREE.Mesh; stands?: Planted[]; built?: number; loading?: boolean; failed?: number; used: number }
 
 /** Streams textured terrain around the aircraft, finer when closer. */
-export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
+export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number, spacingM?: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
   cutBack: (p: LatLon) => boolean = () => false, sunShadow: Record<string, { value: unknown }> = {}) {
   const group = new THREE.Group();
   const elevation = createElevation();
@@ -1329,7 +1329,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           const skirt = i === 0 || j === 0 || i === side - 1 || j === side - 1;
           const u = Math.max(0, Math.min(1, (i - 1) / SEGMENTS)), v = Math.max(0, Math.min(1, (j - 1) / SEGMENTS));
           const p = tilePoint(t, u, v), at = local(p), k = j * side + i;
-          position.set([at.x - centre.x, flatten(p, ground(p)) - (skirt ? drop : 0), at.z - centre.z], k * 3);
+          position.set([at.x - centre.x, flatten(p, ground(p), step) - (skirt ? drop : 0), at.z - centre.z], k * 3);
           // Half a texel in from the edge, so that the edge of one tile and the edge of the next show the same ground.
           uv.set([inset + u * (1 - 2 * inset), 1 - (inset + v * (1 - 2 * inset))], k * 2);
           const h = (du2: number, dv2: number) => ground(tilePoint(t, u + du2, v + dv2));
@@ -1363,6 +1363,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
+      mesh.userData.zoom = t.z;
       mesh.userData.wet = wet;
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
@@ -1454,7 +1455,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     treeHeightAt: (p: LatLon) => vegetation.heightAt(p),
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
-      return h === null ? null : flatten(p, h + relief(p, h, 17, q => elevation.heightAt(q) ?? h));
+      // Levelled as the finest mesh of the tier levels it, so that the aircraft stands on the surface that is drawn.
+      return h === null ? null : flatten(p, h + relief(p, h, 17, q => elevation.heightAt(q) ?? h), widthAt(finestZoom(detail)) / 32);
+    },
+    /**
+     * Height (metres) of the ground as it is DRAWN at a place: the visible terrain mesh, cut by a vertical ray. This
+     * is what the eye sees, where `heightAt` is what the aircraft stands on; a test and the debug readout compare the two.
+     * Null where no tile is on show.
+     */
+    drawnHeightAt(p: LatLon): number | null {
+      const at = local(p);
+      const ray = new THREE.Raycaster(new THREE.Vector3(at.x, 9000, at.z), new THREE.Vector3(0, -1, 0));
+      ray.layers.enableAll();
+      let best: { z: number; y: number } | null = null;
+      for (const n of nodes.values()) {
+        const m = n.mesh;
+        if (!m || !m.visible) continue;
+        m.updateMatrixWorld();
+        const hit = ray.intersectObject(m, false)[0];
+        const z = m.userData.zoom as number;
+        if (hit && (!best || z > best.z)) best = { z, y: hit.point.y };
+      }
+      return best ? best.y : null;
     },
     /** Goes up when the tiles on show are not the ones of the last frame. */
     get revision() { return revision; },
