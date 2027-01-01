@@ -7,12 +7,12 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { lampGeometry, lampMaterial, type LampSpec } from './lamps';
 import { LAMP_COLOURS } from './lighting';
 import { pavementLit } from '../wet';
-import { APRON_DROP_M, PAVE } from './pavement';
+import { APRON_DROP_M, PAVE, pavementRise } from './pavement';
 import { ribbonTriangles } from './ribbon';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
-import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, trimAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
+import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
 /** Airport pavement from OpenStreetMap; the flag marks gravel or dirt. */
 export interface Aeroway {
@@ -98,7 +98,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2, wets?: 'pave' | 'gravel') => {
     const basic = new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide });
     // Taxiways and aprons darken and mirror the sky when wet (wet.ts); signs keep to the landing light.
-    const material = wets ? pavementLit(basic, air, wets) : lampLit(basic, air);
+    // Taxiways, aprons and their paint rise with the distance, so that the terrain mesh does not stand through them (pavement.ts).
+    const material = wets ? pavementRise(pavementLit(basic, air, wets)) : lampLit(basic, air);
     lit.push({ material, colour: material.color.clone(), floor });
     return material;
   };
@@ -404,11 +405,13 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       directions++;
     };
 
-    for (const [loose, raw, name] of site.data.taxiways) {
+    // A taxiway drawn on into or across a runway is cut at the runway's edges: the runway is there already.
+    const pieces = site.data.taxiways.flatMap(([loose, whole, name]) => splitAtRunways(whole, here).map(raw => ({ loose, raw, whole, name })));
+    for (const { loose, raw, whole, name } of pieces) {
       // Close the gap to a runway the line stops short of, and widen the pavement into it.
-      const joined = joinEnds(trimAtRunways(raw, here), here);
+      const joined = joinEnds(raw, here);
       // An end that stops short of another taxiway runs on to it.
-      const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== raw).map(t => t[1]), 30, joined.meets);
+      const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== whole).map(t => t[1]), 30, joined.meets);
       // Each joined end gets a fillet: an arc of 24 m where it meets a runway, 14 m on another taxiway (whose own edge lies a few metres off the tip).
       const fillets = [0, 1].map(k => {
         if (!hooked.meets[k]) return null;
@@ -453,7 +456,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           [0, 1].forEach(k => {
             const f = fillets[k];
             if (!f || joined.meets[k] || hooked.path.length < 2) return;
-            const cross = crossingAt(f.at, named.filter(t => t.path !== raw));
+            const cross = crossingAt(f.at, named.filter(t => t.path !== whole));
             if (cross && cross.name !== name) directionSign(f.at, k ? hooked.path[hooked.path.length - 2] : hooked.path[1], cross, half, f.edge);
           });
         }

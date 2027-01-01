@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, corrugated, draped, gatherer, glazing, lettering, lid, picture, sign, wall, type Corner, type Gather } from './builder';
+import { pavementRise } from './pavement';
 
 /** Fairbanks International as built: tools/import_fai.py, from OpenStreetMap outlines. */
 export interface FaiBuilding {
@@ -101,7 +102,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       g.fillRect(i % 128, Math.floor(i / 128), 1, 1);
     }
   });
-  const asphalt = solid('#55575b', { map: speckle }), apronConcrete = solid('#a9a8a0', { map: grit });
+  const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = pavementRise(solid('#a9a8a0', { map: grit }));
   const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
   const flatColour = flat.color.clone();
 

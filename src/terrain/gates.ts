@@ -4,7 +4,7 @@ import { gateRegistration } from '../registration';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, gatherer, glazing, lettering, lid, wall, type Corner, type Gather } from './builder';
 import { fromStand, standPose } from './gatePose';
-import { PAVE } from './pavement';
+import { PAVE, pavementRise } from './pavement';
 
 /** One gate with a jet bridge, as tools/import_gates.py wrote it from the map. */
 export interface GateData {
@@ -44,7 +44,7 @@ const gatePaint = new Map<string, THREE.MeshLambertMaterial>();
 /** A gate's number as painted on the apron, and on the board at the bridge. */
 const apronNumber = (ref: string) => {
   let m = gatePaint.get('a' + ref);
-  if (!m) gatePaint.set('a' + ref, (m = painted(ref.replace('-', ''), '#f2c91b', null, 256, 128)));
+  if (!m) gatePaint.set('a' + ref, (m = pavementRise(painted(ref.replace('-', ''), '#f2c91b', null, 256, 128))));
   return m;
 };
 const boardNumber = (ref: string) => {
@@ -64,7 +64,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
   const steel = standard('#5d6468', 0.6, 0.4), column = standard('#d7b73c', 0.55, 0.2), rubber = solid('#1b1b1c'), canopy = solid('#2b2c2e');
   const glassLit = glazing(true);
   const glass = solid('#ffffff', { map: glazing(false), emissive: '#ffffff', emissiveMap: glassLit, emissiveIntensity: 0 });
-  const yellow = solid('#f0c419'), red = solid('#c9301f'), white = solid('#ecebe6');
+  const yellow = pavementRise(solid('#f0c419')), red = pavementRise(solid('#c9301f')), white = pavementRise(solid('#ecebe6'));
   // Terminal walls: spandrel panels, glazing, the roof and its fascia.
   const spandrel = standard('#9a9a94', 0.7, 0.2), fascia = standard('#4d5459', 0.6, 0.3), roofTop = solid('#6e7073');
   const roofBase = roofTop.color.clone();

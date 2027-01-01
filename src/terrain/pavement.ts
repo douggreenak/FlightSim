@@ -1,3 +1,5 @@
+import type * as THREE from 'three';
+
 /**
  * How high each layer of drawn pavement lies above the levelled ground, in metres. The aircraft stands on that ground
  * (`heightAt`, the same surface as the terrain mesh where a runway has been levelled), so these are how far the wheels
@@ -31,3 +33,31 @@ export const PAVE = {
 
 /** What the drawn aprons were lowered by (from 0.28 m): the things standing on them come down with them. */
 export const APRON_DROP_M = 0.28 - PAVE.apron;
+
+/**
+ * Pavement rises with the distance from the eye. The drawn terrain mesh and the pavement both follow the elevation data, but the
+ * mesh by its own triangles (65 m wide on Low, 15 m at best) and the pavement by its own (down to 15 m), so that a few
+ * centimetres to a decimetre apart the mesh stands through the asphalt as ragged patches of bare ground; the lift above the ground
+ * cannot be more than a few centimetres (the aircraft's wheels stand on that ground), and the depth buffer is logarithmic, so no polygon offset.
+ * The eye cannot tell a hand's breadth at 150 m, so beyond `from` metres every pavement layer is raised `per` metres for each metre
+ * of distance, at most `most` metres: the layers keep their order (all rise alike), and near the ground they lie as low as ever.
+ */
+export const RISE = { from: 60, per: 0.0015, most: 0.8 };
+
+/** The rise in GLSL, given the vertex in world space: how many metres up. */
+export const RISE_GLSL = `clamp((distance(cameraPosition, rw) - ${RISE.from.toFixed(1)}) * ${RISE.per.toFixed(5)}, 0.0, ${RISE.most.toFixed(2)})`;
+
+/** The same rise in plain code, for a test. */
+export const riseAt = (distanceM: number) => Math.max(0, Math.min(RISE.most, (distanceM - RISE.from) * RISE.per));
+
+/** Gives a material of pavement, or of paint on it, the rise: apply it to every layer that lies on the ground of an airfield. */
+export function pavementRise<M extends THREE.Material>(material: M): M {
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec3 rw = (modelMatrix * vec4(transformed, 1.0)).xyz; transformed.y += ${RISE_GLSL}; }`);
+  };
+  material.customProgramCacheKey = () => `${key}-rise`;
+  return material;
+}

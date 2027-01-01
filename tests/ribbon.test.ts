@@ -108,3 +108,16 @@ describe('lampGlow', () => {
     }
   });
 });
+
+describe('pavement rise', () => {
+  it('leaves the pavement at the ground near the eye and lifts it with distance, to a limit', async () => {
+    const { riseAt, RISE } = await import('../src/terrain/pavement');
+    expect(riseAt(0)).toBe(0);
+    expect(riseAt(RISE.from)).toBe(0);
+    expect(riseAt(200)).toBeCloseTo((200 - RISE.from) * RISE.per);
+    expect(riseAt(200)).toBeGreaterThan(riseAt(100));
+    expect(riseAt(1e6)).toBe(RISE.most);
+    // Under the aircraft's wheels and a taxiing view (within 60 m) nothing is lifted, and at 150 m less than a hand's breadth.
+    expect(riseAt(150)).toBeLessThan(0.15);
+  });
+});

@@ -69,33 +69,58 @@ export function joinEnds(path: Pt[], runways: RunwayRect[], reach = 45): { path:
 }
 
 /**
- * Cuts back an end of a path that lies on a runway (a taxiway the map draws on across the runway to its middle, or one that
- * `joinEnds` found already on it) to the runway's edge: pavement drawn on over the runway covered its markings with dark
- * spikes. Only the stretch that lies within the runway's length and width is cut; a path that lies wholly on a runway is left.
+ * Cuts a path into the stretches that lie off the runways: a taxiway the map draws on into a runway (to its middle) or across
+ * it is cut at the runway's edges, and the stretch on the runway is dropped (the runway is there already: drawn on over it the
+ * taxiway covered its markings with dark spikes). Each piece keeps the path's own points and ends at the edge; pieces under
+ * 3 m are left out. A path that never touches a runway comes back as it is.
  */
-export function trimAtRunways(path: Pt[], runways: RunwayRect[]): Pt[] {
-  const out = path.map(p => [...p] as Pt);
-  const frames = runways.map(r => frameOf(r));
-  const onRunway = (p: Pt) => frames.findIndex(f => { const [m, x] = f.of(p); return m > -2 && m < f.length + 2 && Math.abs(x) < f.half - 0.3; });
-  const trim = (end: 0 | 1) => {
-    while (out.length > 2) {
-      const last = end ? out.length - 1 : 0, inner = end ? last - 1 : 1;
-      const k = onRunway(out[last]);
-      if (k < 0) return;
-      if (onRunway(out[inner]) === k) { out.splice(last, 1); continue; } // The next one is on it too: drop this one.
-      // Find where the last stretch crosses the edge.
-      const f = frames[k], [, x0] = f.of(out[inner]), [, x1] = f.of(out[last]);
-      const side = x0 >= 0 ? 1 : -1, edge = side * (f.half - 0.3);
-      const t = Math.abs(x1 - x0) < 1e-9 ? 1 : (edge - x0) / (x1 - x0);
-      if (t <= 0 || t >= 1) return;
-      const [e, n] = metresFrom(out[inner], out[last]);
-      out[last] = back(out[inner], e * t, n * t);
-      return;
-    }
+export function splitAtRunways(path: Pt[], runways: RunwayRect[]): Pt[][] {
+  if (!runways.length || path.length < 2) return [path.map(p => [...p] as Pt)];
+  const frames = runways.map(frameOf);
+  const lerp = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const parts: Pt[][] = [];
+  let cur: Pt[] = [];
+  const flush = () => {
+    if (cur.length >= 2 && cur.reduce((sum, p, i) => sum + (i ? Math.hypot(...metresFrom(cur[i - 1], p)) : 0), 0) >= 3) parts.push(cur);
+    cur = [];
   };
-  trim(0);
-  trim(1);
-  return out;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const a = path[i], b = path[i + 1];
+    // The stretches of this segment (as fractions of its length) that lie on a runway.
+    const on: [number, number][] = [];
+    frames.forEach(f => {
+      const [m0, x0] = f.of(a), [m1, x1] = f.of(b), e = f.half - 0.3;
+      let lo = 0, hi = 1;
+      const slab = (p0: number, p1: number, min: number, max: number) => {
+        const d = p1 - p0;
+        if (Math.abs(d) < 1e-12) return p0 > min && p0 < max;
+        let t0 = (min - p0) / d, t1 = (max - p0) / d;
+        if (t0 > t1) [t0, t1] = [t1, t0];
+        lo = Math.max(lo, t0);
+        hi = Math.min(hi, t1);
+        return lo < hi;
+      };
+      if (slab(m0, m1, -2, f.length + 2) && slab(x0, x1, -e, e)) on.push([lo, hi]);
+    });
+    on.sort((p, q) => p[0] - q[0]);
+    // The rest of the segment, in order.
+    const off: [number, number][] = [];
+    let t = 0;
+    for (const [lo, hi] of on) {
+      if (lo > t) off.push([t, lo]);
+      t = Math.max(t, hi);
+    }
+    if (t < 1) off.push([t, 1]);
+    if (!off.length) { flush(); continue; }
+    for (const [s, e] of off) {
+      if (!cur.length) cur.push(lerp(a, b, s));
+      else if (s > 1e-9) { flush(); cur.push(lerp(a, b, s)); }
+      cur.push(lerp(a, b, e));
+      if (e < 1 - 1e-9) flush();
+    }
+  }
+  flush();
+  return parts;
 }
 
 /**
