@@ -1,7 +1,7 @@
 import './aerial';
 import * as THREE from 'three';
 import { AERIAL } from './aerial';
-import { airFor, type AirKind, type AirState } from './atmos';
+import { airFor, alpineClear, type AirKind, type AirState } from './atmos';
 import { createSkyLut, hazeShare } from './skyLut';
 import { createSkyBake } from './skyBake';
 import { deck as flightDeck, FLOOD_COLOUR, FLOOD_POWER } from './cabinShade';
@@ -776,6 +776,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airState = airFor(visibilitySm, weatherAir.kind, weatherAir.tempC);
     if (weatherAir.kind === 'smoke') visibilityDull = Math.max(visibilityDull, 0.5);
     if (airState.layer) visibilityDull = Math.max(visibilityDull, 0.4);
+    // Far ranges stand above the haze only in clear air: with under about 20 miles of sight, in smoke or in ice fog they take the full haze.
+    AERIAL.aerCam.value.x = weatherAir.kind === 'smoke' || airState.layer ? 0 : alpineClear(visibilitySm);
     lut.setAir(airState, snow);
     lut.setSun(sunAt.elevation);
     const band = earthShadowBand(sunAt.elevation);

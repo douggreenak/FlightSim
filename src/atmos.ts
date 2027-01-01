@@ -53,6 +53,15 @@ export const AIR_KINDS: AirKind[] = ['auto', 'smoke', 'fog', 'inversion'];
 
 export interface AirState { params: AirParams; layer: Layer | null }
 
+/**
+ * Single-scattering albedo of haze for a given extinction (per km at 550 nm): the clean-air 0.9 for the faintest haze, 0.99 once the haze is
+ * about eight times thicker than clean air (visibility under about 25 miles), because droplets scatter and do not absorb.
+ */
+export function hazeAlbedo(ext550: number): number {
+  const k = Math.min(1, Math.max(0, Math.log(Math.max(ext550, MIE_CLEAN_EXT) / MIE_CLEAN_EXT) / Math.log(8)));
+  return MIE_CLEAN_ALBEDO + (0.99 - MIE_CLEAN_ALBEDO) * k;
+}
+
 /** Extinction at 550 nm, per km, that a given meteorological visibility means (Koschmieder: 2 percent contrast). */
 export const koschmieder = (visibilityKm: number) => 3.912 / Math.max(visibilityKm, 0.02);
 
@@ -74,7 +83,9 @@ export function airFor(visibilitySm: number, kind: AirKind = 'auto', tempC = 10)
   const clear = visibilitySm >= 50;
   const km = clear ? Infinity : visibilitySm * 1.609;
   const hazeExt = clear ? 0 : Math.max(0, koschmieder(km) - RAYLEIGH_550);
-  const haze = (ext550: number, height = MIE_CLEAN_HEIGHT_KM, albedo = MIE_CLEAN_ALBEDO, g = 0.8, spectral: V3 = [1, 1, 1]): AirParams => ({
+  // Haze and fog are water and salts: they scatter and hardly absorb (single-scattering albedo 0.98 to 1), so the thicker it gets the whiter and
+  // brighter it is (a charcoal fog is the bug, not the model). Only smoke, which is soot, keeps a real share of absorption.
+  const haze = (ext550: number, height = MIE_CLEAN_HEIGHT_KM, albedo = hazeAlbedo(ext550), g = 0.8, spectral: V3 = [1, 1, 1]): AirParams => ({
     mieExt: spectral.map(s => Math.max(MIE_CLEAN_EXT, ext550) * s) as V3, mieAlbedo: albedo, mieHeightKm: height, mieG: g,
   });
   if (kind === 'auto' && tempC <= ICE_FOG_C && visibilitySm <= 6) kind = 'fog';
@@ -82,7 +93,7 @@ export function airFor(visibilitySm: number, kind: AirKind = 'auto', tempC = 10)
     case 'smoke': {
       // At least 12 km of sight (a light event); the select can make it thicker. Smoke scatters blue best, so the sun goes red.
       const ext = Math.max(hazeExt, koschmieder(12) - RAYLEIGH_550);
-      return { params: haze(ext, 3, 0.8, 0.72, [0.62, 1, 1.7]), layer: null };
+      return { params: haze(ext, 3, 0.88, 0.72, [0.62, 1, 1.7]), layer: null };
     }
     case 'fog': {
       // Sight inside it: the select's, but never better than 4 km nor worse than 150 m.
@@ -216,3 +227,9 @@ export const aerialElevationCoord = (sine: number) => 0.5 + 0.5 * Math.sign(sine
 export const aerialElevationSine = (u: number) => Math.sign(2 * u - 1) * (2 * u - 1) ** 2;
 /** Earth's curve: a path of `km` that is level in the flat scene bends away; aiming this much lower (sine) keeps it at the same height. */
 export const curvature = (km: number) => km / (2 * EARTH_KM);
+
+/** How far great far peaks stand above the haze for a visibility in miles: 0 under 8, 1 from 20 (smooth between). The far range and its ground take the same haze as all else when the air is thick. */
+export function alpineClear(visibilitySm: number): number {
+  const t = Math.min(1, Math.max(0, (visibilitySm - 8) / 12));
+  return t * t * (3 - 2 * t);
+}

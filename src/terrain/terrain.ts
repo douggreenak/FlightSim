@@ -1178,6 +1178,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float distant = smoothstep(50000.0, 150000.0, far) * smoothstep(1200.0, 3000.0, vAt.y);
       relief *= 1.0 + 1.5 * distant;
       rich = max(mix(vec3(dot(rich, vec3(0.299, 0.587, 0.114))), rich, 1.0 + 0.3 * distant), 0.0);
+      // Far snow country (the Alaska Range from the Fairbanks side): above the snowline the coarse picture is grey-brown rock and shade, but from afar the range
+      // reads as a bright snow mass. The colour is pulled to a lit snow white above the line (about 1900 m in summer, 500 m under winter snow), and the steepest
+      // faces keep some rock so that the peaks keep their shape; the light and shade just below still model it.
+      float snowLineM = mix(1900.0, 500.0, snow);
+      float farSnow = smoothstep(35000.0, 110000.0, far) * smoothstep(snowLineM, snowLineM + 800.0, vAt.y) * (1.0 - 0.5 * steep);
+      float farLuma = dot(rich, vec3(0.299, 0.587, 0.114));
+      rich = mix(rich, vec3(0.82, 0.87, 0.95) * (0.85 + 0.45 * farLuma), farSnow * 0.8);
+      // Far country from the distant (Sentinel) pictures against the close ones: the two meet along a straight tile edge, and the far one comes out darker and bluer with
+      // its detail washed out. Its tone is lifted toward the close pictures by distance (nothing at all near, full from 9 km, so no edge of its own) and the broad
+      // patchiness that the close country has (stands of different trees, wet and dry ground) is put back as a soft mottle, for as far as the eye can tell it.
+      float farTone = coarse * smoothstep(1500.0, 8000.0, far) * (1.0 - farSnow) * (1.0 - snow) * (1.0 - alpine);
+      float farMottle = grain(vAt.xz / 900.0) * 0.45 + grain(vAt.zx / 230.0) * 0.35 + grain(vAt.xz / 60.0) * 0.2 - 0.5;
+      rich *= mix(vec3(1.0), vec3(1.3, 1.42, 1.2), farTone);
+      rich *= 1.0 + farMottle * 0.9 * farTone * (1.0 - smoothstep(30000.0, 90000.0, far));
       float shade = 1.0 + (facing - level) * relief * (1.0 - dull);
       // Snow and ice must keep their shape: flat snow sits well below white, the lit side no higher than white, and the
       // side turned from the sun goes blue-grey instead of clipping or dropping to the grey of rock.
@@ -1186,6 +1200,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Flat snow sits below white; the lit side rises to it, and the shaded side falls away to blue-grey.
       float snowShade = clamp(0.82 + (mix(facing, facingBroad, 0.35) - level) * relief * 0.7 * (1.0 - dull), 0.34, 0.97);
       shade = mix(shade, snowShade, snowy);
+      // A far range seen against the sun shows its shaded faces: snow there is still bright (sky light, and the haze's own glow), so the shade is not let fall far.
+      shade = mix(shade, max(shade, 0.84), farSnow);
       vec3 snowSide = mix(vec3(0.8, 0.9, 1.12), vec3(1.0), smoothstep(0.5, 0.92, snowShade));
       // Warm low sun by day; after it sets, the cool light of sky, moon and snow.
       float up = smoothstep(-0.06, 0.12, sunDir.y);

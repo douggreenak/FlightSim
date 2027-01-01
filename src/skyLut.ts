@@ -322,15 +322,17 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
     const target = luminance(srgbLinear(lightFor(sunEl).sky)) * 0.8;
     const clean = airFor(50), rel = hazeShare(sunEl, altM, state.params);
     const measured = (luminance(horizon) + luminance(zenith)) / 2;
-    const exposure = measured > 1e-9 ? Math.min(Math.max((target * Math.pow(rel, 0.6)) / measured, 0.2), 3e4) : 1;
+    const exposure = measured > 1e-9 ? Math.min(Math.max((target * hazeExposure(rel)) / measured, 0.2), 3e4) : 1;
     air.exposure.value = exposure;
     AERIAL.aerCam.value.y = exposure;
     // As in the sky dome: with the sun far below the horizon the table is dark noise, and a faint blue night takes over.
     AERIAL.aerCam.value.z = nightFade(sunEl);
     const sun = sunColorFor(sunEl, altM, state.params, state.layer);
+    // In thin air the sky keeps its own gradient; in haze, fog and smoke neither the horizon nor the overhead sky may fall below a share of the day's luminance.
+    const floorAt = rel < 0.98 ? target * 0.75 * Math.min(1, hazeExposure(rel)) : 0;
     found = {
-      horizon: new THREE.Color().setRGB(horizon[0] * exposure, horizon[1] * exposure, horizon[2] * exposure, THREE.LinearSRGBColorSpace),
-      zenith: new THREE.Color().setRGB(zenith[0] * exposure, zenith[1] * exposure, zenith[2] * exposure, THREE.LinearSRGBColorSpace),
+      horizon: new THREE.Color().setRGB(...floorLuminance(horizon.map(x => x * exposure) as V3, floorAt), THREE.LinearSRGBColorSpace),
+      zenith: new THREE.Color().setRGB(...floorLuminance(zenith.map(x => x * exposure) as V3, floorAt * 0.85), THREE.LinearSRGBColorSpace),
       sun: new THREE.Color().setRGB(sun[0], sun[1], sun[2], THREE.LinearSRGBColorSpace),
     };
   }
@@ -362,6 +364,25 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
 export function hazeShare(elevationDeg: number, altM: number, params: AirState['params']): number {
   const el = Math.max(elevationDeg, 1);
   return Math.min(1, sunStrength(el, altM, params) / Math.max(sunStrength(el, altM, airFor(50).params), 1e-9));
+}
+
+/**
+ * How bright the sky is shown, against the tuned clear-sky target, for the share `rel` (0 to 1) of the sun's light that the haze leaves.
+ * Fog, haze and smoke are luminous in daylight: the eye adapts and the light the droplets scatter is a bright white-grey, not a dark one.
+ * So the exposure does not fall with the sun's direct light; it rises as the visibility falls (1 in clear air, about 1.7 in dense fog).
+ */
+export function hazeExposure(rel: number): number {
+  const r = Math.min(1, Math.max(rel, 0));
+  return 1 + 1.2 * (1 - Math.sqrt(r));
+}
+
+/** A linear colour scaled up, if need be, so that its luminance is at least `min` (its hue kept). */
+export function floorLuminance(c: V3, min: number): V3 {
+  const l = luminance(c);
+  if (!(min > 0) || l >= min) return c;
+  if (l < 1e-9) return [min, min, min];
+  const k = min / l;
+  return [c[0] * k, c[1] * k, c[2] * k];
 }
 
 /** 0 with the sun well below the horizon (the baked sky is only noise there) to 1 from about 10 degrees under; the same ramp as the sky dome's. */

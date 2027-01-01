@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   AERIAL_KM, AERIAL_SLICES, EARTH_KM, aerialElevationCoord, aerialElevationSine, aerialSliceAt, aerialSliceKm, airFor, curvature, exposureFor,
-  koschmieder, layerDepth, layerDepthAlong, skyViewCoords, skyViewDirection, sunColorFor, sunStrength, sunTransmittance, FIELD_M, type Layer,
+  koschmieder, hazeAlbedo, alpineClear, layerDepth, layerDepthAlong, skyViewCoords, skyViewDirection, sunColorFor, sunStrength, sunTransmittance, FIELD_M, type Layer,
 } from '../src/atmos';
 import { lightFor } from '../src/sky';
+import { floorLuminance, hazeExposure } from '../src/skyLut';
 
 const clean = airFor(50).params;
 
@@ -41,6 +42,42 @@ describe('air for the weather', () => {
     expect(inv.topM - FIELD_M).toBeLessThan(900);
     expect(inv.tailM).toBeLessThan(100);
     expect(inv.warmth).toBeLessThan(1);
+  });
+});
+
+describe('luminous haze and fog', () => {
+  it('scatters and hardly absorbs once it is thick (albedo 0.98 or more under 10 miles)', () => {
+    expect(airFor(50).params.mieAlbedo).toBeCloseTo(0.9, 2);
+    for (const v of [1, 3, 6, 9]) expect(airFor(v).params.mieAlbedo).toBeGreaterThanOrEqual(0.98);
+    expect(airFor(1).params.mieAlbedo).toBeGreaterThanOrEqual(airFor(20).params.mieAlbedo);
+    expect(hazeAlbedo(0)).toBeCloseTo(0.9, 2);
+    expect(hazeAlbedo(10)).toBeLessThanOrEqual(0.99);
+  });
+  it('keeps smoke more absorbing than haze, but not black', () => {
+    expect(airFor(6, 'smoke').params.mieAlbedo).toBeLessThan(airFor(6).params.mieAlbedo);
+    expect(airFor(6, 'smoke').params.mieAlbedo).toBeGreaterThan(0.8);
+  });
+  it('raises the exposure as the haze takes the sun, never lowers it', () => {
+    expect(hazeExposure(1)).toBe(1);
+    let last = 1;
+    for (const rel of [0.9, 0.7, 0.5, 0.3, 0.15, 0.05, 0]) { const e = hazeExposure(rel); expect(e).toBeGreaterThanOrEqual(last); last = e; }
+    expect(hazeExposure(0.15)).toBeGreaterThan(1.4);
+    expect(hazeExposure(-1)).toBe(hazeExposure(0));
+  });
+  it('clamps a colour up to a luminance floor and keeps its hue', () => {
+    const c = floorLuminance([0.02, 0.04, 0.08], 0.2);
+    expect(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).toBeCloseTo(0.2, 6);
+    expect(c[2] / c[0]).toBeCloseTo(4, 6);
+    expect(floorLuminance([0.5, 0.5, 0.5], 0.2)).toEqual([0.5, 0.5, 0.5]);
+    expect(floorLuminance([0.5, 0.5, 0.5], 0)).toEqual([0.5, 0.5, 0.5]);
+  });
+  it('lets far ranges stand above the haze only in clear air', () => {
+    expect(alpineClear(50)).toBe(1);
+    expect(alpineClear(20)).toBe(1);
+    expect(alpineClear(6)).toBe(0);
+    expect(alpineClear(3)).toBe(0);
+    expect(alpineClear(14)).toBeGreaterThan(0.3);
+    expect(alpineClear(14)).toBeLessThan(0.7);
   });
 });
 

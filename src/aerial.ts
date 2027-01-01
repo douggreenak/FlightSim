@@ -24,8 +24,8 @@ export const AERIAL = {
   aerAtlas: { value: null as THREE.Texture | null },
   /** The sky-view table the dome is drawn from: the haze far land melts into after sunset is read from it, so that land and sky meet without a seam. */
   aerSky: { value: null as THREE.Texture | null },
-  /** x: unused, y: exposure of the baked light, z: how much of the baked light is used (0 with the sun far below the horizon, where the table is only numerical noise that the exposure would blow up), w: the horizon dip of the camera's height (the sky-view table's `skyBeta`). */
-  aerCam: { value: new THREE.Vector4(0, 1, 1, 0) },
+  /** x: how far great peaks stand above the haze (1 in clear air, 0 under about 8 miles of visibility, in smoke, or in ice fog, where far ranges take the full haze like everything else), y: exposure of the baked light, z: how much of the baked light is used (0 with the sun far below the horizon, where the table is only numerical noise that the exposure would blow up), w: the horizon dip of the camera's height (the sky-view table's `skyBeta`). */
+  aerCam: { value: new THREE.Vector4(1, 1, 1, 0) },
   /** Ground layer: extinction per metre, e-folding depth above its top, its top (metres above sea level), and a constant extinction per metre (cloud). */
   aerLayer: { value: new THREE.Vector4(0, 100, 0, 0) },
   aerSun: { value: new THREE.Vector3(0, 1, 0) },
@@ -126,9 +126,14 @@ const PARS_FRAGMENT = /* glsl */ `
 #ifdef ALPINE_HAZE
     // Great peaks stand above most of the haze: the baked table is for a ray that stays low, so for high ground far away
     // some of its thickness is taken off, and the Alaska Range keeps its shape and snow against the sky instead of fading to a faint bump.
-    lift = smoothstep(600.0, 2300.0, cameraPosition.y + vAerial.y) * smoothstep(30.0, 100.0, km);
-    T = pow(T, vec3(1.0 - 0.85 * lift));
-    S *= 1.0 - 0.75 * lift;
+    lift = smoothstep(600.0, 2300.0, cameraPosition.y + vAerial.y) * smoothstep(30.0, 100.0, km) * aerCam.x;
+    // Bright snow carries its light through haze better than dark ground does (the air in front of it is lit by the same sun, and the snow is brighter than the haze):
+    // a far snowfield keeps more of its own brightness, so the range reads as a white wall and not a faint lump.
+    float snowLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float snowLift = smoothstep(0.55, 0.85, aerLinear > 0.5 ? pow(max(snowLuma, 0.0), 0.4545) : snowLuma) * smoothstep(900.0, 1800.0, cameraPosition.y + vAerial.y) * smoothstep(30.0, 100.0, km) * aerCam.x;
+    lift = max(lift, snowLift);
+    T = pow(T, vec3(1.0 - 0.85 * lift - 0.12 * snowLift));
+    S *= 1.0 - 0.75 * lift - 0.17 * snowLift;
 #endif
     S *= aerCam.y * aerCam.z;
     // Below about 6 degrees under the horizon the light on the land is moon and sky, blue-grey: the far hills keep a cold haze, not the sunset's orange that is still in the west.
