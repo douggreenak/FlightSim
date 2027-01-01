@@ -17,7 +17,7 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   const jet = id === 'b738max';
 
   GROUPS[`${plane} keys on the ground`] = async t => {
-    const { open, key, state, until, check, sleep } = t;
+    const { open, key, state, until, check, sleep, click } = t;
     await open(`aircraft=${id}`);
     let s = await state();
     check('starts on the runway, parked', s.parked && s.throttle === 0, s);
@@ -91,11 +91,21 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     await key('KeyM');
     check('M hides or shows the map', (await hidden()) !== was);
     await key('KeyM');
+    // H opens the controls sheet beside the view and flying goes on; any key closes it. The Radios button puts the instruments away.
+    const sheet = () => t.run("document.getElementById('helpBox').open");
+    await key('KeyH');
+    check('H opens the controls sheet', await sheet());
+    check('the controls sheet does not pause the flight', !(await state()).paused);
+    await key('KeyQ');
+    check('any key closes the controls sheet', !(await sheet()));
+    await key('KeyH');
+    await key('KeyH');
+    check('H again closes it, and does not open it again', !(await sheet()));
     const shown = () => t.run("!document.querySelector('footer').hasAttribute('hidden')");
-    await key('KeyH');
-    check('H hides the instruments', !(await shown()));
-    await key('KeyH');
-    check('H shows them again', await shown());
+    await click('#panelToggle');
+    check('the Radios button hides the instruments', !(await shown()));
+    await click('#panelToggle');
+    check('and shows them again', await shown());
     const leveler = () => t.run("document.getElementById('leveler').checked");
     const easy = await leveler();
     await key('KeyL');

@@ -34,6 +34,9 @@ import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { takeOver } from './sim/swap';
 import { createInput, typing } from './ui/input';
+import { drawBindings, isModifierKey } from './ui/bindings';
+import { uiMode, watchIdle } from './ui/idle';
+import { createIndicator } from './ui/indicator';
 import { createAxisReader, createButtonReader, createControllerSettings, heldActions, loadConfig, type Action } from './ui/controller';
 import { createChallengePanel } from './ui/challengePanel';
 import { teaching } from './ui/training';
@@ -285,6 +288,7 @@ async function main() {
   /** Help, opened at the guide to the VOR. */
   function vorHelp() {
     openHelp();
+    $<HTMLDetailsElement>('guides').open = true;
     $('vorHelp').scrollIntoView();
   }
   $('toVorHelp').onclick = vorHelp;
@@ -332,6 +336,8 @@ async function main() {
   const look = createLook($('view'), () => view === 'outside'), sound = createSound(), markerSound = createMarker(), callouts = createCallouts();
   // (act is declared further down, and hoisted.)
   const touch = createTouch($('touch'), what => act(what));
+  const indicate = createIndicator($('ctl'));
+  $('ctl').hidden = false;
   // Today's pressure, and what the altimeter and heading gyro have been set to.
   let pressure = 29.92, gyroError = 0, fieldTempC = 15;
   /** The real pressure, once live weather has been asked for. */
@@ -797,23 +803,33 @@ async function main() {
     }
     button.disabled = false;
   };
-  /** The flight waits while the help is read, and goes on afterwards if it was going. */
+  /** The controls sheet opens beside the view and the flight goes on behind it: nothing here pauses. */
   function openHelp() {
     const box = $<HTMLDialogElement>('helpBox');
     if (box.open) return;
-    const was = paused;
-    paused = true;
-    box.addEventListener('close', () => (paused = was), { once: true });
-    box.showModal();
+    drawBindings($('bindings'), aircraft.jet);
+    box.show();
+    // Keep the keyboard for flying: the close button must not take a Space meant for the brakes.
+    (document.activeElement as HTMLElement | null)?.blur();
   }
   $('help').onclick = () => {
+    const box = $<HTMLDialogElement>('helpBox');
+    if (box.open) return box.close();
     openHelp();
-    $('helpBox').scrollTop = 0;
+    box.scrollTop = 0;
   };
+  // H, ? or F1 open the sheet, and any key closes it; a key meant for flying still flies. While the guides are open to be read, only Esc, H and ? close it.
   addEventListener('keydown', e => {
-    // Hide the instruments to look at the view.
-    if (e.code === 'KeyH' && !typing(e)) document.querySelector('footer')!.toggleAttribute('hidden');
-  });
+    const box = $<HTMLDialogElement>('helpBox');
+    const sheetKey = e.code === 'KeyH' || e.key === '?' || e.code === 'F1' || e.code === 'Escape';
+    if (box.open) {
+      if (isModifierKey(e.code) || e.ctrlKey || e.metaKey || (e.target instanceof HTMLElement && e.target.closest('#helpBox input, #helpBox select'))) return;
+      if (sheetKey || !$<HTMLDetailsElement>('guides').open) box.close();
+      if (sheetKey) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
+    if (sheetKey && e.code !== 'Escape' && !typing(e)) { e.preventDefault(); openHelp(); }
+  }, true);
   $('mapToggle').onclick = toggleMap;
   // Widen the map until the whole flight so far fits, to look back over it.
   $('fit').onclick = () => {
@@ -897,6 +913,7 @@ async function main() {
   }
   if (Object.keys(link.glass).length) scene.holdWindscreen(link.glass);
   if (link.bare) document.body.classList.add('bare');
+  watchIdle(uiMode(link.ui));
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
   if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;
   if (link.zoom !== null) look.distance = link.zoom;
@@ -933,6 +950,14 @@ async function main() {
     if (e.code === 'KeyJ') act('reverse');
   });
 
+  // Esc hands the keyboard back to flying, from a list or slider that was left focused.
+  addEventListener('keydown', e => {
+    if (e.code !== 'Escape' || document.activeElement?.closest('#cdu, #systems, #padBox')) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    $<HTMLDetailsElement>('settings').open = false;
+  });
+  // A slider dragged with the mouse is let go of, so that the arrow keys fly and do not nudge it.
+  document.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(r => r.addEventListener('pointerup', () => r.blur()));
   const leveler = $<HTMLInputElement>('leveler');
   leveler.onchange = () => leveler.blur();
   /** What the altimeter shows, and the pressure it is set to: the standard one in the jet high up. */
@@ -966,7 +991,7 @@ async function main() {
   function joystickButtons(dt: number): Set<string> {
     const keys = new Set<string>();
     // While it is being set up, pressing things does nothing to the aircraft.
-    const open = !!document.querySelector('dialog[open]');
+    const open = !!document.querySelector('dialog:modal');
     for (const a of readButtons(open ? new Set() : heldActions(controller, gamepads()))) {
       const key = AS_KEYS[a];
       if (key) keys.add(key);
@@ -1489,6 +1514,7 @@ async function main() {
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
+    indicate(controls, aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))], aircraft.jet);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}${slowAdvice(watching, choice)}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.${wreckInfo ? (showCrash ? ` [${crashLine(wreckInfo.numbers)}]` : ' (T: details)') : ''}` : now < landed.until ? landed.words : '';
     hintSince ||= now;

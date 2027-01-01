@@ -292,3 +292,135 @@ header #start, header #aircraft { text-overflow: ellipsis; }
   body.bigmap #top { max-width: calc(100vw - 480px); }
 }
 @media (max-width: 760px), (max-height: 600px) { #mapBig { display: none; } }
+
+/* ---------------------------------------------------------------------------------------------------------------
+   The controls, redrawn: small, translucent panels that fade when the mouse and keyboard have been still, a
+   controls sheet beside the view, key caps, one look for every button and list. (src/ui/idle.ts, bindings.ts)
+   --------------------------------------------------------------------------------------------------------------- */
+:root {
+  --glass: #12161bb8;
+  --glass-solid: #12161bee;
+  --line: #ffffff24;
+  --text: #f2f4f6;
+  --dim: #a9b2bb;
+  --accent: #58c784;
+  --accent-bg: #2a6b43;
+  --field: #0a0d1090;
+}
+body { font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--text); }
+header, footer, aside, #status, #challengeBox, #mcp, #replayBar, #ctl { background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(10px) saturate(1.2); -webkit-backdrop-filter: blur(10px) saturate(1.2); text-shadow: none; }
+header, aside, footer, #challengeBox, #replayBar { border-radius: 10px; }
+input, select, button { background: #ffffff12; color: var(--text); border: 1px solid #ffffff2e; border-radius: 6px; padding: 3px 8px; font: inherit; }
+input, select { background: var(--field); }
+select { cursor: pointer; }
+button { cursor: pointer; transition: background-color 0.12s; }
+button:hover:not(:disabled), summary:hover { background-color: #ffffff26; }
+button:disabled { opacity: 0.45; cursor: default; }
+button[aria-pressed=true], .radio button[aria-pressed=true], #mcp button[aria-pressed=true], #systems button[aria-pressed=true], #cdu button[aria-pressed=true] { background: var(--accent-bg); border-color: #58c78488; }
+/* Every control can be reached by Tab and shows where it is, and only then: a mouse click does not leave a ring. */
+:is(input, select, button, summary):focus { outline: none; }
+:is(input, select, button, summary, #credits):focus-visible { outline: 2px solid #8fd3ff; outline-offset: 1px; }
+dialog { background: var(--glass-solid); border: 1px solid var(--line); border-radius: 12px; color: var(--text); backdrop-filter: blur(12px); }
+dialog::backdrop { background: #0007; }
+kbd { display: inline-block; min-width: 1.9em; padding: 1px 6px 2px; text-align: center; font: 600 12px/1.35 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--text); background: #ffffff18; border: 1px solid #ffffff3c; border-bottom-width: 2px; border-radius: 5px; white-space: nowrap; }
+
+/* The bar along the top: pickers, then the buttons in two small groups. */
+#top > header { padding: 5px 6px; gap: 6px 10px; flex-wrap: wrap; }
+#top > header .pick, #top > header .btns { display: flex; align-items: center; gap: 5px; }
+#top > header .btns { padding-left: 10px; border-left: 1px solid var(--line); }
+#top > header select { max-width: 230px; text-overflow: ellipsis; }
+#top > header #aircraft { max-width: 190px; }
+#top > header button, #top > header select { padding: 3px 9px; }
+#settings summary { list-style: none; padding: 3px 4px 3px 10px; border-left: 1px solid var(--line); white-space: nowrap; color: var(--dim); }
+#settings summary::-webkit-details-marker { display: none; }
+#settings summary::after { content: ' ▾'; }
+#settings[open] summary { color: var(--text); }
+/* The settings are a panel under the bar, not a stretching of it. */
+@media (min-width: 761px) and (min-height: 601px) {
+  #top > header { position: relative; }
+  #settings > div { position: absolute; left: 0; top: calc(100% + 6px); z-index: 7; width: 560px; max-width: calc(100vw - 340px); max-height: calc(100vh - 90px); overflow-y: auto; margin: 0; padding: 10px 12px 12px;
+    background: var(--glass-solid); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px #0008; gap: 6px 10px; }
+  #settings .group { margin-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  #settings .group:first-child { margin-top: 0; }
+  #settings label { display: inline-flex; align-items: center; gap: 5px; }
+}
+
+/* The map: a small translucent window in the corner. */
+aside { padding: 6px; }
+aside > div { display: flex; gap: 4px; margin-top: 5px; }
+aside button { padding: 2px 7px; font-size: 12px; }
+#map { border-radius: 6px; }
+
+/* The radios column. */
+footer { padding: 6px; border-radius: 10px; }
+.radio { border: 1px solid var(--line); background: #ffffff0a; border-radius: 8px; }
+.more > summary { border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
+.more > summary:hover, .more[open] > summary { color: var(--text); }
+#engine { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+body.cockpit #engine { background: none; }
+#mcp { border-radius: 8px; }
+#radioTabs button[aria-selected=true], body.cockpit:not(.radios-all) #radioTabs button[aria-selected=true] { background: var(--accent-bg); border-color: #58c78488; }
+
+/* The messages that come up by themselves (a crash, the take-off tip, the weather broadcast): a slim line under the bar, never across the middle. */
+#status, #status.hint { top: 58px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); width: max-content; max-width: min(560px, 46vw); padding: 6px 14px; border-radius: 999px; font-size: 13px; line-height: 1.35; text-align: center; opacity: 0.95; pointer-events: none; z-index: 5; }
+@media (max-width: 1100px) { #status, #status.hint { top: 58px; left: 50%; bottom: auto; transform: translateX(-50%); max-width: min(560px, 60vw); } }
+#tip { background: var(--glass-solid); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; }
+#credits { opacity: 0.6; font-size: 10px; }
+#credits:hover, #credits:focus { opacity: 1; }
+
+/* The controls sheet (H, ? or the Help button): down the left of the view, flying on behind it. */
+#helpBox { position: fixed; inset: 56px auto 12px 10px; margin: 0; width: min(400px, 40vw); height: auto; max-height: none; max-width: none; padding: 10px 16px 14px; overflow-y: auto; z-index: 8; box-shadow: 0 8px 30px #0008; }
+#helpBox:not([open]) { display: none; }
+#helpBox h2 { margin: 2px 0 2px; font-size: 17px; font-weight: 600; }
+#helpBox .closer { position: sticky; top: 0; float: right; margin: 0; z-index: 1; }
+#helpBox .quiet { color: var(--dim); font-size: 12px; margin: 4px 0 8px; }
+#helpBox h3 { margin: 10px 0 3px; padding-bottom: 3px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+#bindings section:first-child h3 { margin-top: 6px; }
+.bind { display: grid; grid-template-columns: 112px 1fr; gap: 8px; align-items: baseline; padding: 2px 0; font-size: 12.5px; line-height: 1.3; }
+.bind .caps { display: flex; flex-wrap: wrap; gap: 3px; }
+#helpBox details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+#helpBox details > summary { cursor: pointer; color: var(--dim); font-weight: 600; }
+#helpBox details[open] > summary { color: var(--text); margin-bottom: 8px; }
+#helpBox a, dialog a { color: #8fd3ff; }
+#helpBox h2#vorHelp { font-size: 15px; margin-top: 16px; }
+#replayBar { z-index: 4; }
+
+/* The controller screen: the same glass, a little roomier, live values easy to see. */
+#padBox { width: min(720px, 94vw); padding: 12px 18px 16px; }
+#padBox h2 { margin: 2px 0 6px; font-size: 17px; font-weight: 600; }
+#padBox h3 { margin: 16px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.pad-row { padding: 3px 6px; }
+.pad-row:hover { background: #ffffff0d; }
+.pad-row.live { background: #2a6b4390; }
+.pad-meter { background: #0009; border: 1px solid var(--line); }
+.pad-meter i { background: var(--accent); }
+.pad-row span:not(.pad-meter) { color: var(--text); }
+.pad-prompt { background: #1f4f74f0; border: 1px solid #8fd3ff55; }
+
+/* Where the controls are, in a corner: stick and rudder, power, and a line of words. */
+#ctl { position: fixed; left: 12px; bottom: 30px; z-index: 3; display: flex; align-items: flex-end; gap: 7px; padding: 6px; border-radius: 10px; pointer-events: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; transition: opacity 0.5s; }
+#ctl[hidden], body.bare #ctl, body.replaying #ctl, body:has(#touch:not([hidden])) #ctl { display: none; }
+#ctl .ind-stick { position: relative; width: 54px; height: 54px; border: 1px solid var(--line); border-radius: 6px;
+  background: linear-gradient(#ffffff26, #ffffff26) center / 1px 100% no-repeat, linear-gradient(#ffffff26, #ffffff26) center / 100% 1px no-repeat; }
+#ctl .dot { position: absolute; width: 9px; height: 9px; left: 50%; top: 50%; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 5px #58c784aa; }
+#ctl .rud { position: absolute; bottom: 2px; left: 50%; width: 14px; height: 3px; margin-left: -7px; border-radius: 2px; background: #ffc857; }
+#ctl .ind-power { position: relative; width: 8px; height: 54px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+#ctl .ind-power i { position: absolute; left: 0; right: 0; bottom: 0; background: #6fb7ff; }
+#ctl .ind-words { white-space: pre-line; line-height: 1.3; min-width: 72px; }
+
+/* Idle: the bar, the radios and the indicator fade away; the map and the credits dim. Hover, focus, an open list, the mouse or a key that is not for flying brings them back. */
+#top > header, aside, footer, #ctl, #credits { transition: opacity 0.6s ease, background-color 0.6s, border-color 0.6s; }
+body.idle #top > header:not(:hover):not(:focus-within):not(:has(#settings[open])) { opacity: 0; }
+body.idle aside:not(:hover):not(:focus-within) { opacity: 0.4; }
+body.idle #ctl { opacity: 0.5; }
+body.idle #credits:not(:hover) { opacity: 0.3; }
+body.idle footer:not(:hover):not(:focus-within) { opacity: 0; }
+/* On the flat panel the instruments themselves stay; only what lies around them goes. */
+body.idle:not(.cockpit) footer:not(:hover):not(:focus-within) { opacity: 1; background: none; border-color: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+body.idle:not(.cockpit) footer:not(:hover):not(:focus-within) > :not(#panel) { opacity: 0; transition: opacity 0.6s; }
+body.idle:not(.cockpit) footer:not(:hover):not(:focus-within) #mcp { opacity: 0; }
+body.idle.outside:not(.cockpit) footer:not(:hover) #panel { opacity: 0.85; }
+/* Larger screens (1440p and up): the same things, a quarter larger, so that they stay readable. */
+@media (min-width: 2200px) and (min-height: 1200px) {
+  #top, aside, #ctl, #helpBox, #status, #credits, body.cockpit footer { zoom: 1.25; }
+}

@@ -50,6 +50,8 @@ export function readLink(search: string) {
     view: (['cockpit', 'panel', 'outside', 'flyby'] as const).find(v => v === q.get('view')) ?? null, paused: q.has('paused'), bare: q.has('bare'),
     /** radios=all lays every radio out at once in the cockpit view, as before the folding bar (the browser tests rely on it). */
     allRadios: q.get('radios') === 'all',
+    /** How the controls show: ui=show keeps them up, ui=idle fades them as after a few quiet seconds, ui=hide removes them (bare=1 too). Otherwise they fade by themselves. */
+    ui: q.get('ui'),
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'), paint: q.get('paint'),
     /** For close looks outside: how far off the camera is (1 is usual), how long its lens is (under 1 is longer), and the part aimed at, aim=right,up,aft in metres. */
     zoom: num('zoom'), lens: num('lens'),

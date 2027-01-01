@@ -27,17 +27,23 @@
   </div>
   <div id="top">
   <header>
-    <select id="aircraft" aria-label="Aircraft"></select>
-    <select id="start" aria-label="Start position"></select>
+    <div class="pick">
+    <select id="aircraft" aria-label="Aircraft" title="Aircraft"></select>
+    <select id="start" aria-label="Start position" title="Where to start"></select>
     <select id="challenge" aria-label="Challenge" hidden><option value="">Free flight</option></select>
-    <button id="reset">Restart</button>
-    <button id="pause">Pause (P)</button>
-    <button id="replayToggle" title="Watch the last five minutes again">Replay (Y)</button>
-    <button id="chase">View (V)</button>
-    <button id="help">Help</button>
-    <button id="controller">Controller</button>
-    <button id="panelToggle" title="Show or hide the radios and instruments (H)">Radios</button>
-    <details id="settings"><summary>Weather and settings</summary><div>
+    </div>
+    <div class="btns">
+    <button id="reset" title="Start again from the chosen place (Enter after a crash)">Restart</button>
+    <button id="pause" title="Pause or carry on (P)">Pause (P)</button>
+    <button id="replayToggle" title="Watch the last five minutes again (Y)">Replay (Y)</button>
+    <button id="chase" title="Cockpit, panel, outside, fly-by (V)">View (V)</button>
+    </div>
+    <div class="btns">
+    <button id="panelToggle" title="Show or hide the radios and autopilot">Radios</button>
+    <button id="help" title="Every key and control (H or ?)">Help (H)</button>
+    <button id="controller" title="Set up a joystick, yoke, pedals or gamepad">Controller</button>
+    </div>
+    <details id="settings"><summary title="Wind, time, weather, graphics, sound and the rest">Weather and settings</summary><div>
     <b class="group">Wind</b>
     <label title="Degrees true, as weather reports give it: at Fairbanks about 14° more than the compass reads">Wind from <input id="windDir" type="number" value="270" min="0" max="359" step="10">°T
       at <input id="windKts" type="number" value="0" min="0" max="60"> kt</label>
@@ -91,25 +97,24 @@
   </div>
   <aside>
     <canvas id="map" width="300" height="300"></canvas>
-    <div><button id="zoomIn">+</button> <button id="zoomOut">−</button> <button id="fit">Whole flight</button> <button id="mapBig" title="Make the map larger or smaller" aria-pressed="false">Big map</button> <button id="mapToggle">Hide map (M)</button></div>
+    <div><button id="zoomIn" title="Zoom the map in">+</button> <button id="zoomOut" title="Zoom the map out">−</button> <button id="fit" title="Widen the map until the whole flight so far fits">Whole flight</button> <button id="mapBig" title="Make the map larger or smaller" aria-pressed="false">Big map</button> <button id="mapToggle" title="Show or hide the map (M)">Hide map (M)</button></div>
   </aside>
   <footer>
     <div id="mcp" hidden></div>
     <canvas id="panel" width="640" height="344"></canvas>
     <div><div id="radios"></div><div id="engine"></div></div>
   </footer>
-  <dialog id="helpBox">
-    <form method="dialog" class="closer"><button aria-label="Close help">✕</button></form>
+  <dialog id="helpBox" aria-label="Controls">
+    <form method="dialog" class="closer"><button aria-label="Close help" title="Close (any key)">✕</button></form>
     <h2>Controls</h2>
+    <p class="quiet">Any key closes this and still does its job. Flying carries on behind it.</p>
+    <div id="bindings"></div>
+    <p class="quiet">Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again. Scroll the mouse wheel over a dial in the cockpit to turn it; Shift turns in bigger steps. Use the Radios button to put the radios away.</p>
+    <p>Joysticks, yokes, throttle quadrants, pedals and gamepads all work, several at once, with each stick, lever, button and hat switch set just by moving or pressing it. <button type="button" id="toController">Set up your controller</button></p>
     <p><button type="button" id="toVorHelp" hidden>Finding your way with a VOR</button></p>
+    <details id="guides"><summary>Guides, touch controls and credits</summary>
     <p id="vorOff">The VOR training aids are off: no challenges, no VOR guide and no map overlay. The radios, needles, DME, ILS, ADF and GPS all work as usual. To get the aids, tick <b>VOR training aids</b> under Weather and settings.</p>
-    <h3>Keyboard</h3>
-    <p>Arrows: pitch and roll (Down pulls the nose up)<br>To land: bring the power back, and just above the runway tap the Down arrow briefly to flare.<br>Z / X: rudder (left / right)<br>R / F or PageUp / PageDown: throttle<br>
-      I / K or Home / End: pitch trim nose down / up<br>[ / ]: flaps<br>Space or B: brakes (the parking brake comes off when you add power or tap the brakes)<br>9 / 0: mixture leaner or richer (Cessna)<br>Y: replay the last five minutes, from outside (V swaps between chase and fly-by)<br>Both aircraft have an autopilot: set a heading or altitude and press its button, or press VOR to track NAV 1. Moving the stick takes over again.<br>737 only: G: landing gear · N: speedbrake (the spoilers rise by themselves on landing) · J: reverse thrust after touchdown<br>, / . : OBS 1 · ; / ' : OBS 2 (Shift for 10°)<br>P: pause · double-click the map to move there · V: view (cockpit, panel, outside, fly-by) · drag the picture to look around, wheel or pinch to zoom, C to look ahead · H: hide instruments · M: map · L: easy handling, off to start with (holds your heading when you let go, and limits bank and pitch so that held keys cannot roll over, dive or stall)</p>
-    <h3>Cockpit, touch and controllers</h3>
-    <p>In the cockpit, scroll the mouse wheel over a dial to turn it: the VOR courses, the altimeter setting, the standby NAV frequency (click to swap it in), the Cessna's heading gyro and autopilot window and the 737 autopilot windows (click to hold). Shift turns in bigger steps.</p>
-    <p>On a phone or tablet: drag the round stick (toward you to raise the nose), slide the throttle, and use the buttons for brakes, pitch trim and flaps, plus gear, spoilers and reverse thrust on the 737.</p>
-    <p>Joysticks, yokes, throttle quadrants, pedals and gamepads all work, several at once. Set each stick, lever, button and hat switch just by moving or pressing it: <button type="button" id="toController">Set up your controller</button></p>
+    <p>On a tablet: drag the round stick (toward you to raise the nose), slide the throttle, and use the buttons for brakes, pitch trim and flaps, plus gear, spoilers and reverse thrust on the 737.</p>
     <div id="vorLesson" hidden>
     <h2 id="vorHelp">Finding your way with a VOR</h2>
     <svg class="diagram" viewBox="0 0 320 200" role="img" aria-label="A VOR station with radials going out like spokes. An aircraft west of the station is on the 270 radial; flying course 090 takes it to the station.">
@@ -151,10 +156,12 @@
     <p><small>Live weather, when you ask for it: US National Weather Service. Sky: the scattering model of Hillaire (2020), "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", with new code and no third-party sky library. Northern lights strength: planetary Kp index from the NOAA Space Weather Prediction Center, read in the browser on a dark night (US government data, public domain; a usual night is shown when it cannot be reached).</small></p>
     <p><small>Night sky: stars from the Hipparcos Catalogue (ESA 1997); the Milky Way, from star counts in the Tycho-2 Catalogue (Høg et al. 2000), both through VizieR (CDS, Strasbourg); the Moon, from the LROC Wide Angle Camera colour mosaic, NASA/GSFC/ASU, as released by the NASA Scientific Visualization Studio (CGI Moon Kit).</small></p>
     <p><small>For learning and fun, not for real-world navigation. Navigation data: FAA NASR, cycle <span id="cycle"></span>.</small></p>
+    </details>
     <form method="dialog"><button>Close</button></form>
   </dialog>
   <dialog id="padBox"></dialog>
   <div id="tip" hidden></div>
+  <div id="ctl" aria-label="Control positions" hidden></div>
   <div id="touch" hidden></div>
   <div id="credits" tabindex="0">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors<span class="more"> (roads, water, place names, railway, pipeline)</span>, <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps</a><span class="more"> (buildings: OSM, Microsoft, Esri, USGS 3DEP; ODbL)</span> · Imagery: USDA, USGS<span class="more"> The National Map</span>; <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX<span class="more"> (contains modified Copernicus Sentinel data 2016 &amp; 2017)</span> · Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen terrain tiles</a><span class="more"> · Forest: USGS NLCD, Meta/WRI canopy height (CC BY 4.0)</span></div>
   <script>
