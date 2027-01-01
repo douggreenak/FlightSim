@@ -8,7 +8,8 @@ import { LAMP_COLOUR, type LampName } from './sim/systems737';
 import { CDU_SCREEN, CDU_UNIT_X, cduKeyPlaces, keyName } from './ui/cduModel';
 import type { CduScreen } from './ui/cdu';
 import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
-import { pose, rig, type Step } from './rig';
+import { pose, rig, type Step, type Values } from './rig';
+import { addSpoilerWells } from './spoilerWells';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { cloth, dress, dropSlivers, splitByKind, type Facet, type Look } from './cabin';
 import { cabinFittings, lettering as labelSheet, pedalFittings, seatBelts, windscreenFrame, type CabinKit, type Label } from './cessnaCabin';
@@ -303,7 +304,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** What matte parts reflect in place of the sky: a cockpit is a dim room with bright windows. */
   probe?: THREE.Texture;
   /** Material numbers of window glass, whose shapes are kept for the weather layer over the windscreen. */
-  panes?: number[] }) {
+  panes?: number[];
+  /** Builds the wells, hinges and actuators under the 737's spoiler panels (only where the panels move). */
+  wells?: boolean }) {
   const [gltf, list] = await Promise.all([
     new GLTFLoader().loadAsync(`${base()}${name}.glb`),
     fetch(`${base()}${name}.json`).then(r => r.json()) as Promise<MaterialInfo[]>,
@@ -558,7 +561,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     // A paint no longer worn gives its graphics memory back (about 70 MB for a Cessna livery); it goes up again if it is chosen again.
     if (before && before !== materials[i].map) before.dispose();
   });
-  return { group: gltf.scene, parts, turn, drive: rig(gltf.scene), glows, darken, backlit, materials, list, windows, yaw, repaint };
+  // The 737's spoiler panels lie in wells with hinges, ribs and actuators under them, which the model leaves out.
+  const wells = paint.wells ? addSpoilerWells(gltf.scene, envMap, !lowDetail) : null;
+  const drive = rig(gltf.scene);
+  return { group: gltf.scene, parts, turn, drive: wells ? (values: Values, dt: number) => { drive(values, dt); wells.update(values); } : drive, glows, darken, backlit, materials, list, windows, yaw, repaint };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -1878,7 +1884,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   void Promise.all([
     load('max', envMap, {
-      roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' },
+      roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
     load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
