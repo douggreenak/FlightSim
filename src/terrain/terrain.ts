@@ -1549,6 +1549,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       tint.setScalar(value);
       for (const n of nodes.values()) (n.mesh?.material as THREE.MeshBasicMaterial | undefined)?.color.copy(tint);
     },
+    /** Waits (up to limitMs) for the finest elevation tile under a place, so that `heightAt` has an answer there. */
+    heightReady: (p: LatLon, limitMs: number) => elevation.heightReady(p, undefined, limitMs),
     /** Coarser heights (about 260 m a pixel) for long radio paths, to limit downloads. */
     farHeightAt: (p: LatLon) => elevation.heightAt(p, 8),
     /** The same, waiting (up to limitMs) for the tile to arrive; null when it will not (offline). */

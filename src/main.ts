@@ -202,7 +202,7 @@ async function main() {
     const gate = (gateData?.ANC as { gates: { ref: string; bridge: [number, number][]; head: number; start?: 1 }[] } | undefined)?.gates.find(g => g.start);
     if (gate) {
       const last = gate.bridge[gate.bridge.length - 1], spot = standLatLon({ lat: last[0], lon: last[1] }, gate.head);
-      const start: Start = { ...spot, headingTrue: gate.head, groundElevFt: 120 };
+      const start: Start = { ...spot, headingTrue: gate.head, groundElevFt: 128 };
       if (ted) localStation.set(start, ted);
       starts.push([`Anchorage (PANC), at gate ${gate.ref}`, start]);
     }
@@ -594,10 +594,18 @@ async function main() {
     const chosen = teaching(training.checked, challengeSelect.value, false).challenge;
     const challenge = chosen === '' ? null : challenges[+chosen];
     let start = from ?? challenge?.start ?? starts[+startSelect.value][1];
+    // The radios are looked up by the start as listed, whatever is worked out for it below.
+    const listed = start;
     // The first look at the ground starts the elevation tile loading and finds nothing, so wait for it (briefly). The
     // approach starts are set well above the field already, and are not held up (the autopilot is engaged right after).
     const under = start.altFt === undefined || start.approach ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, 2000);
     if (under !== null) start = { ...start, altFt: safeStartAlt(start.altFt!, under / 0.3048) };
+    // On the ground: stand on the surface that is drawn there (the frame loop sets that ground before every step), never
+    // inside it, whatever the listed field height says.
+    if (start.altFt === undefined) {
+      const drawn = scene.heightAt(start) ?? await scene.heightReady(start, 2000).then(() => scene.heightAt(start));
+      if (drawn !== null && drawn / 0.3048 > start.groundElevFt) start = { ...start, groundElevFt: drawn / 0.3048 };
+    }
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
     fdm = fdms[aircraft.id] ??= await createFdm(assets, aircraft);
@@ -624,8 +632,8 @@ async function main() {
     void offerPaints();
     sizePanel();
     // Ready the radios for the approach.
-    const ils = approaches.get(start);
-    const near = localStation.get(start);
+    const ils = approaches.get(listed);
+    const near = localStation.get(listed);
     // A station tuned for the last start goes back to Fairbanks, unless you have since dialled your own.
     if (!ils && !near && tunedForStart !== null && radios.tuned()[0].station?.freq === tunedForStart) radios.set(0, { freq: 108.6, obs: 0 });
     tunedForStart = ils?.freq ?? near?.freq ?? null;
