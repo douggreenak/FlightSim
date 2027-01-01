@@ -909,11 +909,12 @@ async function main() {
     // Frame rate in steps of five, so that the entry does not change every second.
     const shown = Math.round(liveFps / 5) * 5;
     const text = choice === 'auto' ? autoLabel(tier, hints.gpu, scene.resolution().height, shown) : 'Auto graphics';
-    if (text === labelled) return;
-    labelled = text;
+    const key = `${text}|${picture()}`;
+    if (key === labelled) return;
+    labelled = key;
     autoOption.textContent = text;
     document.body.dataset.graphics = JSON.stringify({ choice, tier, seed: rating.seed, ceiling: ceiling(), gpu: rating.gpu, notes: rating.notes, label: text, post: scene.resolution().post, floatTargets: hints.floatTargets, maxSamples: hints.maxSamples, maxAniso: hints.maxAniso, maxTexture: hints.maxTexture, cores: hints.cores, memoryGb: hints.memoryGb, dpr: hints.dpr });
-    quality.title = `Drawing now: ${picture()}. ${highNote()}${explainAuto(hints, rating, tier, canvasTier)} Choosing a tier yourself keeps it; the sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
+    quality.title = `Drawing now: ${picture()}. ${highNote()}${choice === 'auto' ? explainAuto(hints, rating, tier, canvasTier) : `${NAMES[tier]} is your choice and stays. On this hardware Auto would start on ${NAMES[rating.seed]}.`} Choosing a tier yourself keeps it; the sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
   }
   const highNote = () => (choice !== 'auto' && tier === 'high' && !highWorks(hints) ? 'High is on, but this graphics chip cannot draw the glow and exposure pass, so it is the Normal look with the longer reach. ' : '');
   /** Moves to a tier, and shows which one Auto is using. `keep` carries the watch's memory across a change Auto made itself. */
