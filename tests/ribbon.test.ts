@@ -90,6 +90,17 @@ describe('ribbonTriangles trim', () => {
   });
 });
 
+describe('nightFactor', () => {
+  it('is a smooth ramp from 0 at the bright end to 1 at the dark end', async () => {
+    const { nightFactor } = await import('../src/terrain/lamps');
+    expect(nightFactor(1, 0.75, 0.5)).toBe(0);
+    expect(nightFactor(0.75, 0.75, 0.5)).toBe(0);
+    expect(nightFactor(0.5, 0.75, 0.5)).toBe(1);
+    expect(nightFactor(0, 0.75, 0.5)).toBe(1);
+    expect(nightFactor(0.625, 0.75, 0.5)).toBeCloseTo(0.5, 6);
+  });
+});
+
 describe('lampGlow', () => {
   it('keeps the apron lamps out by day and brings them up as it darkens', async () => {
     const { lampGlow } = await import('../src/terrain/airfield');
@@ -117,7 +128,9 @@ describe('pavement rise', () => {
     expect(riseAt(200)).toBeCloseTo((200 - RISE.from) * RISE.per);
     expect(riseAt(200)).toBeGreaterThan(riseAt(100));
     expect(riseAt(1e6)).toBe(RISE.most);
-    // Under the aircraft's wheels and a taxiing view (within 60 m) nothing is lifted, and at 150 m less than a hand's breadth.
-    expect(riseAt(150)).toBeLessThan(0.15);
+    // Under the aircraft's wheels and a taxiing view (within 50 m) nothing is lifted, at 150 m a fifth of a metre, and never more than half a metre
+    // (the runways, aircraft and vehicles do not rise: that is the most a step against them may be).
+    expect(riseAt(150)).toBeLessThanOrEqual(0.2 + 1e-9);
+    expect(RISE.most).toBeLessThanOrEqual(0.5);
   });
 });

@@ -41,8 +41,11 @@ export const APRON_DROP_M = 0.28 - PAVE.apron;
  * cannot be more than a few centimetres (the aircraft's wheels stand on that ground), and the depth buffer is logarithmic, so no polygon offset.
  * The eye cannot tell a hand's breadth at 150 m, so beyond `from` metres every pavement layer is raised `per` metres for each metre
  * of distance, at most `most` metres: the layers keep their order (all rise alike), and near the ground they lie as low as ever.
+ * The most is half a metre because what does not rise stays on the ground: the runways (their lamps stand on them, low), the aircraft,
+ * vehicles and tie-downs. At that height a step of the pavement against a runway's edge is under two pixels from 300 m and more, and an
+ * aircraft's wheels sunk by it are as small; the lamps on the taxiways and aprons rise with them (`lampMaterial`'s `rise`).
  */
-export const RISE = { from: 60, per: 0.0015, most: 0.8 };
+export const RISE = { from: 50, per: 0.002, most: 0.5 };
 
 /** The rise in GLSL, given the vertex in world space: how many metres up. */
 export const RISE_GLSL = `clamp((distance(cameraPosition, rw) - ${RISE.from.toFixed(1)}) * ${RISE.per.toFixed(5)}, 0.0, ${RISE.most.toFixed(2)})`;
@@ -61,3 +64,6 @@ export function pavementRise<M extends THREE.Material>(material: M): M {
   material.customProgramCacheKey = () => `${key}-rise`;
   return material;
 }
+
+/** How far the drawn ground is sunk under the outlines of aprons (and stand pads): the pavement lies on the aircraft's ground, the mesh by its own triangles, and this is the most the two may differ before the mesh stands through. */
+export const PAVED_SINK_M = 0.7;

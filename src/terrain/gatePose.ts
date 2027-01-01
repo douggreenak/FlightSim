@@ -67,3 +67,75 @@ export function barePad(at: [number, number], half = 38): [number, number][] {
   const ring: [number, number][] = [[at[0] - dLat, at[1] - dLon], [at[0] - dLat, at[1] + dLon], [at[0] + dLat, at[1] + dLon], [at[0] + dLat, at[1] - dLon]];
   return [...ring, ring[0]];
 }
+
+/** Whether `p` lies inside the ring `poly` (metres). */
+function inside(poly: [number, number][], x: number, y: number): boolean {
+  let in_ = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) in_ = !in_;
+  }
+  return in_;
+}
+
+/**
+ * The gaps between pads that stand side by side, as outlines to be paved too: where a concourse bends, the pads of the stands
+ * fan apart and leave wedges and notches of bare ground that no stand owns. A morphological closing on a grid: what lies within
+ * `reach` metres of pavement on every side (so gaps up to twice `reach` wide are filled; the open edge of the ramp is not,
+ * since pavement there lies on one side only). Rectangles of latitude and longitude (the first point repeated at the end), one per run of cells.
+ */
+export function infillPads(pads: [number, number][][], reach = 40, cell = 5, least = 100): [number, number][][] {
+  if (!pads.length) return [];
+  const lat0 = pads[0][0][0], lon0 = pads[0][0][1], mLon = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const flat = pads.map(ring => ring.map(([lat, lon]): [number, number] => [(lon - lon0) * mLon, (lat - lat0) * 111320]));
+  const xs = flat.flat().map(p => p[0]), ys = flat.flat().map(p => p[1]), margin = reach + 2 * cell;
+  const x0 = Math.min(...xs) - margin, y0 = Math.min(...ys) - margin;
+  const w = Math.ceil((Math.max(...xs) + margin - x0) / cell), h = Math.ceil((Math.max(...ys) + margin - y0) / cell);
+  const covered = new Uint8Array(w * h);
+  // Each pad only over the cells of its own bounding box.
+  for (const poly of flat) {
+    const px = poly.map(p => p[0]), py = poly.map(p => p[1]);
+    const i0 = Math.max(0, Math.floor((Math.min(...px) - x0) / cell)), i1 = Math.min(w - 1, Math.ceil((Math.max(...px) - x0) / cell));
+    const j0 = Math.max(0, Math.floor((Math.min(...py) - y0) / cell)), j1 = Math.min(h - 1, Math.ceil((Math.max(...py) - y0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (inside(poly, x0 + (i + 0.5) * cell, y0 + (j + 0.5) * cell)) covered[j * w + i] = 1;
+  }
+  const r = Math.max(1, Math.round(reach / cell)), disk: [number, number][] = [];
+  for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (di * di + dj * dj <= r * r) disk.push([di, dj]);
+  const sweep = (from: Uint8Array, all: boolean) => {
+    const out = new Uint8Array(w * h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      let hit = all;
+      for (const [di, dj] of disk) {
+        const a = i + di, b = j + dj, on = a >= 0 && b >= 0 && a < w && b < h && from[b * w + a] === 1;
+        if (all ? !on : on) { hit = !all; break; }
+      }
+      out[j * w + i] = hit ? 1 : 0;
+    }
+    return out;
+  };
+  const closed = sweep(sweep(covered, false), true);
+  // What the closing added, as runs along x; runs of the same span in the next row join up.
+  const rects: { i0: number; i1: number; j0: number; j1: number }[] = [];
+  let open: typeof rects = [];
+  for (let j = 0; j < h; j++) {
+    const row: typeof rects = [];
+    for (let i = 0; i < w; i++) {
+      if (closed[j * w + i] !== 1 || covered[j * w + i] === 1) continue;
+      let e = i;
+      while (e + 1 < w && closed[j * w + e + 1] === 1 && covered[j * w + e + 1] !== 1) e++;
+      const above = open.find(o => o.i0 === i && o.i1 === e);
+      if (above) { above.j1 = j; row.push(above); } else { const rect = { i0: i, i1: e, j0: j, j1: j }; rects.push(rect); row.push(rect); }
+      i = e;
+    }
+    open = row;
+  }
+  // A little overlap into what is paved already, so that no crack lies between the rectangle and its neighbour.
+  const grow = cell * 0.5;
+  // Specks along the outer edge (a notch at a rounded corner) are not worth a piece of pavement of their own.
+  return rects.filter(r => (r.i1 - r.i0 + 1) * (r.j1 - r.j0 + 1) * cell * cell >= least).map(({ i0, i1, j0, j1 }) => {
+    const [west, east, south, north] = [x0 + i0 * cell - grow, x0 + (i1 + 1) * cell + grow, y0 + j0 * cell - grow, y0 + (j1 + 1) * cell + grow];
+    const at = (x: number, y: number): [number, number] => [Math.round((lat0 + y / 111320) * 1e6) / 1e6, Math.round((lon0 + x / mLon) * 1e6) / 1e6];
+    const ring = [at(west, south), at(west, north), at(east, north), at(east, south)];
+    return [...ring, ring[0]];
+  });
+}

@@ -12,7 +12,7 @@ import { auroraFor, DEFAULT_KP, fieldLean, moonWash } from './aurora';
 import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { cloudAmbient, nearestTown, type CloudAmbient } from './cloudLight';
-import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
+import { createAirfields, INFILL, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange } from './terrain/airport';
 import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
@@ -21,7 +21,7 @@ import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
 import { createGates, type GatesFile } from './terrain/gates';
-import { barePad, gatePad } from './terrain/gatePose';
+import { barePad, gatePad, infillPads } from './terrain/gatePose';
 import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
@@ -925,9 +925,12 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     });
     if (pond) airfields.setPond(pond[0]);
   };
+  /** The outlines of pavement the ground is sunk under (and where no trees stand): the map's aprons, then the stand pads at the gates. */
+  let apronRings: [number, number][][] = [], padRings: [number, number][][] = [];
   const loadAeroway = (data: Aeroway) => {
     airfields.load(data);
-    terrain.setPaved(data.aprons.map(a => a[1]));
+    apronRings = data.aprons.map(a => a[1]);
+    terrain.setPaved([...apronRings, ...padRings]);
   };
   // Roads come in several files (the main ones, then tracks and unclassified roads, then a city's service roads and parking lots); each adds to the rest.
   let roadList: Road[] = [], lotList: Lot[] = [];
@@ -988,7 +991,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadGates: (file: GatesFile) => {
     gates.load(file);
     // The map has only scraps of the airline ramp at Anchorage: pave the stands so that no ground shows through.
-    if (file.ANC && typeof file.ANC !== 'string') airfields.addAprons([...file.ANC.gates.map(g => gatePad(g.bridge, g.head)), ...file.ANC.bare.map(b => barePad(b.at))]);
+    if (file.ANC && typeof file.ANC !== 'string') {
+      const pads = [...file.ANC.gates.map(g => gatePad(g.bridge, g.head)), ...file.ANC.bare.map(b => barePad(b.at))];
+      airfields.addAprons(pads);
+      // Where a concourse bends the pads fan apart: what lies between them is paved too.
+      const infill = infillPads(pads);
+      airfields.addAprons(infill, INFILL);
+      padRings = [...pads, ...infill];
+      terrain.setPaved([...apronRings, ...padRings]);
+    }
     gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
   }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
     // The concourses and terminals drawn at the gates replace any box the map has under or against them.

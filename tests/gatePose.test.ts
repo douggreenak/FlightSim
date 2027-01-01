@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAB_ASIDE, DOOR_AHEAD, fromStand, standPose } from '../src/terrain/gatePose';
+import { CAB_ASIDE, DOOR_AHEAD, fromStand, infillPads, standPose } from '../src/terrain/gatePose';
 
 describe('an aircraft at its gate', () => {
   for (const heading of [0, 40, 90, 180, 271, 356]) {
@@ -61,5 +61,37 @@ describe('barePad', () => {
     const m = (p: [number, number]) => [(p[1] + 149.98) * 111320 * Math.cos((61.17 * Math.PI) / 180), (p[0] - 61.17) * 111320];
     expect(Math.abs(m(ring[0])[0])).toBeCloseTo(38, 0);
     expect(Math.abs(m(ring[2])[1])).toBeCloseTo(38, 0);
+  });
+});
+
+describe('the gaps between pads', () => {
+  const lat = 61.17, mLon = 111320 * Math.cos((lat * Math.PI) / 180);
+  /** A square of `side` metres with its south-west corner `east` and `north` metres from a fixed point. */
+  const square = (east: number, north: number, side = 80): [number, number][] => {
+    const at = (e: number, n: number): [number, number] => [lat + n / 111320, -150 + e / mLon];
+    return [at(east, north), at(east + side, north), at(east + side, north + side), at(east, north + side), at(east, north)];
+  };
+  const area = (ring: [number, number][]) => {
+    const p = ring.map(([la, lo]) => [lo * mLon, la * 111320]);
+    return Math.abs(p.slice(0, -1).reduce((sum, a, i) => sum + a[0] * p[i + 1][1] - p[i + 1][0] * a[1], 0)) / 2;
+  };
+  const total = (rings: [number, number][][]) => rings.reduce((sum, r) => sum + area(r), 0);
+
+  it('fills a lane between two pads that a single pad would not', () => {
+    const fill = infillPads([square(0, 0), square(110, 0)]);
+    // A lane 30 m wide and 80 m long is about 2400 m2.
+    expect(total(fill)).toBeGreaterThan(2000);
+    expect(total(fill)).toBeLessThan(3200);
+    expect(infillPads([square(0, 0)])).toEqual([]);
+  });
+  it('leaves pads far apart, and the open side of a ramp, alone', () => {
+    expect(infillPads([square(0, 0), square(250, 0)])).toEqual([]);
+    // Two pads in a row: nothing is added beyond the ends or the outer edges, only (at most) the corner notches.
+    expect(total(infillPads([square(0, 0), square(80, 0)]))).toBeLessThan(200);
+  });
+  it('fills the wedge where a row of pads bends', () => {
+    // Three pads round a corner: the fan leaves a notch at the inner corner.
+    const fill = infillPads([square(0, 0), square(0, 120), square(110, 0)]);
+    expect(total(fill)).toBeGreaterThan(1500);
   });
 });

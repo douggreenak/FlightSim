@@ -6,7 +6,7 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { PAVE } from './pavement';
 import { pavementLit, type Reflecting } from '../wet';
 import { remainingBoards, remainingBoardsBack } from './signage';
-import { lampGeometry, lampMaterial, lampReach, type LampSpec } from './lamps';
+import { lampGeometry, lampMaterial, lampReach, nightFactor, type LampSpec } from './lamps';
 import { approachLamps, centreStations, edgeStations, endLights, flashPhase, hasCentreline, LAMP_COLOURS, papiRedCount, thresholdXs, touchdownLamps, FIELD_LIGHTS, type LampColour } from './lighting';
 
 const M_PER_FT = 0.3048;
@@ -411,10 +411,11 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       (sheet.material as THREE.MeshBasicMaterial).opacity = Math.min(1, snow);
     }
     // By day only the PAPI and the flashers show from a distance; edge and approach lamps come on in poor light.
-    const dusk = brightness < 0.75, night = brightness < 0.6;
-    lampMaterialSteady.visible = dusk;
-    lampMaterialSteady.uniforms.size.value = night ? 6.2 : 4.4;
-    lampMaterialSteady.uniforms.level.value = night ? 1 : 0.8;
+    // The steady lamps come up through the dusk on a ramp (no pop at a threshold): a bright sky or a dark cloud by day shows their halos as pale blobs.
+    const night = brightness < 0.6, on = nightFactor(brightness, 0.75, 0.5);
+    lampMaterialSteady.visible = on > 0.002;
+    lampMaterialSteady.uniforms.size.value = 4.4 + 1.8 * nightFactor(brightness, 0.65, 0.5);
+    lampMaterialSteady.uniforms.level.value = on;
     strobeMaterial.uniforms.level.value = night ? 1 : 0.8;
     strobeMaterial.uniforms.size.value = night ? 8 : 6.5;
     // The lenses of the edge lamps glow once the lamps are on.

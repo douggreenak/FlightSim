@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
-import { lampGeometry, lampMaterial, type LampSpec } from './lamps';
+import { lampGeometry, lampMaterial, nightFactor, type LampSpec } from './lamps';
 import { LAMP_COLOURS } from './lighting';
 import { pavementLit } from '../wet';
 import { APRON_DROP_M, PAVE, pavementRise } from './pavement';
@@ -24,11 +24,10 @@ export interface Aeroway {
 
 /** The first number of an apron: 0 paved, 1 loose (gravel), and this for a stand at a gate: paved, and with no floodlight mast of its own, so that a row of stands does not get a mast every few metres. */
 const PAD = 2;
+/** The same, for the bits of pavement that fill the gaps between pads (`infillPads`): drawn as they are, with no rounded corners. */
+export const INFILL = 3;
 /** How far the airfield lamps are lit for a ground brightness (1 day, 0 night): out above 0.58, at full strength at 0.3 and below. */
-export function lampGlow(brightness: number): number {
-  const t = Math.max(0, Math.min(1, (0.58 - brightness) / 0.28));
-  return t * t * (3 - 2 * t);
-}
+export const lampGlow = (brightness: number) => nightFactor(brightness, 0.58, 0.3);
 /** How far apart the points of an apron lie at most, on the Normal and High tiers, metres (the terrain mesh at its finest is about 15 m). */
 const APRON_TRI_M = 15;
 /** An apron bigger than this is an airline ramp, where light aircraft are not tied down. */
@@ -206,11 +205,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   pen.fillRect(0, 0, 32, 32);
   const roundMap = new THREE.CanvasTexture(round);
   // Taxiway edge lamps are blue and small beside the runway's, and carry less far in haze; the centreline lamps are green.
-  const lamp = lampMaterial({ size: 4.2, within: 450, least: 0.5, power: 0.7, additive: true });
-  const centreLamp = lampMaterial({ size: 3.2, within: 380, least: 0.5, power: 0.6, additive: true });
-  const sodium = lampMaterial({ size: 5.5, within: 900, least: 0.4, power: 1.0, additive: true });
+  const lamp = lampMaterial({ size: 4.2, within: 450, least: 0.5, power: 0.7, additive: true, rise: true });
+  const centreLamp = lampMaterial({ size: 3.2, within: 380, least: 0.5, power: 0.6, additive: true, rise: true });
+  const sodium = lampMaterial({ size: 5.5, within: 900, least: 0.4, power: 1.0, additive: true, rise: true });
   /** Runway guard lights at holding positions: a pair of yellow lamps that flash in turn. */
-  const guardLamp = lampMaterial({ size: 5.5, within: 1200, least: 0.5, power: 1.2, additive: true });
+  const guardLamp = lampMaterial({ size: 5.5, within: 1200, least: 0.5, power: 1.2, additive: true, rise: true });
   const TAXI_BLUE = new THREE.Color(LAMP_COLOURS.blue), TAXI_GREEN = new THREE.Color(LAMP_COLOURS.green), SODIUM = new THREE.Color(LAMP_COLOURS.sodium), GUARD = new THREE.Color(LAMP_COLOURS.yellow);
   const poolShape = new THREE.PlaneGeometry(52, 52).rotateX(-Math.PI / 2);
   const poolMaterial = (() => {
@@ -264,6 +263,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     gltf.scene.traverse(o => {
       if (!(o instanceof THREE.Mesh)) return;
       const info = list[Number((o.material as THREE.Material).name)];
+      // The glare pictures of the model's lamps (a pale yellow-green blob at each wing) are for night; a parked aircraft has its lamps off.
+      if (info.map && /lights/i.test(info.map)) return;
       const map = info.map ? loader.load(`${base}tex/${info.map}`) : null;
       if (map) {
         map.colorSpace = THREE.SRGBColorSpace;
@@ -467,7 +468,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const spots: (Spot & { big?: boolean })[] = [];
     for (const [loose, outline] of site.data.aprons) {
       // Real pavement has rounded corners.
-      const path = roundCorners(outline, 9);
+      const path = loose === INFILL ? outline : roundCorners(outline, 9);
       const ring = densify(path, lite ? 24 : APRON_TRI_M);
       ring.pop(); // The last point repeats the first.
       const flat = ring.map(p => new THREE.Vector2(...metres(path[0], p)));
@@ -774,12 +775,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       TOWERS.forEach(t => site(t).towers.push(t));
     },
     /** More aprons (rings of latitude and longitude, the first point repeated at the end), such as the stands at the gates. */
-    addAprons(rings: [number, number][][]) {
+    addAprons(rings: [number, number][][], kind = PAD) {
       for (const ring of rings) {
         const key = `${Math.floor(ring[0][0] / CELL)},${Math.floor(ring[0][1] / CELL / 2)}`;
         let s = sites.get(key);
         if (!s) sites.set(key, (s = { at: { lat: ring[0][0], lon: ring[0][1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
-        s.data.aprons.push([PAD, ring]);
+        s.data.aprons.push([kind, ring]);
       }
       clear();
     },
@@ -826,7 +827,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // The beacon flashes by night and in poor light.
       const second = (performance.now() / 1000) % 3;
       beacon.color.set(second < 1.5 ? '#40ff70' : '#ffffff');
-      beacon.visible = brightness < 0.6 && second % 1.5 < 0.6;
+      // The same ramp as the lamps: a round green or white disc over a bright sky is a blob in the day, under dark cloud as well.
+      const glow = lampGlow(brightness);
+      beacon.visible = glow > 0.002 && second % 1.5 < 0.6;
+      beacon.opacity = glow;
       if (!show) return;
       if (performance.now() - sorted > 500) {
         sorted = performance.now();

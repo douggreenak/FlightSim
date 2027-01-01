@@ -19,6 +19,7 @@ import { WET_GLSL } from '../wet';
 import { createElevation, download, imagery, type Dem } from './source';
 import { GROUP, remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
+import { PAVED_SINK_M } from './pavement';
 import { roofColour, type Rgb } from './roofs';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, MOUNTAIN_SPAN_M, rootTiles, segmentsFor, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
@@ -1189,6 +1190,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Tiles on show this frame that have trees. */
   let shown: Shown[] = [];
   let paved = within([]);
+  /** The same outlines with their bounding boxes, so that a tile picks out the few that lie on it. */
+  let pavedBoxes: { ring: [number, number][]; south: number; north: number; west: number; east: number }[] = [];
   const samplers = new Map<number, OffscreenCanvasRenderingContext2D>();
   const samplerFor = (grid: number) => {
     let g = samplers.get(grid);
@@ -1335,6 +1338,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const SEGMENTS = segments;
       const side = SEGMENTS + 3; // One extra ring all round hangs down to hide seams.
       const centre = local(tilePoint(t, 0.5, 0.5));
+      // The outlines of pavement that lie on this tile, for sinking the ground under them.
+      const corners = [tilePoint(t, 0, 0), tilePoint(t, 1, 1)], tileSouth = Math.min(corners[0].lat, corners[1].lat) - 0.001, tileNorth = Math.max(corners[0].lat, corners[1].lat) + 0.001;
+      const tileWest = Math.min(corners[0].lon, corners[1].lon) - 0.001, tileEast = Math.max(corners[0].lon, corners[1].lon) + 0.001;
+      const onTile = pavedBoxes.filter(b => b.north >= tileSouth && b.south <= tileNorth && b.east >= tileWest && b.west <= tileEast);
+      const sunk = onTile.length ? within(onTile.map(b => b.ring)) : null;
       const position = new Float32Array(side * side * 3), uv = new Float32Array(side * side * 2);
       const normal = new Float32Array(side * side * 3);
       const inset = 0.5 / image.width;
@@ -1350,7 +1358,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           const skirt = i === 0 || j === 0 || i === side - 1 || j === side - 1;
           const u = Math.max(0, Math.min(1, (i - 1) / SEGMENTS)), v = Math.max(0, Math.min(1, (j - 1) / SEGMENTS));
           const p = tilePoint(t, u, v), at = local(p), k = j * side + i;
-          position.set([at.x - centre.x, flatten(p, ground(p), step) - (skirt ? drop : 0), at.z - centre.z], k * 3);
+          // The ground under apron pavement is drawn lower than the pavement's own height, so that a bump of the mesh (which follows the elevation data by its
+          // own triangles, not the pavement's) does not stand through it as a ragged patch of bare ground; the aircraft's `heightAt` is not lowered.
+          position.set([at.x - centre.x, flatten(p, ground(p), step) - (skirt ? drop : 0) - (sunk?.(p.lat, p.lon) ? PAVED_SINK_M : 0), at.z - centre.z], k * 3);
           // Half a texel in from the edge, so that the edge of one tile and the edge of the next show the same ground.
           uv.set([inset + u * (1 - 2 * inset), 1 - (inset + v * (1 - 2 * inset))], k * 2);
           const h = (du2: number, dv2: number) => ground(tilePoint(t, u + du2, v + dv2));
@@ -1551,6 +1561,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Outlines of pavement, where no trees grow. */
     setPaved(rings: [number, number][][]) {
       paved = within(rings);
+      pavedBoxes = rings.filter(r => r.length > 2).map(ring => ({ ring, south: Math.min(...ring.map(p => p[0])), north: Math.max(...ring.map(p => p[0])), west: Math.min(...ring.map(p => p[1])), east: Math.max(...ring.map(p => p[1])) }));
       version++;
     },
     setSnow(value: number) {

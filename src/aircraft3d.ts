@@ -338,6 +338,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const lit: THREE.MeshStandardMaterial[] = [];
   /** How strongly the rims of the levers and the yoke glow, 0 by day. */
   const rimGlow = { value: 0 };
+  /** The glare pictures of the model's own lamps (the Cessna's `lights` decal, a yellow-green blob at the wing root when seen from above): drawn by night only. */
+  const glare: THREE.MeshStandardMaterial[] = [];
   const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
@@ -499,6 +501,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       m.emissiveIntensity = 0;
       glows.push(m);
     }
+    if (info.decal && info.map && /lights/i.test(info.map)) { m.opacity = 0; glare.push(m); }
     // Panel lettering and switches lit from behind: seen after dark by their own glow, not the flood lamps.
     const backlight = info.glow ?? (info.map && paint.lit?.[info.map]);
     if (backlight) {
@@ -627,7 +630,11 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** The lining goes darker as the light goes: a flight deck at night is black, with the panels and a few lamps lit. */
   /** The sky reflected in the paint goes out with the daylight. */
   const darken = (dark: number) => [...materials, ...derived].forEach((m, i) => {
-    if (i === 0) lining(dark);
+    if (i === 0) {
+      lining(dark);
+      // A lamp's glare picture shows only as the light goes: by day it is a pale blob on the wing.
+      for (const g of glare) g.opacity = dark * dark * (3 - 2 * dark);
+    }
     if (!reflect.has(m)) reflect.set(m, m.envMapIntensity);
     // Lacquered paint keeps more of its shine after dark: lamps and the moon still glint off it.
     m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);

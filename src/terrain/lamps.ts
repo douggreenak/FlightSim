@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RISE_GLSL } from './pavement';
 
 /**
  * Airfield lamps as a real light looks from a distance: a small intense white-hot point, a coloured halo round it, brightest
@@ -34,6 +35,12 @@ export interface LampSpec {
   gain?: number;
   /** Flash rate (per second), and where in the second it starts and how long it lasts (seconds). Steady when omitted. */
   pulse?: [number, number, number];
+}
+
+/** How far lamps are lit as the ground darkens: 0 at `from` and brighter, 1 at `to` and darker, a smooth ramp between (ground brightness: 1 day, 0 night). */
+export function nightFactor(brightness: number, from: number, to: number): number {
+  const t = Math.max(0, Math.min(1, (from - brightness) / (from - to)));
+  return t * t * (3 - 2 * t);
 }
 
 /** Gathers lamps and makes one Points object. */
@@ -72,6 +79,8 @@ export interface LampShader {
   additive?: boolean;
   /** Stays visible with the sky still bright. */
   day?: boolean;
+  /** The lamps stand on pavement that rises with the distance (`pavementRise`): they rise with it, so that they are not buried in it far off. */
+  rise?: boolean;
 }
 
 /** The shader for lamps made by `lampGeometry`. Set `material.uniforms.level` (0 to 1) and `.size` as the light changes. */
@@ -90,9 +99,11 @@ export function lampMaterial(o: LampShader) {
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec3 rw = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec3 wp = rw;
+        ${o.rise ? `wp.y += ${RISE_GLSL};` : ''}
+        vec4 mv = viewMatrix * vec4(wp, 1.0);
         gl_Position = projectionMatrix * mv;
-        vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
         vec3 toEye = cameraPosition - wp;
         float dist = length(toEye);
         vec3 v = toEye / max(dist, 0.001);
