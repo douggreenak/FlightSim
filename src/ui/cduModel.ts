@@ -14,14 +14,49 @@ export const CDU_SCREEN = { width: 0.104, height: 0.0842, z: -0.679 };
 
 const LEFT = -0.186;
 
-const MODE: [string, number, number][] = [
-  ['INIT REF', 72, 75], ['RTE', 443, 75], ['CLB', 796, 83], ['CRZ', 1161, 78], ['DES', 1506, 79],
-  ['MENU', 78, 404], ['LEGS', 447, 407], ['DEP ARR', 788, 401], ['HOLD', 1158, 403], ['PROG', 1502, 401], ['EXEC', 1971, 438],
-  ['N1 LIMIT', 80, 753], ['FIX', 447, 735], ['PREV', 76, 1064], ['NEXT', 443, 1063],
+/**
+ * The keypad is drawn, not photographed (src/ui/cduKeypad.ts): three pictures laid on the model's
+ * three decal quads in place of its hairline lettering. Sizes are those of the model's own pictures
+ * (FlightGear's FMC-GLARE-1, -2 and -3), which the layout below is measured in; the drawing is
+ * scaled to whatever size the tier allows.
+ */
+export const KEYPAD_TEXTURE = { 1: { w: 2048, h: 1146 }, 2: { w: 2048, h: 1759 }, 3: { w: 555, h: 2048 } } as const;
+export type KeypadTexture = keyof typeof KEYPAD_TEXTURE;
+
+/** One key: the centre of its cap in the picture's pixels, and the size of the cap. `legend` is printed on it (a space starts a second line). */
+export interface KeyCap { key: string; legend: string; tex: KeypadTexture; x: number; y: number; w: number; h: number }
+
+/** Where the line select bars sit down the picture (pixels from the top) and how tall each is. */
+export const LSK_ROWS = [19, 427, 821, 1229, 1620, 2022];
+export const LSK_BAR = { h: 190 };
+
+const MODE_KEYS = [
+  ['INIT REF', 'RTE', 'CLB', 'CRZ', 'DES'],
+  ['MENU', 'LEGS', 'DEP ARR', 'HOLD', 'PROG', 'EXEC'],
+  ['N1 LIMIT', 'FIX'],
+  ['PREV', 'NEXT'],
 ];
-const COLS = [890, 1165, 1430, 1703, 1970], DIGIT_COLS = [41, 316, 590], ROWS = [92, 415, 720, 1045, 1360, 1690];
-const LETTER_ROWS = ['ABCDE', 'FGHIJ', 'KLMNO', 'PQRST', 'UVWXY'];
-const DIGIT_ROWS = ['123', '456', '789', ['.', '0', '-']];
+const ALPHA_KEYS = ['ABCDE', 'FGHIJ', 'KLMNO', 'PQRST', 'UVWXY'];
+const DIGIT_KEYS = ['123', '456', '789', ['.', '0', '-']];
+const LEGENDS: Record<string, string> = { PREV: 'PREV PAGE', NEXT: 'NEXT PAGE', '-': '+/-' };
+
+/**
+ * Every cap on the mode and alpha pictures, in an even grid that keeps whole inside its picture (the
+ * model's glyphs sit on the picture's edge, where a cap would be cut in half). Each click target is
+ * the middle of its cap, so what is drawn is what is pressed.
+ */
+export const KEY_CAPS: KeyCap[] = (() => {
+  const caps: KeyCap[] = [];
+  const mode = { w: 270, h: 250, x0: 141, dx: 341, y0: 131, dy: 295, exec: 1907 };
+  MODE_KEYS.forEach((row, r) => row.forEach((key, c) => caps.push({
+    key, legend: LEGENDS[key] ?? key, tex: 1, x: key === 'EXEC' ? mode.exec : mode.x0 + c * mode.dx, y: mode.y0 + r * mode.dy, w: mode.w, h: mode.h,
+  })));
+  const alpha = { w: 222, h: 270, letters: 901, digits: 117, dx: 248, y0: 141, dy: 295 };
+  ALPHA_KEYS.forEach((row, r) => [...row].forEach((key, c) => caps.push({ key, legend: key, tex: 2, x: alpha.letters + c * alpha.dx, y: alpha.y0 + r * alpha.dy, w: alpha.w, h: alpha.h })));
+  DIGIT_KEYS.forEach((row, r) => [...row].forEach((key, c) => caps.push({ key, legend: LEGENDS[key] ?? key, tex: 2, x: alpha.digits + c * alpha.dx, y: alpha.y0 + (r + 2) * alpha.dy, w: alpha.w, h: alpha.h })));
+  ['Z', 'SP', 'DEL', '/', 'CLR'].forEach((key, c) => caps.push({ key, legend: key, tex: 2, x: alpha.letters + c * alpha.dx, y: alpha.y0 + 5 * alpha.dy, w: alpha.w, h: alpha.h }));
+  return caps;
+})();
 
 /** The keys of one unit as a list of key name and place. `-` is the +/- key. */
 export function cduKeyPlaces(unitX: number): { key: string; at: [number, number, number] }[] {
@@ -34,12 +69,9 @@ export function cduKeyPlaces(unitX: number): { key: string; at: [number, number,
     const z = -0.5974 + (0.0718 * Y) / 1759;
     return [-0.2412 + (0.1121 * X) / 2048 + dx, -0.2866 - (0.0295 * Y) / 1759 + lift, z];
   };
-  const out: { key: string; at: [number, number, number] }[] = MODE.map(([key, X, Y]) => ({ key, at: mode(X, Y) }));
-  LETTER_ROWS.forEach((row, r) => [...row].forEach((key, c) => out.push({ key, at: alpha(COLS[c], ROWS[r]) })));
-  DIGIT_ROWS.forEach((row, r) => [...row].forEach((key, c) => out.push({ key, at: alpha(DIGIT_COLS[c], ROWS[r + 2]) })));
-  ['Z', 'SP', 'DEL', '/', 'CLR'].forEach((key, c) => out.push({ key, at: alpha(COLS[c], ROWS[5]) }));
+  const out: { key: string; at: [number, number, number] }[] = KEY_CAPS.map(k => ({ key: k.key, at: (k.tex === 1 ? mode : alpha)(k.x, k.y) }));
   // The six line select keys down each side of the screen.
-  [19, 427, 821, 1229, 1620, 2022].forEach((Y, n) => {
+  LSK_ROWS.forEach((Y, n) => {
     const z = -0.701 + (0.0533 * Y) / 2048, y = -0.2432 - (0.0219 * Y) / 2048 + lift;
     out.push({ key: `L${n + 1}`, at: [-0.2516 + dx, y, z] }, { key: `R${n + 1}`, at: [-0.1205 + dx, y, z] });
   });

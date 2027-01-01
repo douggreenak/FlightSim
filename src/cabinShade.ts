@@ -110,6 +110,24 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
           float ex = smoothstep(0.6, 1.0, q.x), ey = smoothstep(0.55, 0.95, q.y), ez = smoothstep(0.7, 1.0, q.z);
           float corner = clamp(ex * ey + ey * ez + ex * ez, 0.0, 1.0);
           diffuseColor.rgb *= (1.0 - 0.32 * corner) * (1.0 - 0.22 * smoothstep(0.2, -0.9, vPart.y));
+          {
+            // The floor (level, low): dark non-slip matting with a fine diamond tread, not the lining's pale colour. The tread fades out where its cells are smaller than a pixel or two.
+            float floorMask = smoothstep(0.85, 0.95, vPartN.y) * smoothstep(-0.78, -0.86, vPart.y);
+            vec2 tp = vPart.xz * 70.0;
+            float cell = min(abs(fract(tp.x + tp.y) - 0.5), abs(fract(tp.x - tp.y) - 0.5));
+            float tread = smoothstep(0.08, 0.3, cell);
+            float aa = clamp(1.0 - fwidth(tp.x) * 1.6, 0.0, 1.0);
+            diffuseColor.rgb *= mix(1.0, 0.42 * (0.82 + 0.18 * mix(0.6, tread, aa)), floorMask);
+          }
+          #ifdef USE_COLOR
+          {
+            // The model's baked shade (vertex colours) is a mesh of long thin triangles behind the seats: there it smears into dark, jagged patches.
+            // From the rear of the seats back, it gives way to a smooth gradient (darker toward the floor and the rear corners).
+            float rear = smoothstep(0.5, 0.78, vPart.z);
+            float smoothShade = 0.56 * (1.0 - 0.3 * smoothstep(0.1, -0.9, vPart.y)) * (1.0 - 0.18 * smoothstep(0.55, 1.05, vPart.z));
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(smoothShade) / max(vColor.rgb, vec3(0.06)), rear);
+          }
+          #endif
         }` : ''}
         ${albedo !== 1 ? `diffuseColor.rgb *= ${albedo.toFixed(3)};` : ''}
         ${detail ? `vec3 grainW = pow(abs(normalize(vPartN)), vec3(6.0));

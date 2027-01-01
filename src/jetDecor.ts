@@ -112,6 +112,27 @@ export function speakerGrille() {
   });
 }
 
+/** A stowage panel for the crash axe and the fire extinguisher: a grey door with a red label and a red handle. */
+export function stowagePanel() {
+  return canvasTexture(256, 320, g => {
+    g.fillStyle = '#3f4143'; g.fillRect(0, 0, 256, 320);
+    g.fillStyle = '#74777a'; g.beginPath(); g.roundRect(10, 10, 236, 300, 12); g.fill();
+    g.fillStyle = '#5f6265'; g.beginPath(); g.roundRect(22, 22, 212, 276, 8); g.fill();
+    // The extinguisher's bottle and handle in red behind a window, and the axe's head.
+    g.fillStyle = '#1e2022'; g.beginPath(); g.roundRect(40, 40, 86, 150, 8); g.fill();
+    g.fillStyle = '#c4281d'; g.beginPath(); g.roundRect(60, 70, 46, 100, 18); g.fill();
+    g.fillRect(76, 52, 14, 22);
+    g.fillStyle = '#1e2022'; g.beginPath(); g.roundRect(140, 40, 76, 150, 8); g.fill();
+    g.fillStyle = '#c4281d'; g.fillRect(172, 56, 10, 118);
+    g.beginPath(); g.moveTo(182, 60); g.lineTo(208, 72); g.lineTo(208, 104); g.lineTo(182, 96); g.closePath(); g.fill();
+    g.fillStyle = '#e8e6de'; g.font = `bold 16px ${WEIGHT}`; g.textAlign = 'center';
+    g.fillText('FIRE EXTINGUISHER', 128, 222);
+    g.fillText('CRASH AXE', 128, 246);
+    g.font = `12px ${WEIGHT}`;
+    g.fillText('PULL TO OPEN', 128, 276);
+  });
+}
+
 interface Item { cast: [number, number, number]; dir: [number, number, number]; size: [number, number]; depth: number; texture: THREE.Texture; mirror: boolean; glow?: THREE.Texture }
 
 /**
@@ -162,11 +183,16 @@ export function windowShades(panes: readonly THREE.BufferGeometry[], drop = 0.14
 export function buildDecor(cast: Cast) {
   const group = new THREE.Group();
   const lights: THREE.MeshStandardMaterial[] = [];
-  const o2 = oxygenBox(), breakers = breakerPanel(), ceiling = ceilingPanel(false), ceilingGlow = ceilingPanel(true);
+  /** Every fitting's own material: pale panels darken with the light (the flood lamps would show them as pale slabs), the lit lamps stay. */
+  const plates: THREE.MeshStandardMaterial[] = [];
+  const o2 = oxygenBox(), breakers = breakerPanel(), ceiling = ceilingPanel(false), ceilingGlow = ceilingPanel(true), grille = speakerGrille(), stowage = stowagePanel();
   const items: Item[] = [
     // Behind and beside each pilot: the oxygen mask boxes on the side walls, a circuit breaker panel on the back wall.
     { cast: [0.4, 0.0, 0.66], dir: [1, 0, 0], size: [0.15, 0.19], depth: 0.04, texture: o2, mirror: true },
     // The alcove behind the pedestal is 0.6 m wide and its roof comes down to about 0.55 m: the panels sit inside it, clear of its side walls and roof, not half in them.
+    // Speakers above the mask boxes, and the stowage for the axe and extinguisher on the back wall beside the alcove.
+    { cast: [0.4, 0.3, 0.66], dir: [1, 0, 0], size: [0.1, 0.1], depth: 0.012, texture: grille, mirror: true },
+    { cast: [0.42, -0.05, 0.6], dir: [0, 0, 1], size: [0.14, 0.18], depth: 0.02, texture: stowage, mirror: false },
     { cast: [0.11, 0.25, 0.8], dir: [0, 0, 1], size: [0.18, 0.26], depth: 0.012, texture: breakers, mirror: false },
     { cast: [0.5, 0.3, 0.0], dir: [0, 1, 0], size: [0.36, 0.31], depth: 0.012, texture: ceiling, mirror: false, glow: ceilingGlow },
   ];
@@ -181,6 +207,7 @@ export function buildDecor(cast: Cast) {
     const right = Math.abs(n.y) > 0.7 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(up, n).normalize();
     const top = new THREE.Vector3().crossVectors(n, right).normalize();
     const material = new THREE.MeshStandardMaterial({ map: item.texture, roughness: 0.7, metalness: 0, envMapIntensity: 0.2 });
+    plates.push(material);
     if (item.glow) {
       Object.assign(material, { emissive: new THREE.Color('#ffffff'), emissiveMap: item.glow, emissiveIntensity: 0 });
       lights.push(material);
@@ -193,5 +220,8 @@ export function buildDecor(cast: Cast) {
     group.add(box);
   };
   for (const side of [-1, 1]) for (const item of items) place(item, side);
-  return { group, lights, night(dark: number) { for (const m of lights) m.emissiveIntensity = 0.5 * dark; } };
+  return { group, lights, night(dark: number) {
+    for (const m of lights) m.emissiveIntensity = 0.22 * dark;
+    for (const m of plates) m.color.setScalar(1 - 0.6 * dark);
+  } };
 }

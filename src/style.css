@@ -224,6 +224,10 @@ dialog a { color: #7cc4ff; }
 @media (min-width: 761px) {
   #panel.wide { max-width: min(calc(100vw - 440px), calc((100vh - 230px) * var(--aspect, 3.9))); }
   body:not(.cockpit):not(.outside) footer { bottom: 34px; }
+  /* The autopilot strip is the flat panel's own header: flush on top of it, as wide as it, in the same glass, and the stick and throttle read-out moves clear of the displays. */
+  body:not(.cockpit):not(.outside) #mcp { left: 0; right: 0; margin-bottom: -1px; border-radius: 8px 8px 0 0; }
+  body:not(.cockpit):not(.outside) footer:has(#mcp:not([hidden])) { border-top-left-radius: 0; border-top-right-radius: 0; }
+  body:not(.cockpit):not(.outside) #ctl { bottom: auto; top: 64px; }
 }
 
 /* The controller screen. */

@@ -9,7 +9,8 @@ import { bearingTrue, distanceNm, wrap360 } from '../src/nav/geo';
 import { createGps } from '../src/nav/gps';
 import { createCdu, latLonText, parseAltitude, parseWeight, timeToGo, type Cdu } from '../src/ui/cdu';
 import { keyFromEvent } from '../src/ui/cduKeys';
-import { CDU_UNIT_X, cduKeyPlaces } from '../src/ui/cduModel';
+import { CDU_UNIT_X, KEYPAD_TEXTURE, KEY_CAPS, LSK_BAR, LSK_ROWS, cduKeyPlaces } from '../src/ui/cduModel';
+import { keypadSize } from '../src/ui/cduKeypad';
 import { vSpeeds } from '../src/sim/vspeeds';
 
 const navaids = navData.navaids as { id: string; lat: number; lon: number; freq: number | null; ils?: { airport: string; runway: string; course: number } }[];
@@ -369,5 +370,41 @@ describe("the model's own keys", () => {
     expect(at('F')[2]).toBeGreaterThan(at('A')[2]);
     expect(at('L1')[0]).toBeLessThan(at('R1')[0]);
     expect(at('L6')[2]).toBeGreaterThan(at('L1')[2]);
+  });
+});
+
+describe('the baked keypad', () => {
+  it('draws every key once, whole inside its picture', () => {
+    const names = KEY_CAPS.map(k => k.key);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.length).toBe(15 + 30 + 12);
+    for (const k of KEY_CAPS) {
+      const { w, h } = KEYPAD_TEXTURE[k.tex];
+      expect(k.x - k.w / 2).toBeGreaterThanOrEqual(0);
+      expect(k.x + k.w / 2).toBeLessThanOrEqual(w);
+      expect(k.y - k.h / 2).toBeGreaterThanOrEqual(0);
+      expect(k.y + k.h / 2).toBeLessThanOrEqual(h);
+    }
+  });
+  it('keeps the caps apart', () => {
+    for (const a of KEY_CAPS) for (const b of KEY_CAPS) {
+      if (a === b || a.tex !== b.tex) continue;
+      const apart = Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2;
+      expect(apart, `${a.key} and ${b.key}`).toBe(true);
+    }
+    for (let i = 1; i < LSK_ROWS.length; i++) expect(LSK_ROWS[i] - LSK_ROWS[i - 1]).toBeGreaterThan(LSK_BAR.h);
+  });
+  it('presses where it draws: the click target of a key is the middle of its cap', () => {
+    const places = cduKeyPlaces(CDU_UNIT_X[0]);
+    const at = (key: string) => places.find(p => p.key === key)!.at;
+    const cap = (key: string) => KEY_CAPS.find(k => k.key === key)!;
+    // Two letters on the same row are one cap pitch apart in the picture, 0.1121 m across 2048 pixels.
+    const pitch = cap('B').x - cap('A').x;
+    expect(at('B')[0] - at('A')[0]).toBeCloseTo((0.1121 * pitch) / 2048, 6);
+  });
+  it('scales to the size a tier allows and no more than the model picture', () => {
+    expect(keypadSize(2, 1024)).toEqual([1024, 880]);
+    expect(keypadSize(3, 1024)).toEqual([278, 1024]);
+    expect(keypadSize(1, 4096)).toEqual([2048, 1146]);
   });
 });

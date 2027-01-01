@@ -6,7 +6,8 @@ import { LENSES } from './ui/lampSpots';
 import { FUEL_LEVERS, FUEL_SWITCHES } from './ui/overheadSwitches';
 import { LAMP_LENSES } from './ui/lampMap';
 import { LAMP_COLOUR, type LampName } from './sim/systems737';
-import { CDU_SCREEN, CDU_UNIT_X, cduKeyPlaces, keyName } from './ui/cduModel';
+import { CDU_SCREEN, CDU_UNIT_X, cduKeyPlaces, keyName, type KeypadTexture } from './ui/cduModel';
+import { keypadSize, paintKeypad } from './ui/cduKeypad';
 import type { CduScreen } from './ui/cdu';
 import { SCREEN_H, SCREEN_W, STANDBY_H, STANDBY_W } from './ui/panel737';
 import { pose, rig, type Step, type Values } from './rig';
@@ -208,16 +209,25 @@ function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: numb
 }
 
 /**
- * The CDU keys' legends are hairlines in the model's pictures (the keypad reads as plain dark plastic from a seat).
- * Each glyph is thickened by a pixel or so in every direction.
+ * A picture drawn here instead of loaded (the 737 CDU's keypad: the model's own lettering is hairlines). It is drawn at once,
+ * and again when the cockpit fonts arrive; at most 1024 pixels on its long side, which is sharp enough for a keypad a hand wide.
  */
-function boldLegend(g: CanvasRenderingContext2D, size: number) {
-  const copy = document.createElement('canvas');
-  copy.width = g.canvas.width;
-  copy.height = g.canvas.height;
-  copy.getContext('2d')!.drawImage(g.canvas, 0, 0);
-  const reach = Math.max(1, Math.round(size / 1024));
-  for (const [dx, dy] of [[-reach, 0], [reach, 0], [0, -reach], [0, reach], [-reach, -reach], [reach, reach], [-reach, reach], [reach, -reach]]) g.drawImage(copy, dx, dy);
+function generated(name: string, which: KeypadTexture) {
+  const key = `generated:${name}`;
+  let t = textures.get(key);
+  if (!t) {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = keypadSize(which, Math.min(textureCap, 1024));
+    const g = canvas.getContext('2d')!;
+    const made = new THREE.CanvasTexture(canvas);
+    made.colorSpace = THREE.SRGBColorSpace;
+    made.anisotropy = 16;
+    const draw = () => { paintKeypad(g, which); made.needsUpdate = true; };
+    draw();
+    void loadCockpitFonts().then(draw);
+    textures.set(key, t = made);
+  }
+  return t;
 }
 
 /**
@@ -307,6 +317,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   clear?: number[];
   /** Pictures to touch up, by file name. */
   retouch?: Record<string, (g: CanvasRenderingContext2D, size: number) => void>;
+  /** Pictures drawn in code in place of the model's own, by file name (see `generated`). */
+  generate?: Record<string, KeypadTexture>;
   /** Panels that are backlit after dark: the texture, and the one that shows how they look lit (or true for itself). */
   lit?: Record<string, string | true>;
   /** The colour of that backlight (a cockpit's red post lighting, or the 737's warm white). */
@@ -321,6 +333,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   shade?: number[];
   /** Materials (by number) drawn in grey tones only: their picture's colour cast is taken out (the CDU bezels), so that a tint colour sets the whole look. */
   neutral?: number[];
+  /** Parts (nodes whose name matches, of the material with this number) drawn in their own explicit dark colour: the thrust levers, which share a pale material with the panels. */
+  black?: { material: number; nodes: RegExp; colour: string }[];
+  /** Materials (by number) whose colour darkens by this fraction (0 to 1) as the light goes: pale plates that the lamps would otherwise show as white slabs at night. */
+  nightDim?: Record<number, number>;
   /** Materials (by number) whose edges catch a little light of their own after dark: the yoke and the levers. */
   rim?: number[];
   /** The pilot's own seat: the triangles of this material that pass the test (by their middle) are a mesh of their own, so that the view from the seat can leave them out. */
@@ -353,7 +369,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const Standard = solid || tintedGlass || lacquered || (paint.albedo && !info.map && !info.glass) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
     const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
-      map: info.map ? (paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : texture(info.map, !!info.decal)) : null,
+      map: info.map ? (paint.generate?.[info.map] ? generated(info.map, paint.generate[info.map]) : paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : texture(info.map, !!info.decal)) : null,
       envMap: paint.probe && !info.glass ? paint.probe : envMap,
       envMapIntensity: info.glass ? (clear ? 0.2 : 1) : paint.env,
       roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),
@@ -560,6 +576,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     return m;
   };
   const extra: [THREE.Object3D, THREE.Mesh][] = [];
+  const blackened = new Map<NonNullable<typeof paint.black>[number], THREE.MeshStandardMaterial>();
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse(o => {
     if (o instanceof THREE.Mesh) {
@@ -583,6 +600,22 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       const shaded = !!o.geometry.getAttribute('color');
       material.vertexColors = shaded;
       o.material = material;
+      // Parts that share a pale material with panels but are black in a real flight deck (the thrust levers): their own copy, explicitly dark.
+      const black = paint.black?.find(b => b.material === number && b.nodes.test(node.name));
+      if (black) {
+        let dark = blackened.get(black);
+        if (!dark) {
+          dark = material.clone();
+          dark.onBeforeCompile = material.onBeforeCompile;
+          const key = material.customProgramCacheKey;
+          dark.customProgramCacheKey = () => `${key.call(material)}black`;
+          dark.color.set(black.colour);
+          Object.assign(dark, { roughness: 0.85, metalness: 0, envMapIntensity: 0.25 });
+          blackened.set(black, dark);
+          derived.push(dark);
+        }
+        o.material = dark;
+      }
       if (rule && paint.surfaces?.[number]) {
         // Seats, carpet and lining are one mesh in the model; each kind gets its own mesh and picture.
         const kinds = [...splitByKind(o.geometry)];
@@ -661,9 +694,12 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);
     if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
   });
-  const lining = (dark: number) => { for (const n of paint.lined ?? []) { const m = materials[n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - 0.4 * dark); } };
+  const lining = (dark: number) => {
+    for (const n of paint.lined ?? []) { const m = materials[n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - 0.4 * dark); }
+    for (const [n, by] of Object.entries(paint.nightDim ?? {})) { const m = materials[+n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - by * dark); }
+  };
   /** Backlit panels come up as it gets dark. */
-  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.5 * dark; };
+  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.22 * dark; };
   /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
   let probeYaw = NaN;
   const yaw = (angle: number) => {
@@ -1744,7 +1780,7 @@ const BACKLIT: Record<string, string | true> = (() => {
   const co = 'max-Models-Cockpit-', ov = `${co}Overhead-`;
   const own = ['pedestal-aft', 'throttle-quad', 'fwd-pedestal-panel', 'mcp-base', 'MCP-buttons', 'EFIS-base', 'EFIS-button', 'MCWS', 'fuel-ind', 'trim',
     'Overhead-fuel-guage', 'Overhead-cabin-climb-guage', 'Overhead-bleed-guage', 'Overhead-cabin-alt-guage', 'Overhead-air-cond-guage', 'Overhead-pass-oxy-guage',
-    'Overhead-fwd-overhead-lettering', 'Overhead-aft-overhead-lettering', 'FMC-GLARE-1', 'FMC-GLARE-2', 'FMC-GLARE-3'];
+    'Overhead-fwd-overhead-lettering', 'Overhead-aft-overhead-lettering', 'Overhead-fwd-overhead-marks', 'Overhead-fwd-overhead-marks2', 'FMC-GLARE-1', 'FMC-GLARE-2', 'FMC-GLARE-3'];
   return {
     [`${co}forwardpanel-state-off.webp`]: `${co}forwardpanel-state-on.webp`,
     [`${co}forwardpanel-state-on.webp`]: true,
@@ -2121,7 +2157,9 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true, registration: PLAYER_REGISTRATION,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 23, 29, 36, 37], tone: { roofed: 0.68, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.66, 37: 0.8, 51: 0.7, 50: 0.8 } }, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 29, 36, 37], tone: { roofed: 0.68, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.66, 37: 0.8, 51: 0.7, 50: 0.8 } }, generate: Object.fromEntries(([1, 2, 3] as const).map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, n])), trim: { 9: '#7a787d', 29: '#6a6a70', 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' },
+      black: [{ material: 23, nodes: /^anim[45]$/, colour: '#46464c' }],
+      nightDim: { 44: 0.6, 45: 0.45, 47: 0.7, 51: 0.6, 58: 0.5 } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -2129,6 +2167,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     gearParts = a.group.children.filter(n => (n.userData.anim as Step[] | undefined)?.some(step => step.v.startsWith('gear/gear[')));
     // The annunciators come lit in the model: leave only the dark, labelled panels, and light the master caution from the state.
     b.materials[4].visible = false;
+    // The CDU's screws (3,552 triangles, a millimetre across each) are left out on Low.
+    if (lowDetail) b.materials[18].visible = false;
     for (const seat of b.ownSeat) seat.visible = deckSeen;
     lenses = warningLenses(b.materials[7], base() + 'tex/max-Models-Cockpit-MCWS.webp');
     lenses.show(master);

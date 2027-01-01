@@ -10,8 +10,10 @@ export function paintCdu(g: CanvasRenderingContext2D, w: number, h: number, s: C
   g.fillStyle = '#040605';
   g.fillRect(0, 0, w, h);
   const pitch = h / CDU_LINES;
-  // Characters are about 0.6 of their height wide, so the width may limit the size.
-  const big = Math.min(pitch * 0.82, (w - 8) / CDU_CHARS / 0.6), small = big * 0.68;
+  const big = pitch * 0.84, small = big * 0.68;
+  // The real unit's characters are about 0.7 as wide as they are tall, so that 24 of them fill the glass: the text is stretched to the width.
+  const cell = (w - 8) / CDU_CHARS;
+  const stretch = (size: number) => Math.min(1.6, Math.max(0.6, (cell * (size === small ? 0.8 : 1)) / (0.6 * size)));
   const pad = w * 0.02;
   g.textBaseline = 'middle';
   const text = (t: string | undefined, x: number, y: number, size: number, tone: Tone | 'dim', align: CanvasTextAlign) => {
@@ -19,7 +21,12 @@ export function paintCdu(g: CanvasRenderingContext2D, w: number, h: number, s: C
     g.font = `${size === small ? '' : 'bold '}${size}px ${FONT}`;
     g.fillStyle = tone === 'dim' ? '#b9c3b5' : COLOURS[tone];
     g.textAlign = align;
-    g.fillText(t, x, y, w * 0.62);
+    const sx = stretch(size);
+    g.save();
+    g.translate(x, y);
+    g.scale(sx, 1);
+    g.fillText(t, 0, 0, (align === 'center' ? w * 0.96 : w * 0.62) / sx);
+    g.restore();
   };
   text(s.title, w / 2, pitch * 0.5, big, 'w', 'center');
   text(s.page, w - pad, pitch * 0.5, small, 'dim', 'right');
