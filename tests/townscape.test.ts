@@ -4,7 +4,7 @@ import anchorage from '../public/data/buildings-anc.json';
 import water from '../public/data/water.json';
 import { distanceNm } from '../src/nav/geo';
 import { REGIONS, regionsWanted } from '../src/terrain/regions';
-import { paintOrder, ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
+import { offsetLine, paintOrder, ROAD_LEVEL, roadStrokes } from '../src/terrain/water';
 import { ROAD_WIDTH_M } from '../src/terrain/roads';
 import { within } from '../src/terrain/polygons';
 
@@ -100,6 +100,39 @@ describe('painted roads', () => {
   it('keep the centre line solid on trunk roads and leave a motorway to its edge lines', () => {
     expect(roadStrokes(1, 15, 0.5).at(-1)).toMatchObject({ level: ROAD_LEVEL.centre, dash: undefined });
     expect(roadStrokes(0, 15, 0.5).some(s => s.level === ROAD_LEVEL.centre)).toBe(false);
+  });
+});
+
+describe('divided roads', () => {
+  it('get white dashes between the lanes and a solid yellow left edge, and no centre line', () => {
+    const strokes = roadStrokes(2, 15, 0.5, false, true);
+    expect(strokes.some(s => s.level === ROAD_LEVEL.centre && !s.dash && (s.offset ?? 0) > 0)).toBe(true);
+    const dashed = strokes.filter(s => s.dash);
+    expect(dashed.length).toBe(1);
+    expect(dashed[0]).toMatchObject({ level: ROAD_LEVEL.edge, offset: 0 });
+    // The yellow line lies inside the left edge of the carriageway, not over its middle.
+    const yellow = strokes.find(s => s.level === ROAD_LEVEL.centre)!;
+    expect(yellow.offset!).toBeGreaterThan(ROAD_WIDTH_M[2] / 2 - 1.5);
+    expect(yellow.offset!).toBeLessThan(ROAD_WIDTH_M[2] / 2);
+  });
+  it('get two dashed lines on a wide motorway carriageway', () => {
+    const strokes = roadStrokes(0, 15, 0.5, false, true);
+    expect(strokes.filter(s => s.dash).map(s => s.offset)).toEqual([-ROAD_WIDTH_M[0] / 6, ROAD_WIDTH_M[0] / 6]);
+  });
+  it('change nothing far off or on a track', () => {
+    expect(roadStrokes(2, 14, 2, false, true).map(s => s.level)).toEqual([ROAD_LEVEL.asphalt]);
+    expect(roadStrokes(7, 15, 0.5, true, true)).toEqual([{ width: 3.5, level: ROAD_LEVEL.track }]);
+  });
+  it('move a line sideways to its left, corners along the mean normal', () => {
+    // East-west, drawn east: left is north, which is up the picture (smaller y).
+    expect(offsetLine([0, 0, 10, 0], 2)).toEqual([0, -2, 10, -2]);
+    const bent = offsetLine([0, 0, 10, 0, 10, 10], 2);
+    expect(bent[0]).toBeCloseTo(0);
+    expect(bent[1]).toBeCloseTo(-2);
+    // A right turn: the left side is the outside of the corner, so it moves out to (12, -2), and the end lies east of its line.
+    expect(bent[2]).toBeCloseTo(12);
+    expect(bent[3]).toBeCloseTo(-2);
+    expect(bent.slice(4)).toEqual([12, 10]);
   });
 });
 

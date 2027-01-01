@@ -33,8 +33,8 @@ import { createMist } from './mist';
 import { airTempC, createEffects } from './effects';
 import { createPlumes } from './terrain/plumes';
 import { createPattern } from './terrain/pattern';
-import { createBridges } from './terrain/bridges';
-import { decodeLots, decodeRoads, type Lot, type Road, type RoadData } from './terrain/roads';
+import { createBridges, withDecks } from './terrain/bridges';
+import { decodeLots, decodeRoads, markDivided, type Lot, type Road, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
 import { ratioFor } from './quality';
 import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
@@ -120,7 +120,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(grass.object);
   const onRunway = createRunwayCheck(strips);
   let snowLying = 0;
-  const buildings = createBuildings(local, terrain.heightAt, sceneryShadows, terrain.roofAt);
+  const buildings = createBuildings(local, terrain.heightAt, sceneryShadows, terrain.roofAt, terrain.farHeightAt);
   // Roofs take their colour from the aerial picture as the close pictures arrive.
   terrain.onPicture = buildings.repaint;
   scene.add(buildings.group);
@@ -141,7 +141,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let fieldList: FaiBuilding[] = [];
   const streets = createCityLights(local, p => terrain.heightAt(p) ?? terrain.farHeightAt(p));
   scene.add(streets.group);
-  const traffic = createTraffic(local, terrain.heightAt, sceneryShadows);
+  const traffic = createTraffic(local, withDecks(terrain.heightAt), sceneryShadows);
   scene.add(traffic.group);
   const landmarks = createLandmarks(local, terrain.heightAt, sceneryShadows);
   scene.add(landmarks.group);
@@ -853,6 +853,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     lightDevice = light;
     terrain.setDetail(DETAIL[name]);
     buildings.setLite(name === 'low');
+    streets.setPools(name !== 'low');
+    traffic.setLite(name === 'low');
     airfields.setLite(name === 'low');
     gates.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
@@ -936,6 +938,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   let roadList: Road[] = [], lotList: Lot[] = [];
   const loadRoads = (data: RoadData, extra = false) => {
     const fresh = decodeRoads(data);
+    // The main file has the divided roads, whose carriageways get their own lane lines.
+    if (!extra) markDivided(fresh);
     // Only the main file has the roads that are lit.
     if (!extra) streets.load(fresh);
     roadList = roadList.concat(fresh);
@@ -1001,7 +1005,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       terrain.setPaved([...apronRings, ...padRings]);
     }
     gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
-  }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
+  }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][] }[] }) => {
     // The concourses and terminals drawn at the gates replace any box the map has under or against them.
     const clash = (b: FaiBuilding) => withinAny(gateList, b.box[0], b.box[1]) || b.ring.some(([lat, lon]) => withinAny(gateList, lat, lon));
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };

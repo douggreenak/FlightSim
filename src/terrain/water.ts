@@ -27,13 +27,19 @@ const TOWN_M = 90;
 export const ROAD_LEVEL = { shoulder: 46, track: 75, gravel: 100, asphalt: 140, edge: 220, centre: 255 };
 
 /** One stroke along a road: its width in metres, the level it paints, and its dashes (on, off) in metres. */
-export interface Stroke { width: number; level: number; dash?: [number, number] }
+export interface Stroke {
+  width: number;
+  level: number;
+  dash?: [number, number];
+  /** Metres to the left of the road's line (looking the way it is drawn); negative is to the right. */
+  offset?: number;
+}
 
 /**
  * The strokes that paint a road of this rank, widest first. The pictures are 1 m a pixel at best, so
  * markings are only made for the closest tiles and the main roads; elsewhere a road is plain asphalt.
  */
-export function roadStrokes(rank: number, zoom: number, pixelM: number, unpaved = false): Stroke[] {
+export function roadStrokes(rank: number, zoom: number, pixelM: number, unpaved = false, divided = false): Stroke[] {
   const width = roadWidth(rank, unpaved), strokes: Stroke[] = [];
   // A track is two ruts through the trees, faint; a gravel road is plain gravel, with no lines or shoulders.
   if (rank === TRACK) return [{ width: Math.max(width, pixelM * 0.8), level: unpaved ? ROAD_LEVEL.track : ROAD_LEVEL.asphalt }];
@@ -45,7 +51,13 @@ export function roadStrokes(rank: number, zoom: number, pixelM: number, unpaved 
     const line = Math.max(0.5, pixelM * 1.4);
     strokes.push({ width, level: ROAD_LEVEL.edge });
     strokes.push({ width: Math.max(0.5, width - 2 * line), level: ROAD_LEVEL.asphalt });
-    if (rank > 0) strokes.push({ width: Math.max(0.5, pixelM * 1.8), level: ROAD_LEVEL.centre, dash: rank <= 1 ? undefined : [3, 9] });
+    if (divided) {
+      // One carriageway of a divided road: white dashes between its lanes, and a solid yellow line on the left edge (the median side).
+      const mark = Math.max(0.5, pixelM * 1.8);
+      const lanes = width > 14 ? [-width / 6, width / 6] : [0];
+      for (const offset of lanes) strokes.push({ width: Math.max(0.4, pixelM * 1.4), level: ROAD_LEVEL.edge, dash: [3, 9], offset });
+      strokes.push({ width: mark, level: ROAD_LEVEL.centre, offset: width / 2 - line - mark / 2 });
+    } else if (rank > 0) strokes.push({ width: Math.max(0.5, pixelM * 1.8), level: ROAD_LEVEL.centre, dash: rank <= 1 ? undefined : [3, 9] });
   } else {
     strokes.push({ width: Math.max(width, pixelM * 0.8), level: ROAD_LEVEL.asphalt });
   }
@@ -70,6 +82,27 @@ export function bends(ring: number[], reach: number, minCos = 0.5): ([number, nu
     const back = Math.min(reach, into / 2) / into, on = Math.min(reach, out / 2) / out;
     return [ring[b] - ix * back, ring[b + 1] - iy * back, ring[b] + ox * on, ring[b + 1] + oy * on];
   });
+}
+
+/**
+ * A line (x, y, x, y, ...; x east, y south) moved sideways: `left` units to the left of the way it runs. Each corner is moved
+ * along the mean of its two sides' normals, stretched to keep the width true (but never more than twice), so that it stays one line.
+ */
+export function offsetLine(flat: number[], left: number): number[] {
+  const n = flat.length / 2, out: number[] = [];
+  const side = (i: number): [number, number] => {
+    const dx = flat[i * 2 + 2] - flat[i * 2], dy = flat[i * 2 + 3] - flat[i * 2 + 1], length = Math.hypot(dx, dy);
+    return length < 1e-9 ? [0, 0] : [dy / length, -dx / length];
+  };
+  for (let i = 0; i < n; i++) {
+    const a = i > 0 ? side(i - 1) : side(i), b = i < n - 1 ? side(i) : side(i - 1);
+    let nx = a[0] + b[0], ny = a[1] + b[1];
+    const length = Math.hypot(nx, ny);
+    if (length < 1e-9) { nx = a[0]; ny = a[1]; } else { nx /= length; ny /= length; }
+    const stretch = Math.min(2, 1 / Math.max(0.5, nx * a[0] + ny * a[1]));
+    out.push(flat[i * 2] + nx * left * stretch, flat[i * 2 + 1] + ny * left * stretch);
+  }
+  return out;
 }
 
 /** How far either side of a vertex a road's rounding reaches, metres. */
@@ -257,12 +290,17 @@ export function createWater() {
           flat.push((p.x - tile.x) * SIZE, (p.y - tile.y) * SIZE);
         }
         curveLine(path, flat, (ROAD_BEND_M / tileWidthM(tile)) * SIZE);
-        for (const stroke of roadStrokes(road.rank, tile.z, pixelM, road.unpaved)) {
+        for (const stroke of roadStrokes(road.rank, tile.z, pixelM, road.unpaved, road.divided)) {
+          let where = path;
+          if (stroke.offset) {
+            where = new Path2D();
+            curveLine(where, offsetLine(flat, (stroke.offset / tileWidthM(tile)) * SIZE), (ROAD_BEND_M / tileWidthM(tile)) * SIZE);
+          }
           g.lineWidth = (stroke.width / tileWidthM(tile)) * SIZE;
           g.strokeStyle = `rgb(0,0,${stroke.level})`;
           g.setLineDash(stroke.dash ? stroke.dash.map(m => (m / tileWidthM(tile)) * SIZE) : []);
           g.lineCap = stroke.dash ? 'butt' : 'round';
-          g.stroke(path);
+          g.stroke(where);
         }
       }
       g.setLineDash([]);

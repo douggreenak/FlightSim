@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { areaOf, extrude, frameOf, heightOf, nearCampus, roofFaces, roofPlan, type CampusBuilding } from '../src/terrain/campus';
+import campus from '../public/data/campus.json';
+import { areaOf, extrude, frameOf, heightOf, nearCampus, roofFaces, roofLandmark, roofPlan, type CampusBuilding } from '../src/terrain/campus';
 
 const hall = (levels = 0, name = 'Hall', kind = 'university'): CampusBuilding => ({ name, kind, levels, ring: [64.85, -147.85, 64.85, -147.849, 64.851, -147.849, 64.851, -147.85] });
 
@@ -80,5 +81,19 @@ describe('campus', () => {
       for (let k = 1; k < g.position.length; k += 3) top = Math.max(top, g.position[k]);
       expect(top).toBeCloseTo(13);
     });
+  });
+});
+
+describe('campus landmarks', () => {
+  it('put a lift tower, mast and dome on the Geophysical Institute, and nothing on other buildings', () => {
+    const top = roofLandmark('Elvey Building');
+    expect(top.length).toBeGreaterThanOrEqual(5);
+    // The mast is the tallest thing: it rises well above the roof.
+    expect(Math.max(...top.map(([, y, , , h]) => y + h / 2))).toBeGreaterThan(15);
+    expect(roofLandmark('Rasmuson Library')).toEqual([]);
+  });
+  it('knows the Institute as seven floors in the data', () => {
+    const elvey = (campus as { name: string; levels: number }[]).find(b => b.name === 'Elvey Building')!;
+    expect(elvey.levels).toBe(7);
   });
 });

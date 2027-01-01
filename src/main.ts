@@ -63,6 +63,7 @@ import { createFmc, type FmcAirport } from './nav/fmc';
 import { createRadios } from './ui/radios';
 import { createMapBase } from './ui/mapBase';
 import { decodeRoads } from './terrain/roads';
+import { loadRoadBridges } from './terrain/bridges';
 import { createRadioTabs } from './ui/radioTabs';
 import { loading as loadScreen } from './loading';
 
@@ -267,6 +268,7 @@ async function main() {
   const mapBase = createMapBase((p, z) => scene.mapHeightAt(p, z));
   json('data/roads.json').then(data => { scene.loadRoads(data); mapBase.loadRoads(decodeRoads(data)); }).catch(e => console.warn('No roads', e));
   json('data/places.json').then(mapBase.loadPlaces).catch(e => console.warn('No place names', e));
+  json('data/bridges.json').then(loadRoadBridges).catch(e => console.warn('No road bridges', e));
   json('data/landmarks.json').then(scene.loadLandmarks).catch(e => console.warn('No railway or pipeline', e));
   json('data/water.json').then(data => { scene.loadWater(data); mapBase.loadWater(data); }).catch(e => console.warn('No water outlines', e));
   const radios = createRadios($('radios'), navaids);

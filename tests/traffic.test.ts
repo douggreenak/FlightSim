@@ -34,20 +34,19 @@ describe('traffic', () => {
     expect(along(hill, 50, 1, 0, at, heading)).toBeCloseTo(0.1);
     expect(along(hill, 50, -1, 0, at, heading)).toBeCloseTo(-0.1);
   });
-  it('sends one-way cars only the way the road is drawn, in one of two right-hand lanes', () => {
+  it('sends one-way cars only the way the road is drawn, in one of two lanes either side of the dashed line', () => {
     const lanes = new Set<number>();
     for (let roll = 0; roll < 1; roll += 0.05) {
       const car = laneOf(true, 18, roll);
       expect(car.direction).toBe(1);
-      expect(car.lane).toBeGreaterThan(0);
-      expect(car.lane).toBeLessThan(18 / 2 - 1);
+      expect(Math.abs(car.lane)).toBe(18 / 4);
       lanes.add(car.lane);
     }
-    expect(lanes.size).toBe(2);
+    expect([...lanes].sort((a, b) => a - b)).toEqual([-18 / 4, 18 / 4]);
   });
-  it('sends cars both ways along other roads, 22 per cent of the width to the right', () => {
-    expect(laneOf(false, 7, 0.2)).toEqual({ direction: 1, lane: 7 * 0.22 });
-    expect(laneOf(false, 7, 0.8)).toEqual({ direction: -1, lane: 7 * 0.22 });
+  it('sends cars both ways along other roads, a quarter of the width to the right', () => {
+    expect(laneOf(false, 7, 0.2)).toEqual({ direction: 1, lane: 7 * 0.25 });
+    expect(laneOf(false, 7, 0.8)).toEqual({ direction: -1, lane: 7 * 0.25 });
   });
   describe('divided roads', () => {
     // Two carriageways 20 m apart, 300 m long: the one drawn north (x = +10) lies east of the other, drawn south (x = -10).

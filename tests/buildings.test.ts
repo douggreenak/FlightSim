@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canopyOf, chimneyOf, luck, roofKind, towerTier, type Building } from '../src/terrain/buildings';
+import { canopyOf, chimneyOf, FAR_KEEP_NM, FAR_NM, farMassing, luck, roofKind, towerTier, type Building } from '../src/terrain/buildings';
 
 const at = (width: number, depth: number, angle: number, height: number): Building => [64.8, -147.8, width, depth, angle, height];
 
@@ -67,5 +67,24 @@ describe('building details', () => {
     const b = at(10, 10, 3, 6);
     expect(luck(b, 1)).toBe(luck(b, 1));
     expect(luck(b, 1)).not.toBe(luck(b, 2));
+  });
+});
+
+describe('far massing', () => {
+  it('keeps the big and the tall, biggest first, and never more than asked', () => {
+    const list: Building[] = [
+      [64.8, -147.8, 8, 8, 0, 5], // a house: left out
+      [64.8, -147.81, 30, 20, 0, 6], // a hall
+      [64.8, -147.82, 12, 12, 0, 40], // a narrow tower: kept for its height
+      [64.8, -147.83, 60, 50, 0, 12],
+    ];
+    const kept = farMassing(list);
+    expect(kept.length).toBe(3);
+    expect(kept[0][2]).toBe(60);
+    expect(kept.every(b => b[2] !== 8)).toBe(true);
+    expect(farMassing(list, 2).length).toBe(2);
+  });
+  it('draws no further out than it keeps, so a building is never dropped and rebuilt at the same distance', () => {
+    expect(FAR_KEEP_NM).toBeGreaterThan(FAR_NM);
   });
 });

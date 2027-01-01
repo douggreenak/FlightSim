@@ -3,7 +3,7 @@ import data from '../public/data/roads.json';
 import more from '../public/data/roads-more.json';
 import fai from '../public/data/roads-fai.json';
 import anc from '../public/data/roads-anc.json';
-import { decodeLots, decodeRoads, lampsAlong, roadWidth, ROAD_WIDTH_M } from '../src/terrain/roads';
+import { decodeLots, decodeRoads, lampsAlong, markDivided, roadWidth, ROAD_WIDTH_M, type Road } from '../src/terrain/roads';
 import { inside, parkedCars } from '../src/terrain/parking';
 
 describe('roads', () => {
@@ -12,13 +12,24 @@ describe('roads', () => {
     expect(road.rank).toBe(5);
     expect(road.points).toEqual([{ lat: 64.8, lon: -147.7 }, { lat: 64.801, lon: -147.702 }]);
   });
-  it('spaces lamps along a road, orange only on the main ones', () => {
+  it('lights every paved road of a town the same: one spacing, one colour', () => {
     const north = [{ lat: 64.8, lon: -147.7 }, { lat: 64.81, lon: -147.7 }]; // 1113 m
     const lamps = (rank: number) => [...lampsAlong([{ rank, points: north }]).values()].flat();
-    expect(lamps(5).length / 3).toBe(10);
-    expect(lamps(5)[2]).toBe(0);
-    expect(lamps(0).length / 3).toBe(19);
-    expect(lamps(0)[2]).toBe(1);
+    for (const rank of [0, 2, 3, 4, 5]) {
+      expect(lamps(rank).length / 3).toBe(19);
+      expect(lamps(rank)[2]).toBe(1);
+    }
+  });
+  it('finds the carriageways of a divided road by their geometry, in place', () => {
+    const k = 111320 * Math.cos((64.85 * Math.PI) / 180);
+    // Two roads of rank 2 running north and south 20 m apart: the northbound one drawn first is on the east.
+    const line = (east: number, north: boolean) => {
+      const pts = [0, 1, 2, 3].map(i => ({ lat: 64.85 + (north ? i : 3 - i) * 0.0009, lon: -147.7 + east / k }));
+      return { rank: 2, points: pts } as Road;
+    };
+    const pair = [line(10, true), line(-10, false), { rank: 2, points: [{ lat: 64.86, lon: -147.6 }, { lat: 64.87, lon: -147.6 }] } as Road, { rank: 5, points: [{ lat: 64.85, lon: -147.7 }, { lat: 64.86, lon: -147.7 }] } as Road];
+    markDivided(pair);
+    expect(pair.map(r => !!r.divided)).toEqual([true, true, false, false]);
   });
   it('has roads through Fairbanks, each of a known width', () => {
     const roads = decodeRoads(data);

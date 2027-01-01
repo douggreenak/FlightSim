@@ -29,6 +29,23 @@ export function heightOf(b: CampusBuilding) {
   return b.kind === 'dormitory' ? 14 : b.kind === 'university' ? 12 : 9;
 }
 
+/**
+ * Boxes a landmark carries on its roof, in metres from the middle of the building at roof level: [x, y (up), z, width, height, depth, colour].
+ * The Geophysical Institute (the Elvey Building) has a lift and stair tower, a radio mast with cross arms, an auroral dome and a dish.
+ */
+export function roofLandmark(name: string): [number, number, number, number, number, number, string][] {
+  if (!/elvey/i.test(name)) return [];
+  return [
+    [-3, 2, 2, 7, 4, 6, '#b8bcbf'], // the lift and stair tower
+    [4, 9, -2, 0.7, 18, 0.7, '#d9dcde'], // the mast
+    [4, 12, -2, 5, 0.3, 0.3, '#d9dcde'],
+    [4, 16, -2, 3.4, 0.3, 0.3, '#d9dcde'],
+    [4, 19.1, -2, 0.5, 0.5, 0.5, '#c23a2e'], // the aviation lamp's housing
+    [-7, 1.6, -4, 3.4, 3.2, 3.4, '#e6e8ea'], // the dome of an all-sky camera
+    [2, 0.8, -6, 2.6, 1.6, 2.6, '#cfd3d6'], // a dish's mount
+  ];
+}
+
 /** Brick for the older halls, pale concrete for the rest, a few of them tinted. */
 export function paintOf(b: CampusBuilding) {
   if (/museum of the north/i.test(b.name)) return '#d4dade';
@@ -234,6 +251,7 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
   const roofs = new THREE.MeshLambertMaterial({ vertexColors: true });
   /** The Museum's white peaks: lit like the roofs, but pale all year and not tinted by snow cover. */
   const crowns = new THREE.MeshLambertMaterial({ vertexColors: true, color: '#e8ecef' });
+  const trim = new THREE.MeshLambertMaterial();
   const bare = new THREE.Color('#7d8084');
   const snowy = new THREE.Color('#f4f8fc');
 
@@ -285,12 +303,24 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     mesh.frustumCulled = true;
     const shade = shadows.of(mesh);
     shade.frustumCulled = false;
-    return [mesh, shade] as THREE.Object3D[];
+    const extras = roofLandmark(b.name);
+    const landmark: THREE.Object3D[] = [];
+    if (extras.length) {
+      const box = new THREE.BoxGeometry(1, 1, 1);
+      const top = new THREE.InstancedMesh(box, trim, extras.length);
+      extras.forEach(([x, y, z, w, h, d, c], k) => {
+        top.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(origin.x + x, origin.y + roofY + y, origin.z + z), new THREE.Quaternion(), new THREE.Vector3(w, h, d)));
+        top.setColorAt(k, new THREE.Color(c));
+      });
+      top.frustumCulled = false;
+      landmark.push(top);
+    }
+    return [mesh, shade, ...landmark] as THREE.Object3D[];
   }
 
   function clear() {
     for (const entry of buildings) {
-      if (entry.mesh) (entry.mesh[0] as THREE.InstancedMesh).geometry.dispose();
+      if (entry.mesh) for (const part of entry.mesh) (part as THREE.InstancedMesh).geometry?.dispose();
       entry.mesh = undefined;
     }
     group.clear();

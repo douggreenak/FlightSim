@@ -8,6 +8,13 @@ export type Building = [number, number, number, number, number, number];
 
 const fract = (x: number) => x - Math.floor(x);
 const CELL_LAT = 0.02, CELL_LON = 0.045, SHOW_NM = 5.5;
+/** Beyond SHOW_NM a neighbourhood is drawn as plain instanced massing (the bigger buildings only, no windows or roofs) out to this distance. */
+export const FAR_NM = 13, FAR_KEEP_NM = 15, FAR_MOST = 900;
+
+/** The buildings worth drawing from afar: the largest footprints and the tall ones, at most `most`, biggest first. */
+export function farMassing(list: Building[], most = FAR_MOST): Building[] {
+  return list.filter(b => b[2] * b[3] >= 140 || b[5] >= 10).sort((a, b) => b[2] * b[3] * (1 + b[5] / 20) - a[2] * a[3] * (1 + a[5] / 20)).slice(0, most);
+}
 
 /** Answers whether a place is on a building, or close enough for a tree there to grow into it. */
 export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
@@ -96,9 +103,9 @@ interface Painting {
   done: Uint8Array;
 }
 
-export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows, roofAt: RoofAt = () => undefined) {
+export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows, roofAt: RoofAt = () => undefined, farHeightAt: (p: LatLon) => number | null = () => null) {
   const group = new THREE.Group();
-  const cells = new Map<string, { centre: LatLon; list: Building[]; mesh?: THREE.Group; painting?: Painting }>();
+  const cells = new Map<string, { centre: LatLon; list: Building[]; mesh?: THREE.Group; painting?: Painting; far?: THREE.InstancedMesh }>();
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   /** 0 by day, 1 at night. */
   const night = { value: 0 }, snowed = { value: 0 };
@@ -328,6 +335,49 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     }
   }
 
+  // Far massing: the bigger buildings of a distant neighbourhood as plain lit boxes in one instanced draw, hazed like the rest of the scene.
+  const massNight = { value: 0 };
+  const massing = new THREE.MeshLambertMaterial();
+  massing.onBeforeCompile = shader => {
+    shader.uniforms.snowed = snowed;
+    shader.uniforms.night = massNight;
+    shader.fragmentShader = 'uniform float snowed, night;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `
+        #include <color_fragment>
+        // Snow lies on the roofs, which is most of what is seen from far off and above.
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.9), snowed * 0.55);
+      `)
+      .replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        // A few lit windows and yard lamps: a far town is not black at night.
+        totalEmissiveRadiance += vec3(1.0, 0.72, 0.38) * 0.11 * night;
+      `);
+  };
+  function makeFar(list: Building[]): THREE.InstancedMesh | undefined {
+    const chosen = farMassing(list);
+    const matrices: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
+    const turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), size = new THREE.Vector3();
+    for (const b of chosen) {
+      const at = { lat: b[0], lon: b[1] };
+      const ground = heightAt(at) ?? farHeightAt(at);
+      if (ground === null) return undefined; // The elevation is still loading.
+      turn.setFromAxisAngle(up, (b[4] * Math.PI) / 180);
+      // Sunk a little, so that a coarse ground never leaves one floating.
+      matrices.push(new THREE.Matrix4().compose(local(at).setY(ground - 3), turn, size.set(b[2], b[5] + 3, b[3]).clone()));
+      colours.push(new THREE.Color().copy(paletteWall(b)).multiplyScalar(lightness(b)));
+    }
+    if (!matrices.length) return undefined;
+    const mesh = new THREE.InstancedMesh(box, massing, matrices.length);
+    matrices.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, colours[i]); });
+    mesh.computeBoundingSphere();
+    return mesh;
+  }
+  function dropFar(cell: { far?: THREE.InstancedMesh }) {
+    if (!cell.far) return;
+    group.remove(cell.far);
+    cell.far.dispose();
+    cell.far = undefined;
+  }
   function make(list: Building[]): { group: THREE.Group; painting: Painting } | undefined {
     const ground: number[] = [];
     for (const [lat, lon] of list) {
@@ -355,10 +405,11 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     const painting: Painting = { list, boxes, roofColour, shafts, shaftRoof, shaftOf: new Int32Array(list.length).fill(-1), tops, hipTops, kind: new Uint8Array(list.length), slot: new Int32Array(list.length), done: new Uint8Array(list.length) };
     let roof = 0, hipRoof = 0, shaft = 0;
     const local3 = new THREE.Vector3();
-    /** A box in the building's own frame: its middle (x along the width, z along the depth, y up from the ground) and its size. */
-    const piece = (at: THREE.Vector3, q: THREE.Quaternion, x: number, y: number, z: number, w: number, h: number, d: number, colour: string) => {
+    /** A box in the building's own frame: its middle (x along the width, z along the depth, y up from the ground) and its size; `tilt` turns it about its own x or z axis. */
+    const piece = (at: THREE.Vector3, q: THREE.Quaternion, x: number, y: number, z: number, w: number, h: number, d: number, colour: string | THREE.Color, tilt?: { axis: 'x' | 'z'; angle: number }) => {
       local3.set(x, y, z).applyQuaternion(q).add(at);
-      extras.push({ m: new THREE.Matrix4().compose(local3.clone(), q, new THREE.Vector3(w, h, d)), c: new THREE.Color(colour) });
+      const turned = tilt ? q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(tilt.axis === 'x' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1), tilt.angle)) : q;
+      extras.push({ m: new THREE.Matrix4().compose(local3.clone(), turned, new THREE.Vector3(w, h, d)), c: new THREE.Color(colour) });
     };
     list.forEach((b, i) => {
       const [lat, lon, width, depth, angle, height] = b;
@@ -374,14 +425,69 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         // A plant room on the roof, off centre.
         piece(at.clone().setY(ground[i] + height), turn, (luck(b, 8) - 0.5) * width * 0.25, 0, (luck(b, 9) - 0.5) * depth * 0.25, width * 0.32, 3 + 3 * luck(b, 10), depth * 0.3, '#8d9196');
       }
+      // Pitched roofs (houses) and shallow ones (halls): one instanced mesh each, the ridge along the longer side.
+      const across = width < depth, span = Math.min(width, depth), run = Math.max(width, depth);
+      const rise = pitched(b) ? span * 0.35 : Math.min(span * 0.1, 3);
+      if (roofed(b)) {
+        const roofTurn = new THREE.Quaternion().setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
+        const top = at.clone();
+        top.y += height + 0.5;
+        matrix.compose(top, roofTurn, size.set(run + 0.6, rise, span + 0.6));
+        if (pitched(b) && hipped(b)) {
+          hipTops.setMatrixAt(hipRoof, matrix);
+          painting.kind[i] = 2;
+          painting.slot[i] = hipRoof++;
+        } else {
+          tops.setMatrixAt(roof, matrix);
+          painting.kind[i] = 1;
+          painting.slot[i] = roof++;
+        }
+      }
       if (fine && !tier) {
         const canopy = canopyOf(b);
         if (canopy !== null) piece(at.clone().setY(ground[i] + 2.9), turn, canopy, 0, depth / 2 + 0.15, 4.4, 0.28, 2.6, luck(b, 11) < 0.5 ? '#3b4147' : '#a8aaa8');
+        const base = ground[i] + height;
+        /** A piece set by where along the ridge (`u`) and across it (`v`), whichever way the building's box lies. */
+        const onRoof = (u: number, v: number, y: number, w: number, h: number, d: number, colour: string | THREE.Color, slope = 0) =>
+          piece(at.clone().setY(base), turn, across ? v : u, y, across ? u : v, across ? d : w, h, across ? w : d, colour, slope ? { axis: across ? 'z' : 'x', angle: slope } : undefined);
         const chimney = chimneyOf(b);
         if (chimney) {
-          const rise = Math.min(width, depth) * 0.35, across = width < depth;
-          // The ridge runs along the longer side.
-          piece(at.clone().setY(ground[i] + height + rise * 0.5), turn, across ? 0 : chimney.at, 0, across ? chimney.at : 0, 0.7, rise * 0.5 + 1.5, 0.7, chimney.brick ? '#7a4a3f' : '#55595d');
+          // From inside the roof up past its ridge.
+          const high = rise * 0.7 + 1.3;
+          onRoof(chimney.at, 0, rise * 0.3 + high / 2, 0.7, high, 0.7, chimney.brick ? '#7a4a3f' : '#55595d');
+        }
+        if (pitched(b)) {
+          const roofColour = paletteRoof(b);
+          // Dormers: a small window box with its own little gable roof, on the slope facing the front, on longer houses.
+          const dormers = luck(b, 12) < 0.4 && run >= 10 && span >= 7 ? (run >= 16 ? 2 : 1) : 0;
+          for (let k = 0; k < dormers; k++) {
+            const u = dormers === 1 ? (luck(b, 13) - 0.5) * run * 0.3 : (k ? 1 : -1) * run * 0.22;
+            const v = span * 0.2, y = rise * (1 - 0.4) + 0.45;
+            onRoof(u, v, y, 1.9, 1.5, 1.6, '#cfcac0');
+            // The dormer's two roof slopes, and the dark window in its face.
+            for (const side of [-1, 1]) onRoof(u, v + side * 0.5, y + 1.15, 2.3, 0.14, 1.1, roofColour, side * (across ? -0.6 : 0.6));
+            onRoof(u, v + 0.82, y + 0.05, 1.0, 0.8, 0.08, '#2a3036');
+          }
+          // Plumbing vents: thin pipes with a cap, on the back slope near the ridge.
+          const pipes = luck(b, 14) < 0.7 ? 1 + Math.floor(luck(b, 15) * 2.5) : 0;
+          for (let k = 0; k < pipes; k++) {
+            const u = (luck(b, 16 + k) - 0.5) * run * 0.7, v = -span * (0.12 + 0.1 * luck(b, 19 + k));
+            const y = rise * (1 - Math.abs(v) / (span / 2));
+            onRoof(u, v, y + 0.4, 0.2, 0.9, 0.2, '#30343a');
+            onRoof(u, v, y + 0.92, 0.34, 0.08, 0.34, '#30343a');
+          }
+        } else if (luck(b, 22) < 0.55 && width * depth > 120) {
+          // Halls and flat roofs: a few box ventilators and a round cowl or two.
+          const n = 1 + Math.floor(luck(b, 23) * 3);
+          for (let k = 0; k < n; k++) {
+            const u = (luck(b, 24 + k) - 0.5) * run * 0.7, v = (luck(b, 28 + k) - 0.5) * span * 0.5;
+            const y = roofed(b) ? rise * (1 - Math.abs(v) / (span / 2)) : 0;
+            if (luck(b, 32 + k) < 0.5) onRoof(u, v, y + 0.55, 0.8, 1.1, 0.8, '#b9bcbe');
+            else {
+              onRoof(u, v, y + 0.35, 0.25, 0.7, 0.25, '#7b7f84');
+              onRoof(u, v, y + 0.85, 0.9, 0.4, 0.9, '#9fa3a7');
+            }
+          }
         }
       }
       const found = roofAt(lat, lon, width, depth, angle);
@@ -438,6 +544,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       });
       cell.mesh = undefined;
       cell.painting = undefined;
+      cell.far?.dispose();
+      cell.far = undefined;
     }
     group.clear();
   }
@@ -450,7 +558,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     /** Lights the windows as it gets dark; snow covers the roofs. */
     setConditions(daylight: number, snow: number) {
       snowed.value = snow;
-      night.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
+      night.value = massNight.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
     },
     /** Call when the origin of the world moves. */
     clear,
@@ -476,10 +584,22 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
     update(at: LatLon, show: boolean) {
       group.visible = show;
       if (!show) return;
-      let built = false;
+      let built = false, builtFar = false;
       waiting = cells.size ? 0 : 1;
       for (const cell of cells.values()) {
-        const near = Math.abs(cell.centre.lat - at.lat) < 0.1 && distanceNm(cell.centre, at) < SHOW_NM;
+        const away = Math.abs(cell.centre.lat - at.lat) < 0.3 ? distanceNm(cell.centre, at) : 99;
+        const near = Math.abs(cell.centre.lat - at.lat) < 0.1 && away < SHOW_NM;
+        // The ring beyond the detailed neighbourhoods, one cell a frame; let go again well past it.
+        if (!near && away < FAR_NM && !cell.far && !builtFar) {
+          cell.far = makeFar(cell.list);
+          if (cell.far) {
+            group.add(cell.far);
+            builtFar = true;
+          }
+        }
+        if (cell.far) {
+          if ((near && cell.mesh) || away > FAR_KEEP_NM) dropFar(cell);
+        }
         if (near && !cell.mesh) waiting++;
         if (near && !cell.mesh && !built) {
           const made = make(cell.list);

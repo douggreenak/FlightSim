@@ -16,7 +16,9 @@ from import_buildings_lib import box, elements
 
 M = 111320
 FAMOUS = {"University of Alaska Museum of the North", "Rasmuson Library", "Patty Center", "Student Recreation Center",
-          "Patty Ice Arena", "Fine Arts Complex and Regents Great Hall", "West Valley High School"}
+          "Patty Ice Arena", "Fine Arts Complex and Regents Great Hall", "West Valley High School",
+          # The Geophysical Institute's seven floors, with its rooftop mast (drawn in campus.ts).
+          "Elvey Building"}
 
 
 def area(points):

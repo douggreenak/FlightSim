@@ -70,7 +70,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   const faiGroup = new THREE.Group();
   group.add(faiGroup);
   /** Other fields: their hangars, sheds and terminals, built as the aircraft comes near. */
-  interface Field { id: string; at: LatLon; buildings: FaiBuilding[]; group: THREE.Group; built: boolean }
+  interface Field { id: string; at: LatLon; buildings: FaiBuilding[]; /** Self-serve fuel stands: latitude, longitude, heading of its front. */ fuel: [number, number, number][]; group: THREE.Group; built: boolean }
   let fields: Field[] = [];
   /** The runways, as two ends each, to tell a hangar which side the aircraft are on. */
   let strips: [LatLon, LatLon][] = [];
@@ -323,7 +323,42 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       else hangar(out, b, y, n, towardRunway(local({ lat: b.box[0], lon: b.box[1] })));
     }
     field.group.add(...out.meshes());
+    for (const [lat, lon, heading] of field.fuel) {
+      const y = heightAt({ lat, lon });
+      if (y === null) return false;
+      field.group.add(...fuelStand(local({ lat, lon }).setY(y), heading));
+    }
     return true;
+  }
+
+  /** A self-serve avgas stand: a white tank on saddles over a concrete pad, a red dispenser, a blue sign on a post, and bollards. */
+  function fuelStand(at: THREE.Vector3, heading: number): THREE.Mesh[] {
+    const h = (heading * Math.PI) / 180;
+    // Its front looks toward the apron, heading degrees clockwise from north (x east, z south).
+    const front = new THREE.Vector3(Math.sin(h), 0, -Math.cos(h)), right = new THREE.Vector3(-front.z, 0, front.x);
+    const turn = Math.atan2(front.x, front.z);
+    const spot = (along: number, across: number, up: number) => at.clone().addScaledVector(front, along).addScaledVector(right, across).setY(at.y + up);
+    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, p: THREE.Vector3) => {
+      const out = new THREE.Mesh(g.rotateY(turn), m);
+      out.position.copy(p);
+      return out;
+    };
+    const bollard = new THREE.MeshLambertMaterial({ color: '#d9b21f' }), pump = new THREE.MeshLambertMaterial({ color: '#b3342b' }), board = new THREE.MeshLambertMaterial({ color: '#2b6fb5' });
+    const parts = [
+      mesh(new THREE.BoxGeometry(8, 0.2, 4.6), concrete, spot(0, 0, 0.1)),
+      // The tank lies across the pad on two saddles.
+      mesh(new THREE.CylinderGeometry(0.95, 0.95, 4.8, 14).rotateZ(Math.PI / 2), tube, spot(-1, 0, 1.55)),
+      mesh(new THREE.BoxGeometry(0.4, 0.7, 1.6), dark, spot(-1, -1.6, 0.55)),
+      mesh(new THREE.BoxGeometry(0.4, 0.7, 1.6), dark, spot(-1, 1.6, 0.55)),
+      // The dispenser and its hose reel, a little in front of the tank.
+      mesh(new THREE.BoxGeometry(0.8, 1.7, 0.55), pump, spot(1.3, -1.8, 1.05)),
+      mesh(new THREE.BoxGeometry(0.5, 0.4, 0.6), dark, spot(1.3, -1.8, 1.9)),
+      // The sign: a blue board on a post by the road side of the pad.
+      mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), frame, spot(-2.2, 3.2, 1.3)),
+      mesh(new THREE.BoxGeometry(1.5, 0.9, 0.08), board, spot(-2.2, 3.2, 2.5)),
+    ];
+    for (const across of [-3.6, -1.2, 1.2, 3.6]) parts.push(mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.9, 6), bollard, spot(2.5, across, 0.55)));
+    return parts;
   }
 
   function clear() {
@@ -342,12 +377,12 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     clear,
     get waiting() { return 0; },
     /** The other fields' buildings, and the runways (two ends each) that their hangars face. */
-    loadFields(list: { id: string; buildings: FaiBuilding[] }[], runways: [LatLon, LatLon][]) {
+    loadFields(list: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][] }[], runways: [LatLon, LatLon][]) {
       strips = runways;
       for (const f of fields) group.remove(f.group);
       fields = list.filter(f => f.buildings.length).map(f => {
         const sum = f.buildings.reduce((t, b) => [t[0] + b.box[0], t[1] + b.box[1]], [0, 0]);
-        const field: Field = { id: f.id, at: { lat: sum[0] / f.buildings.length, lon: sum[1] / f.buildings.length }, buildings: f.buildings, group: new THREE.Group(), built: false };
+        const field: Field = { id: f.id, at: { lat: sum[0] / f.buildings.length, lon: sum[1] / f.buildings.length }, buildings: f.buildings, fuel: f.fuel ?? [], group: new THREE.Group(), built: false };
         field.group.visible = false;
         group.add(field.group);
         return field;
