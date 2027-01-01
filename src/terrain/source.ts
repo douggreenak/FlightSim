@@ -99,6 +99,26 @@ export async function imagery(t: Tile, sharp = false): Promise<Picture> {
 
 export interface Dem { tile: Tile; heights: Float32Array }
 
+/**
+ * Bilinear height in metres like the tile's own sampling, but across the tile's edge: within half a pixel of it the missing
+ * pixel is the neighbouring tile's (when that tile is loaded), not a copy of the edge pixel. Read with a single tile the
+ * height steps by a whole pixel's worth of slope where two tiles meet (10 m or more in steep country), and an aircraft
+ * flying low across the join sees the ground jump under it.
+ */
+export function sampleAcross(neighbour: (t: Tile) => Dem | undefined, dem: Dem, p: LatLon): number {
+  const { tile, heights } = dem, xy = tileXY(p, tile.z);
+  const fx0 = (xy.x - tile.x) * 256 - 0.5, fy0 = (xy.y - tile.y) * 256 - 0.5;
+  const ix = Math.floor(fx0), iy = Math.floor(fy0), fx = fx0 - ix, fy = fy0 - iy;
+  const pixel = (x: number, y: number) => {
+    if (x >= 0 && x < 256 && y >= 0 && y < 256) return heights[y * 256 + x];
+    const other = neighbour({ z: tile.z, x: tile.x + (x < 0 ? -1 : x > 255 ? 1 : 0), y: tile.y + (y < 0 ? -1 : y > 255 ? 1 : 0) });
+    // Not loaded (or the edge of the world): the nearest pixel of this tile, as sampling a single tile does.
+    if (!other) return heights[Math.max(0, Math.min(255, y)) * 256 + Math.max(0, Math.min(255, x))];
+    return other.heights[((y + 256) % 256) * 256 + ((x + 256) % 256)];
+  };
+  return (pixel(ix, iy) * (1 - fx) + pixel(ix + 1, iy) * fx) * (1 - fy) + (pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx) * fy;
+}
+
 export function createElevation() {
   const loading = new Map<string, Promise<Dem>>();
   const ready = new Map<string, Dem>();
@@ -142,7 +162,7 @@ export function createElevation() {
     const xy = tileXY(p, z);
     const tile = { z, x: Math.floor(xy.x), y: Math.floor(xy.y) };
     const dem = ready.get(tileKey(tile));
-    if (dem) return sample(dem, p);
+    if (dem) return sampleAcross(t => ready.get(tileKey(t)), dem, p);
     load(tile).catch(() => { /* retried later */ });
     return null;
   }

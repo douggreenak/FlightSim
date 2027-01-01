@@ -12,7 +12,8 @@ import { createGpsBox } from './ui/gpsBox';
 import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
-import { safeStartAlt } from './sim/crash';
+import { crashLine, safeStartAlt, type CrashReport } from './sim/crash';
+import { createFlightGuard } from './sim/flightGuard';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
 import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, fresh, interrupted, isChoice, NAMES, recall, seedTier, slowAdvice, startTier, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
@@ -492,6 +493,11 @@ async function main() {
   });
   let loading = false;
   let wreck: string | null = null;
+  // The numbers behind the crash (ground height, sink, attitude), so that a report of a false one can be diagnosed: T shows them, ?crashinfo starts with them shown.
+  let wreckInfo: CrashReport | null = null, showCrash = link.crashInfo;
+  // The ground height given to the flight model and the verdict that the flight is over (see sim/flightGuard.ts), one per aircraft.
+  const guards = new Map<typeof fdm, ReturnType<typeof createFlightGuard>>();
+  const guardOf = () => guards.get(fdm) ?? guards.set(fdm, createFlightGuard(fdm, STEP)).get(fdm)!;
   // For the landing report: how long since the wheels last touched, and how fast it was coming down.
   let flying = 0, sinking = 0, landed = { words: '', until: 0 };
   // Until someone has been airborne once, the runway says how to get there.
@@ -522,6 +528,7 @@ async function main() {
     // The 737 starts cold and dark only on the ground, by choice, and never in a challenge.
     const cold = aircraft.jet && !challenge && start.altFt === undefined && !start.approach && startState.value === 'cold';
     controls = await fdm.reset(cold ? { ...start, cold: true } : start);
+    guardOf().reset(start);
     systems.reset(cold ? 'cold' : 'ready');
     if (cold && link.coldStage) systems.pose(link.coldStage);
     engineOn = [!cold, !cold];
@@ -555,7 +562,7 @@ async function main() {
     recorder.clear();
     track = [];
     paused = false;
-    wreck = null;
+    wreck = wreckInfo = null;
     flying = 0;
     landed.until = 0;
     challengePanel.show(challenge);
@@ -605,6 +612,7 @@ async function main() {
       aircraft = next;
       fdm = model;
       controls = await fdm.reset(start);
+      guardOf().reset(start);
       systems.reset('ready');
       engineOn = [true, true];
       fromRunway = start.altFt === undefined;
@@ -618,7 +626,7 @@ async function main() {
       sizePanel();
       wind();
       recorder.clear();
-      wreck = null;
+      wreck = wreckInfo = null;
       flying = 0;
       landed.until = 0;
       // A challenge was set for the aircraft it began in.
@@ -853,6 +861,7 @@ async function main() {
     if (e.code === 'KeyL') leveler.click();
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
+    if (e.code === 'KeyT' && wreckInfo) showCrash = !showCrash;
     if (e.code === 'KeyV') nextView();
     if (e.code === 'KeyY') toggleReplay();
     if (e.code === 'KeyM') toggleMap();
@@ -1189,8 +1198,9 @@ async function main() {
       if (Math.abs(controls.elevator) > 0.3) Object.assign(modes, { alt: null, app: false });
       if (Math.abs(controls.throttle - throttle) > 0.005) modes.spd = null;
       const before = fdm.state();
-      const ground = scene.heightAt(before);
-      if (ground !== null) fdm.setGround(ground / 0.3048);
+      const guard = guardOf(), ground = scene.heightAt(before);
+      // The terrain under the aircraft (feet), or null while its tile is not loaded: the guard decides what the flight model is told.
+      guard.frame(ground === null ? null : ground / 0.3048, dt);
       const variation = magnetic.point([before.lat, before.lon]).decl;
       for (behind += dt; behind >= STEP; behind -= STEP) {
         const state = fdm.state(), one = radios.tuned()[0];
@@ -1203,8 +1213,15 @@ async function main() {
         // While the autopilot holds height, its pitch is left exactly as it commands it.
         fdm.apply(leveler.checked && !steering ? { ...fdm.assist(c), ...((modes.alt !== null || modes.app) && { elevator: c.elevator }) } : c);
         fdm.step();
-        wreck = fdm.crash();
-        if (wreck) break;
+        const crashed = guard.step();
+        if (crashed) {
+          wreck = crashed.reason;
+          wreckInfo = crashed;
+          // Left in the console and the page's data, so that a flight wrongly ended can be explained afterwards.
+          console.info(`[crash] ${crashed.reason} ${crashLine(crashed.numbers)}`);
+          document.body.dataset.crash = JSON.stringify({ reason: crashed.reason, ...crashed.numbers });
+          break;
+        }
         // A bounce is part of the same landing, so only a real flight counts.
         if (!state.onGround) {
           flying += STEP;
@@ -1405,7 +1422,7 @@ async function main() {
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
       systems: sys && { engines: sys.engines.map(e => e.state), apuRpm: Math.round(sys.apu.rpm), main: sys.power.main, standby: sys.power.standby, lamps: sys.power.lamps, ac: sys.buses.ac, battery: Math.round(sys.battery.pct), pumps: sys.switches.pumps, hyd: sys.hyd.map(Math.round) },
-      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, pitch: s.pitch, roll: s.roll, wreck, gyroError, radius, look, replay });
+      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, pitch: s.pitch, roll: s.roll, wreck, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
     if (scene.busy() === 0) uncover();
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;
@@ -1414,7 +1431,7 @@ async function main() {
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}${slowAdvice(watching, choice)}`;
-    $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
+    $('status').textContent = wreck ? `${wreck} Press Restart or Enter.${wreckInfo ? (showCrash ? ` [${crashLine(wreckInfo.numbers)}]` : ' (T: details)') : ''}` : now < landed.until ? landed.words : '';
     hintSince ||= now;
     const hint = now - hintSince < 25_000 && !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;
     // The weather broadcast: the field pressure, to set the altimeter from, for a while after starting.

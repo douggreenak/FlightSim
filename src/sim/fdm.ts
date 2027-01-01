@@ -1,7 +1,7 @@
 import { groundSpoilers } from './spoilers';
 import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
-import { crashReason } from './crash';
+import { crashReason, type Impact } from './crash';
 import { egtC } from './egt';
 import { trackOf } from './instruments';
 import { createGusts, type Roughness } from './air';
@@ -261,14 +261,20 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   /** Ground height under the aircraft, for the landing gear. */
   const setGround = (elevFt: number) => set('position/terrain-elevation-asl-ft', elevFt);
 
-  const crash = () => crashReason({
+  /** What the crash judgement looks at, read fresh from the flight model. */
+  const impact = (): Impact => ({
     aglFt: get('position/h-agl-ft'),
     vsFpm: get('velocities/h-dot-fps') * 60,
     pitch: get('attitude/theta-deg'),
     roll: get('attitude/phi-deg'),
     gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
     groundHeightFt: aircraft.groundHeightFt,
+    onGround: onGround(),
+    wingReachFt: aircraft.wingReachFt,
+    wingClearFt: aircraft.wingClearFt,
   });
+  /** The verdict of this moment alone; the page uses a flight guard, which is patient. */
+  const crash = () => crashReason(impact());
 
   const state = () => ({
     lat: get('position/lat-geod-deg'),
@@ -310,7 +316,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, state, assist, crash, get, set };
+  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, state, assist, crash, impact, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;
