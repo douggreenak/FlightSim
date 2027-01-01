@@ -30,6 +30,7 @@ import { createPattern } from './terrain/pattern';
 import { createBridges } from './terrain/bridges';
 import { decodeLots, decodeRoads, type Lot, type Road, type RoadData } from './terrain/roads';
 import { DETAIL } from './terrain/tiles';
+import { ratioFor } from './quality';
 import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
 import { createGrass } from './terrain/grass';
 import { createShadows } from './terrain/shadows';
@@ -660,12 +661,29 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** Trades sharpness for speed on slower computers. */
   let fullRatio = 1, scale = 1;
+  /** What is drawn: the picture's size in pixels, the pixels per CSS pixel and the share of full resolution shed. */
+  const resolution = () => {
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    return { width: size.x, height: size.y, ratio: renderer.getPixelRatio(), scale };
+  };
   /** Draws at this share of full resolution. */
   function setScale(value: number) {
     scale = value;
     renderer.setPixelRatio(fullRatio * scale);
   }
-  function setQuality(name: keyof typeof DETAIL) {
+  /** `light`: a phone or small tablet, which draws fewer pixels (software drawing always does). */
+  let tierName: keyof typeof DETAIL = options.tier ?? 'normal', lightDevice = false;
+  /** The screen's pixel ratio changed (browser zoom, or the window moved to another display): draw at the new sharpness. */
+  function syncRatio() {
+    const ratio = ratioFor(tierName, devicePixelRatio, lightDevice || software);
+    if (ratio !== fullRatio) {
+      fullRatio = ratio;
+      setScale(scale);
+    }
+  }
+  function setQuality(name: keyof typeof DETAIL, light = false) {
+    tierName = name;
+    lightDevice = light;
     terrain.setDetail(DETAIL[name]);
     buildings.setLite(name === 'low');
     airfields.setLite(name === 'low');
@@ -694,7 +712,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     sunShadow.resolution = name === 'high' ? 2048 : 1024;
     lightClouds();
     air.skyDetail.value = name === 'low' ? 0 : 1;
-    fullRatio = Math.min(DETAIL[name].pixelRatio, devicePixelRatio);
+    fullRatio = ratioFor(name, devicePixelRatio, light || software);
     setScale(scale);
   }
 
@@ -787,7 +805,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[] }[] }) => {
     fieldList = data.fields.flatMap(f => f.buildings);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
-  }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

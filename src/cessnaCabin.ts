@@ -76,7 +76,7 @@ function drawn(width: number, height: number, paint: (g: CanvasRenderingContext2
   paint(canvas.getContext('2d')!);
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 
@@ -387,7 +387,7 @@ export function lettering(kit: CabinKit, labels: Label[]) {
   canvas.height = cell.h * Math.ceil(labels.length / 2);
   const g = canvas.getContext('2d')!, map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   const draw = () => {
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.fillStyle = '#ece6d6';

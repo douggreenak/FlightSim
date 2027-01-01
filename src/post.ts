@@ -88,14 +88,14 @@ const GLARE = {
 /**
  * Glare for the best graphics only: the sun, the lamps and the stars bloom, and the exposure follows the light
  * (about a stop between noon and the dark of night). The scene is drawn into a half-float picture at no more than
- * 1.5 times the screen's size, with 4 samples for the edges, then lightened, toned and put on the screen.
+ * twice the screen's size, with 4 samples for the edges, then lightened, toned and put on the screen.
  * Everything else draws straight to the screen.
  */
 export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
   let composer: EffectComposer | null = null, bloom: UnrealBloomPass | null = null, glare: ShaderPass | null = null;
   let wanted = false, exposure = 1, ratio = 0;
   let sunUse = { x: 0.5, y: 0.5, strength: 0, tint: new THREE.Color(1, 1, 1), aspect: 1.6 };
-  const limit = () => Math.min(renderer.getPixelRatio(), 1.5);
+  const limit = () => Math.min(renderer.getPixelRatio(), 2);
   function build() {
     const size = renderer.getSize(new THREE.Vector2());
     ratio = limit();

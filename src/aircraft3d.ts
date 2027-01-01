@@ -129,7 +129,7 @@ function dataTexture(name: string) {
     t = new THREE.Texture();
     fill(t, `${base()}tex/${name}`);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
+    t.anisotropy = 16;
     textures.set(key, t);
   }
   return t;
@@ -146,7 +146,7 @@ function texture(name: string, lettering = false) {
     t.generateMipmaps = true;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
-    t.anisotropy = lettering ? 16 : 8;
+    t.anisotropy = 16;
     textures.set(name, t);
   }
   return t;
@@ -170,7 +170,7 @@ function liner() {
     linerNoise = new THREE.CanvasTexture(c);
     linerNoise.wrapS = linerNoise.wrapT = THREE.RepeatWrapping;
     linerNoise.repeat.set(6, 6);
-    linerNoise.anisotropy = 8;
+    linerNoise.anisotropy = 16;
   }
   return linerNoise;
 }
@@ -186,7 +186,7 @@ function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: numb
     const made = new THREE.CanvasTexture(canvas);
     made.colorSpace = THREE.SRGBColorSpace;
     made.wrapS = made.wrapT = THREE.RepeatWrapping;
-    made.anisotropy = 8;
+    made.anisotropy = 16;
     picture.onload = () => {
       [canvas.width, canvas.height] = fitSize(picture.naturalWidth, picture.naturalHeight, textureCap);
       const g = canvas.getContext('2d')!;
@@ -702,7 +702,7 @@ function lcd(parent: THREE.Group, at: [number, number, number], width: number, h
   const g = canvas.getContext('2d')!;
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   const plane = face(new THREE.PlaneGeometry(width, height), map, at);
   parent.add(plane);
   let shown: string | undefined, fonts = -1;
@@ -729,7 +729,7 @@ function cduScreen(parent: THREE.Group, width: number, height: number) {
   const g = canvas.getContext('2d')!;
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   const plane = face(new THREE.PlaneGeometry(width, height), map, [0, 0, 0]);
   parent.add(plane);
   let shown: string | undefined, last = 0, fonts = -1;
@@ -759,7 +759,7 @@ function dial(radius: number, paint: (g: CanvasRenderingContext2D, r: number) =>
   paint(g, 126);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   return face(new THREE.CircleGeometry(radius, 40), map, at);
 }
 
@@ -1036,7 +1036,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
   panel.colorSpace = THREE.SRGBColorSpace;
-  panel.anisotropy = 8;
+  panel.anisotropy = 16;
   const faces: THREE.MeshBasicMaterial[] = [];
   const bezel = new THREE.MeshStandardMaterial({ color: '#151517', roughness: 0.5, metalness: 0.4 });
   for (const [column, row, x, y] of GAUGES) {
@@ -1290,7 +1290,7 @@ function placards() {
   canvas.width = canvas.height = 256;
   const g = canvas.getContext('2d')!, map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   const draw = () => {
     g.clearRect(0, 0, 256, 256);
     g.fillStyle = 'rgba(236,230,214,0.92)';
@@ -1405,7 +1405,7 @@ function warningLenses(material: THREE.MeshStandardMaterial, url: string) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   const picture = new Image();
   let lit = false;
   const draw = () => {
@@ -1687,7 +1687,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     canvas.height = SCREEN_H * SHARP;
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 8;
+    map.anisotropy = 16;
     return { from: i * SCREEN_W * SHARP, g: canvas.getContext('2d')!, map };
   });
   const glass = new THREE.PlaneGeometry(0.29, 0.222);
@@ -1703,7 +1703,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   standbyCanvas.height = STANDBY_H * SHARP;
   const standby = new THREE.CanvasTexture(standbyCanvas);
   standby.colorSpace = THREE.SRGBColorSpace;
-  standby.anisotropy = 8;
+  standby.anisotropy = 16;
   const small = face(new THREE.PlaneGeometry(0.059, 0.064), standby, [-0.01, 0.038, -0.7262]);
   cockpit.add(small, reflect.over(new THREE.PlaneGeometry(0.059, 0.064), small), glow(small, 0.059, 0.064));
   faces.push(small.material);
@@ -1728,7 +1728,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     if (!direct) {
       const base = new THREE.CanvasTexture(canvas);
       base.colorSpace = THREE.SRGBColorSpace;
-      base.anisotropy = 8;
+      base.anisotropy = 16;
       const place = (map: THREE.CanvasTexture, x: number, y: number, w: number, h: number) => {
         map.repeat.set(w / canvas.width, h / canvas.height);
         map.offset.set(x / canvas.width, 1 - (y + h) / canvas.height);

@@ -15,7 +15,7 @@ import { readLink } from './ui/link';
 import { safeStartAlt } from './sim/crash';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
-import { afterWarmup, fresh, isChoice, median, NAMES, recall, slowAdvice, startTier, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
+import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, fresh, interrupted, isChoice, NAMES, recall, seedTier, slowAdvice, startTier, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
 import { deviceHints } from './ui/device';
 import { DETAIL } from './terrain/tiles';
 import { createCallouts } from './sim/callouts';
@@ -108,6 +108,8 @@ async function main() {
   const wanted = new URLSearchParams(location.search).get('quality') ?? lookup('quality');
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
   let tier: Tier = choice === 'auto' ? startTier(hints, recall(lookup('quality-auto'), Date.now())) : choice;
+  // Multisampling belongs to the canvas, so Auto can climb back only as far as the canvas made now can draw.
+  const canvasTier = tier;
   const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: DETAIL[tier].msaa, tier });
   // The flight deck dimmer (night lighting of the cockpits), remembered.
   const deckLights = $<HTMLInputElement>('deckLights');
@@ -771,15 +773,41 @@ async function main() {
   };
   const quality = $<HTMLSelectElement>('quality');
   const autoLabel = quality.querySelector<HTMLOptionElement>('option[value=auto]')!;
-  /** Moves to a tier, and shows which one Auto is using. */
-  function useTier(next: Tier) {
+  /** The line that says what the picture is drawn at, for the settings and the status line. */
+  const picture = () => {
+    const r = scene.resolution();
+    return `${NAMES[tier]}, ${describeResolution(r.width, r.height, r.ratio, r.scale)}`;
+  };
+  /** Settings show the tier Auto is on and what it is drawing at. Kept current as Auto changes tier or resolution. */
+  let labelled = '';
+  function showTier() {
+    const text = choice === 'auto' ? `Auto graphics (${picture()})` : 'Auto graphics';
+    if (text === labelled) return;
+    labelled = text;
+    autoLabel.textContent = text;
+    quality.title = `Drawing now: ${picture()}. The sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
+  }
+  /** Moves to a tier, and shows which one Auto is using. `keep` carries the watch's memory across a change Auto made itself. */
+  function useTier(next: Tier, keep?: Watch) {
     tier = next;
-    scene.setQuality(tier);
-    watching = fresh(tier);
-    autoLabel.textContent = choice === 'auto' ? `Auto graphics (${NAMES[tier]})` : 'Auto graphics';
+    scene.setQuality(tier, hints.touch);
+    watching = keep ?? fresh(tier, ceilingFor(hints, canvasTier));
+    labelled = '';
+    showTier();
   }
   // The measuring of the first calm seconds, which Auto uses once to settle its tier.
-  let watching: Watch = fresh(tier), warmup: number[] | null = choice === 'auto' ? [] : null;
+  let watching: Watch = fresh(tier, ceilingFor(hints, canvasTier)), warmup: number[] | null = choice === 'auto' ? [] : null;
+  /** The tab was hidden or has just come back: whatever was being measured is not to be trusted. */
+  let settleUntil = 0, forgot = false;
+  document.addEventListener('visibilitychange', () => { settleUntil = performance.now() + 3000; });
+  addEventListener('blur', () => { settleUntil = performance.now() + 3000; });
+  /** Remembers what Auto settled on, for a few days; or forgets it when Auto has won back the tier the hints allow. */
+  const remember = () => {
+    try {
+      if (tier === ceilingFor(hints, canvasTier)) localStorage.removeItem('quality-auto');
+      else localStorage.setItem('quality-auto', JSON.stringify({ tier, at: Date.now() }));
+    } catch { /* storage disabled */ }
+  };
   quality.value = choice;
   quality.onchange = () => {
     choice = quality.value as Choice;
@@ -795,6 +823,7 @@ async function main() {
     quality.blur();
   };
   useTier(tier);
+  addEventListener('resize', () => scene.syncRatio());
   // A phone or small tablet starts on the flat instrument panel: no cockpit model to draw, and the controls are large.
   const small = hints.touch && hints.shortSide <= 600;
   setView(link.view ?? (small ? 'panel' : 'cockpit'));
@@ -1098,38 +1127,52 @@ async function main() {
     glide(look, dt);
     // Frames drawn each second, to judge whether a computer needs lower graphics.
     frames++;
+    // A long gap is a hidden tab or a stall, not a slow computer: count again from here.
+    if (gap > 1000) {
+      frames = 1;
+      since = now;
+      steady = 0;
+    }
     if (now - since >= 1000) {
       fps = Math.round((frames * 1000) / (now - since));
       frames = 0;
       since = now;
       // Judged only in steady flight, a few seconds after anything changes.
-      steady = paused || document.hidden || scene.busy() > 0 ? 0 : steady + 1;
-      if (steady === 0) watching = { ...watching, floorSeconds: 0, slowSeconds: 0 };
+      steady = paused || document.hidden || now < settleUntil || scene.busy() > 0 ? 0 : steady + 1;
+      if (steady === 0) watching = interrupted(watching);
       if (steady >= 4) {
         const { next, change } = watchFrames({ ...watching, scale }, fps, choice === 'auto');
         watching = next;
-        if (change === 'tier') {
-          // Resolution is used up and it is still slow: go one tier lighter, and remember it for the next visit.
+        if (change === 'tier' || change === 'up') {
+          // Resolution is used up and it is still slow (a tier lighter), or it has been calm for minutes (a tier richer): remember it for the next visit.
           scale = 1;
           scene.setScale(1);
-          useTier(next.tier);
-          try { localStorage.setItem('quality-auto', JSON.stringify({ tier, at: Date.now() })); } catch { /* storage disabled */ }
+          useTier(next.tier, next);
+          remember();
           steady = 1;
         } else if (change === 'scale') {
           scene.setScale((scale = next.scale));
           steady = 1;
         }
       }
+      // Calm for minutes on a tier below what the device allows, but the canvas has no multisampling to climb with:
+      // forget the step-down, so that the next visit starts as high as the device deserves.
+      if (choice === 'auto' && !forgot && watching.calmSeconds >= CLIMB_SECONDS && tier !== seedTier(hints)) {
+        forgot = true;
+        try { localStorage.removeItem('quality-auto'); } catch { /* storage disabled */ }
+      }
+      showTier();
     }
-    // Auto's one-off warm-up: the median frame time over a calm stretch (nothing loading, not paused, tab showing).
+    // Auto's one-off warm-up: the median frame time over a calm stretch (nothing loading, not paused, tab showing and settled, no hitches).
     if (warmup) {
-      if (paused || document.hidden || scene.busy() > 0) warmup.length = 0;
-      else if (warmup.push(gap) >= 100) {
-        const settled = afterWarmup(tier, median(warmup.slice(10)));
+      const step = warmupStep(warmup, gap, !(paused || document.hidden || now < settleUntil || scene.busy() > 0));
+      warmup = step.samples;
+      if (step.medianMs !== null) {
+        const settled = afterWarmup(tier, step.medianMs);
         warmup = null;
         if (settled !== tier) {
           useTier(settled);
-          try { localStorage.setItem('quality-auto', JSON.stringify({ tier, at: Date.now() })); } catch { /* storage disabled */ }
+          remember();
         }
       }
     }
@@ -1370,7 +1413,7 @@ async function main() {
       $<HTMLInputElement>('airways').checked ? airways : [],
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s${slowAdvice(watching, choice)}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}${slowAdvice(watching, choice)}`;
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.` : now < landed.until ? landed.words : '';
     hintSince ||= now;
     const hint = now - hintSince < 25_000 && !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;

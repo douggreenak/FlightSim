@@ -16,6 +16,8 @@ const [list, out] = process.argv.slice(2);
 const shots = JSON.parse(readFileSync(list, 'utf8'));
 mkdirSync(out, { recursive: true });
 const width = +(process.env.W ?? 1600), height = +(process.env.H ?? 900);
+// DSF: the display's device pixel ratio (1.5 or 2 to see a scaled or hi-DPI screen; the picture is then DSF times as large).
+const dsf = +(process.env.DSF ?? 1);
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const server = createServer((req, res) => {
@@ -56,7 +58,7 @@ const send = (method, params = {}) => new Promise(r => { wait.set(++id, r); ws.s
 const run = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
 await send('Runtime.enable');
 await send('Page.enable');
-await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dsf, mobile: false });
 
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `
   window.drawing = false;

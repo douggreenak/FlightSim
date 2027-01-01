@@ -81,16 +81,18 @@ export const segmentsFor = (z: number, span: number, detail = DETAIL.normal) =>
  * `alpine` how many times further off mountain tiles split into finer ones, and `rockSegments` the mesh segments of a
  * mountain tile (32 is the plain mesh).
  * `aniso` is the anisotropic filtering of the ground's pictures (16 on High, down to 2 on Low; the card's own limit still applies).
+ * `pixelRatio` is the most pixels per CSS pixel the tier draws (quality.ts `ratioFor` takes the lesser of it and the screen's own `devicePixelRatio`,
+ * so a desktop is never drawn smaller than its screen up to that limit), and `lightRatio` the smaller one for phones and software drawing.
  * `tiles` is the most built tiles (each owns a picture and a mask in graphics memory) kept while they are not in view;
  * a tile in view is never dropped for a budget. `trees` is what the tier may spend on trees: instances drawn at once per
  * layer (near, with a shadow copy only for tiles within `shadowM` metres along the ground, cones further off, stands of
  * cheap trees on the wider tiles) and `held`, trees kept for built tiles in memory.
  */
 export const DETAIL = {
-  low: { aniso: 2, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 13, reach: 0.7, pixelRatio: 0.75, scenery: false, towns: true, sharp: false, lite: true, shadowSize: 0, msaa: false, tiles: 90, trees: { near: 0, shadow: 0, far: 0, ring: 0, shadowM: 0, held: 0 } },
-  medium: { aniso: 4, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 14, reach: 0.85, pixelRatio: 0.85, scenery: true, towns: true, sharp: false, lite: true, shadowSize: 1024, msaa: false, tiles: 150, trees: { near: 6000, shadow: 3000, far: 24000, ring: 40000, shadowM: 120, held: 120000 } },
-  normal: { aniso: 8, rootZoom: 7, alpine: 1.6, rockSegments: 48, maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 220, trees: { near: 12000, shadow: 6000, far: 40000, ring: 72000, shadowM: 200, held: 250000 } },
-  high: { aniso: 16, rootZoom: 7, alpine: 2.2, rockSegments: 64, maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 360, trees: { near: 20000, shadow: 10000, far: 70000, ring: 120000, shadowM: 300, held: 450000 } },
+  low: { aniso: 2, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 13, reach: 0.7, pixelRatio: 1, lightRatio: 0.75, scenery: false, towns: true, sharp: false, lite: true, shadowSize: 0, msaa: false, tiles: 90, trees: { near: 0, shadow: 0, far: 0, ring: 0, shadowM: 0, held: 0 } },
+  medium: { aniso: 4, rootZoom: 8, alpine: 1, rockSegments: 32, maxZoom: 14, reach: 0.85, pixelRatio: 1.25, lightRatio: 0.85, scenery: true, towns: true, sharp: false, lite: true, shadowSize: 1024, msaa: false, tiles: 150, trees: { near: 6000, shadow: 3000, far: 24000, ring: 40000, shadowM: 120, held: 120000 } },
+  normal: { aniso: 8, rootZoom: 7, alpine: 1.6, rockSegments: 48, maxZoom: MAX_ZOOM, reach: 1, pixelRatio: 1.5, lightRatio: 1, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 220, trees: { near: 12000, shadow: 6000, far: 40000, ring: 72000, shadowM: 200, held: 250000 } },
+  high: { aniso: 16, rootZoom: 7, alpine: 2.2, rockSegments: 64, maxZoom: MAX_ZOOM, reach: 1.6, pixelRatio: 2, lightRatio: 1.5, scenery: true, towns: true, sharp: true, lite: false, shadowSize: 2048, msaa: true, tiles: 360, trees: { near: 20000, shadow: 10000, far: 70000, ring: 120000, shadowM: 300, held: 450000 } },
 };
 export type Detail = typeof DETAIL.normal;
 

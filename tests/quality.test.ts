@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterWarmup, FLOOR_SECONDS, fresh, median, recall, seedTier, slowAdvice, startTier, TIERS, watch, WARN_SECONDS, type Hints, type Watch } from '../src/quality';
+import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, FAIL_SECONDS, FLOOR_SECONDS, fresh, HITCH_MS, interrupted, median, ratioFor, recall, RISE_SECONDS, seedTier, slowAdvice, startTier, TIERS, watch, WARMUP_FRAMES, WARMUP_SKIP, warmupStep, WARN_SECONDS, type Hints, type Watch } from '../src/quality';
 import { DETAIL } from '../src/terrain/tiles';
 import { LEAST } from '../src/resolution';
 
@@ -46,10 +46,13 @@ describe('the warm-up measurement', () => {
     expect(afterWarmup('normal', 16.7)).toBe('normal');
     expect(afterWarmup('medium', 22)).toBe('medium');
   });
-  it('steps down one tier at about 30 frames a second or less, two at 15', () => {
-    expect(afterWarmup('normal', 33)).toBe('medium');
-    expect(afterWarmup('normal', 80)).toBe('low');
-    expect(afterWarmup('high', 40)).toBe('normal');
+  it('does not step down a machine that gives 30 frames a second', () => {
+    expect(afterWarmup('normal', 33)).toBe('normal');
+  });
+  it('steps down one tier at about 25 frames a second or less, two at 12', () => {
+    expect(afterWarmup('normal', 45)).toBe('medium');
+    expect(afterWarmup('normal', 90)).toBe('low');
+    expect(afterWarmup('high', 50)).toBe('normal');
   });
   it('stops at Low', () => {
     expect(afterWarmup('low', 200)).toBe('low');
@@ -83,7 +86,8 @@ describe('stepping down while flying', () => {
   it('does nothing on a smooth machine', () => {
     const { w, changes } = run(fresh('normal'), 60, 120);
     expect(changes).toEqual([]);
-    expect(w).toEqual(fresh('normal'));
+    expect(w.tier).toBe('normal');
+    expect(w.scale).toBe(1);
   });
   it('sheds resolution first, and tier only after sitting at the floor', () => {
     const { w, changes } = run(fresh('normal'), 12, 22);
@@ -150,10 +154,11 @@ describe('the slow-frame-rate warning (issue 189)', () => {
 describe('remembering a step-down', () => {
   const day = 86400000, now = Date.UTC(2026, 11, 30);
   it('recalls a recent tier', () => {
-    expect(recall(JSON.stringify({ tier: 'medium', at: now - 3 * day }), now)).toBe('medium');
+    expect(recall(JSON.stringify({ tier: 'medium', at: now - 2 * day }), now)).toBe('medium');
   });
-  it('forgets it after two weeks, so a lucky or unlucky day does not stick', () => {
-    expect(recall(JSON.stringify({ tier: 'low', at: now - 15 * day }), now)).toBeNull();
+  it('forgets it after three days, so a lucky or unlucky evening does not stick', () => {
+    expect(recall(JSON.stringify({ tier: 'low', at: now - 4 * day }), now)).toBeNull();
+    expect(recall(JSON.stringify({ tier: 'low', at: now - 2 * day }), now)).toBe('low');
   });
   it('ignores rubbish', () => {
     for (const raw of [null, '', 'low', '{', JSON.stringify({ tier: 'ultra', at: now }), JSON.stringify({ tier: 'low' }), JSON.stringify({ tier: 'low', at: now + day })]) {
@@ -169,6 +174,8 @@ describe('remembering a step-down', () => {
 
 describe('the tiers themselves', () => {
   it('get richer from Low to High', () => {
+    const ratios = TIERS.map(t => DETAIL[t].pixelRatio);
+    expect([...ratios].sort((a, b) => a - b)).toEqual(ratios);
     const list = TIERS.map(t => DETAIL[t]);
     for (let i = 1; i < list.length; i++) {
       expect(list[i].maxZoom).toBeGreaterThanOrEqual(list[i - 1].maxZoom);
@@ -183,6 +190,169 @@ describe('the tiers themselves', () => {
     expect(DETAIL.normal.msaa && DETAIL.high.msaa).toBe(true);
   });
   it('leave Normal as the sim was built around', () => {
-    expect(DETAIL.normal).toMatchObject({ reach: 1, pixelRatio: 1, scenery: true, sharp: true, shadowSize: 2048 });
+    expect(DETAIL.normal).toMatchObject({ reach: 1, pixelRatio: 1.5, scenery: true, sharp: true, shadowSize: 2048 });
+  });
+});
+
+describe('the picture follows the screen', () => {
+  it('draws a desktop at its own pixels on every tier, up to the tier limit', () => {
+    for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+      expect(ratioFor('low', dpr)).toBe(Math.min(1, dpr));
+      expect(ratioFor('medium', dpr)).toBe(Math.min(1.25, dpr));
+      expect(ratioFor('normal', dpr)).toBe(Math.min(1.5, dpr));
+      expect(ratioFor('high', dpr)).toBe(Math.min(2, dpr));
+    }
+  });
+  it('never upscales a screen of ordinary sharpness: nothing below 1 where the screen has 1', () => {
+    for (const tier of TIERS) expect(ratioFor(tier, 1)).toBe(1);
+    expect(ratioFor('normal', 1.25)).toBe(1.25);
+  });
+  it('follows a zoomed-out browser, which has fewer device pixels than CSS pixels', () => {
+    expect(ratioFor('normal', 0.8)).toBe(0.8);
+  });
+  it('keeps the old smaller ratios for phones and software drawing', () => {
+    expect(ratioFor('low', 3, true)).toBe(0.75);
+    expect(ratioFor('medium', 3, true)).toBe(0.85);
+    expect(ratioFor('normal', 3, true)).toBe(1);
+  });
+  it('copes with a browser that reports nonsense', () => {
+    expect(ratioFor('normal', NaN)).toBe(1);
+    expect(ratioFor('normal', 0)).toBe(1);
+  });
+  it('says what it draws', () => {
+    expect(describeResolution(1920, 1080, 1)).toBe('1920x1080 at 1.00x');
+    expect(describeResolution(2400.4, 1350, 1.5, 0.8)).toBe('2400x1350 at 1.50x (80% of full)');
+  });
+});
+
+describe('the warm-up ignores what is not the sim', () => {
+  const feed = (gaps: number[], calm = (_: number) => true) => {
+    let samples: number[] = [], medianMs: number | null = null;
+    gaps.forEach((g, i) => {
+      const r = warmupStep(samples, g, calm(i));
+      samples = r.samples;
+      if (r.medianMs !== null) medianMs = r.medianMs;
+    });
+    return { samples, medianMs };
+  };
+  it('gives the median once there are enough frames, skipping the first few', () => {
+    const gaps = [...Array(WARMUP_SKIP).fill(20), ...Array(WARMUP_FRAMES).fill(16.7)];
+    expect(feed(gaps).medianMs).toBeCloseTo(16.7);
+    expect(feed(gaps.slice(0, -1)).medianMs).toBeNull();
+  });
+  it('leaves hitches out, so a load or a stall does not make the machine look slow', () => {
+    const gaps = [...Array(WARMUP_SKIP).fill(16.7)];
+    for (let i = 0; i < WARMUP_FRAMES + 20; i++) gaps.push(i % 10 === 0 ? HITCH_MS + 1000 : 16.7);
+    const r = feed(gaps);
+    expect(r.medianMs).toBeCloseTo(16.7);
+  });
+  it('starts over whenever the tab was hidden, loading or paused', () => {
+    const gaps = Array(WARMUP_SKIP + WARMUP_FRAMES + 10).fill(16.7);
+    // Not calm at frame 100: nothing before it counts, and 150 more frames are needed.
+    expect(feed(gaps, i => i !== 100).medianMs).toBeNull();
+    expect(feed([...gaps, ...Array(WARMUP_FRAMES).fill(16.7)], i => i !== 100).medianMs).toBeCloseTo(16.7);
+  });
+  it('a tab that was in the background gives no verdict at all', () => {
+    expect(feed(Array(1000).fill(1000)).medianMs).toBeNull();
+  });
+  it('a slow median still steps down', () => {
+    expect(afterWarmup('normal', feed(Array(WARMUP_SKIP + WARMUP_FRAMES).fill(100)).medianMs!)).toBe('low');
+  });
+});
+
+describe('climbing back (issue 238)', () => {
+  const run2 = (from: Watch, fps: number, seconds: number, auto = true) => {
+    let w = from;
+    const changes: string[] = [];
+    for (let i = 0; i < seconds; i++) {
+      const r = watch(w, fps, auto);
+      w = r.next;
+      if (r.change) changes.push(r.change);
+    }
+    return { w, changes };
+  };
+  it('takes resolution back only after a few comfortable seconds', () => {
+    let w: Watch = { ...fresh('normal'), scale: 0.7 };
+    for (let i = 0; i < RISE_SECONDS - 1; i++) {
+      const r = watch(w, 60, true);
+      expect(r.change).toBeNull();
+      w = r.next;
+    }
+    expect(watch(w, 60, true).change).toBe('scale');
+  });
+  it('one fast second between slow ones does not bring it back', () => {
+    let w: Watch = { ...fresh('normal'), scale: 0.7 };
+    w = watch(w, 60, true).next;
+    w = watch(w, 30, true).next;
+    expect(w.fastSeconds).toBe(0);
+    expect(watch(w, 60, true).change).toBeNull();
+  });
+  it('does not flutter: a drop right after a climb makes the next climb wait twice as long', () => {
+    let w: Watch = { ...fresh('normal'), scale: 0.7 };
+    w = run2(w, 60, RISE_SECONDS).w;
+    expect(w.scale).toBeGreaterThan(0.7);
+    const climbed = w.scale;
+    w = watch(w, 15, true).next;
+    expect(w.scale).toBeLessThan(climbed);
+    expect(w.holdUp).toBe(2 * RISE_SECONDS);
+  });
+  it('a long slow stretch does not make the wait grow without end', () => {
+    const w = run2(fresh('normal'), 15, 30, false).w;
+    expect(w.holdUp).toBe(RISE_SECONDS);
+  });
+  it('Auto climbs a tier after minutes of comfortable play at full resolution, up to its ceiling', () => {
+    const start = fresh('medium', 'normal');
+    const early = run2(start, 60, CLIMB_SECONDS - 1);
+    expect(early.changes).toEqual([]);
+    const { w, changes } = run2(start, 60, CLIMB_SECONDS);
+    expect(changes).toEqual(['up']);
+    expect(w).toMatchObject({ tier: 'normal', scale: 1, calmSeconds: 0, sinceUp: 0 });
+    // And no further than the ceiling.
+    expect(run2(w, 60, 3 * CLIMB_SECONDS).changes).toEqual([]);
+  });
+  it('Auto does not climb on a fixed choice, or while resolution is still being shed, or on a middling frame rate', () => {
+    expect(run2(fresh('medium', 'normal'), 60, 2 * CLIMB_SECONDS, false).changes).toEqual([]);
+    expect(run2({ ...fresh('medium', 'normal'), scale: 0.8 }, 40, 2 * CLIMB_SECONDS).changes).toEqual([]);
+    expect(run2(fresh('medium', 'normal'), 48, 2 * CLIMB_SECONDS).changes).toEqual([]);
+  });
+  it('one dip does not undo minutes of calm', () => {
+    let w = run2(fresh('low', 'normal'), 60, CLIMB_SECONDS - 5).w;
+    w = watch(w, 52, true).next;
+    expect(w.calmSeconds).toBe(CLIMB_SECONDS - 5);
+    expect(run2(w, 60, 5).changes).toEqual(['up']);
+  });
+  it('a climb that cannot be kept is not tried again', () => {
+    let { w } = run2(fresh('medium', 'normal'), 60, CLIMB_SECONDS);
+    expect(w.tier).toBe('normal');
+    // Too slow at once: down again, and the ceiling falls with it.
+    const down = run2(w, 8, 20);
+    expect(down.changes).toContain('tier');
+    w = down.w;
+    expect(w.tier).toBe('medium');
+    expect(w.ceiling).toBe('medium');
+    expect(run2({ ...w, scale: 1 }, 60, 3 * CLIMB_SECONDS).changes).toEqual([]);
+  });
+  it('a slow-down long after a climb is only a slow-down, and the tier may be tried again later', () => {
+    let { w } = run2(fresh('medium', 'normal'), 60, CLIMB_SECONDS);
+    w = run2(w, 60, FAIL_SECONDS + 1).w;
+    const down = run2(w, 8, 20).w;
+    expect(down.tier).toBe('medium');
+    expect(down.ceiling).toBe('normal');
+  });
+  it('an interruption starts the runs of seconds again but keeps what was learned', () => {
+    const w = interrupted({ ...fresh('medium', 'normal'), calmSeconds: 100, fastSeconds: 3, slowSeconds: 5, floorSeconds: 2, holdUp: 16 });
+    expect(w).toMatchObject({ calmSeconds: 0, fastSeconds: 0, slowSeconds: 0, floorSeconds: 0, holdUp: 16, ceiling: 'normal' });
+  });
+  it('the ceiling never passes the hints, nor what the canvas can multisample', () => {
+    expect(ceilingFor(desktop, 'normal')).toBe('normal');
+    expect(ceilingFor(desktop, 'medium')).toBe('medium');
+    expect(ceilingFor(desktop, 'low')).toBe('medium');
+    expect(ceilingFor({ ...desktop, cores: 4 }, 'medium')).toBe('medium');
+    expect(ceilingFor({ ...desktop, cores: 2 }, 'low')).toBe('low');
+  });
+  it('a first-run desktop starts at full sharpness and climbs back from a wrongly low start', () => {
+    // Hints say Normal; a bad measurement left Medium; calm play climbs back to the ceiling the canvas allows.
+    expect(startTier(desktop, 'medium')).toBe('medium');
+    expect(fresh('medium', ceilingFor(desktop, 'normal')).ceiling).toBe('normal');
   });
 });

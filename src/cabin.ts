@@ -185,7 +185,7 @@ export function cloth(size = 128, seed = 7) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
   return map;
 }
 
