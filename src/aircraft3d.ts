@@ -17,7 +17,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
-import { backlightAt, cabinLight, deck, shadeCabin } from './cabinShade';
+import { backlightAt, cabinLight, deck, roomSeenFromOutside, shadeCabin } from './cabinShade';
 import { buildDecor } from './jetDecor';
 import { propAngle, propLook } from './sim/engineSpeed';
 import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
@@ -877,6 +877,12 @@ export interface Aircraft3D {
   lamps: { at: [number, number, number]; power: number }[];
   animate(m: Motion, inside: boolean): void;
   /**
+   * The flight deck seen through the windows from outside: where the cockpit group stands in the body's own space, the camera
+   * distance within which it is drawn, and a switch that tidies what belongs only to the view from the seat (the weather layer
+   * over the windscreen, the pilots' view of the propeller) and keeps the moving parts of the deck driven.
+   */
+  deck: { at: [number, number, number]; reach: number; show(on: boolean): void };
+  /**
    * Call after the instrument canvas has been redrawn. `figures` fill the lit
    * windows: the Cessna's radios, or the 737's mode control panel.
    */
@@ -1040,6 +1046,25 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     if (entry) for (const model of [outside, inside]) model?.repaint(entry);
   }
   let rudder: Step[] = [];
+  /** The cockpit is drawn through the windows from outside: the dimmed copy of the cabin and the outside model's own cabin give way to it. */
+  let deckSeen = false;
+  const seenFromOutside = (on: boolean) => {
+    if (on === deckSeen) return;
+    deckSeen = on;
+    for (const child of group.children) if (child.userData.cabinCopy) child.visible = !on;
+    // The outside model's own cabin, panel and trim would draw over the real thing at the same place.
+    for (const n of [4, 5, 6]) if (outside?.materials[n]) outside.materials[n].visible = !on;
+    // The propeller is turned and blurred on the outside model; the cockpit's copy is for the view from the seat.
+    for (const name of ['propeller', 'disc']) {
+      const node = inside?.parts.get(name)?.node;
+      if (node) node.visible = !on && (name === 'propeller');
+    }
+    for (const part of seat) part.visible = !on;
+    deckShadows(cockpit, on);
+    if (on) weatherOn.group.visible = false;
+  };
+  /** What belongs to the view from the seat only. */
+  const seat: THREE.Object3D[] = [];
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
   panel.colorSpace = THREE.SRGBColorSpace;
@@ -1105,6 +1130,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13], lift: 0,
+    deck: { at: [0, 0, 0], get reach() { return lowDetail ? 7 : 12; }, show: seenFromOutside },
     // A little wider and less tilted down than the 737's, so that the windscreen pillar and the header frame the forward view.
     down: 0.14, lens: 1.1, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
@@ -1115,9 +1141,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
-      if (within) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
+      if (within || deckSeen) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
       const values = cessnaValues(m);
       model.drive(values, m.dt);
+      if (deckSeen && !within) inside?.drive(values, m.dt);
       // The Cessna's tail lamp is on the rudder, and swings with it.
       pose(swung, rudder, values);
       lights.stern.position.copy(home).applyMatrix4(swung);
@@ -1159,7 +1186,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       inside?.darken(Math.max(darkness, amount));
       glass.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(darkness, amount));
     },
-    windscreen: view => weatherOn.update(view),
+    windscreen: view => {
+      weatherOn.update(view);
+      if (deckSeen) weatherOn.group.visible = false;
+    },
     setEffects: on => weatherOn.enable(on),
     paints,
     setPaint(id) {
@@ -1189,7 +1219,10 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
     lettering = placards();
     lettering.material.color.setScalar(0.74 * (1 - 0.8 * darkness));
-    cockpit.add(b.group, headliner(probe));
+    // The headliner and the windscreen frame are made for the eye inside the cabin: from outside they would stand proud of the glass.
+    const liner = headliner(probe);
+    seat.push(liner);
+    cockpit.add(b.group, liner);
     // Fittings the model lacks, placed by rays against the model's own surfaces.
     const solids: THREE.Object3D[] = [];
     b.group.traverse(o => { if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material as THREE.Material).transparent) solids.push(o); });
@@ -1200,7 +1233,9 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.updateWorldMatrix(true, true);
     const fittings = cabinFittings(kit);
     domeLight = fittings.domeLight;
-    cockpit.add(seatBelts(kit), windscreenFrame(kit), fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
+    const frame = windscreenFrame(kit);
+    seat.push(frame);
+    cockpit.add(seatBelts(kit), frame, fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
     pedalFittings(kit, ['anim31', 'anim32'].flatMap(n => { const node = b.parts.get(n)?.node; return node ? [node] : []; }));
     // The spinning blades are a translucent blur: clearly a disc, with the background seen through it.
     for (const model of [a, b]) {
@@ -1211,10 +1246,32 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         o.castShadow = false;
       });
     }
+    // Asked for from outside before the parts existed: set them up now.
+    if (deckSeen) {
+      deckSeen = false;
+      seenFromOutside(true);
+    }
     aircraft.ready = true;
     onReady();
   });
   return aircraft;
+}
+
+/**
+ * A flight deck drawn through the windows from outside casts no shadows of its own: the fuselage shades it, and its few hundred
+ * thousand triangles would otherwise be drawn again into the sun's shadow picture.
+ */
+function deckShadows(root: THREE.Object3D, seen: boolean) {
+  root.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (seen) {
+      mesh.userData.castsShadow ??= mesh.castShadow;
+      mesh.castShadow = false;
+    } else if (mesh.userData.castsShadow !== undefined) {
+      mesh.castShadow = mesh.userData.castsShadow;
+    }
+  });
 }
 
 /** A pilot in the left seat, low-poly, in a headset: what shows through the windscreen from outside. */
@@ -1290,6 +1347,7 @@ function cabinSeenFromOutside(inside: Loaded) {
     cabin.add(copy);
   });
   cabin.userData.noShadow = true;
+  cabin.userData.cabinCopy = true;
   return cabin;
 }
 
@@ -1638,6 +1696,8 @@ function jetFinish(info: MaterialInfo, number: number): [number, number] | undef
 
 /** How far the 737's drawn body (and so its flight deck) is raised over the flight model's reference point: the model's wheels are 3.29 m below its origin, the flight model's 1.1 m. */
 export const BODY_LIFT_M = 2.19;
+/** Where the flight deck model (centred on the first officer's eye) lies in the drawn body's space: its windscreen matches the outside model's glass. */
+const DECK_AT: [number, number, number] = [0, 0.8, -15.6];
 /** Where the 737 model's wheels touch, metres below its own origin. */
 export const JET_MODEL_WHEELS_M = 3.29;
 
@@ -1654,6 +1714,9 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   /** The panels' backlighting follows the electrics: dark with no power. */
   let powered = true;
   let decor: ReturnType<typeof buildDecor> | undefined;
+  /** The flight deck is drawn through the windows from outside. */
+  let deckSeen = false;
+  let copilotShown: THREE.Object3D | undefined;
   /** The landing gear legs, wheels and links of the outside model: not drawn while they are folded inside. */
   let gearParts: THREE.Object3D[] = [];
   /** How brightly the panels' own lettering glows: with the dark, the electrics and the dimmer. */
@@ -1663,6 +1726,12 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cabinLight.ambient.value = 0.95 * (1 - 0.94 * darkness) * (1 - 0.45 * murkiness);
     // The overhead is under the roof: the sun reaches it only dimly, through the side windows; the flood lights at night in full.
     cabinLight.roof.value = 0.3 + 0.7 * darkness;
+  };
+  /** Seen from outside the flight deck is a shaded room behind tinted glass: dimmer by day and more so by night, its own lamps not. */
+  const roomSeen = () => {
+    const room = roomSeenFromOutside(deckSeen, darkness);
+    cabinLight.outsideFill.value = room.fill;
+    cabinLight.outsideDirect.value = room.direct;
   };
   /** Cabin windows and logo lamps. */
   const shine = () => { for (const m of outside?.glows ?? []) m.emissiveIntensity = darkness; };
@@ -1780,6 +1849,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const copilot = pilot(0.5, true);
   weld(copilot);
   cockpit.add(copilot);
+  copilotShown = copilot;
 
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
@@ -1804,6 +1874,20 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const aircraft: Aircraft3D = {
     // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
     group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, down: 0.27, lens: 0.92, ready: false,
+    // The flight deck model is centred on the first officer's eye; its windows sit 15.6 m forward of the body's middle and 0.8 m up in the body model.
+    deck: {
+      at: DECK_AT, get reach() { return lowDetail ? 25 : 45; },
+      show(on) {
+        if (on === deckSeen) return;
+        deckSeen = on;
+        // The flight deck's own glass is the haze of the view from the seat; from outside the outside model's windows serve.
+        if (inside?.materials[41]) inside.materials[41].visible = !on;
+        if (copilotShown) copilotShown.visible = !on;
+        deckShadows(cockpit, on);
+        if (on) weatherOn.group.visible = false;
+        roomSeen();
+      },
+    },
     // Where the screens and keys of the pedestal's two units are (from the model's own drawing of them).
     cdus: CDU_UNIT_X.map(x => ({ screen: [x, -0.2565, CDU_SCREEN.z] as [number, number, number], keys: cduKeyPlaces(x).map(k => ({ ...k, label: keyName(k.key) })) })),
     wheels: [[0, -1.1, -14], [-2.85, -1.1, 1.5], [2.85, -1.1, 1.5]],
@@ -1816,7 +1900,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
       if (!model) return;
-      if (within) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
+      if (within || deckSeen) inside?.yaw(heading.setFromQuaternion(cockpit.quaternion, 'YXZ').y);
       if (!!m.master !== master) lenses?.show(master = !!m.master);
       if ((m.powered !== false) !== powered) {
         powered = m.powered !== false;
@@ -1831,6 +1915,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       gearLever.position.y += (-0.07 + (m.gearLever > 0.5 ? -0.035 : 0.035) - gearLever.position.y) * Math.min(1, m.dt * 12 || 1);
       const values = jetValues(m);
       model.drive(values, m.dt);
+      if (deckSeen && !within) inside?.drive(values, m.dt);
       // About a third of the outside model's triangles are the landing gear: with it up and the bay doors shut, none is seen.
       const folded = m.gear < 0.02;
       if (!within && gearParts.length && gearParts[0].visible === folded) for (const part of gearParts) part.visible = !folded;
@@ -1860,6 +1945,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       for (const m of faces) m.color.setScalar(1 - 0.12 * dark);
       for (const m of spill) m.opacity = 0.2 * dark;
       darkness = dark;
+      roomSeen();
       shine();
       outside?.darken(Math.max(dark, murkiness));
       inside?.darken(Math.max(dark, murkiness));
@@ -1876,7 +1962,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       inside?.darken(Math.max(darkness, amount));
       reflect.material.envMapIntensity = 1.6 * (1 - 0.9 * Math.max(darkness, amount));
     },
-    windscreen: view => weatherOn.update(view),
+    windscreen: view => {
+      weatherOn.update(view);
+      if (deckSeen) weatherOn.group.visible = false;
+    },
     setEffects: on => weatherOn.enable(on),
     paints: Promise.resolve([{ id: 'ASA', name: 'Alaska Airlines' }]),
     setPaint() { /* one paint */ },
@@ -1884,7 +1973,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   void Promise.all([
     load('max', envMap, {
-      roughness: 0.25, env: 0.9, solidGlass: true, glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true,
+      roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
     load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
@@ -1923,6 +2012,10 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       const z = CDU_SCREEN.z, y = top(x, z, -0.1);
       show.plane.position.set(x, (y ?? -0.256) + 0.0014 * faceUp.y, z - 0.0014 * -faceUp.z);
       show.plane.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), slope, faceUp));
+    }
+    if (deckSeen) {
+      deckSeen = false;
+      aircraft.deck.show(true);
     }
     aircraft.ready = true;
     onReady();

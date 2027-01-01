@@ -255,11 +255,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model.group.position.copy(pos);
     model.group.quaternion.copy(turned);
     model.group.visible = view === 'outside' || view === 'flyby';
-    model.cockpit.visible = inside;
     // The flight deck stands above the flight model's reference point by the same height as the drawn body (the 737's).
-    const flightDeckAt = pos.clone().add(new THREE.Vector3(0, model.lift, 0).applyQuaternion(turned));
+    let flightDeckAt = pos.clone().add(new THREE.Vector3(0, model.lift, 0).applyQuaternion(turned));
     model.cockpit.position.copy(flightDeckAt);
     model.cockpit.quaternion.copy(turned);
+    model.cockpit.visible = inside;
     if (view === 'flyby') {
       flyby(p, pos, model.chase[0]);
     } else if (view === 'outside' && look.sky) {
@@ -287,6 +287,17 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       camera.position.copy(at);
       camera.quaternion.setFromEuler(new THREE.Euler(f.pitch * rad, -f.heading * rad, -f.roll * rad, 'YXZ'));
     }
+    // Seen from outside through the windows: the flight deck itself, drawn at its place in the body while the camera is close
+    // enough to make it out (beyond that the tinted glass hides it, and it is not drawn at all).
+    const deckFrom = flightDeckAt.clone().add(new THREE.Vector3(...model.deck.at).applyQuaternion(turned));
+    const seen = !inside && model.group.visible && camera.position.distanceTo(deckFrom) < model.deck.reach;
+    if (seen) {
+      flightDeckAt = deckFrom;
+      model.cockpit.position.copy(deckFrom);
+      model.cockpit.visible = true;
+    }
+    deckSeen = seen;
+    model.deck.show(seen);
     model.animate(motion, inside);
     weather(pos, p.altFt);
     dome.position.copy(camera.position);
@@ -382,6 +393,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const aircraftFor = createAircraft(envMap, () => { setAircraft(flying); night(); });
   let flying: AircraftId = 'c172';
   let model = aircraftFor(flying);
+  /** The flight deck is drawn (through the windows) in a view from outside. */
+  let deckSeen = false;
   /** Rain, snow and ice on the windscreen, and the air they come from. */
   const windscreenWeather = createWindscreenWeather();
   let fieldTempC = 10, windscreenDirt = 0.3, cloudThick = 0, windowLayer = true;
@@ -730,7 +743,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** Where a point in the cockpit shows on screen, in CSS pixels. */
   const project = (at: [number, number, number], radius: number) => {
-    if (!model.cockpit.visible) return null;
+    if (!model.cockpit.visible || deckSeen) return null;
     const p = model.cockpit.localToWorld(new THREE.Vector3(...at)).applyMatrix4(camera.matrixWorldInverse);
     if (p.z > -0.1) return null;
     const far = -p.z, h = canvas.clientHeight;

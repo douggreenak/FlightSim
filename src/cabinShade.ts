@@ -10,7 +10,9 @@ import * as THREE from 'three';
  *    colour (wear, dust and the unevenness of paint), both projected from three sides of the part so that
  *    they need no texture coordinates (the models' plain parts have none worth using).
  */
-export const cabinLight = { ambient: { value: 0.95 }, roof: { value: 0.35 }, bump: { value: 0.9 }, mottle: { value: 0.18 } };
+export const cabinLight = { ambient: { value: 0.95 }, roof: { value: 0.35 }, bump: { value: 0.9 }, mottle: { value: 0.18 },
+  /** Seen through the windows from outside, a flight deck is a shaded room: how much of the fill (sky, environment) and of the direct light (sun, lamps) reaches what is seen. 1 from the seat. */
+  outsideFill: { value: 1 }, outsideDirect: { value: 1 } };
 
 /** The flood lights over the panel after dark: cool and dim, so that the backlit panels lead (the lining stays grey, not sepia). */
 export const FLOOD_COLOUR = '#aebdd8';
@@ -19,6 +21,14 @@ export const FLOOD_POWER = 0.42;
 export const deck = { level: 1 };
 /** How much of the panel backlight a dimmer setting leaves: the lettering stays readable when the flood lights are off. */
 export const backlightAt = (level: number) => 0.45 + 0.55 * Math.min(1.5, Math.max(0, level));
+
+/**
+ * How much of the sky's fill and of the direct light (sun, lamps) reaches a flight deck seen through its windows from outside:
+ * a shaded room behind tinted glass, dimmer still after dark, its own lamps not. 1 and 1 from the seat.
+ */
+export function roomSeenFromOutside(seen: boolean, dark: number) {
+  return seen ? { fill: 0.42 - 0.17 * dark, direct: 0.55 + 0.45 * dark } : { fill: 1, direct: 1 };
+}
 
 let grain: THREE.DataTexture | undefined;
 /** 128 pixels square, tiling: fine speckle in red and soft blobs in green. */
@@ -66,6 +76,8 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
     prior?.call(material, shader, renderer);
     shader.uniforms.cabinAmbient = cabinLight.ambient;
     shader.uniforms.cabinRoof = cabinLight.roof;
+    shader.uniforms.outsideFill = cabinLight.outsideFill;
+    shader.uniforms.outsideDirect = cabinLight.outsideDirect;
     if (detail) {
       shader.uniforms.grainMap = { value: stipple() };
       shader.uniforms.grainBump = cabinLight.bump;
@@ -82,6 +94,8 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
       .replace('#include <common>', `#include <common>
         uniform float cabinAmbient;
         uniform float cabinRoof;
+        uniform float outsideFill;
+        uniform float outsideDirect;
         varying vec3 vPart;
         varying vec3 vPartN;
         ${detail ? `uniform sampler2D grainMap;\nuniform float grainBump;\nuniform float grainMottle;${planes}` : ''}`)
@@ -101,7 +115,11 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
         }` : ''}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${roofed ? 'reflectedLight.directDiffuse *= cabinRoof;\n        reflectedLight.directSpecular *= cabinRoof;' : ''}
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * cabinAmbient * ${roofed ? '0.7 * ' : ''}(0.9 + 0.1 * normal.y);`);
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * cabinAmbient * ${roofed ? '0.7 * ' : ''}(0.9 + 0.1 * normal.y);
+        reflectedLight.indirectDiffuse *= outsideFill;
+        reflectedLight.indirectSpecular *= outsideFill;
+        reflectedLight.directDiffuse *= outsideDirect;
+        reflectedLight.directSpecular *= outsideDirect;`);
   };
   material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}`;
 }
