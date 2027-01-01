@@ -270,6 +270,9 @@ function kap140Face(g: CanvasRenderingContext2D, size: number) {
 interface Surface { map?: string; normal?: string; normalScale?: number; rough?: number; metal?: number; env?: number; shader?: (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => void }
 
 /** Loads a converted model and gives it materials that catch the sun and reflect the sky. */
+/** Window glass is drawn at this order: after the cloud sheets, puffs and murk (1 to 3), so that cloud is seen through a pane and never over it. */
+export const GLASS_ORDER = 5;
+
 async function load(name: string, envMap: THREE.Texture, paint: { roughness: number; env: number; solidGlass?: boolean; /** Dark glass that shows what lies behind it, this opaque. */ tinted?: number; glass?: string; albedo?: number; glow?: { on: string; map: string };
   /** Colours for surfaces the model left plain, by material number. */
   trim?: Record<number, string>;
@@ -495,6 +498,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       if (paint.panes?.includes(Number((o.material as THREE.Material).name))) windows.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
       const material = materials[Number((o.material as THREE.Material).name)];
       const number = Number((o.material as THREE.Material).name), rule = paint.furnish?.[number];
+      // Window glass is drawn after the clouds and their murk (whose sheets and puffs come at orders 1 to 3), so that a cloud
+      // behind a pane is seen through it and not painted over it, and none shows inside the cabin.
+      if (list[number]?.glass && material?.transparent) o.renderOrder = GLASS_ORDER;
       let node: THREE.Object3D = o;
       while (node.parent && node.parent !== gltf.scene) node = node.parent;
       if (paint.slivers?.includes(number)) o.geometry = dropSlivers(o.geometry, 0.08, 0.0015);

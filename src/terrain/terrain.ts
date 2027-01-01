@@ -619,6 +619,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float built = max(smoothstep(0.25, 0.6, inked.b), smoothstep(0.25, 0.6, inked.g));
       // Low sun warms everything by itself (below), so the gold is held back then.
       float noon = mix(0.55, 1.0, smoothstep(0.05, 0.4, sunDir.y));
+      // As the light drops below the sun's own (from about 2 degrees under the horizon to 9) the eye loses colour: the turned leaves go grey with the rest.
+      float dusk = 1.0 - smoothstep(-0.16, -0.035, sunDir.y);
+      noon *= 1.0 - 0.9 * dusk;
       rich *= mix(vec3(1.0), vec3(1.05, 0.98, 0.9), autumn * (1.0 - pale) * leafy * (1.0 - built) * noon);
       // Stands of birch and aspen, a few hundred metres across, between the spruce that stays dark.
       float stand = smoothstep(0.5, 0.72, grain(vAt.xz / 170.0) * 0.6 + grain(vAt.zx / 46.0) * 0.4);
@@ -926,7 +929,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.25, snow) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth * mix(vec3(1.0), snowSide, snowy);
       // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
-      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), (1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8);
+      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), max((1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8, dusk * 0.85));
 #ifdef LITE
       // The map's shore is a smooth polygon that the lighter tiers have no fine detail to roughen: along it the place it is read
       // from is wandered a few metres by noise, so that it runs like a bank (and the dark band of wet ground along it varies in width).
@@ -1153,10 +1156,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       diffuseColor.rgb += vec3(0.003, 0.015, 0.007) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
       diffuseColor.rgb += beamAdd(rich, vAt);
       // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
+      // Only faces turned to the sun, only ground that stands above the Earth's shadow (sunLit), only high ground or snow: flat land and hills in the
+      // dark never glow. The weight is alpenglow(elevation) in sky.ts, nothing from about 2 degrees up and nothing from 4 degrees down.
       if (alpenglow > 0.0 && sunShadowOn > 0.0) {
-        float face = clamp(dot(normalize(vSlope), sunDir) + 0.4, 0.0, 1.0);
-        float high = smoothstep(150.0, 1500.0, vAt.y) * 0.6 + 0.4;
-        diffuseColor.rgb += max(rich, vec3(0.1)) * vec3(1.0, 0.5, 0.36) * alpenglow * sunLit * face * high * (1.0 - dull) * 0.95;
+        vec3 lean = normalize(vSlope);
+        vec3 toward = normalize(vec3(sunDir.x, max(sunDir.y, 0.0) + 0.02, sunDir.z));
+        float face = smoothstep(0.15, 0.7, dot(lean, toward));
+        float high = max(smoothstep(500.0, 1700.0, vAt.y), snowy * 0.7);
+        diffuseColor.rgb += max(rich, vec3(0.1)) * vec3(1.0, 0.5, 0.36) * alpenglow * sunLit * face * high * (1.0 - dull) * 0.7;
       }
       // After dark the street lamps lie on the road in pools.
       float lamps = road * (1.0 - smoothstep(0.1, 0.35, daylight));

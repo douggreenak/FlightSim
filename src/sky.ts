@@ -99,12 +99,46 @@ export const autumnFor = (month: number) => (month === 9 ? 1 : month === 8 ? 0.2
 
 export interface Cloud { cover: number; baseFt: number; topFt: number; falling?: boolean }
 
+/** How far outside a cloud layer's edge the murk begins, and how far inside it is full: the edge of a cloud is not a line. Feet. */
+export const CLOUD_FEATHER = { out: 150, full: 250 };
+
+const smooth = (t: number) => { const x = Math.max(0, Math.min(1, t)); return x * x * (3 - 2 * x); };
+
+/**
+ * How far into a cloud layer the aircraft is, 0 in clear air to 1 well inside, rising smoothly through the layer's
+ * edges (a little before the base or top is reached, and full some way in), so that nothing jumps as the aircraft enters or leaves.
+ */
+export function cloudDepth(cloud: Cloud | null, altFt: number): number {
+  if (!cloud || cloud.cover < 0.9 || cloud.topFt <= cloud.baseFt) return 0;
+  const edge = Math.min(altFt - cloud.baseFt, cloud.topFt - altFt);
+  return smooth((edge + CLOUD_FEATHER.out) / (CLOUD_FEATHER.out + CLOUD_FEATHER.full));
+}
+
+/**
+ * How much of the way below a layer's top the aircraft is, as a weight for "under a ceiling" effects (the grey sky, no sun):
+ * 1 anywhere below the tops, falling to 0 over the top few hundred feet as the aircraft climbs out, so that the sky is
+ * not swapped in a single frame when the top is crossed.
+ */
+export function underCloud(cloud: Cloud | null, altFt: number): number {
+  if (!cloud || cloud.cover < 0.9) return 0;
+  return 1 - smooth((altFt - (cloud.topFt - 60)) / (60 + CLOUD_FEATHER.out + 50));
+}
+
+/**
+ * How much of a cloud sheet (the ceiling seen from below, the tops seen from above) is drawn, 0 to 1, for an aircraft `metres` from
+ * its plane with the murk at `thick` (0 to 1): the sheet melts away over the last forty metres to it (the tops of a cloud are soft, not a floor), and is gone where the murk is full,
+ * so that it neither stands as a wall in front of the windscreen nor vanishes in one frame as the aircraft enters.
+ */
+export function sheetShown(metres: number, thick: number): number {
+  return smooth((Math.abs(metres) - 2) / 40) * (1 - smooth((thick - 0.35) / 0.65));
+}
+
 /** Visibility left when flying through a cloud layer, fading in over its edges. */
 export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: number): number {
   if (!cloud || cloud.cover < 0.9) return clearSm;
   // Falling snow or rain veils the view anywhere below the tops.
   if (cloud.falling && altFt < cloud.topFt) clearSm = Math.min(clearSm, 5);
-  const inside = Math.max(0, Math.min(1, Math.min(altFt - cloud.baseFt, cloud.topFt - altFt) / 150));
+  const inside = cloudDepth(cloud, altFt);
   // Blend by ratio so the ground fades away evenly.
   return Math.min(clearSm, clearSm * Math.pow(0.08 / clearSm, inside));
 }
@@ -115,10 +149,12 @@ export function visibilityInCloud(cloud: Cloud | null, altFt: number, clearSm: n
  * unevenness from thick and thin patches drifting past, so that the grey is never perfectly flat. `t` is time in seconds.
  */
 export function murkBrightness(cloud: Cloud | null, altFt: number, t: number): number {
-  if (!cloud || altFt < cloud.baseFt || altFt > cloud.topFt || cloud.topFt <= cloud.baseFt) return 1;
-  const high = (altFt - cloud.baseFt) / (cloud.topFt - cloud.baseFt);
+  const depth = cloudDepth(cloud, altFt);
+  if (!cloud || depth <= 0) return 1;
+  const high = Math.max(0, Math.min(1, (altFt - cloud.baseFt) / (cloud.topFt - cloud.baseFt)));
   const patches = 1 + 0.045 * Math.sin(t * 0.23) + 0.03 * Math.sin(t * 0.61 + 1.3) + 0.02 * Math.sin(t * 1.7 + 4);
-  return (0.78 + 0.34 * high ** 1.5) * patches;
+  // Eased in with the depth, so that the murk's brightness does not jump at the layer's edge.
+  return 1 + ((0.78 + 0.34 * high ** 1.5) * patches - 1) * depth;
 }
 
 /** How much of the sun's direct light reaches the aircraft: all in clear air, nearly none under overcast or in cloud (dull 1). */
@@ -282,9 +318,26 @@ export function shadowSun(elevation: number): number | null {
   return Math.max(0.3, lifted);
 }
 
-/** How much the last glow of the sun on high ground shows: 0 in full day and in the dark, most just after sunset. */
+/**
+ * How much the last glow of the sun on high ground shows: 0 in day and in the dark, most just after sunset.
+ * It lives only while the sun is between about +2 and -4 degrees: above that the ordinary low sun lights the land,
+ * and below it not even a summit sees the sun any more (the shader also limits it to the ground the Earth's shadow has not reached).
+ */
 export function alpenglow(elevation: number): number {
-  const rise = Math.max(0, Math.min(1, (elevation + 5) / 4));
-  const fall = 1 - Math.max(0, Math.min(1, (elevation - 1.5) / 7));
-  return rise * rise * (3 - 2 * rise) * fall;
+  const rise = smooth((elevation + 4) / 2.5);
+  const fall = 1 - smooth((elevation - 0.5) / 1.5);
+  return rise * fall;
+}
+
+/**
+ * The Earth's shadow and the belt of Venus. After sunset the sky opposite the sun is a dark blue segment, as wide as the
+ * sun is deep (centred on the point opposite the sun, which stands as many degrees up as the sun is down), with a pink band just above it,
+ * where the last sunlight still reaches the air. `strength` is 0 in day and in the dark, most a quarter of an hour after sunset;
+ * `radius` is the angular radius of the shadow round the antisolar point, degrees.
+ */
+export function earthShadowBand(elevation: number): { strength: number; radius: number } {
+  const depth = -elevation;
+  const rise = smooth((depth + 0.6) / 1.8);
+  const fall = 1 - smooth((depth - 3.5) / 4);
+  return { strength: rise * fall, radius: Math.max(0, depth) };
 }

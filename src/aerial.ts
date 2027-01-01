@@ -27,6 +27,8 @@ export const AERIAL = {
   /** Ground layer: extinction per metre, e-folding depth above its top, its top (metres above sea level), and a constant extinction per metre (cloud). */
   aerLayer: { value: new THREE.Vector4(0, 100, 0, 0) },
   aerSun: { value: new THREE.Vector3(0, 1, 0) },
+  /** The Earth's shadow after sunset, shared with the sky dome (air.twilightBand): strength and the angular radius in degrees round the point opposite the sun. */
+  aerBand: { value: new THREE.Vector2(0, 0) },
   /** Colour of the light the layer or cloud scatters, linear. */
   aerTint: { value: new THREE.Color(0.6, 0.65, 0.7) },
 };
@@ -64,6 +66,7 @@ const PARS_FRAGMENT = /* glsl */ `
   uniform vec4 aerCam;
   uniform vec4 aerLayer;
   uniform vec3 aerSun;
+  uniform vec2 aerBand;
   uniform vec3 aerTint;
   ${LAYER_GLSL}
   // Light only: compresses highlights a little, as the tone mapping did, without touching the darks.
@@ -114,6 +117,19 @@ const PARS_FRAGMENT = /* glsl */ `
     S *= 1.0 - 0.75 * lift;
 #endif
     S *= aerCam.y * aerCam.z;
+    // Below about 6 degrees under the horizon the light on the land is moon and sky, blue-grey: the far hills keep a cold haze, not the sunset's orange that is still in the west.
+    float cold = 1.0 - smoothstep(-0.16, -0.05, aerSun.y);
+    S = mix(S, vec3(dot(S, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.78, 0.95, 1.3), cold * 0.75);
+    // The same haze as the sky dome's: in the Earth's shadow opposite the sun after sunset it is blue-grey, and pink in the belt of Venus just above.
+    if (aerBand.x > 0.0) {
+      float shadowAngle = degrees(acos(clamp(dot(dir, -aerSun), -1.0, 1.0)));
+      float inShadow = 1.0 - smoothstep(aerBand.y - 1.6, aerBand.y + 0.5, shadowAngle);
+      float belt = smoothstep(aerBand.y - 0.6, aerBand.y + 1.8, shadowAngle) * (1.0 - smoothstep(aerBand.y + 1.8, aerBand.y + 9.0, shadowAngle));
+      float away = smoothstep(0.2, 0.9, 0.5 - 0.5 * dot(normalize(dir.xz + 1e-4), normalize(aerSun.xz + 1e-4)));
+      float kb = aerBand.x * away * (1.0 - smoothstep(0.12, 0.42, dir.y));
+      S *= mix(vec3(1.0), vec3(0.62, 0.7, 0.92), inShadow * kb * 0.7);
+      S = mix(S, S * vec3(1.4, 0.9, 0.98), belt * kb * 0.6);
+    }
     // Ice fog, inversion haze and cloud, in metres.
     float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + vAerial.y, dist) + aerLayer.w * dist;
     if (od > 0.0) {

@@ -1,0 +1,23 @@
+[
+  ["w-sunset", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=65.05&lon=-147.2&alt=4000&hdg=295&month=9&hour=20&minute=13&pitch=1"],
+  ["w-p15", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=65.05&lon=-147.2&alt=4000&hdg=295&month=9&hour=20&minute=28&pitch=1"],
+  ["w-p30", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=65.05&lon=-147.2&alt=4000&hdg=295&month=9&hour=20&minute=43&pitch=1"],
+  ["w-p60", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=65.05&lon=-147.2&alt=4000&hdg=295&month=9&hour=21&minute=13&pitch=1"],
+  ["snow-m3-0", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=270&month=3&hour=19&minute=50&pitch=2"],
+  ["snow-m3-15", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=270&month=3&hour=20&minute=5&pitch=2"],
+  ["snow-m3-30", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=270&month=3&hour=20&minute=20&pitch=2"],
+  ["r-sunset", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=9&hour=20&minute=13&pitch=2"],
+  ["r-p15", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=9&hour=20&minute=28&pitch=2"],
+  ["r-p30", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=9&hour=20&minute=43&pitch=2"],
+  ["r-p60", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=9&hour=21&minute=13&pitch=2"],
+  ["r-mid", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=9&hour=0&minute=0&pitch=2"],
+  ["r-dec15", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=12&hour=15&minute=5&pitch=2"],
+  ["r-dec45", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=12&hour=15&minute=35&pitch=2"],
+  ["r-jun-wn", "view=cockpit&bare=1&paused=1&clouds=0&vis=50&aircraft=c172&lat=63.9&lon=-148.6&alt=9000&hdg=220&month=6&hour=1&minute=30&pitch=2"],
+  ["oc-4950", "bare=1&paused=1&aircraft=c172&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=cockpit&alt=4950&clouds=5&pitch=5"],
+  ["oc-5050", "bare=1&paused=1&aircraft=c172&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=cockpit&alt=5050&clouds=5&pitch=5"],
+  ["oc-5300", "bare=1&paused=1&aircraft=c172&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=cockpit&alt=5300&clouds=5&pitch=5"],
+  ["oc-out-2950", "bare=1&paused=1&aircraft=c172&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=outside&alt=2950&clouds=5&zoom=0.5"],
+  ["oc-out-5050", "bare=1&paused=1&aircraft=c172&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=outside&alt=5050&clouds=5&zoom=0.5"],
+  ["oc-out-5050-737", "bare=1&paused=1&aircraft=b738max&lat=64.81&lon=-147.86&hdg=20&month=6&hour=14&view=outside&alt=5050&clouds=5&zoom=0.8"]
+]

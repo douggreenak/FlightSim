@@ -278,6 +278,7 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
   air.skyView.value = sky.texture;
   AERIAL.aerAtlas.value = atlas.texture;
   AERIAL.aerSun.value = air.sunDir.value;
+  AERIAL.aerBand.value = air.twilightBand.value;
 
   let state: AirState = airFor(50), snow = 0, sunEl = 45, aerial = true, altM = 134;
   let dirtyAir = true, dirtySun = true, bakedAlt = -1e9, bakedAt = 0, found: ReturnType<SkyLut['colours']> = null;

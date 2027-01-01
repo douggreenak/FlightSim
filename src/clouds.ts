@@ -7,6 +7,10 @@ const RELIEF = 200;
 /** How many different puff pictures there are. */
 const VARIANTS = 8;
 const CELL = 2600, REACH = 9, SPAN = (2 * REACH + 1) * CELL;
+/** A puff's picture fades in as its plane lies from this many metres ahead of the eye to 3.5 times that, and is not drawn nearer. */
+const NEAR_PLANE = 30;
+/** No puff picture is drawn within this many metres of the aircraft, and all of it is drawn beyond this plus the feather (metres). */
+export const CRAFT_CLEAR = 30, CRAFT_FEATHER = 90;
 
 /** Pixels along one side of a puff picture. */
 const SIDE = 256;
@@ -211,6 +215,25 @@ const LIGHTING = `
   }
 `;
 
+/**
+ * How much of these heaps a point is in, 0 in clear air to 1 deep inside one: a soft sum over the puffs that hold it (each puff is a
+ * ball of about 0.42 of its size, thick in the core). The heaps are cut off flat at their base, so nothing below `baseM` (metres) counts.
+ */
+export function heapDensity(heaps: Heap[], at: { x: number; y: number; z: number }, baseM: number): number {
+  let keep = 1;
+  for (const h of heaps) {
+    const dx = at.x - h.x, dz = at.z - h.z, reach = h.wide * 1.3;
+    if (dx * dx + dz * dz > reach * reach) continue;
+    for (const p of h.puffs) {
+      const r = p.size * 0.42, ex = at.x - p.x, ey = at.y - (p.y + baseM), ez = at.z - p.z, d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 >= r * r) continue;
+      const t = Math.min(1, Math.max(0, (Math.sqrt(d2) / r - 0.3) / 0.7));
+      keep *= 1 - 0.55 * (1 - t * t * (3 - 2 * t));
+    }
+  }
+  return (1 - keep) * Math.min(1, Math.max(0, (at.y - baseM + 5) / 40));
+}
+
 /** Fair-weather cumulus on a grid that travels with the aircraft, casting shadows on the ground when asked. */
 export function createCumulus(air: Atmosphere, castsShadow = true) {
   const uniforms = {
@@ -256,7 +279,10 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         vPart = vec2(puff.z + position.y * 0.3, toward);
         float away = distance(eye, middle);
         // Fade where the grid ends, and before flying through a puff's flat picture.
-        vFade = (1.0 - smoothstep(${(SPAN * 0.32).toFixed(1)}, ${(SPAN * 0.47).toFixed(1)}, away)) * smoothstep(puff.x * 0.12, puff.x * 0.55, away);
+        // A puff's flat picture is never drawn close to the eye (it would be a wall in front of the windscreen, or slice the cabin from outside): it
+        // thins out by its distance and by how far ahead its plane lies, and is gone well before the aircraft is in it.
+        float ahead = -(viewMatrix * vec4(middle, 1.0)).z;
+        vFade = (1.0 - smoothstep(${(SPAN * 0.32).toFixed(1)}, ${(SPAN * 0.47).toFixed(1)}, away)) * smoothstep(puff.x * 0.18, puff.x * 0.6, away) * smoothstep(${NEAR_PLANE.toFixed(1)}, ${(NEAR_PLANE * 3.5).toFixed(1)}, ahead);
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
         #include <logdepthbuf_vertex>
       }`,
@@ -286,7 +312,10 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           shape = smoothstep(0.0, 1.0, tex.a + (bite - 0.5) * 0.45 * (1.0 - tex.a * tex.a));
         }
         // Cumulus have flat bottoms, where the rising air starts to condense: the heaps are cut off cleanly at the base.
-        float alpha = shape * vFade * smoothstep(base - 4.0, base + 40.0, vWorld.y);
+        // No part of a puff's flat picture lies within reach of the aircraft (its cabin and cockpit), wherever the eye is: a hole
+        // with a soft edge round the aircraft, so that no chunk of cloud is seen inside it.
+        float clearOfCraft = smoothstep(${CRAFT_CLEAR.toFixed(1)}, ${(CRAFT_CLEAR + CRAFT_FEATHER).toFixed(1)}, distance(vWorld, eye));
+        float alpha = shape * vFade * clearOfCraft * smoothstep(base - 4.0, base + 40.0, vWorld.y);
         if (alpha < 0.01) discard;
         float high = clamp(vPart.x, 0.0, 1.0);
         vec3 colour;
@@ -333,7 +362,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
   shadowMap.flipY = false;
   if (castsShadow) air.cloudMap.value = shadowMap;
 
-  let cover = 0, cell = '', list: (Puff & { sun?: number })[] = [];
+  let cover = 0, cell = '', list: (Puff & { sun?: number })[] = [], heaps: Heap[] = [];
   const sorted = new THREE.Vector3(Infinity, 0, 0);
 
   function clear() {
@@ -344,7 +373,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
 
   /** Gathers the clouds around a cell and paints their shadows. */
   function gather(ci: number, cj: number) {
-    const heaps: Heap[] = [];
+    heaps = [];
     for (let i = ci - REACH; i <= ci + REACH; i++) {
       for (let j = cj - REACH; j <= cj + REACH; j++) {
         // Up to two heaps to a cell: more than one cell's worth of sky is then cloud at the same cover.
@@ -416,6 +445,11 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
       cover = value;
     },
     clear,
+    /**
+     * How much of this cloud the point is in, 0 in clear air to 1 deep inside a heap: a soft sum over the puffs that hold it.
+     * Flying into a heap the view is filled with its murk (see scene.ts) as the pictures of the puffs thin out round the aircraft, so that the two agree.
+     */
+    density(at: THREE.Vector3, baseM: number): number { return cover <= 0 ? 0 : heapDensity(heaps, at, baseM); },
     /** The sun's light on this cloud, its colour times its strength; and whether to light the puffs fully (not on Low). */
     setLight(colour: THREE.Color, full = true) {
       uniforms.cloudSun.value.copy(colour);
@@ -451,6 +485,8 @@ export function createOvercast(air: Atmosphere) {
   const uniforms = {
     noise: { value: noiseTexture() }, sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon,
     daylight: air.daylight, cover: { value: 1 }, cloudSun: { value: new THREE.Color(1, 1, 1) },
+    /** How much of the sheet shows, 0 to 1: it melts away as the aircraft comes to it, and turns to the colour of the murk as that thickens. */
+    shown: { value: 1 }, murk: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -469,7 +505,7 @@ export function createOvercast(air: Atmosphere) {
     fragmentShader: `
       uniform sampler2D noise;
       uniform vec3 sunDir, sunColor, horizon, cloudSun;
-      uniform float daylight, cover;
+      uniform float daylight, cover, shown, murk;
       varying vec3 vWorld;
       #include <common>
       #include <logdepthbuf_pars_fragment>
@@ -540,15 +576,22 @@ export function createOvercast(air: Atmosphere) {
         float seen = abs((vWorld.y - cameraPosition.y) / away);
         float haze = max(smoothstep(9000.0, 55000.0, away), (1.0 - smoothstep(0.0, 0.16, seen)) * 0.8);
         colour = mix(colour, horizon, haze);
+        // Coming into the cloud the sheet takes on the colour of the murk that is gathering round the aircraft, so that the two are one.
+        colour = mix(colour, horizon, murk);
         float thin = smoothstep(0.34, 0.48, h);
         // A full overcast has no holes: what lies below it never shows through.
         float solid = smoothstep(0.96, 1.0, cover);
-        gl_FragColor = vec4(colour, min(1.0, mix(mix(0.9, 1.0, thin), 1.0, solid) * smoothstep(0.0, 1.0, cover)));
+        gl_FragColor = vec4(colour, min(1.0, mix(mix(0.9, 1.0, thin), 1.0, solid) * smoothstep(0.0, 1.0, cover)) * shown);
         #include <colorspace_fragment>
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(120000, 120000).rotateX(-Math.PI / 2), material);
   mesh.visible = false;
   mesh.renderOrder = 1;
-  return Object.assign(mesh, { setLight: (colour: THREE.Color) => uniforms.cloudSun.value.copy(colour), setCover: (value: number) => { uniforms.cover.value = value; } });
+  return Object.assign(mesh, {
+    setLight: (colour: THREE.Color) => uniforms.cloudSun.value.copy(colour),
+    setCover: (value: number) => { uniforms.cover.value = value; },
+    /** How much of the sheet shows (0 to 1), and how far the murk has taken its colour (0 to 1). */
+    setShown: (shown: number, murk: number) => { uniforms.shown.value = shown; uniforms.murk.value = murk; },
+  });
 }

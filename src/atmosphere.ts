@@ -63,6 +63,8 @@ export function createAtmosphere() {
     sunDisc: { value: 1 },
     /** Inside a cloud layer: 0 in clear air to 1 near the layer's top, where the sun shows through as a soft glow in the murk. */
     murkGlow: { value: 0 },
+    /** The Earth's shadow and the belt of Venus after sunset: how strong (0 in day and in the dark) and the shadow's angular radius in degrees (earthShadowBand in sky.ts). */
+    twilightBand: { value: new THREE.Vector2(0, 0) },
   };
 }
 
@@ -136,6 +138,7 @@ export function createSkyDome(air: Atmosphere) {
       uniform vec3 sunDir, sunColor, horizon, zenith;
       uniform float daylight, dull, aurora, lutOn, exposure, skyDull, sunDisc, murkGlow, skyDetail, milkyOn, moonMapOn, starShow;
       uniform vec3 auroraAt;
+      uniform vec2 twilightBand;
       uniform mat3 skyTurn;
       uniform sampler2D milkyWay, moonMap;
       uniform vec3 skyPole;
@@ -169,6 +172,17 @@ export function createSkyDome(air: Atmosphere) {
           colour = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
           // Under cloud or inside it the sky is the grey of the murk.
           colour = mix(colour, mix(horizon, zenith, pow(up, 0.55)), skyDull);
+          // After sunset: the Earth's own shadow rises in the east as a blue-grey segment centred opposite the sun, with the pink belt of Venus above it.
+          if (twilightBand.x > 0.0 && d.y > -0.02) {
+            float angle = degrees(acos(clamp(dot(d, -sunDir), -1.0, 1.0))), radius = twilightBand.y;
+            float inside = 1.0 - smoothstep(radius - 1.6, radius + 0.5, angle);
+            float belt = smoothstep(radius - 0.6, radius + 1.8, angle) * (1.0 - smoothstep(radius + 1.8, radius + 9.0, angle));
+            float low = 1.0 - smoothstep(0.12, 0.42, d.y);
+            float away = smoothstep(0.2, 0.9, 0.5 - 0.5 * dot(normalize(d.xz + 1e-4), normalize(sunDir.xz + 1e-4)));
+            float k = twilightBand.x * clear * low * away;
+            colour *= mix(vec3(1.0), vec3(0.62, 0.7, 0.92), inside * k * 0.7);
+            colour = mix(colour, colour * vec3(1.4, 0.9, 0.98), belt * k * 0.6);
+          }
           // The sun's forward-scattered glare: a wide soft halo round it (wider and brighter in haze and smoke, which scatter forward), more than the table's own narrow lobe.
           float hazy = 1.0 + 2.2 * (1.0 - sunDisc);
           float above = smoothstep(-0.03, 0.08, sunDir.y);

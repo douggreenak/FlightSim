@@ -14,7 +14,7 @@ import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange, lampReach } from './terrain/airport';
-import { type Moon, murkBrightness, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
+import { type Moon, earthShadowBand, murkBrightness, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, withinAny, type FaiBuilding } from './terrain/fai';
@@ -545,12 +545,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     sceneryShadows.sunlit = sunReached;
   }
 
-  let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0;
+  let skyColour = new THREE.Color('#9cc3e6'), visibilityDull = 0, puffMurk = 0, puffMurkAt = 0;
   /** What the sun and sky would light the aircraft with in clear air. */
   let lighting = { hemisphere: 1.7, sun: 1.2 }, reflectedDull = 0;
   function weather(at: THREE.Vector3, altFt: number) {
     const layers = skyLayers();
-    const visible = Math.min(visibilityInCloud(cloud, altFt, clearSm), ...above.map(l => visibilityInCloud(l.cloud, altFt, clearSm))), far = visible * 1609;
+    // Inside a heap of cumulus the view fills with its murk, eased in and out as the aircraft passes through the puffs.
+    const nowMs = performance.now(), heapped = Math.max(cumulus.density(at, (cloud?.baseFt ?? 0) * M_PER_FT), ...above.map(l => l.cumulus.density(at, (l.cloud?.baseFt ?? 0) * M_PER_FT)));
+    puffMurk += (heapped - puffMurk) * (1 - Math.exp(-Math.min(0.25, (nowMs - puffMurkAt) / 1000) / 0.45));
+    puffMurkAt = nowMs;
+    const visible = Math.min(visibilityInCloud(cloud, altFt, clearSm), ...above.map(l => visibilityInCloud(l.cloud, altFt, clearSm)), clearSm * Math.pow(0.08 / clearSm, puffMurk * 0.95)), far = visible * 1609;
     const fog = scene.fog as THREE.Fog;
     fog.near = Math.min(4500, far * 0.1);
     fog.far = Math.min(58000, far);
@@ -559,31 +563,32 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The murk inside a layer is darker near its base, brighter near its top, and patchy.
     const murkLight = layers.reduce((product, c) => product * murkBrightness(c, altFt, performance.now() / 1000), 1);
     const grey = new THREE.Color('#c9ced4').multiplyScalar(Math.max(daylight, 0.1) * (1 + (murkLight - 1) * thick));
-    const under = layers.some(c => c.cover >= 0.9 && altFt < c.topFt);
+    // How far under an overcast the aircraft is: 1 below the tops, easing to 0 over the top few hundred feet on the way out.
+    const under = Math.max(0, ...layers.map(c => underCloud(c, altFt)));
     // How far up its layer the aircraft is: the murk glows where the sun shows through the thinner top.
     const within = layers.find(c => c.cover >= 0.9 && altFt >= c.baseFt && altFt <= c.topFt && c.topFt > c.baseFt);
     air.murkGlow.value = within ? thick * (0.3 + 0.7 * ((altFt - within.baseFt) / (within.topFt - within.baseFt)) ** 1.3) : 0;
-    air.dull.value = Math.max(thick, under ? 1 : 0, visibilityDull);
+    air.dull.value = Math.max(thick, under, visibilityDull);
     cameraAltM = at.y;
     lut.update(cameraAltM);
     const sky = lut.supported ? lut.colours() : null;
     if (sky) {
       // The physical sky: haze is already in its colours, so only cloud and murk grey it.
-      const murk = Math.max(thick, under ? 1 : 0);
+      const murk = Math.max(thick, under);
       air.skyDull.value = murk;
-      air.horizon.value.copy(sky.horizon).lerp(grey, under ? Math.max(thick, 0.8) : thick);
-      air.zenith.value.copy(sky.zenith).lerp(air.horizon.value, under ? Math.max(thick, 0.85) : thick);
+      air.horizon.value.copy(sky.horizon).lerp(grey, Math.max(thick, 0.8 * under));
+      air.zenith.value.copy(sky.zenith).lerp(air.horizon.value, Math.max(thick, 0.85 * under));
       // Ice fog, inversion haze and the murk inside cloud, which the baked table does not hold.
       const layer = airState.layer, inCloud = visible < clearSm ? 3.912 / (visible * 1609) - 3.912 / (clearSm * 1609) : 0;
       AERIAL.aerLayer.value.set(layer?.k ?? 0, layer?.tailM ?? 100, layer?.topM ?? 0, Math.max(0, inCloud));
       const warm = layer?.warmth ?? 1;
       // (Inside cloud the light is the cloud's own plain grey, whatever warm haze lies below.)
-      const warmth = warm + (1 - warm) * Math.max(thick, under ? 0.8 : 0);
+      const warmth = warm + (1 - warm) * Math.max(thick, 0.8 * under);
       AERIAL.aerTint.value.copy(air.horizon.value).multiply(new THREE.Color(1, 0.6 + 0.4 * warmth, 0.3 + 0.7 * warmth));
     } else {
       air.skyDull.value = air.dull.value;
-      air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, under ? 0.8 : visibilityDull));
-      air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, under ? 0.85 : visibilityDull));
+      air.horizon.value.copy(skyColour).lerp(new THREE.Color('#ffffff'), 0.22 * daylight).lerp(grey, Math.max(thick, 0.8 * under, visibilityDull));
+      air.zenith.value.copy(skyColour).multiply(new THREE.Color(0.45, 0.65, 0.95)).lerp(air.horizon.value, Math.max(thick, 0.85 * under, visibilityDull));
     }
     // In cloud or under an overcast there is no direct sun: the aircraft is lit evenly and more dimly, not as in open sun.
     const dull = air.dull.value;
@@ -601,13 +606,16 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     (scene.background as THREE.Color).copy(fog.color);
     cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
     above.forEach(l => l.cumulus.update(at, (l.cloud?.baseFt ?? 0) * M_PER_FT));
-    // A sheet lies at the base or the top, whichever faces the aircraft.
+    // A sheet lies at the base or the top, whichever faces the aircraft. It melts away as the aircraft comes to it and takes the murk's colour, so that
+    // nothing is swapped when the aircraft enters or leaves (and which face it lies at is decided where it is invisible).
     for (const [sheet, c] of [[deck, cloud], ...above.map(l => [l.deck, l.cloud] as const)] as const) {
-      sheet.visible = !!c && c.cover >= 0.9 && thick < 1;
+      const altM = altFt * M_PER_FT, base = (c?.baseFt ?? 0) * M_PER_FT, top = (c?.topFt ?? 0) * M_PER_FT, face = altM > (base + top) / 2 ? top : base;
+      const shown = c && c.cover >= 0.9 ? sheetShown(altM - face, thick) : 0;
+      sheet.visible = shown > 0.004;
       if (!sheet.visible) continue;
       sheet.setCover(c!.cover);
-      const base = c!.baseFt * M_PER_FT, top = c!.topFt * M_PER_FT;
-      sheet.position.set(at.x, altFt * M_PER_FT > (base + top) / 2 ? top : base, at.z);
+      sheet.setShown(shown, thick);
+      sheet.position.set(at.x, face, at.z);
     }
   }
 
@@ -688,6 +696,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (airState.layer) visibilityDull = Math.max(visibilityDull, 0.4);
     lut.setAir(airState, snow);
     lut.setSun(sunAt.elevation);
+    const band = earthShadowBand(sunAt.elevation);
+    air.twilightBand.value.set(band.strength, band.radius);
     lut.update(cameraAltM);
     const baked = lut.supported ? lut.colours() : null;
     bake.refresh();

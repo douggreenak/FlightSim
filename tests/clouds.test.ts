@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { heap, puffPixels } from '../src/clouds';
-import { alpenglow, cloudSunlight, murkBrightness, parseClouds, shadowSun } from '../src/sky';
+import { heap, heapDensity, puffPixels } from '../src/clouds';
+import { alpenglow, cloudDepth, cloudSunlight, earthShadowBand, murkBrightness, parseClouds, shadowSun, sheetShown, underCloud, visibilityInCloud } from '../src/sky';
 
 const cells = Array.from({ length: 400 }, (_, k) => [k % 20, Math.floor(k / 20)] as const);
 
@@ -161,11 +161,103 @@ describe('terrain shadows', () => {
     // And never drops as the sun rises.
     for (let e = -4; e < 40; e += 0.5) expect(shadowSun(e + 0.5)!).toBeGreaterThanOrEqual(shadowSun(e)! - 1e-9);
   });
-  it('shows alpenglow after sunset only', () => {
+  it('shows alpenglow only from about 2 degrees above the horizon to 4 below, fading smoothly', () => {
     expect(alpenglow(30)).toBe(0);
+    expect(alpenglow(8)).toBe(0);
+    expect(alpenglow(2.5)).toBe(0);
+    expect(alpenglow(-4.5)).toBe(0);
     expect(alpenglow(-8)).toBe(0);
     expect(alpenglow(-1)).toBeGreaterThan(0.8);
     expect(alpenglow(-3)).toBeGreaterThan(0.1);
     expect(alpenglow(-3)).toBeLessThan(alpenglow(-1));
+    // Never a step: neighbouring tenths of a degree differ by little, and it is never above 1 or below 0.
+    for (let e = -6; e < 4; e += 0.1) {
+      expect(Math.abs(alpenglow(e + 0.1) - alpenglow(e))).toBeLessThan(0.2);
+      expect(alpenglow(e)).toBeGreaterThanOrEqual(0);
+      expect(alpenglow(e)).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('the Earth\'s shadow and the belt of Venus', () => {
+  it('is absent in day and in the dark, and strongest in the first half hour after sunset', () => {
+    expect(earthShadowBand(20).strength).toBe(0);
+    expect(earthShadowBand(3).strength).toBe(0);
+    expect(earthShadowBand(-12).strength).toBe(0);
+    expect(earthShadowBand(-30).strength).toBe(0);
+    const best = Math.max(...[-0.5, -1, -2, -3, -4].map(e => earthShadowBand(e).strength));
+    expect(best).toBeGreaterThan(0.95);
+    expect(earthShadowBand(-2).strength).toBeGreaterThan(earthShadowBand(-6).strength);
+  });
+  it('is as wide as the sun is deep and never jumps', () => {
+    expect(earthShadowBand(-4).radius).toBe(4);
+    expect(earthShadowBand(5).radius).toBe(0);
+    for (let e = -10; e < 2; e += 0.1) expect(Math.abs(earthShadowBand(e + 0.1).strength - earthShadowBand(e).strength)).toBeLessThan(0.2);
+  });
+});
+
+describe('entering and leaving cloud', () => {
+  const layer = { cover: 1, baseFt: 3000, topFt: 5000 };
+  it('thickens gradually through the edge of a layer, never in a step, on the way in and out, at the base and at the top', () => {
+    for (let alt = 2000; alt < 6000; alt += 5) {
+      expect(Math.abs(cloudDepth(layer, alt + 5) - cloudDepth(layer, alt))).toBeLessThan(0.02);
+      const a = visibilityInCloud(layer, alt, 50), b = visibilityInCloud(layer, alt + 5, 50);
+      expect(Math.abs(Math.log(a / b))).toBeLessThan(0.14);
+    }
+  });
+  it('starts a little before the edge and is full a little after', () => {
+    expect(cloudDepth(layer, 2900)).toBeGreaterThan(0);
+    expect(cloudDepth(layer, 2900)).toBeLessThan(0.2);
+    expect(cloudDepth(layer, 3000)).toBeGreaterThan(0.2);
+    expect(cloudDepth(layer, 3000)).toBeLessThan(0.7);
+    expect(cloudDepth(layer, 3300)).toBe(1);
+    expect(cloudDepth(layer, 2000)).toBe(0);
+    expect(cloudDepth(layer, 6000)).toBe(0);
+    expect(cloudDepth({ ...layer, cover: 0.5 }, 4000)).toBe(0);
+  });
+  it('lets the grey ceiling go over a few hundred feet as the aircraft climbs out of the top', () => {
+    expect(underCloud(layer, 1000)).toBe(1);
+    expect(underCloud(layer, 4000)).toBe(1);
+    expect(underCloud(layer, 6000)).toBe(0);
+    for (let alt = 4500; alt < 5500; alt += 5) expect(Math.abs(underCloud(layer, alt + 5) - underCloud(layer, alt))).toBeLessThan(0.03);
+    expect(underCloud({ ...layer, cover: 0.4 }, 1000)).toBe(0);
+  });
+  it('melts a sheet away as the aircraft comes to it, and not in a step', () => {
+    expect(sheetShown(1000, 0)).toBe(1);
+    expect(sheetShown(0, 0)).toBe(0);
+    expect(sheetShown(-1000, 0)).toBe(1);
+    expect(sheetShown(500, 1)).toBe(0);
+    for (let m = 0; m < 200; m += 1) expect(Math.abs(sheetShown(m + 1, 0.2) - sheetShown(m, 0.2))).toBeLessThan(0.05);
+    for (let t = 0; t < 1; t += 0.01) expect(Math.abs(sheetShown(300, t + 0.01) - sheetShown(300, t))).toBeLessThan(0.05);
+  });
+});
+
+describe('inside a heap of cumulus', () => {
+  const find = () => {
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) {
+      const h = heap(i, j, 0.6);
+      if (h && h.puffs.length > 25) return h;
+    }
+    throw new Error('no heap found');
+  };
+  it('is thick in the middle of a heap, nothing far from it and nothing below its base', () => {
+    const middle = find(), base = 2000;
+    const inHeap = middle.puffs.map(p => heapDensity([middle], { x: p.x, y: p.y + base, z: p.z }, base));
+    expect(Math.max(...inHeap)).toBeGreaterThan(0.5);
+    expect(heapDensity([middle], { x: middle.x, y: base + 20000, z: middle.z }, base)).toBe(0);
+    expect(heapDensity([middle], { x: middle.x + 50000, y: base + 300, z: middle.z }, base)).toBe(0);
+    const low = middle.puffs[0];
+    expect(heapDensity([middle], { x: low.x, y: base - 300, z: low.z }, base)).toBe(0);
+    for (const v of inHeap) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); }
+  });
+  it('rises smoothly along a straight flight through a heap', () => {
+    const middle = find(), base = 2000, p = middle.puffs[Math.floor(middle.puffs.length / 2)];
+    let last = heapDensity([middle], { x: p.x - 2500, y: p.y + base, z: p.z }, base);
+    for (let x = -2500; x < 2500; x += 10) {
+      const now = heapDensity([middle], { x: p.x + x, y: p.y + base, z: p.z }, base);
+      // 10 m of flight changes the murk by a tenth at most (and the scene smooths it over half a second as well).
+      expect(Math.abs(now - last)).toBeLessThan(0.15);
+      last = now;
+    }
   });
 });

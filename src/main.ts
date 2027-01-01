@@ -731,9 +731,9 @@ async function main() {
   /** Set only by the film hook (src/cine.ts): the hour with its fraction. */
   let filmHour: number | null = null;
   function conditions() {
-    // A film may ask for a time between the listed hours.
+    // A film may ask for a time between the listed hours; a link may add minutes to the hour.
     const clockHour = filmHour ?? +hour.value;
-    const when = alaskaDate(+month.value, clockHour);
+    const when = new Date(alaskaDate(+month.value, clockHour).getTime() + (link.minute ?? 0) * 60000);
     const sun = sunElevation(when, 64.815, -147.856);
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),

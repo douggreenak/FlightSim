@@ -100,7 +100,7 @@ export function createMist() {
       const rate = moved > 400 ? 0 : moved / Math.max(0.016, Math.min(0.1, clock - lastClock));
       lastClock = clock;
       uniforms.speed.value += (rate - uniforms.speed.value) * 0.15;
-      mesh.visible = thick > 0.05;
+      mesh.visible = thick > 0.006;
       if (!mesh.visible) return;
       uniforms.camera.value.copy(at);
       uniforms.tint.value.copy(fog);

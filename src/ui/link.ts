@@ -33,7 +33,9 @@ export function readLink(search: string) {
   };
   return {
     start,
-    aircraft: q.get('aircraft'), month: within('month', 1, 12), hour: within('hour', 0, 23), clouds: within('clouds', 0, CLOUD_CHOICES - 1),
+    aircraft: q.get('aircraft'), month: within('month', 1, 12), hour: within('hour', 0, 23),
+    /** Minutes past the hour, to look at the sky at an exact moment (sunset plus 15 minutes): minute=15 */
+    minute: within('minute', 0, 59), clouds: within('clouds', 0, CLOUD_CHOICES - 1),
     visibility: vis === null ? null : nearestChoice(vis, VISIBILITY_MILES), air: q.get('air'), kp: num('kp'),
     /** The 737 starts cold and dark (ground starts only): cold=1 */
     cold: q.get('cold') !== null && q.get('cold') !== '0',
