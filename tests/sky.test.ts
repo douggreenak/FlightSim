@@ -95,3 +95,26 @@ describe('light on the aircraft in cloud', () => {
     expect(skylight(5, 5)).toBeGreaterThan(0);
   });
 });
+
+import { parseDate, usDaylightTime } from '../src/sky';
+
+describe('dates for links', () => {
+  it('keeps the old 15th-of-the-month clock by default', () => {
+    expect(alaskaDate(6, 14, 2027).toISOString()).toBe('2027-06-15T22:00:00.000Z');
+    expect(alaskaDate(12, 14, 2027).toISOString()).toBe('2027-12-15T23:00:00.000Z');
+  });
+  it('knows where daylight time starts and ends', () => {
+    expect(usDaylightTime(2027, 3, 13)).toBe(false); // the second Sunday of March 2027 is the 14th
+    expect(usDaylightTime(2027, 3, 14)).toBe(true);
+    expect(usDaylightTime(2027, 11, 6)).toBe(true);
+    expect(usDaylightTime(2027, 11, 7)).toBe(false); // the first Sunday of November 2027 is the 7th
+  });
+  it('gives the same moon for the same date whenever it is asked', () => {
+    const d = parseDate('2027-02-20')!;
+    const a = moonAt(alaskaDate(2, 22, d.year, d.day), 64.8, -147.9), b = moonAt(alaskaDate(2, 22, d.year, d.day), 64.8, -147.9);
+    expect(a).toEqual(b);
+    // Half way between a full moon (20 Feb 2027) and the next new moon the face is lit by about a half, and about a fortnight on it is nearly dark.
+    expect(a.lit).toBeGreaterThan(0.9);
+    expect(moonAt(alaskaDate(3, 22, 2027, 8), 64.8, -147.9).lit).toBeLessThan(0.1);
+  });
+});

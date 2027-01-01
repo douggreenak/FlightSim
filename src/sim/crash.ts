@@ -135,6 +135,9 @@ export function createCrashWatch() {
   };
 }
 
+/** How long a start waits for the elevation data under it, in ms: briefly for a start from the list, much longer for a link or a paused start, so that the same link always starts at the same height. */
+export const GROUND_HOLD_MS = 3000, GROUND_HOLD_LINK_MS = 15000;
+
 /** Below this above the ground (feet) a start in the air is not safe: the elevation data is coarse in the mountains. */
 export const START_MARGIN_FT = 500;
 /** Where a start in the air is lifted to above the ground (feet). */
@@ -147,4 +150,17 @@ export const START_LIFT_FT = 1000;
 export function safeStartAlt(altFt: number, groundFt: number): number {
   if (!Number.isFinite(groundFt)) return altFt;
   return altFt < groundFt + START_MARGIN_FT ? groundFt + START_LIFT_FT : altFt;
+}
+
+/** A requested height this close above the ground (feet), or under it, means "on the ground here": the aircraft is set down at ground level. */
+export const START_ON_GROUND_FT = 25;
+
+/**
+ * The height to start at, given the height asked for and the ground under the start (both feet above sea level): null when the
+ * request is at or under the ground, which puts the aircraft on the ground there (the same as a start on a runway), otherwise
+ * `safeStartAlt`. The same request over the same ground always gives the same answer, whatever the time of day.
+ */
+export function spawnAlt(altFt: number, groundFt: number): number | null {
+  if (!Number.isFinite(groundFt)) return altFt;
+  return altFt <= groundFt + START_ON_GROUND_FT ? null : safeStartAlt(altFt, groundFt);
 }

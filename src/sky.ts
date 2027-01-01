@@ -47,11 +47,28 @@ export function sunAt(date: Date, lat: number, lon: number): { elevation: number
 /** Sun height above the horizon in degrees, as it looks (refracted). */
 export const sunElevation = (date: Date, lat: number, lon: number): number => sunAt(date, lat, lon).elevation;
 
-/** Fairbanks clock time, using Alaska standard or daylight time as US rules give it. */
-export function alaskaDate(month: number, hour: number, year = new Date().getFullYear()): Date {
-  // Daylight time runs from the second Sunday of March to the first of November, so it holds on the 15th of March to October.
-  const daylight = month >= 3 && month <= 10;
-  return new Date(Date.UTC(year, month - 1, 15, hour + (daylight ? 8 : 9)));
+/** Whether US daylight time holds on a date: from the second Sunday of March to the first Sunday of November. */
+export function usDaylightTime(year: number, month: number, day: number): boolean {
+  if (month < 3 || month > 11) return false;
+  if (month > 3 && month < 11) return true;
+  const sunday = (from: number) => from + ((7 - new Date(Date.UTC(year, month - 1, from)).getUTCDay()) % 7);
+  return month === 3 ? day >= sunday(8) : day < sunday(1);
+}
+
+/** Fairbanks clock time, using Alaska standard or daylight time as US rules give it. The 15th of the month unless a day is given. */
+export function alaskaDate(month: number, hour: number, year = new Date().getFullYear(), day = 15): Date {
+  return new Date(Date.UTC(year, month - 1, day, hour + (usDaylightTime(year, month, day) ? 8 : 9)));
+}
+
+/**
+ * A date for a link, date=2027-02-14, as year, month and day; null for anything that is not a real calendar day.
+ */
+export function parseDate(text: string | null): { year: number; month: number; day: number } | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((text ?? '').trim());
+  if (!m) return null;
+  const [year, month, day] = [+m[1], +m[2], +m[3]];
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day ? { year, month, day } : null;
 }
 
 export interface Light { sky: [number, number, number]; ground: number }

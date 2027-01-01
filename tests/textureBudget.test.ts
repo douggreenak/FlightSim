@@ -37,3 +37,19 @@ describe('the picture size budget', () => {
     expect(capFor('models/tex/c172p-Models-Liveries-N6575E-fuselage.webp', 4096)).toBe(4096);
   });
 });
+
+describe('pictures with small print', () => {
+  it('keep a larger size than the tier gives, where it is cheap', () => {
+    expect(capFor('models/tex/max-Models-Cockpit-FMC-GLARE-2.webp', TEXTURE_CAP.low)).toBe(1536);
+    expect(capFor('max-Models-Cockpit-mcp-base.webp', TEXTURE_CAP.low)).toBe(2048);
+    expect(capFor('max-Models-Cockpit-FMC-GLARE-2.webp', TEXTURE_CAP.high)).toBe(2048);
+  });
+  it('leave every other picture at the tier cap, and never shrink one', () => {
+    expect(capFor('c172p-Models-panel.webp', TEXTURE_CAP.low)).toBe(1024);
+    expect(capFor('max-Models-Cockpit-yoke.webp', TEXTURE_CAP.medium)).toBe(2048);
+  });
+  it('costs little: the keypad at the Low tier is about 21 MB as drawn', () => {
+    const mb = (w: number, h: number) => textureBytes(...fitSize(w, h, capFor('FMC-GLARE', TEXTURE_CAP.low))) / 2 ** 20;
+    expect(mb(2047, 1145) + mb(2047, 1758) + mb(554, 2047)).toBeLessThan(24);
+  });
+});

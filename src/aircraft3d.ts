@@ -196,10 +196,13 @@ function retouched(name: string, paint: (g: CanvasRenderingContext2D, size: numb
     made.wrapS = made.wrapT = THREE.RepeatWrapping;
     made.anisotropy = 16;
     picture.onload = () => {
-      [canvas.width, canvas.height] = fitSize(picture.naturalWidth, picture.naturalHeight, textureCap);
+      [canvas.width, canvas.height] = fitSize(picture.naturalWidth, picture.naturalHeight, capFor(name, textureCap));
       const g = canvas.getContext('2d')!;
       g.drawImage(picture, 0, 0, canvas.width, canvas.height);
       paint(g, canvas.width);
+      // The texture may already have been drawn with the 2 pixel canvas it began as: a picture of another size needs a new GPU
+      // allocation (as in `fill`), or the card keeps the 2 pixels and the part flickers between the unit and a black slab.
+      made.dispose();
       made.needsUpdate = true;
     };
     picture.src = `${base()}tex/${name}`;

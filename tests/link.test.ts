@@ -76,3 +76,19 @@ describe('links to a place', () => {
     expect(readLink('?lat=63.85&lon=-148.95&alt=2000').start).toMatchObject({ lat: 63.85, altFt: 2000 });
   });
 });
+
+describe('a fixed date and moon, for pictures that can be taken again', () => {
+  it('reads date=YYYY-MM-DD and refuses days that do not exist', () => {
+    expect(readLink('?date=2027-02-14').date).toEqual({ year: 2027, month: 2, day: 14 });
+    expect(readLink('?date=2027-02-30').date).toBeNull();
+    expect(readLink('?date=tomorrow').date).toBeNull();
+    expect(readLink('').date).toBeNull();
+  });
+  it('reads moon=phase,azimuth,elevation and keeps it in range', () => {
+    expect(readLink('?moon=1,90,25').moon).toEqual({ lit: 1, azimuth: 90, elevation: 25 });
+    expect(readLink('?moon=2,-90,120').moon).toEqual({ lit: 1, azimuth: 270, elevation: 90 });
+    expect(readLink('?moon=1,90').moon).toBeNull();
+    expect(readLink('?moon=a,b,c').moon).toBeNull();
+    expect(readLink('?moon=1,,3').moon).toBeNull();
+  });
+});

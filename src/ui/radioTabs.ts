@@ -4,8 +4,23 @@
  */
 export interface TabPage { name: string; element: HTMLElement }
 
-export function createRadioTabs(footer: HTMLElement, pages: TabPage[], first = 1): { select: (index: number) => void; bar: HTMLElement } {
+/**
+ * `foldAfterMs` (with `mayFold`): an open page folds back to the row of tabs that long after the pointer and the keyboard have left the column, so that
+ * a page left open does not stay over the cockpit's own radios (in the Cessna they are under the column's lower half).
+ */
+export function createRadioTabs(footer: HTMLElement, pages: TabPage[], first = 1, foldAfterMs = 0, mayFold: () => boolean = () => true): { select: (index: number) => void; bar: HTMLElement } {
   let current = -1;
+  let fold: ReturnType<typeof setTimeout> | undefined;
+  const settle = () => {
+    clearTimeout(fold);
+    if (!(foldAfterMs > 0) || current < 0) return;
+    fold = setTimeout(() => {
+      // Still in use (the pointer is over it, or a field in it has the focus): wait again.
+      if (footer.matches(':hover, :focus-within')) { settle(); return; }
+      if (mayFold() && current >= 0) select(-1);
+    }, foldAfterMs);
+  };
+  if (foldAfterMs > 0) for (const type of ['pointerleave', 'focusout', 'pointerenter', 'focusin', 'keydown', 'wheel']) footer.addEventListener(type, settle);
   const bar = document.createElement('div');
   bar.id = 'radioTabs';
   bar.setAttribute('role', 'tablist');
@@ -26,6 +41,7 @@ export function createRadioTabs(footer: HTMLElement, pages: TabPage[], first = 1
   });
   function select(index: number) {
     current = index;
+    settle();
     footer.classList.toggle('folded', index < 0);
     pages.forEach((page, i) => {
       page.element.classList.toggle('tab-on', i === index);

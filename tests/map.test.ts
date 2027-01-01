@@ -4,7 +4,7 @@ import airwayData from '../public/data/airways.json';
 import data from '../public/data/navaids.json';
 import { stretches } from '../src/nav/airways';
 import type { Navaid } from '../src/nav/vor';
-import { drawMap } from '../src/ui/map';
+import { airwayLabelsThinned, drawMap } from '../src/ui/map';
 
 const navaids: Navaid[] = data.navaids;
 const airports = airportData.airports as Parameters<typeof drawMap>[8];
@@ -35,6 +35,18 @@ const draw = (radius: number) => {
   drawMap(r.g, navaids, own, 38, [], radius, [], [], airports, airways, false, 14.5);
   return r;
 };
+
+describe('airway names at 40 NM', () => {
+  /** The airway names and the three-digit radials written on a map of that radius. */
+  const written = (radius: number) => draw(radius).texts.map(t => t.text).filter(t => /^(V|J|T|Q)\d+/.test(t) || /^\d{3}°$/.test(t));
+  it('are thinned out from 30 NM: fewer than at 20 NM, and no radials', () => {
+    expect(airwayLabelsThinned(20)).toBe(false);
+    expect(airwayLabelsThinned(40)).toBe(true);
+    expect(written(40).filter(t => /°$/.test(t))).toEqual([]);
+    expect(written(20).length).toBeGreaterThan(0);
+    expect(written(40).length).toBeLessThan(written(20).length);
+  });
+});
 
 describe('the map zoomed far out', () => {
   it('writes no two names over each other, nor over the scale, the key or the aircraft', () => {

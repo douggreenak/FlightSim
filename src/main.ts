@@ -12,7 +12,7 @@ import { createGpsBox } from './ui/gpsBox';
 import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
-import { crashLine, safeStartAlt, type CrashReport } from './sim/crash';
+import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, type CrashReport } from './sim/crash';
 import { createFlightGuard } from './sim/flightGuard';
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
@@ -319,11 +319,13 @@ async function main() {
   // A phone held upright shows one radio at a time, picked from a row of tabs.
   // On a wide screen in the cockpit view the column starts folded to its row of tabs, so that it covers none of the cockpit's own radios and displays.
   if (link.allRadios) document.body.classList.add('radios-all');
+  // An open page folds 10 s after the pointer and keyboard leave it (ui=show in a link keeps it open, for screenshots).
+  const RADIO_FOLD_MS = 10000;
   const foldRadios = !link.allRadios && innerWidth > 760 && innerHeight > 600;
   createRadioTabs(document.querySelector('footer')!, [
     { name: 'AP', element: $('mcp') }, { name: 'NAV 1', element: radios.units[0].box }, { name: 'NAV 2', element: radios.units[1].box },
     { name: 'ADF', element: radios.adfBox }, { name: 'GPS', element: gpsBox.box },
-  ], foldRadios ? -1 : 1);
+  ], foldRadios ? -1 : 1, foldRadios && link.ui !== 'show' ? RADIO_FOLD_MS : 0, () => document.body.classList.contains('cockpit') && !document.body.classList.contains('radios-all'));
   radios.set(1, { freq: 115.8, standby: 108.6, obs: 240 });
   const magnetic = geomagnetism.model(new Date());
   const variationHere = () => magnetic.point([64.8, -147.86]).decl;
@@ -468,7 +470,7 @@ async function main() {
     .forEach((name, i) => month.add(new Option(name, String(i + 1))));
   for (let h = 0; h < 24; h++) hour.add(new Option(`${String(h).padStart(2, '0')}:00 local`, String(h)));
   // A bright summer afternoon to begin with.
-  month.value = String(link.month ?? 6);
+  month.value = String(link.date?.month ?? link.month ?? 6);
   hour.value = String(link.hour ?? 14);
   if (link.clouds !== null) clouds.selectedIndex = link.clouds;
   if (link.visibility !== null) visibility.value = String(link.visibility);
@@ -622,13 +624,21 @@ async function main() {
     const listed = start;
     // The first look at the ground starts the elevation tile loading and finds nothing, so wait for it (briefly). The
     // approach starts are set well above the field already, and are not held up (the autopilot is engaged right after).
-    const under = start.altFt === undefined || start.approach ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, 2000);
-    if (under !== null) start = { ...start, altFt: safeStartAlt(start.altFt!, under / 0.3048) };
+    // A link (and any paused start) waits much longer for the ground: a start that did not get its height in time began at another height
+    // than the same link opened a moment later (day and night of one link must stand at the same height). Offline it still gives up.
+    const holdMs = link.start || link.paused ? GROUND_HOLD_LINK_MS : GROUND_HOLD_MS;
+    const under = start.altFt === undefined || start.approach ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, holdMs);
+    // A height at or under the ground (a link's alt= that lands in the hillside, the trees, or just the field's own height) sets the aircraft down on the ground there.
+    let snapped = false;
+    if (under !== null) {
+      const alt = spawnAlt(start.altFt!, under / 0.3048);
+      if (alt === null) { const { altFt: _asked, ...onGround } = start; start = onGround; snapped = true; } else start = { ...start, altFt: alt };
+    }
     // On the ground: stand on the surface that is drawn there (the frame loop sets that ground before every step), never
-    // inside it, whatever the listed field height says.
+    // inside it, whatever the listed field height says. A start that was snapped down takes the drawn height as it is.
     if (start.altFt === undefined) {
-      const drawn = scene.heightAt(start) ?? await scene.heightReady(start, 2000).then(() => scene.heightAt(start));
-      if (drawn !== null && drawn / 0.3048 > start.groundElevFt) start = { ...start, groundElevFt: drawn / 0.3048 };
+      const drawn = scene.heightAt(start) ?? await scene.heightReady(start, holdMs).then(() => scene.heightAt(start));
+      if (drawn !== null && (snapped || drawn / 0.3048 > start.groundElevFt)) start = { ...start, groundElevFt: drawn / 0.3048 };
     }
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];
@@ -807,12 +817,14 @@ async function main() {
   function conditions() {
     // A film may ask for a time between the listed hours; a link may add minutes to the hour.
     const clockHour = filmHour ?? +hour.value;
-    const when = new Date(alaskaDate(+month.value, clockHour).getTime() + (link.minute ?? 0) * 60000);
+    // A link with date= pins the year and day, so that the moon and the haze are the same whenever it is opened.
+    const day = link.date && link.date.month === +month.value ? link.date : null;
+    const when = new Date(alaskaDate(+month.value, clockHour, day?.year, day?.day).getTime() + (link.minute ?? 0) * 60000);
     const sun = sunElevation(when, 64.815, -147.856);
     sunUp = sun;
     scene.setConditions(lightFor(sun), +visibility.value, snowFor(+month.value),
-      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, moonAt(new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
-      veilFor(+month.value, new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, clockHour) }, when);
+      { elevation: sun, azimuth: sunAzimuth(when, 64.815, -147.856) }, link.moon ?? moonAt(day ? when : new Date(when.getTime() + (new Date().getDate() - 15) * 86400000), 64.815, -147.856),
+      veilFor(+month.value, day?.day ?? new Date().getDate()), { kind: airKind.value as AirKind, tempC: live?.tempC ?? usualTempC(+month.value, clockHour) }, when);
     // The real Kp is asked for once, the first time it could matter: a dark sky.
     // (A link that opens paused, as screenshots do, never asks, so that they are the same each time.)
     if (sun < -6 && !askedKp && auroraSelect.value === 'live' && !link.paused) askKp();

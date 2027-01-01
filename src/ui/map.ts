@@ -7,6 +7,9 @@ import type { createMapBase } from './mapBase';
 /** The dark edge round map text, and the plate behind the scale and the key. */
 const HALO = 'rgba(6,10,13,0.8)', PLATE = 'rgba(8,12,16,0.6)';
 
+/** Whether airway names and radials are thinned out at a map radius: from 30 NM, where a leg's name on every stretch buries the map. */
+export const airwayLabelsThinned = (radiusNm: number): boolean => radiusNm >= 30;
+
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
   track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false, variation = 0, base?: ReturnType<typeof createMapBase>) {
   const { width: w, height: h } = g.canvas;
@@ -59,17 +62,24 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   for (const { ends: [a, b] } of airways) {
     g.strokeStyle = '#3d5670'; g.beginPath(); g.moveTo(...xy(a)); g.lineTo(...xy(b)); g.stroke();
   }
+  // From 30 NM out the airways crowd the map: their radials are left to the closer maps, and a name is written only on a long stretch and not again near itself.
+  const crowded = airwayLabelsThinned(radiusNm), named: { text: string; x: number; y: number }[] = [];
   for (const { names, ends } of airways) {
     const [[x0, y0], [x1, y1]] = ends.map(xy), length = Math.hypot(x1 - x0, y1 - y0);
     // The radial to set on the OBS, just outside each station's compass rose.
     ends.forEach((end, i) => {
-      if (end.radial === null || radiusNm > 40 || length < 45) return;
+      if (end.radial === null || radiusNm > 40 || crowded || length < 45) return;
       const [x, y] = i ? [x1, y1] : [x0, y0], [u, v] = i ? [x0, y0] : [x1, y1];
       g.fillStyle = '#8fc4f0';
       label(`${String(end.radial).padStart(3, '0')}°`, x + ((u - x) / length) * 44 - 10, y + ((v - y) / length) * 44 + 4);
     });
     g.fillStyle = '#6f8aa6';
-    if (radiusNm <= 80 && length > 40) label(names.join(' '), (x0 + x1) / 2 + 3, (y0 + y1) / 2 - 3);
+    if (radiusNm <= 80 && length > (crowded ? 90 : 40)) {
+      const text = names.join(' '), x = (x0 + x1) / 2 + 3, y = (y0 + y1) / 2 - 3;
+      if (crowded && named.some(n => (n.text === text ? Math.hypot(n.x - x, n.y - y) < 150 : Math.abs(n.x - x) < 60 && Math.abs(n.y - y) < 16))) continue;
+      named.push({ text, x, y });
+      label(text, x, y);
+    }
   }
   // Where legs meet away from a station is a fix, marked with the chart's triangle.
   if (radiusNm <= 20) {

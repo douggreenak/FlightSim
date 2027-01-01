@@ -252,10 +252,8 @@ dialog a { color: #7cc4ff; }
 #mcp { flex-wrap: wrap; }
 /* The take-off tip keeps clear of the map. */
 @media (max-width: 1100px) { #status.hint { left: 8px; right: auto; transform: none; top: auto; bottom: 45%; max-width: min(320px, 50vw); } }
-/* Looking at the aircraft from outside, the instruments draw back. */
-@media (min-height: 601px) and (min-width: 761px) { body.outside footer { zoom: 0.68; } }
-/* ...and the big autopilot box and the flat gauge panel go altogether: they are the cockpit's own, and cover the aircraft. The radios stay. */
-body.outside #mcp, body.outside #panel { display: none; }
+/* Looking at the aircraft from outside, the flat gauge panel goes: it covers the aircraft. The radios stay, as the column at the right (below). */
+body.outside #panel { display: none; }
 /* Names on the touch sliders, and room for whole names on a narrow screen. */
 #touch .label { font-size: 10px; text-shadow: 0 0 3px #000; pointer-events: none; }
 #touch .label.power { writing-mode: vertical-rl; align-self: center; margin-right: -6px; }
@@ -352,6 +350,26 @@ header #start, header #aircraft { text-overflow: ellipsis; }
   body.cockpit:not(.radios-all) footer { overflow-y: auto; gap: 6px; padding: 6px; bottom: 34px; }
 }
 
+/* Outside the aircraft, on a screen with room: the same column as in the cockpit, at the right under the map, at full size (it was a shrunken
+   strip across the middle, over the aircraft). It starts folded to the row of tabs; the throttle and flap line is the one status line along the bottom.
+   The autopilot is the AP tab, as everywhere. radios=all in a link lays everything out. */
+@media (min-width: 761px) and (min-height: 601px) {
+  body.outside:not(.radios-all) footer { left: auto; right: 8px; transform: none; flex-direction: column; overflow-y: auto; gap: 6px; padding: 6px; bottom: 34px; max-height: calc(100vh - min(300px, 35vh) - 108px); }
+  body.outside:not(.radios-all) #radios { max-height: none; overflow: visible; }
+  body.outside:not(.radios-all) #mcp { position: static; flex-wrap: wrap; gap: 6px; max-width: 250px; justify-content: space-between; white-space: nowrap; }
+  body.outside:not(.radios-all) #mcp[hidden] { display: none; }
+  body.outside:not(.radios-all) #radioTabs { display: flex; gap: 3px; flex: none; }
+  body.outside:not(.radios-all) #radioTabs button { flex: 1; padding: 5px 8px; white-space: nowrap; }
+  body.outside:not(.radios-all) #radioTabs button[aria-selected=true] { background: #2e6b3a; }
+  body.outside:not(.radios-all) footer .radio:not(.tab-on), body.outside:not(.radios-all) footer #mcp:not(.tab-on) { display: none; }
+  body.outside:not(.radios-all) footer .more > summary, body.outside:not(.radios-all) footer .more:not(:has(.tab-on)) { display: none; }
+  body.outside:not(.radios-all) footer .more { width: auto; margin: 0; padding: 0; border: 0; }
+  body.outside:not(.radios-all) footer .radio.tab-on { margin-bottom: 0; }
+  /* The throttle and flap line is one status line along the bottom, clear of the aircraft and the column: 12 px, not squeezed into it. */
+  body.outside:not(.radios-all) #engine { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); width: max-content; max-width: min(900px, calc(100vw - 660px)); padding: 3px 12px; border-radius: 999px; background: #14181de6; font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; pointer-events: none; z-index: 4; }
+}
+@media (min-width: 761px) and (min-height: 601px) and (max-width: 1150px) { body.outside:not(.radios-all) #mcp { max-width: 212px; } }
+
 /* The larger map. In the 3D cockpit it is capped to the free space above the cockpit's own panel (about 45% of the window's height in the
    Cessna) or above the 737's autopilot panel (about 41%), so that it never covers them; on the flat panel and outside it may be 440 px.
    --zoom is the style sheet's own enlargement on very large screens, which the lengths here must allow for. Not on phones, where the map is small by choice. */
@@ -430,9 +448,9 @@ footer { padding: 6px; border-radius: 10px; background: #14181d; backdrop-filter
 .more > summary { border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
 .more > summary:hover, .more[open] > summary { color: var(--text); }
 #engine { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
-body.cockpit #engine { background: none; }
+body:is(.cockpit, .outside) #engine { background: none; }
 #mcp { border-radius: 8px; }
-#radioTabs button[aria-selected=true], body.cockpit:not(.radios-all) #radioTabs button[aria-selected=true] { background: var(--accent-bg); border-color: #58c78488; }
+#radioTabs button[aria-selected=true], body:is(.cockpit, .outside):not(.radios-all) #radioTabs button[aria-selected=true] { background: var(--accent-bg); border-color: #58c78488; }
 
 /* The messages that come up by themselves (a crash, the take-off tip, the weather broadcast): a slim line under the bar, never across the middle. */
 #status, #status.hint { top: 58px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); width: max-content; max-width: min(560px, 46vw); padding: 6px 14px; border-radius: 999px; font-size: 13px; line-height: 1.35; text-align: center; opacity: 0.95; pointer-events: none; z-index: 5; }
@@ -496,7 +514,7 @@ body.idle.outside:not(.cockpit) footer:not(:hover) #panel { opacity: 0.85; }
 /* Larger screens (1440p and up): the same things, a quarter larger, so that they stay readable. */
 @media (min-width: 2200px) and (min-height: 1200px) {
   :root { --zoom: 1.25; }
-  #top, aside, #ctl, #helpBox, #status, #credits, body.cockpit footer { zoom: 1.25; }
+  #top, aside, #ctl, #helpBox, #status, #credits, body.cockpit footer, body.outside footer { zoom: 1.25; }
 }
 
 /* The Graphics choice has the whole row, so that Auto can say what it chose and what the picture runs at. */

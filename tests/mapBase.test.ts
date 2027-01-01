@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feetLabel, roadRankLimit, stillFits } from '../src/ui/mapBase';
+import { feetLabel, roadLook, roadRankLimit, stillFits } from '../src/ui/mapBase';
 
 describe('the map base layer', () => {
   it('draws side streets only when close in', () => {
@@ -9,6 +9,15 @@ describe('the map base layer', () => {
     // Never more roads as the map zooms out.
     let last = 5;
     for (const r of [5, 10, 20, 40, 80, 160]) { expect(roadRankLimit(r)).toBeLessThanOrEqual(last); last = roadRankLimit(r); }
+  });
+
+  it('draws roads lighter and wider on the far maps, so that they read at 40 and 160 NM', () => {
+    const lum = (hex: string) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16);
+    for (const rank of [0, 1, 2, 3]) {
+      expect(lum(roadLook(rank, 40).colour)).toBeGreaterThan(lum(roadLook(rank, 10).colour));
+      expect(roadLook(rank, 160).width).toBeGreaterThanOrEqual(roadLook(rank, 10).width);
+    }
+    expect(roadLook(5, 5)).toEqual({ colour: '#32373c', width: 1 });
   });
 
   const base = { radius: 40, turn: 0.2, w: 300, h: 300, dx: 0, dy: 0 };

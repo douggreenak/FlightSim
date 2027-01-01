@@ -14,8 +14,8 @@ const tiers = (process.env.TIERS ?? 'low,medium,normal,high').split(',');
 const AT = 'paused=1&lat=64.8153&lon=-147.8561&month=6&hour=13&clouds=1';
 const views = {
   outside: `view=outside&alt=900&hdg=40&${AT}`,
-  c172: `aircraft=c172&view=cockpit&alt=439&hdg=40&${AT}`,
-  b737: `aircraft=b738max&view=cockpit&alt=439&hdg=40&${AT}`,
+  c172: `aircraft=c172&view=cockpit&alt=1500&hdg=40&${AT}`,
+  b737: `aircraft=b738max&view=cockpit&alt=1500&hdg=40&${AT}`,
 };
 const script = `(async () => {
   window.drawing = true;

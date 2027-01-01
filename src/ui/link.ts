@@ -1,4 +1,5 @@
 import type { Start } from '../sim/fdm';
+import { parseDate } from '../sky';
 
 /** The visibility choices in the page's list, miles. */
 export const VISIBILITY_MILES = [50, 20, 10, 6, 3, 2, 1];
@@ -8,6 +9,14 @@ export const CLOUD_CHOICES = 8;
 /** The listed value nearest to a number (vis=60 is Clear, vis=16 is 20 mi), so a select is never left empty. */
 export function nearestChoice(value: number, choices: readonly number[]): number {
   return choices.reduce((best, c) => (Math.abs(c - value) < Math.abs(best - value) ? c : best));
+}
+
+/** The moon of a link, moon=phase,azimuth,elevation, or null when it is not three numbers. */
+export function moonFromLink(text: string | null): { lit: number; azimuth: number; elevation: number } | null {
+  if (text === null) return null;
+  const n = text.split(',').map(v => (v.trim() === '' ? NaN : Number(v)));
+  if (n.length !== 3 || !n.every(Number.isFinite)) return null;
+  return { lit: Math.min(1, Math.max(0, n[0])), azimuth: ((n[1] % 360) + 360) % 360, elevation: Math.min(90, Math.max(-90, n[2])) };
 }
 
 /**
@@ -35,7 +44,18 @@ export function readLink(search: string) {
     start,
     aircraft: q.get('aircraft'), month: within('month', 1, 12), hour: within('hour', 0, 23),
     /** Minutes past the hour, to look at the sky at an exact moment (sunset plus 15 minutes): minute=15 */
-    minute: within('minute', 0, 59), clouds: within('clouds', 0, CLOUD_CHOICES - 1),
+    minute: within('minute', 0, 59),
+    /**
+     * A calendar day, for a sky that is the same whenever the link is opened (the moon's phase and place, the haze's pattern): date=2027-02-14.
+     * It sets the month as well; hour= and minute= still give the time of day. Without it the sky is today's.
+     */
+    date: parseDate(q.get('date')),
+    /**
+     * Puts the moon where asked, to photograph its glow and its glitter on water: moon=phase,azimuth,elevation, the phase as the lit share of
+     * the face (0 new, 0.5 half, 1 full), azimuth degrees true, elevation degrees above the horizon: moon=1,90,25
+     */
+    moon: moonFromLink(q.get('moon')),
+    clouds: within('clouds', 0, CLOUD_CHOICES - 1),
     visibility: vis === null ? null : nearestChoice(vis, VISIBILITY_MILES), air: q.get('air'), kp: num('kp'),
     /** The 737 starts cold and dark (ground starts only): cold=1 */
     cold: q.get('cold') !== null && q.get('cold') !== '0',

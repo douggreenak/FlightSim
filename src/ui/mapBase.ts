@@ -30,6 +30,14 @@ const RELIEF_CELL = 4;
 const LAND = '#15201b', WATER = '#1b4668';
 const ROAD_COLOUR = ['#6d737a', '#6d737a', '#5b6168', '#4a5056', '#3d4348', '#32373c'];
 const ROAD_WIDTH = [2, 1.8, 1.4, 1.1, 1, 1];
+/** Far out, a road is a thin line among relief and water: lighter and a little wider, so that the main roads still read at 40 NM and 160 NM. */
+const FAR_ROAD_COLOUR = ['#b4bbc2', '#aab2b9', '#99a1a8', '#858d94', '#6d737a', '#5b6168'];
+const FAR_ROAD_WIDTH = [2.6, 2.2, 1.8, 1.5, 1.2, 1];
+/** The colour and width (map pixels) to draw a road of a rank at a map radius. */
+export function roadLook(rank: number, radiusNm: number): { colour: string; width: number } {
+  const far = radiusNm > 15;
+  return { colour: (far ? FAR_ROAD_COLOUR : ROAD_COLOUR)[rank], width: (far ? FAR_ROAD_WIDTH : ROAD_WIDTH)[rank] };
+}
 
 interface Box { s: number; n: number; w: number; e: number }
 const boxOf = (lats: number[], lons: number[]): Box => ({ s: Math.min(...lats), n: Math.max(...lats), w: Math.min(...lons), e: Math.max(...lons) });
@@ -198,7 +206,8 @@ export function createMapBase(height?: (p: LatLon, zoom: number) => number | nul
     c.lineCap = c.lineJoin = 'round';
     // Drawn from the smallest to the busiest, so that the main roads lie over the side streets.
     for (let rank = limit; rank >= 0; rank--) {
-      c.strokeStyle = ROAD_COLOUR[rank]; c.lineWidth = ROAD_WIDTH[rank]; c.beginPath();
+      const look = roadLook(rank, radiusNm);
+      c.strokeStyle = look.colour; c.lineWidth = look.width; c.beginPath();
       for (const { road, ...box } of roads) {
         if (road.rank !== rank || !seen(box)) continue;
         road.points.forEach((p, i) => { const [u, v] = x(p.lat, p.lon); if (i) c.lineTo(u, v); else c.moveTo(u, v); });

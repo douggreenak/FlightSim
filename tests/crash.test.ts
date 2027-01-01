@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crashLine, crashReason, createCrashWatch, safeStartAlt, stuck } from '../src/sim/crash';
+import { crashLine, crashReason, createCrashWatch, safeStartAlt, spawnAlt, stuck } from '../src/sim/crash';
 
 describe('starting in the air', () => {
   it('lifts a start inside the terrain well clear of it (healy-2000 over high ground)', () => {
@@ -21,6 +21,25 @@ describe('starting in the air', () => {
   it('the aircraft that would have started inside terrain no longer counts as a crash', () => {
     const at = (altFt: number, groundFt: number) => ({ aglFt: safeStartAlt(altFt, groundFt) - groundFt, vsFpm: 0, pitch: 0, roll: 0, gearPos: 1, groundHeightFt: 0 });
     expect(crashReason(at(2000, 3500))).toBeNull();
+  });
+});
+
+describe('where a start with a height is put', () => {
+  it('sets the aircraft on the ground when the height asked for is at or under the ground', () => {
+    expect(spawnAlt(439, 439)).toBeNull(); // the field's own height, as in alt=439 at Fairbanks
+    expect(spawnAlt(440, 432)).toBeNull();
+    expect(spawnAlt(2000, 3500)).toBeNull(); // inside the hillside
+    expect(spawnAlt(-50, 400)).toBeNull();
+  });
+  it('lifts a start just over the ground, and leaves one with room', () => {
+    expect(spawnAlt(700, 439)).toBe(1439);
+    expect(spawnAlt(900, 439)).toBe(1439); // under 500 ft of room
+    expect(spawnAlt(1000, 439)).toBe(1000);
+    expect(spawnAlt(12500, 2000)).toBe(12500);
+  });
+  it('gives one answer for one request, whenever it is asked, and keeps the height when the ground is not known', () => {
+    expect(spawnAlt(2000, 1300)).toBe(spawnAlt(2000, 1300));
+    expect(spawnAlt(439, NaN)).toBe(439);
   });
 });
 
