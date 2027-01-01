@@ -234,6 +234,30 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   };
 }
 
+/** A rejected take-off: power off and reverse. (Its own group, opening its own page, so that CI can run it beside the take-off.) */
+GROUPS['737 rejected take-off'] = async t => {
+  const { open, key, until, check, keyDown, keyUp } = t;
+  await open('aircraft=b738max');
+  await keyDown('KeyR');
+  await until(x => x.ias > 100, 120000);
+  await keyUp('KeyR');
+  await keyDown('KeyF');
+  let s = await until(x => x.throttle === 0, 20000);
+  await keyUp('KeyF');
+  s = await until(x => x.spoilers > 0.5, 15000);
+  check('ground spoilers rise by themselves', s.spoilers > 0.5, s.spoilers);
+  await key('KeyJ');
+  s = await until(x => x.reverser > 0.9, 15000);
+  check('J deploys reverse thrust on the ground', s.reverse === 1 && s.reverser > 0.9, [s.reverse, s.reverser]);
+  await key('KeyJ');
+  s = await until(x => x.reverser < 0.05, 15000);
+  check('J again stows it', s.reverse === 0 && s.reverser < 0.05, [s.reverse, s.reverser]);
+  await keyDown('Space');
+  s = await until(x => x.ias < 25, 90000);
+  await keyUp('Space');
+  check('the brakes stop it', s.ias < 25, s.ias);
+};
+
 for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
   const jet = id === 'b738max';
 
@@ -268,27 +292,6 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     })`));
     check('pulling back takes off', !s.wreck && s.alt >= ground + 100, [s.wreck, s.alt, ground, s.trail]);
     await key('KeyL');
-    if (!jet) return;
-    // A rejected take-off: power off and reverse.
-    await open(`aircraft=${id}`);
-    await keyDown('KeyR');
-    await until(x => x.ias > 100, 120000);
-    await keyUp('KeyR');
-    await keyDown('KeyF');
-    s = await until(x => x.throttle === 0, 20000);
-    await keyUp('KeyF');
-    s = await until(x => x.spoilers > 0.5, 15000);
-    check('ground spoilers rise by themselves', s.spoilers > 0.5, s.spoilers);
-    await key('KeyJ');
-    s = await until(x => x.reverser > 0.9, 15000);
-    check('J deploys reverse thrust on the ground', s.reverse === 1 && s.reverser > 0.9, [s.reverse, s.reverser]);
-    await key('KeyJ');
-    s = await until(x => x.reverser < 0.05, 15000);
-    check('J again stows it', s.reverse === 0 && s.reverser < 0.05, [s.reverse, s.reverser]);
-    await keyDown('Space');
-    s = await until(x => x.ias < 25, 90000);
-    await keyUp('Space');
-    check('the brakes stop it', s.ias < 25, s.ias);
   };
 
   GROUPS[`${plane} toolbar`] = async t => {

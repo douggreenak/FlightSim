@@ -3,13 +3,16 @@
  * Works every control of both aircraft in the built simulator, with real key
  * presses and clicks in headless Chromium, and checks what each one does.
  *   npm run build && node tools/controls.mjs [only-these-groups…]
- * SHARD=2/6 runs one share of the groups, as the GitHub runners do.
+ * SHARD=2/12 runs one share of the groups, as the GitHub runners do: the groups are dealt out by the time each took
+ * last time (tools/controls-timings.json, see tools/controls-shards.mjs), so the shares take about as long as each other.
+ * Every group prints "<name> took N s"; TIMINGS_OUT=file also writes them as JSON, for a run of the whole list.
  * Nothing is drawn, so that the simulation runs at full speed.
  */
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { startBrowser } from './browser-guard.mjs';
+import { DEFAULT_SECONDS, groupsOf, loadTimings, seconds } from './controls-shards.mjs';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp' };
 const server = createServer((req, res) => {
@@ -133,10 +136,16 @@ export const sim = { send, run, state, until, open, key, keyDown, keyUp, mouse, 
 const only = process.argv.slice(2);
 const { GROUPS } = await import('./controls-list.mjs');
 const [shard, shards] = (process.env.SHARD ?? '1/1').split('/').map(Number);
-for (const [at, [name, body]] of Object.entries(GROUPS).entries()) {
-  if (at % shards !== shard - 1) continue;
+const timings = loadTimings();
+const mine = groupsOf(Object.keys(GROUPS), timings, shard, shards);
+const unknown = mine.filter(name => !(name in timings));
+console.log(`shard ${shard}/${shards}: ${mine.length} groups, about ${mine.reduce((sum, name) => sum + seconds(timings, name), 0)} s planned` +
+  (unknown.length ? `; no time on record (counted ${DEFAULT_SECONDS} s): ${unknown.join(', ')}` : ''));
+const took = {};
+for (const name of mine) {
   const started = Date.now();
   if (only.length && !only.some(o => name.startsWith(o))) continue;
+  const body = GROUPS[name];
   group = name;
   const before = errors.length;
   try {
@@ -145,8 +154,10 @@ for (const [at, [name, body]] of Object.entries(GROUPS).entries()) {
     check('ran to the end', false, e.message);
   }
   if (errors.length > before) check('no errors in the console', false, errors.slice(before, before + 3).join(' | '));
-  console.log(`     ${name} took ${Math.round((Date.now() - started) / 1000)} s`);
+  took[name] = Math.round((Date.now() - started) / 1000);
+  console.log(`     ${name} took ${took[name]} s`);
 }
+if (process.env.TIMINGS_OUT) writeFileSync(process.env.TIMINGS_OUT, JSON.stringify(took, null, 2) + '\n');
 console.log(`\n${passed} passed, ${failed.length} failed`);
 for (const f of failed) console.log('  ' + f);
 ws.close();

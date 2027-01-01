@@ -8,6 +8,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  # The build is all the browser runners wait for, so it is a job of its own: the unit tests run beside it, not in front of it.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with: { name: dist, path: dist, retention-days: 7 }
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -16,33 +28,36 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm test
-      - run: npm run build
-      - uses: actions/upload-artifact@v7
-        with: { name: dist, path: dist, retention-days: 7 }
 
-  # Works every control in a real browser, a share of the groups on each runner.
+  # Works every control in a real browser, a share of the groups on each runner. The groups are dealt out by the time each
+  # took last time (tools/controls-timings.json, see tools/controls-shards.mjs), so the runners finish about together.
+  # Keep SHARD=n/<count> below in step with the matrix: every share has to run, or its groups are never tried.
   browser:
-    needs: test
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/download-artifact@v8
         with: { name: dist, path: dist }
-      # Map tiles are kept from run to run, so that each is only downloaded once.
+      # Map tiles are kept from run to run, so that each is only downloaded once. The groups a runner gets change when the
+      # timings do, so the key follows the timings file, and the newest cache of the same runner number is the starting point.
       - uses: actions/cache@v6
         with:
           path: ~/snap/chromium/common/flightsim-test/Default/Service Worker
-          key: tiles-v1-${{ matrix.shard }}
+          key: tiles-v2-${{ matrix.shard }}-${{ hashFiles('tools/controls-timings.json') }}
+          restore-keys: |
+            tiles-v2-${{ matrix.shard }}-
+            tiles-v1-${{ matrix.shard }}
       - run: node tools/controls.mjs
         env:
-          SHARD: ${{ matrix.shard }}/8
+          SHARD: ${{ matrix.shard }}/12
           CHROME: google-chrome
           SLOW: 4
           CHROME_GL: --use-angle=swiftshader --enable-unsafe-swiftshader
