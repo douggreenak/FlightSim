@@ -211,7 +211,7 @@ const PROBE = `${COMMON}
   }`;
 
 /** Looks the sky up in a direction (for the dome's fragment shader). */
-export const SKY_LOOKUP = /* glsl */ `
+export const SKY_VIEW_LOOKUP = /* glsl */ `
   uniform sampler2D skyView;
   uniform float skyBeta, skyR;
   vec3 skyLookup(vec3 d, vec3 sunDir) {
@@ -225,6 +225,10 @@ export const SKY_LOOKUP = /* glsl */ `
     vec2 res = vec2(${SKY[0]}.0, ${SKY[1]}.0);
     return texture2D(skyView, (vec2(u, v) * (res - 1.0) + 0.5) / res).rgb;
   }
+`;
+/** The same, and the fog layer's depth function (for the sky dome, which is not a fogged material). */
+export const SKY_LOOKUP = /* glsl */ `
+  ${SKY_VIEW_LOOKUP}
   uniform vec4 aerLayer;
   ${LAYER_GLSL}
 `;

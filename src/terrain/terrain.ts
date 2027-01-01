@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { builtOn } from './buildings';
 import { BEAM, type Atmosphere } from '../atmosphere';
 import { AURORA_GLSL } from '../auroraShader';
+import { SKY_VIEW_LOOKUP } from '../skyLut';
 import type { LatLon } from '../nav/geo';
 import { CELL_M, GRID, treeSpots } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
@@ -13,7 +14,7 @@ import { createTreeKinds, type Placed } from './trees';
 import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
-import { createWater, maskReach, type Water } from './water';
+import { createWater, maskReach, SHORE_RANGE_M, shoreField, type Water } from './water';
 import { SUN_SHADOW_GLSL, TERRAIN_LAYER } from './sunShadow';
 import { WET_GLSL } from '../wet';
 import { createElevation, download, imagery, type Dem } from './source';
@@ -44,6 +45,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   const elevation = createElevation();
   const water = createWater();
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  /** The shore field of a tile with no water: far outside it. */
+  const noShore = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+  noShore.needsUpdate = true;
   dry.needsUpdate = true;
   const detailMap = noiseTexture();
   /** Grass, gravel, tundra and sand patterns that the ground shader lays over the pictures close to the ground, by land cover. */
@@ -84,10 +88,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
   /** Metres within which the wider tiles' stands of cheap trees thin out to nothing; beyond is only the picture. */
   const ringReach = { value: ringReachOf(DETAIL.normal) };
   /** Lights the imagery by the slope of the ground, whitens it in winter and sharpens it close up. */
-  const dress = (mask: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
+  const dress = (mask: THREE.Texture, shore: THREE.Texture, coarse: boolean, coarseGain: { value: THREE.Vector3 }, planted = 0, lite = false, veg: THREE.Texture = noVeg, tileM = 1, meshM = 1) => (shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string }) => {
     const drawn = (mask.image as { width?: number } | null)?.width ?? 1, width = drawn > 1 ? drawn : 256;
     const reach = (metres: number) => maskReach(metres, tileM, width);
-    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: reach(25).lod }, bankLod: { value: reach(14).lod }, softLod: { value: reach(5).lod }, shoreStep: { value: reach(4.5).step } });
+    Object.assign(shader.uniforms, air, sunShadow, { treeReach, ringReach, coarseGain, waterMask: { value: mask }, shoreMap: { value: shore }, vegMap: { value: veg }, tileM: { value: tileM }, meshM: { value: meshM }, detailMap: { value: detailMap }, landMap: { value: landMap }, coarse: { value: coarse ? 1 : 0 }, planted: { value: planted }, shallows: { value: reach(25).lod }, bankLod: { value: reach(14).lod }, softLod: { value: reach(5).lod }, shoreStep: { value: reach(4.5).step } });
     shader.vertexShader = 'varying vec3 vSlope;\nvarying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>', `
       #include <project_vertex>
       vSlope = normal;
@@ -125,8 +129,41 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform vec3 cloudArea;
       uniform sampler2D cloudMap;
       uniform vec3 sunDir, sunColor, horizon, zenith;
-      uniform sampler2D waterMask, detailMap, vegMap, landMap;
+      uniform float lutOn, exposure, skyDull;
+      uniform vec2 twilightBand;
+      ${SKY_VIEW_LOOKUP}
+      uniform sampler2D waterMask, shoreMap, detailMap, vegMap, landMap;
       varying vec3 vSlope, vAt;
+      // The sky as the dome draws it in a direction (linear light), for water to mirror: the baked table as the sun lights it (and a faint
+      // blue night once the sun is far down, where the table is only noise), greyed under cloud, with the Earth's shadow band after sunset.
+      // The sun's own narrow glare is not here: the glitter below draws it. Nothing is sun-coloured once the sun is below the horizon.
+      vec3 waterSky(vec3 d) {
+        float up = clamp(d.y, 0.0, 1.0), near = max(dot(d, sunDir), 0.0);
+        float above = smoothstep(-0.03, 0.08, sunDir.y);
+        vec3 c;
+        if (lutOn > 0.5) {
+          float lit = smoothstep(-0.30, -0.18, sunDir.y);
+          c = skyLookup(d, sunDir) * exposure * lit + vec3(0.0024, 0.0037, 0.0103) * (1.0 - lit);
+          c = mix(c, mix(horizon, zenith, pow(up, 0.55)), skyDull);
+          if (twilightBand.x > 0.0) {
+            float angle = degrees(acos(clamp(dot(d, -sunDir), -1.0, 1.0))), radius = twilightBand.y;
+            float inside = 1.0 - smoothstep(radius - 1.6, radius + 0.5, angle);
+            float belt = smoothstep(radius - 0.6, radius + 1.8, angle) * (1.0 - smoothstep(radius + 1.8, radius + 9.0, angle));
+            float low = 1.0 - smoothstep(0.12, 0.42, d.y);
+            float away = smoothstep(0.2, 0.9, 0.5 - 0.5 * dot(normalize(d.xz + 1e-4), normalize(sunDir.xz + 1e-4)));
+            float k = twilightBand.x * (1.0 - skyDull) * low * away;
+            c *= mix(vec3(1.0), vec3(0.62, 0.7, 0.92), inside * k * 0.7);
+            c = mix(c, c * vec3(1.4, 0.9, 0.98), belt * k * 0.6);
+          }
+          c += sunColor * (1.0 - skyDull) * above * (pow(near, 64.0) * 0.07 + pow(near, 12.0) * 0.016);
+          // In twilight the mirror takes some of the colour out of the glow (its brightness is the sky's, its saturation a little less):
+          // a lake is not painted in the sunset's own orange and pink.
+          c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.3 * (1.0 - smoothstep(-0.08, 0.12, sunDir.y)));
+        } else {
+          c = mix(horizon, zenith, pow(up, 0.55)) + sunColor * (1.0 - dull) * above * pow(near, 8.0) * 0.12;
+        }
+        return c;
+      }
       ${BEAM}
       uniform float wetFilm, wetPuddle, wetIce;
       ${WET_GLSL}
@@ -538,7 +575,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float coarseBar = textureGrad(detailMap, (barAt + bend * 9.0) / 37.0, barDx / 37.0, barDy / 37.0).r - 0.5, fineBar = textureGrad(detailMap, (barAt.yx + bend * 3.0) / 7.0, barDx.yx / 7.0, barDy.yx / 7.0).r - 0.5;
       float pebbles = smoothstep(0.62, 0.8, grain(vAt.xz / 0.55)) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(vAt.xz / 0.55))));
 #endif
-      rich *= 1.0 + bare * seen * (patchBar * 0.9 + coarseBar * 0.9 + fineBar * 0.6 * (1.0 - smoothstep(300.0, 1200.0, far)));
+      rich *= 1.0 + bare * seen * (patchBar * 1.5 + coarseBar * 1.3 + fineBar * 0.8 * (1.0 - smoothstep(300.0, 1200.0, far)));
+      // A wide bar is not all one dry sand: damp, darker, greyer patches where the water has lately left it (they keep the picture's own hue).
+      rich *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * seen * smoothstep(0.08, 0.3, patchBar + coarseBar * 0.5) * 0.55);
       // Sandy patches run warm, stony ones grey.
       rich *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.03), vec3(1.07, 1.0, 0.86), smoothstep(-0.15, 0.15, patchBar)), bare * seen);
       rich *= 1.0 - 0.4 * pebbles * bare * (1.0 - smoothstep(60.0, 500.0, far));
@@ -999,14 +1038,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float around = AROUND;
       // Wider still, so that the shadow of one tree or a clump of them does not count.
       float broad = dot(BLUR3, vec3(0.299, 0.587, 0.114));
-      float level0 = smoothstep(0.993, 0.999, normalize(vSlope).y);
+      // Metres from the mapped shore, inland positive (see shoreField in water.ts): smooth between the mask's pixels, which a blur of the mask is not.
+      float shoreM = (texture2D(shoreMap, vMapUv).r - 0.5) * ${(2 * SHORE_RANGE_M).toFixed(1)};
+      // How near mapped water lies: the bank's wetness reaches about 7 m out.
+      float inland = clamp(0.5 + shoreM / 14.0, 0.0, 1.0);
+      // Dead level ground. The ramp on the slope is narrow and the height model is noisy, so on its own it cuts straight-edged wedges
+      // (lines of equal slope across the mesh's triangles) out of a shoal; beside mapped water the ground is taken as level.
+      float nearMapped = smoothstep(-90.0, -30.0, shoreM);
+      float level0 = mix(smoothstep(0.993, 0.999, normalize(vSlope).y), 1.0, nearMapped);
       // Only nearby: far off, the coarse pictures turn dark forest into sheets of false lake.
       float close = 1.0 - smoothstep(7000.0, 14000.0, length(vAt - cameraPosition));
       // Not among buildings, where dark patches are their shadows.
       // Pond weed and reflections make a few bright specks in a dark pond; the wider tone decides, so a pond is not sprinkled with land.
       float pondTone = mix(around, broad, 0.5);
       float guessed = level0 * close * (1.0 - mapped.g) * (1.0 - smoothstep(0.014, 0.03, pondTone)) * (1.0 - smoothstep(0.014, 0.026, broad));
-      guessed = clamp(guessed * 1.5, 0.0, 1.0);
+      // (On mapped water the ground's slope says nothing: the model's height there is noise, and it turned this on and off in triangles.)
+      guessed = clamp(guessed * 1.5, 0.0, 1.0) * (1.0 - smoothstep(0.6, 0.95, known));
       wet = max(wet, guessed);
       // The picture's water often reaches past the mapped shore, and would show as a dark rim.
       vec2 texel = vec2(shoreStep, 0.0);
@@ -1032,7 +1079,6 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Its true colour, without the warming meant for grass and brush.
       rich = mix(rich, vec3(light) * vec3(1.06, 1.0, 0.9), silt);
       // Mapped water: the bank is dark and wet just outside it, and the water is shallow and greener inside it.
-      float inland = texture2D(waterMask, vMapUv, bankLod).r;
       float depth = smoothstep(0.55, 0.95, inland);
       land *= 1.0 - 0.3 * bankNoise * smoothstep(0.03, 0.3, inland) * (1.0 - wet) * (1.0 - 0.6 * snow);
       if (wet > 0.0) {
@@ -1060,25 +1106,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 bounce = reflect(-eye, n);
         // Gusts roughen patches of the surface, which then mirror less of the sky.
         float gusts = grain(vAt.xz / 260.0 + time * 0.03) * 0.6 + grain(vAt.zx / 71.0) * 0.4;
-        // With the sun low the banks are dim and the river shines with the sky, brightest up-sun.
-        float low = (1.0 - smoothstep(0.06, 0.3, sunDir.y)) * smoothstep(-0.12, 0.0, sunDir.y);
         // Only water on the map: the guessed ponds would glint like litter.
         float charted = smoothstep(0.35, 0.65, max(mapped.r, shore));
-        low *= charted;
-        float toward = max(dot(bounce, sunDir), 0.0);
-        vec3 sky = mix(horizon, zenith, max(bounce.y, 0.0)) + sunColor * (1.0 - dull) * (pow(toward, 8.0) * (0.12 + 0.4 * low) + pow(toward, 60.0) * 0.5 * low);
+        // What the surface mirrors is the sky the dome draws in that direction (waterSky), so the water darkens and reddens with it: a
+        // blend of the horizon and zenith colours, which at dusk is orange and blue and comes out pale green, is not the sky.
+        vec3 sky = waterSky(bounce);
         // The northern lights, mirrored in open water: the curtains themselves, broken up by the ripples (the night dimming
         // below is made up for, so that a lake shows about what the sky above it does).
-        if (aurora > 0.0 && bounce.y > 0.012) sky += auroraLight(normalize(bounce), 0.004) * 4.5 * (1.0 - 0.6 * snow);
+        if (aurora > 0.0 && bounce.y > 0.012) {
+          // Swell breaks the mirror up, more with distance (near, the ripples do), so that a far lake shows streaks of the curtains and not a flat green sheet.
+          vec2 swell = vec2(grain(vAt.xz / 60.0 + time * 0.05), grain(vAt.zx / 60.0 - time * 0.04 + 7.0)) - 0.5;
+          vec3 mirrored = normalize(bounce + vec3(swell.x, 0.0, swell.y) * (0.05 + 0.2 * (1.0 - calm)) * (0.5 + rough));
+          sky += auroraLight(mirrored, 0.004) * 0.4 * (1.0 - 0.6 * snow) * step(0.012, mirrored.y);
+        }
         // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
         // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
         // Ponds a few hundred metres apart differ too: the third term turns on a scale of single small bodies.
         float murk = grain(vAt.xz / 3200.0 + 3.7) * 0.45 + grain(vAt.zx / 640.0) * 0.3 + grain(vAt.xz / 140.0 + 9.1) * 0.25;
-        float deep = smoothstep(0.55, 1.0, texture2D(waterMask, vMapUv, shallows).r) * known + (1.0 - known) * 0.15;
+        float deep = smoothstep(1.0, 30.0, shoreM) * known + (1.0 - known) * 0.15;
         // Where the picture is dark flooded ground on both sides of the mapped outline, there is no shallows band to show: it
         // would end at the outline in a ruled line.
         deep = mix(deep, 1.0, guessed * 0.85);
-        vec3 bed = mix(vec3(0.006, 0.024, 0.045), vec3(0.016, 0.04, 0.034), smoothstep(0.35, 0.75, murk));
+        vec3 bed = mix(vec3(0.011, 0.033, 0.054), vec3(0.027, 0.052, 0.046), smoothstep(0.35, 0.75, murk));
         // Shallows are lighter and warmer, and show the bottom.
         bed += vec3(0.05, 0.066, 0.048) * (1.0 - deep) * (0.5 + murk);
         // What the water shows of the picture is its broad tone only: grass blades, shadows and speckle the noise
@@ -1086,16 +1135,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec3 tone = clamp(BLUR3, vec3(0.012), vec3(0.26));
         float toneLight = dot(tone, vec3(0.299, 0.587, 0.114));
         vec3 underwater = vec3(toneLight) * vec3(0.9, 1.0, 0.95) + (tone - toneLight) * 0.4;
-        float mirror = clamp((0.05 + 0.95 * fresnel + 0.3 * low) * mix(1.0, 0.65 + 0.6 * gusts, smoothstep(1.0, 6.0, blow)) * mix(1.0, 0.85, rough), 0.0, 0.97);
-        vec3 open = mix(underwater * 0.38 + bed, sky, mirror);
+        float mirror = clamp((0.05 + 0.95 * fresnel) * mix(1.0, 0.65 + 0.6 * gusts, smoothstep(1.0, 6.0, blow)) * mix(1.0, 0.85, rough), 0.0, 0.97);
+        // The water's own colour is lit like the land (the ground's brightness, and the sun's or the twilight's tone); the sky it mirrors is not.
+        vec3 bodyLit = diffuse * mix(vec3(1.0), warmth, 0.7);
+        vec3 open = mix((underwater * 0.38 + bed) * bodyLit, sky, mirror);
         // Toward the shore the bottom shows through: the picture's own colour takes over from the mirrored sky, so the
         // water meets the bank in one tone instead of ending in a dark outline. Guessed ponds, with no shore known, keep the picture.
         float margin = (1.0 - deep) * (1.0 - fresnel);
-        open = mix(open, mix(rich, underwater * 1.5, 0.45) * vec3(0.8, 0.88, 0.8) + vec3(0.0, 0.014, 0.012), clamp(margin * 0.6 + (1.0 - known) * 0.25, 0.0, 0.65) * (1.0 - 0.5 * mirror));
+        open = mix(open, (mix(rich, underwater * 1.5, 0.45) * vec3(0.8, 0.88, 0.8) + vec3(0.0, 0.014, 0.012)) * bodyLit, clamp(margin * 0.6 + (1.0 - known) * 0.25, 0.0, 0.65) * (1.0 - 0.5 * mirror));
         // Right at the mapped edge the water takes the bank's own tone, and turns to water over a few metres: where the
         // picture beside the outline is dark (flooded wood, shadow) a light shallows band would end in a ruled line.
-        float atEdge = (1.0 - smoothstep(0.55, 0.95, texture2D(waterMask, vMapUv, softLod).r)) * known * (1.0 - guessed);
-        open = mix(open, land * max(diffuse, vec3(0.25)) * 0.92, atEdge * (1.0 - mirror * 0.4) * 0.85);
+        float atEdge = (1.0 - smoothstep(0.3, 2.5, shoreM)) * known * (1.0 - guessed);
+        open = mix(open, land * diffuse * 0.92, atEdge * (1.0 - mirror * 0.4) * 0.85);
         // The sun's glitter. Far off it is the whole spread of slopes seen together (an anisotropic GGX lobe with
         // the Cox and Munk widths); close to, the ripples themselves throw single flashes.
         float far2 = length(vAt - cameraPosition);
@@ -1134,17 +1185,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float sheet = smoothstep(0.55, 0.85, grain(along * vec2(0.3, 0.7) + 3.1));
         ice = mix(ice, ice * vec3(0.8, 0.86, 0.93), (crack * 0.8 + sheet * 0.3) * (1.0 - smoothstep(1500.0, 6000.0, far)));
 #endif
-        // After dark the water is hardly lighter than the land: the sky colours meant for dusk would make it glow.
-        open *= mix(1.0, 0.4, 1.0 - smoothstep(-0.22, -0.07, sunDir.y));
-        // The tint applied to the ground at dusk is already in the sky colours.
-        land = mix(land, mix(open / max(diffuse, vec3(0.25)), ice, snow), wet * mix(0.88, 1.0, known));
+        // The variable open is the light leaving the water; the ground's brightness multiplies the whole colour again below, so it is divided out here.
+        land = mix(land, mix(open / max(diffuse, vec3(0.05)), ice, snow), wet * mix(0.88, 1.0, known));
       }
       // Sand and gravel at the water's edge is wet, and darker for it.
       land *= mix(vec3(1.0), vec3(0.8, 0.82, 0.86), bare * smoothstep(0.35, 0.65, shore) * (1.0 - wet));
       // Mountains shade the valleys; after sunset only the summits still see the sun, and they glow.
       float sunLit = 1.0;
+      // Water lies flat whatever the height model makes of it (its triangles are noise there), so it takes no slope in its shadows.
+      float waterK = wet * mix(0.88, 1.0, known);
       if (sunShadowOn > 0.0) {
-        vec3 lean = normalize(vSlope);
+        vec3 lean = normalize(mix(normalize(vSlope), vec3(0.0, 1.0, 0.0), waterK));
         sunLit = terrainSun(vAt, lean);
         // Where the Earth's own shadow has climbed above the ground, nothing is in the sun.
         if (earthShadow > 1.0) sunLit *= smoothstep(earthShadow - 250.0, earthShadow + 250.0, vAt.y);
@@ -1153,7 +1204,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         sunLit = mix(1.0, sunLit, sunShadowOn);
         // Shade is lit by the sky alone: blue, and the less dark the lower the sun, which gave little light anyway.
         vec3 shaded = mix(vec3(0.6, 0.69, 0.88), vec3(0.34, 0.42, 0.63), smoothstep(0.03, 0.45, sunDir.y)) * mix(1.0, 1.15, snow);
-        land *= mix(min(shaded, vec3(1.0)), vec3(1.0), sunLit);
+        land *= mix(vec3(1.0), mix(min(shaded, vec3(1.0)), vec3(1.0), sunLit), mix(1.0, 0.5, waterK));
       }
       // Cloud shadows: look back along the sunlight to the height of the cloud.
       if (cloudShade > 0.0 && sunDir.y > 0.05) {
@@ -1392,14 +1443,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
       const outline = t.z >= 10 ? water.mask(t) : null;
       const wet = outline ? new THREE.CanvasTexture(outline) : null;
+      // Distance to the mapped shore, for the shoals and the bank (water.ts, shoreField): only where the tile has water.
+      let shoreTex = noShore;
+      if (outline) {
+        const mask = outline.getContext('2d')!.getImageData(0, 0, outline.width, outline.height).data, red = new Uint8Array(outline.width * outline.height);
+        for (let i = 0; i < red.length; i++) red[i] = mask[i * 4];
+        const bytes = shoreField(red, outline.width, tileWidthM(t));
+        if (bytes) {
+          shoreTex = new THREE.DataTexture(bytes, 256, 256, THREE.RedFormat, THREE.UnsignedByteType);
+          shoreTex.minFilter = shoreTex.magFilter = THREE.LinearFilter;
+          shoreTex.generateMipmaps = false;
+          shoreTex.needsUpdate = true;
+        }
+      }
       const veg = vegTexture(slice);
       const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
+      material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS);
       // The lite and full shaders must not share a compiled program.
       material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
       mesh.userData.veg = veg;
       mesh.userData.zoom = t.z;
       mesh.userData.wet = wet;
+      mesh.userData.shore = shoreTex === noShore ? null : shoreTex;
       mesh.userData.sentinel = sentinel;
       if (!sentinel && t.z >= 12) learnGain(t, image);
       mesh.position.set(centre.x, 0, centre.z);
@@ -1442,6 +1507,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     material.dispose();
     node.mesh.geometry.dispose();
     (node.mesh.userData.wet as THREE.Texture | null)?.dispose();
+    (node.mesh.userData.shore as THREE.Texture | null)?.dispose();
     (node.mesh.userData.veg as THREE.Texture | null)?.dispose();
   }
 

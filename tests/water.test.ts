@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import data from '../public/data/water.json';
-import { bends, createWater, curveLine, islands, maskReach } from '../src/terrain/water';
+import { bends, createWater, curveLine, distanceTo, islands, maskReach, SHORE_RANGE_M, shoreField } from '../src/terrain/water';
 import { tileWidthM, tileXY } from '../src/terrain/tiles';
 
 describe('water outlines', () => {
@@ -115,5 +115,56 @@ describe('water under a point', () => {
     const real = createWater();
     real.load(data as number[][][]);
     expect(real.at(64.8032, -147.885)).toBe(false);
+  });
+});
+
+describe('the shore field', () => {
+  const N = 32;
+  /** A lake filling the columns from `from` to `to` (exclusive) of a 32 by 32 tile, as a mask's red channel. */
+  const lake = (from: number, to: number) => Uint8Array.from({ length: N * N }, (_, k) => (k % N >= from && k % N < to ? 255 : 0));
+  /** Metres from the shore that a byte of the field stands for. */
+  const metres = (byte: number) => (byte / 255 - 0.5) * 2 * SHORE_RANGE_M;
+
+  it('measures steps across and along the diagonal', () => {
+    const seed = new Uint8Array(N * N);
+    seed[5 * N + 5] = 1;
+    const d = distanceTo(seed, N);
+    expect(d[5 * N + 5]).toBe(0);
+    expect(d[5 * N + 9]).toBeCloseTo(4);
+    expect(d[9 * N + 9]).toBeCloseTo(4 * Math.SQRT2);
+    expect(distanceTo(new Uint8Array(N * N), N)[0]).toBeGreaterThan(1e5);
+  });
+  it('is null where there is no water', () => {
+    expect(shoreField(new Uint8Array(N * N), N, 1000, N)).toBeNull();
+  });
+  it('reads zero on the shore, growing inland and falling outside, in metres', () => {
+    // 32 pixels over 640 m: 20 m a pixel. The lake takes columns 10 to 21.
+    const bytes = shoreField(lake(10, 22), N, 640, N)!;
+    const row = 16 * N;
+    // A pixel inside the shore is half a pixel (10 m) in, then 30 m in, and so on; outside the same the other way.
+    expect(metres(bytes[row + 10])).toBeCloseTo(10, 0);
+    expect(metres(bytes[row + 11])).toBeCloseTo(30, 0);
+    expect(metres(bytes[row + 9])).toBeCloseTo(-10, 0);
+    expect(metres(bytes[row + 7])).toBeCloseTo(-50, 0);
+    // Midway across the lake it is as far in as the nearer bank.
+    expect(metres(bytes[row + 15])).toBeGreaterThan(metres(bytes[row + 12]));
+    // Far from water it stops at the field's range.
+    const wide = shoreField(lake(0, 3), N, 6400, N)!;
+    expect(metres(wide[row + 30])).toBeCloseTo(-SHORE_RANGE_M, 0);
+  });
+  it('changes smoothly, with no step wider than a pixel of distance (no wedges)', () => {
+    const bytes = shoreField(lake(4, 28), N, 640, N)!;
+    let worst = 0;
+    for (let y = 0; y < N; y++) for (let x = 1; x < N; x++) worst = Math.max(worst, Math.abs(metres(bytes[y * N + x]) - metres(bytes[y * N + x - 1])));
+    expect(worst).toBeLessThanOrEqual(20 * 1.5);
+  });
+  it('puts south at the first row, and keeps a river narrower than a field pixel', () => {
+    // A mask 64 pixels across read into a 32 pixel field: a one pixel river still counts, in its block.
+    const mask = new Uint8Array(64 * 64);
+    for (let x = 0; x < 64; x++) mask[(63 - 1) * 64 + x] = 255; // the second row from the bottom of the picture
+    const bytes = shoreField(mask, 64, 640, 32)!;
+    expect(bytes).not.toBeNull();
+    expect(metres(bytes[0 * 32 + 5])).toBeGreaterThan(0);
+    expect(metres(bytes[31 * 32 + 5])).toBeLessThan(0);
   });
 });

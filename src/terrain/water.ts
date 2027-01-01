@@ -20,6 +20,85 @@ export function maskReach(metres: number, tileM: number, width: number) {
   };
 }
 
+/**
+ * Distance in pixels from each pixel to the nearest seed pixel (0 on a seed), the two-pass chamfer approximation
+ * (a step across costs 1, a step on the diagonal 1.414). A grid with no seed comes back as `far` everywhere.
+ */
+export function distanceTo(seed: ArrayLike<number>, n: number, far = 1e6): Float32Array {
+  const d = new Float32Array(n * n), D = Math.SQRT2;
+  for (let i = 0; i < d.length; i++) d[i] = seed[i] ? 0 : far;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      let v = d[i];
+      if (x > 0) v = Math.min(v, d[i - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[i - n] + 1);
+        if (x > 0) v = Math.min(v, d[i - n - 1] + D);
+        if (x < n - 1) v = Math.min(v, d[i - n + 1] + D);
+      }
+      d[i] = v;
+    }
+  }
+  for (let y = n - 1; y >= 0; y--) {
+    for (let x = n - 1; x >= 0; x--) {
+      const i = y * n + x;
+      let v = d[i];
+      if (x < n - 1) v = Math.min(v, d[i + 1] + 1);
+      if (y < n - 1) {
+        v = Math.min(v, d[i + n] + 1);
+        if (x < n - 1) v = Math.min(v, d[i + n + 1] + D);
+        if (x > 0) v = Math.min(v, d[i + n - 1] + D);
+      }
+      d[i] = v;
+    }
+  }
+  return d;
+}
+
+/**
+ * How far the shore field reads, in metres: its 8 bits run from this far out from the water to this far in. The shader takes the
+ * shoals, the wet bank and the soft shore from it (see `shoreField`).
+ */
+export const SHORE_RANGE_M = 120;
+
+/**
+ * A signed distance to the mapped shore for one tile, one byte a pixel, 256 pixels across, rows from the south (as a texture
+ * that the shader reads with the map's own coordinates): 128 on the shore, more inland (water), less outside, clamped at
+ * `SHORE_RANGE_M`. Null where the tile has no water. `water` is the mask's red channel at any size that 256 divides, `tileM` the
+ * tile's width in metres.
+ *
+ * The shoals and the bank used to be read from blurred copies of the mask. A mask pixel is 5 to 80 metres, so a blur of
+ * 25 metres was one pixel, and what came out was the pixel grid: straight-edged wedges of shoal across the lakes. A distance
+ * is smooth between pixels whatever their size, and one read of it does what three reads of blurs did.
+ */
+export function shoreField(water: ArrayLike<number>, width: number, tileM: number, size = SIZE): Uint8Array | null {
+  const stride = width / size, inside = new Uint8Array(size * size), outside = new Uint8Array(size * size);
+  let wet = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // The strongest pixel of the block it stands for, so that a river narrower than a field pixel still counts.
+      let top = 0;
+      for (let j = 0; j < stride; j++) for (let i = 0; i < stride; i++) top = Math.max(top, water[(y * stride + j) * width + x * stride + i]);
+      const on = top > 127;
+      // Rows from the south.
+      const k = (size - 1 - y) * size + x;
+      inside[k] = on ? 1 : 0;
+      outside[k] = on ? 0 : 1;
+      wet += on ? 1 : 0;
+    }
+  }
+  if (!wet) return null;
+  const texelM = tileM / size, toOutside = distanceTo(outside, size), toInside = distanceTo(inside, size);
+  const bytes = new Uint8Array(size * size);
+  for (let k = 0; k < bytes.length; k++) {
+    // The shore lies half a pixel from the centre of the last pixel of each kind.
+    const metres = (inside[k] ? Math.min(toOutside[k], 1e4) - 0.5 : -(Math.min(toInside[k], 1e4) - 0.5)) * texelM;
+    bytes[k] = Math.round(255 * Math.max(0, Math.min(1, 0.5 + metres / (2 * SHORE_RANGE_M))));
+  }
+  return bytes;
+}
+
 /** How far round a building the ground counts as built up, metres. */
 const TOWN_M = 90;
 
