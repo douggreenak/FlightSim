@@ -17,8 +17,8 @@ import { createFlightGuard } from './sim/flightGuard';
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
-import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, fresh, interrupted, isChoice, NAMES, recall, seedTier, slowAdvice, startTier, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
-import { deviceHints } from './ui/device';
+import { afterWarmup, autoLabel, ceilingFor, CLIMB_SECONDS, describeResolution, explainAuto, fresh, highWorks, interrupted, isChoice, NAMES, rateHardware, recall, recallCap, remembering, slowAdvice, startTier, wantsMsaa, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
+import { deviceHints, lowBattery } from './ui/device';
 import { DETAIL } from './terrain/tiles';
 import { standLatLon } from './terrain/gatePose';
 import { createCallouts } from './sim/callouts';
@@ -110,14 +110,18 @@ async function main() {
   $('cycle').textContent = nav.cycle;
   // Graphics: the choice (Auto unless the player picked, or a link did), and the tier it starts on. Multisampling
   // belongs to the canvas, so the tier is settled before the scene is made.
-  const hints = deviceHints();
+  const hints = { ...deviceHints(), lowBattery: await lowBattery() };
+  const rating = rateHardware(hints);
   const lookup = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
   const wanted = new URLSearchParams(location.search).get('quality') ?? lookup('quality');
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
-  let tier: Tier = choice === 'auto' ? startTier(hints, recall(lookup('quality-auto'), Date.now())) : choice;
-  // Multisampling belongs to the canvas, so Auto can climb back only as far as the canvas made now can draw.
-  const canvasTier = tier;
-  const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: DETAIL[tier].msaa, tier });
+  const remembered = lookup('quality-auto');
+  let failedCap = recallCap(remembered, Date.now());
+  let tier: Tier = choice === 'auto' ? startTier(hints, recall(remembered, Date.now())) : choice;
+  // Multisampling belongs to the canvas: it is made with it whenever the hardware could use a tier that has it, so that Auto can climb there.
+  const msaa = wantsMsaa(hints, choice);
+  const canvasTier: Tier = msaa ? 'normal' : tier;
+  const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: msaa, tier, floatTargets: hints.floatTargets });
   // The flight deck dimmer (night lighting of the cockpits), remembered.
   const deckLights = $<HTMLInputElement>('deckLights');
   try { const kept = localStorage.getItem('set-deckLights'); if (kept !== null && Number.isFinite(+kept)) deckLights.value = kept; } catch { /* storage disabled */ }
@@ -890,40 +894,47 @@ async function main() {
     setMap(true);
   };
   const quality = $<HTMLSelectElement>('quality');
-  const autoLabel = quality.querySelector<HTMLOptionElement>('option[value=auto]')!;
+  const autoOption = quality.querySelector<HTMLOptionElement>('option[value=auto]')!;
   /** The line that says what the picture is drawn at, for the settings and the status line. */
   const picture = () => {
     const r = scene.resolution();
-    return `${NAMES[tier]}, ${describeResolution(r.width, r.height, r.ratio, r.scale)}`;
+    // High without its glow and exposure pass (no half-float picture, or software drawing) says so rather than pretending.
+    const plain = tier === 'high' && !r.post ? ' without glow' : '';
+    return `${NAMES[tier]}${plain}, ${describeResolution(r.width, r.height, r.ratio, r.scale)}`;
   };
+  const ceiling = () => ceilingFor(hints, canvasTier, failedCap);
   /** Settings show the tier Auto is on and what it is drawing at. Kept current as Auto changes tier or resolution. */
-  let labelled = '';
+  let labelled = '', liveFps = 0;
   function showTier() {
-    const text = choice === 'auto' ? `Auto graphics (${picture()})` : 'Auto graphics';
+    // Frame rate in steps of five, so that the entry does not change every second.
+    const shown = Math.round(liveFps / 5) * 5;
+    const text = choice === 'auto' ? autoLabel(tier, hints.gpu, scene.resolution().height, shown) : 'Auto graphics';
     if (text === labelled) return;
     labelled = text;
-    autoLabel.textContent = text;
-    quality.title = `Drawing now: ${picture()}. The sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
+    autoOption.textContent = text;
+    document.body.dataset.graphics = JSON.stringify({ choice, tier, seed: rating.seed, ceiling: ceiling(), gpu: rating.gpu, notes: rating.notes, label: text, post: scene.resolution().post, floatTargets: hints.floatTargets, maxSamples: hints.maxSamples, maxAniso: hints.maxAniso, maxTexture: hints.maxTexture, cores: hints.cores, memoryGb: hints.memoryGb, dpr: hints.dpr });
+    quality.title = `Drawing now: ${picture()}. ${highNote()}${explainAuto(hints, rating, tier, canvasTier)} Choosing a tier yourself keeps it; the sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
   }
+  const highNote = () => (choice !== 'auto' && tier === 'high' && !highWorks(hints) ? 'High is on, but this graphics chip cannot draw the glow and exposure pass, so it is the Normal look with the longer reach. ' : '');
   /** Moves to a tier, and shows which one Auto is using. `keep` carries the watch's memory across a change Auto made itself. */
   function useTier(next: Tier, keep?: Watch) {
     tier = next;
     scene.setQuality(tier, hints.touch);
-    watching = keep ?? fresh(tier, ceilingFor(hints, canvasTier));
+    watching = keep ?? fresh(tier, ceiling());
     labelled = '';
     showTier();
   }
   // The measuring of the first calm seconds, which Auto uses once to settle its tier.
-  let watching: Watch = fresh(tier, ceilingFor(hints, canvasTier)), warmup: number[] | null = choice === 'auto' ? [] : null;
+  let watching: Watch = fresh(tier, ceilingFor(hints, canvasTier, failedCap)), warmup: number[] | null = choice === 'auto' ? [] : null;
   /** The tab was hidden or has just come back: whatever was being measured is not to be trusted. */
-  let settleUntil = 0, forgot = false;
+  let settleUntil = 0;
   document.addEventListener('visibilitychange', () => { settleUntil = performance.now() + 3000; });
   addEventListener('blur', () => { settleUntil = performance.now() + 3000; });
   /** Remembers what Auto settled on, for a few days; or forgets it when Auto has won back the tier the hints allow. */
   const remember = () => {
     try {
       if (tier === ceilingFor(hints, canvasTier)) localStorage.removeItem('quality-auto');
-      else localStorage.setItem('quality-auto', JSON.stringify({ tier, at: Date.now() }));
+      else localStorage.setItem('quality-auto', remembering(tier, watching.ceiling, Date.now()));
     } catch { /* storage disabled */ }
   };
   quality.value = choice;
@@ -934,6 +945,7 @@ async function main() {
       localStorage.setItem('quality', choice);
       if (choice === 'auto') localStorage.removeItem('quality-auto');
     } catch { /* storage disabled */ }
+    failedCap = null;
     scale = 1;
     scene.setScale(1);
     warmup = choice === 'auto' ? [] : null;
@@ -1289,7 +1301,7 @@ async function main() {
       steady = 0;
     }
     if (now - since >= 1000) {
-      fps = Math.round((frames * 1000) / (now - since));
+      fps = liveFps = Math.round((frames * 1000) / (now - since));
       frames = 0;
       since = now;
       // Judged only in steady flight, a few seconds after anything changes.
@@ -1299,22 +1311,16 @@ async function main() {
         const { next, change } = watchFrames({ ...watching, scale }, fps, choice === 'auto');
         watching = next;
         if (change === 'tier' || change === 'up') {
-          // Resolution is used up and it is still slow (a tier lighter), or it has been calm for minutes (a tier richer): remember it for the next visit.
+          // Resolution is used up and it is still slow (a tier lighter), or it has been calm for several seconds (a tier richer): remember it for the next visit.
           scale = 1;
           scene.setScale(1);
           useTier(next.tier, next);
           remember();
-          steady = 1;
+          steady = change === 'up' ? 2 : 1;
         } else if (change === 'scale') {
           scene.setScale((scale = next.scale));
           steady = 1;
         }
-      }
-      // Calm for minutes on a tier below what the device allows, but the canvas has no multisampling to climb with:
-      // forget the step-down, so that the next visit starts as high as the device deserves.
-      if (choice === 'auto' && !forgot && watching.calmSeconds >= CLIMB_SECONDS && tier !== seedTier(hints)) {
-        forgot = true;
-        try { localStorage.removeItem('quality-auto'); } catch { /* storage disabled */ }
       }
       showTier();
     }

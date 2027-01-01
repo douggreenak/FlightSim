@@ -56,7 +56,7 @@ export interface Airport {
 export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
 /** `antialias` is fixed when the canvas is first used, so main.ts decides it from the tier it starts on. */
-export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean; /** The tier it starts on, so that the aircraft's pictures are loaded at the right size the first time. */ tier?: keyof typeof DETAIL } = {}) {
+export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean; /** The tier it starts on, so that the aircraft's pictures are loaded at the right size the first time. */ tier?: keyof typeof DETAIL; /** False when a half-float picture cannot be drawn into (High then has no glow or exposure pass, and says so). */ floatTargets?: boolean | null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: options.antialias ?? true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -766,7 +766,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What is drawn: the picture's size in pixels, the pixels per CSS pixel and the share of full resolution shed. */
   const resolution = () => {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    return { width: size.x, height: size.y, ratio: renderer.getPixelRatio(), scale };
+    return { width: size.x, height: size.y, ratio: renderer.getPixelRatio(), scale, post: post.enabled, software };
   };
   /** Draws at this share of full resolution. */
   function setScale(value: number) {
@@ -809,7 +809,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     lut.setAerial(name !== 'low');
     fullClouds = name !== 'low';
     sunShadow.enabled = name !== 'low' && !software;
-    post.enabled = name === 'high' && !software;
+    post.enabled = name === 'high' && !software && options.floatTargets !== false;
     // Through post.ts the scene is drawn as linear light and encoded afterwards, so fogged materials must not decode it as sRGB.
     AERIAL.aerLinear.value = post.enabled ? 1 : 0;
     sunShadow.resolution = name === 'high' ? 2048 : 1024;

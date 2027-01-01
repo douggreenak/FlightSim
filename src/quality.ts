@@ -3,6 +3,7 @@
  * Pure logic only, so that it can be tested; main.ts feeds it what the browser reports and what it measures.
  */
 import { LEAST, RISE_FPS, SHED_FPS } from './resolution';
+import { cleanGpuName, rateGpu, type GpuRating } from './hardware';
 import { DETAIL } from './terrain/tiles';
 
 export type Tier = 'low' | 'medium' | 'normal' | 'high';
@@ -15,43 +16,101 @@ export const NAMES: Record<Tier, string> = { low: 'Low', medium: 'Medium', norma
 export const isTier = (v: unknown): v is Tier => typeof v === 'string' && (TIERS as readonly string[]).includes(v);
 export const isChoice = (v: unknown): v is Choice => v === 'auto' || isTier(v);
 
-/** What the browser says about the device. Anything it will not say is null. */
+/** What the browser says about the device. Anything it will not say is null (or left out). */
 export interface Hints {
   /** The main pointer is a finger. */
   touch: boolean;
   /** The shorter side of the screen, in CSS pixels. */
   shortSide: number;
   cores: number | null;
-  /** navigator.deviceMemory, in GB (Chrome only, and rounded). */
+  /** navigator.deviceMemory, in GB (Chrome only, and rounded; it never says more than 8). */
   memoryGb: number | null;
   /** The graphics chip's name where the browser gives it (WEBGL_debug_renderer_info). */
   gpu: string | null;
+  /** The window's size in CSS pixels and the screen's pixel ratio (how many device pixels one CSS pixel is). Default: 16:9 from `shortSide`, ratio 1. */
+  width?: number;
+  height?: number;
+  dpr?: number;
+  /** From a throwaway WebGL context: the biggest texture, the most multisampling, the most anisotropic filtering. */
+  maxTexture?: number | null;
+  maxSamples?: number | null;
+  maxAniso?: number | null;
+  /** Can a half-float picture be drawn into (needed by the High tier's glow and exposure)? null: not known. */
+  floatTargets?: boolean | null;
+  /** On battery and nearly flat: the chip will be throttled soon. */
+  lowBattery?: boolean;
 }
 
-const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render|microsoft basic|mesa offscreen/i;
-const WEAK = /intel|mali|adreno|powervr|videocore|vivante|tegra|apple gpu|llvm|angle \(google|mesa/i;
-const STRONG = /nvidia|geforce|quadro|rtx|gtx|radeon (rx|pro|vii|r9)|apple m\d|arc a\d/i;
+/** What a tier costs to draw at 1920x1080, one device pixel to the pixel, in the units of `rateGpu`'s power. Doubling the pixels doubles it. */
+export const NEED: Record<Tier, number> = { low: 8, medium: 20, normal: 42, high: 110 };
+/** How much more than its power a chip may be asked for before Auto stops trying to climb (the seed wants power >= need, the ceiling power * HEADROOM >= need). */
+export const HEADROOM = 1.4;
+/** 1920 x 1080. */
+const FULL_HD = 2073600;
 
 const lower = (a: Tier, b: Tier): Tier => (TIERS.indexOf(a) <= TIERS.indexOf(b) ? a : b);
 const below = (t: Tier, steps = 1): Tier => TIERS[Math.max(0, TIERS.indexOf(t) - steps)];
 
-/**
- * The tier to start on, from what the device says about itself. It never picks High: that is for the owner to ask for.
- * Deliberately cautious: a strong computer is only held back one tier, and measurement or the settings put it right.
- */
-export function seedTier(h: Hints): Tier {
-  let tier: Tier = 'normal';
-  if (h.gpu && SOFTWARE.test(h.gpu)) return 'low';
-  // Phones and small tablets. A big touch screen (a tablet, a touch laptop with a mouse) is judged as a laptop.
-  if (h.touch && h.shortSide <= 600) return 'low';
-  if (h.touch) tier = lower(tier, 'medium');
-  if (h.cores !== null && h.cores <= 2) tier = lower(tier, 'low');
-  else if (h.cores !== null && h.cores <= 4) tier = lower(tier, 'medium');
-  if (h.memoryGb !== null && h.memoryGb <= 2) tier = lower(tier, 'low');
-  else if (h.memoryGb !== null && h.memoryGb <= 4) tier = lower(tier, 'medium');
-  if (h.gpu && WEAK.test(h.gpu) && !STRONG.test(h.gpu)) tier = lower(tier, 'medium');
-  return tier;
+/** The hardware's verdict: where Auto starts, how far it may climb, and why (for the settings). */
+export interface Rating {
+  seed: Tier;
+  ceiling: Tier;
+  gpu: GpuRating;
+  /** The window's size in 1080p units (1 is 1920x1080 CSS pixels). */
+  load: number;
+  /** One line each: what limited the result. */
+  notes: string[];
 }
+
+/** Pixels a tier draws on this window, relative to 1920x1080. */
+export function pixelLoad(h: Hints, tier: Tier): number {
+  const height = h.height ?? h.shortSide, width = h.width ?? h.shortSide * (16 / 9);
+  const ratio = ratioFor(tier, h.dpr ?? 1, h.touch);
+  return Math.max(0.4, (width * height * ratio * ratio) / FULL_HD);
+}
+
+/**
+ * Rates the hardware: the graphics chip's power against what each tier costs on this screen (pixels grow with the
+ * window and the screen's sharpness), then held back by processor cores, memory, texture size, multisampling, float
+ * targets and a flat battery. `seed` is where Auto starts; `ceiling` is as high as it may climb if the measured frame
+ * rate agrees. A chip the browser will not name is given a middling power, so it starts on Normal and may climb.
+ */
+export function rateHardware(h: Hints): Rating {
+  const gpu = rateGpu(h.gpu);
+  const notes: string[] = [];
+  const load = ((h.width ?? h.shortSide * (16 / 9)) * (h.height ?? h.shortSide)) / FULL_HD;
+  const pick = (headroom: number): Tier => {
+    let best: Tier = 'low';
+    for (const t of TIERS) if (gpu.power * headroom >= NEED[t] * pixelLoad(h, t)) best = t;
+    return best;
+  };
+  let seed = pick(1), ceiling = pick(HEADROOM);
+  const cap = (top: Tier, why: string, seedToo = true) => {
+    if (TIERS.indexOf(ceiling) > TIERS.indexOf(top)) { ceiling = top; notes.push(why); }
+    if (seedToo) seed = lower(seed, top);
+  };
+  if (gpu.kind === 'software') return { seed: 'low', ceiling: 'low', gpu, load, notes: ['drawing on the processor'] };
+  // Phones and small tablets. A big touch screen (a tablet, a touch laptop with a mouse) is judged as a laptop.
+  if (h.touch && h.shortSide <= 600) return { seed: 'low', ceiling: 'low', gpu, load, notes: ['phone-sized touch screen'] };
+  if (h.touch) { cap('normal', 'touch screen', false); seed = lower(seed, 'medium'); }
+  if (!gpu.known && h.gpu) notes.push('graphics chip not in the table');
+  if (!h.gpu) { notes.push('graphics chip not reported'); seed = lower(seed, 'normal'); }
+  if (h.cores !== null && h.cores <= 2) { cap('medium', `${h.cores} processor cores`, false); seed = lower(seed, 'low'); }
+  else if (h.cores !== null && h.cores <= 4) cap('normal', `${h.cores} processor cores`);
+  if (h.memoryGb !== null && h.memoryGb <= 2) { cap('medium', `${h.memoryGb} GB memory`, false); seed = lower(seed, 'low'); }
+  else if (h.memoryGb !== null && h.memoryGb <= 4) { cap('normal', `${h.memoryGb} GB memory`, false); seed = lower(seed, 'medium'); }
+  if (h.maxTexture != null && h.maxTexture < 4096) cap('medium', 'small texture limit');
+  else if (h.maxTexture != null && h.maxTexture < 8192) cap('normal', 'texture limit under 8192');
+  if (h.maxSamples != null && h.maxSamples < 4) cap('normal', 'no 4x multisampling');
+  if (h.floatTargets === false) cap('normal', 'no half-float render target (no glow on High)');
+  if (h.lowBattery) cap('normal', 'battery nearly flat');
+  // Whatever the ceiling ended up as, the seed never starts above it.
+  seed = lower(seed, ceiling);
+  return { seed, ceiling, gpu, load, notes };
+}
+
+/** The tier to start on: the hardware's verdict (see `rateHardware`). Measurement and the settings put it right if it is off. */
+export const seedTier = (h: Hints): Tier => rateHardware(h).seed;
 
 /**
  * The tier after a warm-up measurement: the median time a frame took, in milliseconds, with the sim loaded and at rest.
@@ -110,6 +169,8 @@ export interface Watch {
   ceiling: Tier;
   /** Seconds since Auto last climbed a tier, or null; a drop soon after means the climb was too much. */
   sinceUp: number | null;
+  /** Whole seconds in a row under `TRIAL_FPS` while a newly won tier is on trial. */
+  trialSlow: number;
 }
 
 /** Seconds at the smallest resolution, still slow, before Auto drops a tier. */
@@ -126,16 +187,23 @@ export const MAX_HOLD = 60;
 export const FLUTTER_SECONDS = 30;
 /** Frames a second that count as comfortable for trying a richer tier (a 60 Hz screen gives 60). */
 export const COMFORT_FPS = 55;
-/** Steady seconds, at full resolution and comfortable, before Auto tries one tier richer: three minutes. */
-export const CLIMB_SECONDS = 180;
+/**
+ * Steady seconds, at full resolution and comfortable, before Auto tries one tier richer. Ten, because the warm-up and the
+ * few settling seconds come first, and a machine with headroom should be on its best tier within about 20 seconds of play.
+ */
+export const CLIMB_SECONDS = 10;
+/** A newly won tier is on trial for this many seconds: if it gives under `TRIAL_FPS` for `TRIAL_SLOW` seconds in a row it is given up at once, without waiting for the resolution floor. */
+export const TRIAL_SECONDS = 40;
+export const TRIAL_FPS = 40;
+export const TRIAL_SLOW = 5;
 /** A tier dropped this soon after a climb means the climb failed, and it is not tried again this visit. */
 export const FAIL_SECONDS = 240;
 
 export const fresh = (tier: Tier, ceiling: Tier = tier): Watch =>
-  ({ tier, scale: 1, floorSeconds: 0, slowSeconds: 0, fastSeconds: 0, holdUp: RISE_SECONDS, sinceRise: null, calmSeconds: 0, ceiling, sinceUp: null });
+  ({ tier, scale: 1, floorSeconds: 0, slowSeconds: 0, fastSeconds: 0, holdUp: RISE_SECONDS, sinceRise: null, calmSeconds: 0, ceiling, sinceUp: null, trialSlow: 0 });
 
 /** The watch after a stretch that was not steady (loading, paused, a hidden tab): the runs of seconds start over. */
-export const interrupted = (w: Watch): Watch => ({ ...w, floorSeconds: 0, slowSeconds: 0, fastSeconds: 0, calmSeconds: 0 });
+export const interrupted = (w: Watch): Watch => ({ ...w, floorSeconds: 0, slowSeconds: 0, fastSeconds: 0, calmSeconds: 0, trialSlow: 0 });
 
 /**
  * One steady second of play at `fps`. Resolution sheds first, and comes back (after a few comfortable seconds) when the
@@ -164,7 +232,13 @@ export function watch(w: Watch, fps: number, auto: boolean): { next: Watch; chan
   if (scale >= 1 && fastSeconds >= 2 * MAX_HOLD) holdUp = RISE_SECONDS;
   // One dip to the low fifties does not undo minutes of calm; a real slowdown does.
   const calmSeconds = scale < 1 || fps < COMFORT_FPS - 10 ? 0 : fps >= COMFORT_FPS ? w.calmSeconds + 1 : w.calmSeconds;
-  const base: Watch = { ...w, scale, floorSeconds, slowSeconds, fastSeconds, holdUp, sinceRise, sinceUp, calmSeconds };
+  // A tier just won must hold a playable rate; if it does not, it goes back at once and is not tried again this visit.
+  const trial = w.sinceUp !== null && w.sinceUp < TRIAL_SECONDS;
+  const trialSlow = trial && fps < TRIAL_FPS ? w.trialSlow + 1 : 0;
+  const base: Watch = { ...w, scale, floorSeconds, slowSeconds, fastSeconds, holdUp, sinceRise, sinceUp, calmSeconds, trialSlow };
+  if (auto && trialSlow >= TRIAL_SLOW && w.tier !== 'low') {
+    return { next: { ...fresh(below(w.tier), below(w.tier)), holdUp }, change: 'tier' };
+  }
   if (auto && floorSeconds >= FLOOR_SECONDS && w.tier !== 'low') {
     // A tier that was only just won and cannot be kept is not tried again this visit.
     const failed = w.sinceUp !== null && w.sinceUp < FAIL_SECONDS;
@@ -186,29 +260,77 @@ export function slowAdvice(w: Watch, choice: Choice): string {
   return ' · slow? Try Auto or Low graphics';
 }
 
-/** What the page remembers between visits, so that a step-down is not forgotten but is not permanent either. */
-export interface Remembered { tier: Tier; at: number; }
+/** What the page remembers between visits, so that a step-down is not forgotten but is not permanent either. `cap` is the richest tier Auto may try (lowered by a climb that failed). */
+export interface Remembered { tier: Tier; at: number; cap?: Tier; }
 
 /** Days a remembered Auto tier stays in force; after that the warm-up starts from the device's hints again. Short, so that one bad evening does not blur the sim for long. */
 export const REMEMBER_DAYS = 3;
 
-export function recall(raw: string | null, now: number): Tier | null {
+function recallAll(raw: string | null, now: number): Remembered | null {
   if (!raw) return null;
   try {
     const r = JSON.parse(raw) as Partial<Remembered>;
-    if (isTier(r.tier) && typeof r.at === 'number' && now - r.at >= 0 && now - r.at < REMEMBER_DAYS * 86400000) return r.tier;
+    if (isTier(r.tier) && typeof r.at === 'number' && now - r.at >= 0 && now - r.at < REMEMBER_DAYS * 86400000) return { tier: r.tier, at: r.at, cap: isTier(r.cap) ? r.cap : undefined };
   } catch { /* not ours */ }
   return null;
 }
 
-/** The tier Auto starts on: the lighter of the device's hints and what was remembered. */
-export const startTier = (hints: Hints, remembered: Tier | null): Tier => (remembered ? lower(seedTier(hints), remembered) : seedTier(hints));
+export const recall = (raw: string | null, now: number): Tier | null => recallAll(raw, now)?.tier ?? null;
+/** The richest tier a failed climb left Auto allowed to try, or null. */
+export const recallCap = (raw: string | null, now: number): Tier | null => recallAll(raw, now)?.cap ?? null;
 
-/** The richest tier Auto may reach on this device: what the hints allow, and no richer than what the canvas can draw (multisampling is fixed when the canvas is made). */
-export function ceilingFor(hints: Hints, canvasTier: Tier): Tier {
-  let top = seedTier(hints);
+/** What to store: the tier Auto is on now and the richest it may still try. */
+export const remembering = (tier: Tier, cap: Tier, now: number): string => JSON.stringify({ tier, at: now, cap });
+
+/**
+ * The tier Auto starts on. With nothing remembered, the hardware's verdict. With a memory (a step-down, or a climb that
+ * worked), that tier, but never above what the hardware allows.
+ */
+export function startTier(hints: Hints, remembered: Tier | null): Tier {
+  const r = rateHardware(hints);
+  return remembered ? lower(r.ceiling, remembered) : r.seed;
+}
+
+/**
+ * The richest tier Auto may reach on this device: what the hardware allows (`rateHardware`), no richer than what the
+ * canvas can draw (multisampling is fixed when the canvas is made), and no richer than a failed climb left it.
+ */
+export function ceilingFor(hints: Hints, canvasTier: Tier, cap: Tier | null = null): Tier {
+  let top = rateHardware(hints).ceiling;
   while (top !== canvasTier && DETAIL[top].msaa && !DETAIL[canvasTier].msaa) top = below(top);
-  return top;
+  return cap ? lower(top, cap) : top;
+}
+
+/**
+ * Whether the canvas should be made with multisampling (decided once, when the canvas is made): when the hardware could
+ * ever use a tier that has it, so that Auto can climb there, or when the player asked for such a tier. Not for a fixed Low.
+ */
+export function wantsMsaa(hints: Hints, choice: Choice): boolean {
+  if (choice === 'low') return false;
+  return DETAIL[rateHardware(hints).ceiling].msaa || (isTier(choice) && DETAIL[choice].msaa);
+}
+
+/** Can this tier draw with all its features here? High without a half-float picture to draw into has no glow or exposure. */
+export const highWorks = (hints: Hints): boolean => hints.floatTargets !== false && rateGpu(hints.gpu).kind !== 'software';
+
+/**
+ * What Auto tells the player: `Auto: High (NVIDIA GeForce RTX 3060, 1440p, 144 fps)`. `height` is the drawn picture's height in pixels, `fps` the last second's rate (0 before there is one).
+ */
+export function autoLabel(tier: Tier, gpuName: string | null, height: number, fps: number): string {
+  const parts = [gpuName ? cleanGpuName(gpuName) : 'graphics chip not reported', `${Math.round(height)}p`];
+  if (fps > 0) parts.push(`${fps} fps`);
+  return `Auto: ${NAMES[tier]} (${parts.join(', ')})`;
+}
+
+/** The reason Auto gives for where it started and how far it may go, for the tooltip. */
+export function explainAuto(hints: Hints, r: Rating, tier: Tier, canvasTier: Tier): string {
+  const bits = [`${r.gpu.name}${r.gpu.known ? '' : ' (not recognised, assumed middling)'}, power ${r.gpu.power}`];
+  if (hints.cores !== null) bits.push(`${hints.cores} cores`);
+  if (hints.memoryGb !== null) bits.push(`${hints.memoryGb} GB`);
+  bits.push(`window ${Math.round(hints.width ?? 0)}x${Math.round(hints.height ?? 0)} at ${hints.dpr ?? 1}x`);
+  const top = ceilingFor(hints, canvasTier);
+  const why = r.notes.length ? ` Held back by: ${r.notes.join('; ')}.` : '';
+  return `Auto chose ${NAMES[tier]} from this hardware: ${bits.join(', ')}. It started on ${NAMES[r.seed]}, may climb to ${NAMES[top]} while the frame rate stays high, and steps down if it does not.${why}`;
 }
 
 /**

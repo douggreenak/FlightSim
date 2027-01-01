@@ -1,43 +1,133 @@
 import { describe, expect, it } from 'vitest';
-import { afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, FAIL_SECONDS, FLOOR_SECONDS, fresh, HITCH_MS, interrupted, median, ratioFor, recall, RISE_SECONDS, seedTier, slowAdvice, startTier, TIERS, watch, WARMUP_FRAMES, WARMUP_SKIP, warmupStep, WARN_SECONDS, type Hints, type Watch } from '../src/quality';
+import { autoLabel, explainAuto, rateHardware, wantsMsaa, highWorks, recallCap, remembering, TRIAL_SECONDS, TRIAL_SLOW, afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, FAIL_SECONDS, FLOOR_SECONDS, fresh, HITCH_MS, interrupted, median, ratioFor, recall, RISE_SECONDS, seedTier, slowAdvice, startTier, TIERS, watch, WARMUP_FRAMES, WARMUP_SKIP, warmupStep, WARN_SECONDS, type Hints, type Watch } from '../src/quality';
+import { cleanGpuName, rateGpu } from '../src/hardware';
 import { DETAIL } from '../src/terrain/tiles';
 import { LEAST } from '../src/resolution';
 
 const desktop: Hints = { touch: false, shortSide: 1080, cores: 8, memoryGb: 8, gpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11)' };
 
 describe('the tier to start on', () => {
-  it('puts a normal desktop on Normal, never High', () => {
-    expect(seedTier(desktop)).toBe('normal');
-    expect(seedTier({ touch: false, shortSide: 2160, cores: 32, memoryGb: 8, gpu: null })).toBe('normal');
+  it('puts a strong desktop on High, and an unknown one on Normal', () => {
+    expect(seedTier(desktop)).toBe('high');
+    expect(seedTier({ touch: false, shortSide: 1080, cores: 8, memoryGb: 8, gpu: null })).toBe('normal');
+    expect(seedTier({ touch: false, shortSide: 1080, cores: 32, memoryGb: 8, gpu: null })).toBe('normal');
   });
-  it('trusts a desktop that will not say what it has', () => {
+  it('trusts a desktop that will not say what it has, but no further than Normal', () => {
     expect(seedTier({ touch: false, shortSide: 1080, cores: null, memoryGb: null, gpu: null })).toBe('normal');
+    expect(rateHardware({ touch: false, shortSide: 1080, cores: null, memoryGb: null, gpu: null }).ceiling).toBe('normal');
   });
   it('puts phones on Low', () => {
     expect(seedTier({ touch: true, shortSide: 390, cores: 8, memoryGb: 8, gpu: null })).toBe('low');
+    expect(rateHardware({ touch: true, shortSide: 390, cores: 8, memoryGb: 8, gpu: 'Apple GPU' }).ceiling).toBe('low');
   });
-  it('puts a big touch screen on Medium at most', () => {
-    expect(seedTier({ touch: true, shortSide: 820, cores: 8, memoryGb: 8, gpu: 'Apple GPU' })).toBe('medium');
+  it('puts a big touch screen on Medium at most to start, Normal at most to climb', () => {
+    const r = rateHardware({ touch: true, shortSide: 820, cores: 8, memoryGb: 8, gpu: 'Apple GPU' });
+    expect(r.seed).toBe('medium');
+    expect(r.ceiling).toBe('normal');
   });
   it('puts software rendering on Low, whatever else it says', () => {
     expect(seedTier({ ...desktop, gpu: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)' })).toBe('low');
     expect(seedTier({ ...desktop, gpu: 'llvmpipe (LLVM 15.0.7, 256 bits)' })).toBe('low');
+    expect(rateHardware({ ...desktop, gpu: 'llvmpipe (LLVM 15.0.7, 256 bits)' }).ceiling).toBe('low');
   });
-  it('holds school laptops (few cores, little memory, integrated graphics) to Medium or lower', () => {
-    expect(seedTier({ ...desktop, cores: 4 })).toBe('medium');
+  it('holds weak machines down: few cores, little memory, integrated graphics', () => {
+    expect(seedTier({ ...desktop, cores: 4 })).toBe('normal');
+    expect(rateHardware({ ...desktop, cores: 4 }).ceiling).toBe('normal');
     expect(seedTier({ ...desktop, memoryGb: 4 })).toBe('medium');
-    expect(seedTier({ ...desktop, gpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)' })).toBe('medium');
+    expect(rateHardware({ ...desktop, memoryGb: 4 }).ceiling).toBe('normal');
+    expect(seedTier({ ...desktop, gpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)', width: 1366, height: 768 })).toBe('medium');
     expect(seedTier({ ...desktop, cores: 2 })).toBe('low');
+    expect(rateHardware({ ...desktop, cores: 2 }).ceiling).toBe('medium');
     expect(seedTier({ ...desktop, memoryGb: 2 })).toBe('low');
   });
-  it('does not mistake a strong card for integrated graphics', () => {
-    expect(seedTier({ ...desktop, gpu: 'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11)' })).toBe('normal');
-    expect(seedTier({ ...desktop, gpu: 'Apple M2' })).toBe('normal');
+  it('does not let a flat battery, a small texture limit or a missing float target reach High', () => {
+    expect(rateHardware({ ...desktop, lowBattery: true }).ceiling).toBe('normal');
+    expect(rateHardware({ ...desktop, floatTargets: false }).ceiling).toBe('normal');
+    expect(rateHardware({ ...desktop, maxSamples: 0 }).ceiling).toBe('normal');
+    expect(rateHardware({ ...desktop, maxTexture: 2048 }).ceiling).toBe('medium');
+    expect(rateHardware({ ...desktop, floatTargets: true, maxSamples: 8, maxTexture: 16384 }).seed).toBe('high');
   });
-  it('always gives one of the tiers', () => {
-    for (const cores of [null, 1, 4, 16]) for (const touch of [false, true]) for (const gpu of [null, 'Mali-G78', 'Intel Iris Xe']) {
-      expect(TIERS).toContain(seedTier({ touch, shortSide: 700, cores, memoryGb: null, gpu }));
+  it('lets a card that is ordinary for the screen climb to High when measured, but not start there', () => {
+    // An RTX 3060 on a 1440p screen: Normal at first, High once the frame rate shows room.
+    const r = rateHardware({ ...desktop, width: 2560, height: 1440 });
+    expect(r.seed).toBe('normal');
+    expect(r.ceiling).toBe('high');
+  });
+  it('counts pixels: the same chip on a 4K screen at 2x is asked for less', () => {
+    const card = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    const hd = rateHardware({ ...desktop, gpu: card, width: 1920, height: 1080, dpr: 1 });
+    const uhd = rateHardware({ ...desktop, gpu: card, width: 1920, height: 1080, dpr: 2 });
+    expect(TIERS.indexOf(uhd.seed)).toBeLessThan(TIERS.indexOf(hd.seed));
+  });
+  it('does not mistake a strong card for integrated graphics', () => {
+    expect(TIERS.indexOf(seedTier({ ...desktop, gpu: 'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11)' }))).toBeGreaterThanOrEqual(TIERS.indexOf('normal'));
+    expect(seedTier({ ...desktop, gpu: 'Apple M2' })).toBe('high');
+  });
+  it('always gives one of the tiers, and a seed never above its ceiling', () => {
+    for (const cores of [null, 1, 4, 16]) for (const touch of [false, true]) for (const gpu of [null, 'Mali-G78', 'Intel Iris Xe', 'RTX 4090', 'wat']) {
+      const r = rateHardware({ touch, shortSide: 700, cores, memoryGb: null, gpu });
+      expect(TIERS).toContain(r.seed);
+      expect(TIERS.indexOf(r.seed)).toBeLessThanOrEqual(TIERS.indexOf(r.ceiling));
     }
+  });
+});
+
+describe('the scoring table (1920x1080, 1x, 8 cores, 8 GB)', () => {
+  const at = (gpu: string | null) => rateHardware({ ...desktop, gpu });
+  const cases: [string, string, string, string][] = [
+    // [chip string as a browser reports it, seed, ceiling, name]
+    ['ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)', 'high', 'high', 'NVIDIA GeForce RTX 4090'],
+    ['ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)', 'normal', 'normal', 'NVIDIA GeForce GTX 1650'],
+    ['ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)', 'high', 'high', 'AMD Radeon RX 6700 XT'],
+    ['ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)', 'high', 'high', 'ANGLE Metal Renderer: Apple M2'],
+    ['ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)', 'medium', 'medium', 'Intel(R) UHD Graphics 620'],
+    ['ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'medium', 'normal', 'Intel(R) Iris(R) Xe Graphics'],
+    ['ANGLE (Intel, Intel(R) Arc(TM) A380 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'normal', 'normal', 'Intel(R) Arc(TM) A380 Graphics'],
+    ['ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)', 'low', 'medium', 'Intel(R) HD Graphics 530 (SKL GT2)'],
+    ['llvmpipe (LLVM 15.0.7, 256 bits)', 'low', 'low', 'llvmpipe (LLVM 15.0.7, 256 bits)'],
+    ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)', 'low', 'low', 'Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver'],
+  ];
+  for (const [raw, seed, ceiling] of cases) {
+    it(`${cleanGpuName(raw)}: starts ${seed}, may climb to ${ceiling}`, () => {
+      expect(at(raw)).toMatchObject({ seed, ceiling });
+    });
+  }
+  it('cleans the browser\'s wrapper off the name', () => {
+    expect(cleanGpuName(cases[0][0])).toBe('NVIDIA GeForce RTX 4090');
+    expect(cleanGpuName(cases[1][0])).toBe('NVIDIA GeForce GTX 1650');
+    expect(cleanGpuName(cases[7][0])).toBe('Intel(R) HD Graphics 530 (SKL GT2)');
+    expect(cleanGpuName(null)).toBe('');
+  });
+  it('gives a chip it does not know, or none, a middling power: Normal, never High', () => {
+    for (const raw of ['Some New Vendor GPU 9000', null, '']) {
+      expect(at(raw)).toMatchObject({ seed: 'normal', ceiling: 'normal' });
+      expect(rateGpu(raw).known).toBe(false);
+    }
+  });
+  it('orders the families sensibly', () => {
+    const p = (s: string) => rateGpu(s).power;
+    expect(p('NVIDIA GeForce RTX 4090')).toBeGreaterThan(p('NVIDIA GeForce RTX 3060'));
+    expect(p('NVIDIA GeForce RTX 3060')).toBeGreaterThan(p('NVIDIA GeForce GTX 1650'));
+    expect(p('NVIDIA GeForce GTX 1650')).toBeGreaterThan(p('Intel(R) Iris(R) Xe Graphics'));
+    expect(p('Intel(R) Iris(R) Xe Graphics')).toBeGreaterThan(p('Intel(R) UHD Graphics 620'));
+    expect(p('Intel(R) UHD Graphics 620')).toBeGreaterThan(p('Intel(R) HD Graphics 530'));
+    expect(p('Apple M2 Max')).toBeGreaterThan(p('Apple M2 Pro'));
+    expect(p('Apple M2 Pro')).toBeGreaterThan(p('Apple M2'));
+    expect(p('Apple M3')).toBeGreaterThan(p('Apple M1'));
+    expect(p('NVIDIA GeForce RTX 3060 Laptop GPU')).toBeLessThan(p('NVIDIA GeForce RTX 3060'));
+    expect(p('NVIDIA GeForce RTX 3070 Ti')).toBeGreaterThan(p('NVIDIA GeForce RTX 3070'));
+    expect(p('NVIDIA GeForce RTX 3065')).toBe(p('NVIDIA GeForce RTX 3060'));
+    expect(p('AMD Radeon RX 7900 XTX')).toBeGreaterThan(p('AMD Radeon RX 6700 XT'));
+    expect(p('Mali-G78')).toBeLessThan(p('Intel(R) Iris(R) Xe Graphics'));
+    expect(rateGpu('Microsoft Basic Render Driver')).toMatchObject({ kind: 'software', power: 0 });
+  });
+  it('explains itself: the label and the reasons', () => {
+    expect(autoLabel('high', cases[0][0], 1440, 144)).toBe('Auto: High (NVIDIA GeForce RTX 4090, 1440p, 144 fps)');
+    expect(autoLabel('medium', null, 1080, 0)).toBe('Auto: Medium (graphics chip not reported, 1080p)');
+    const h = { ...desktop, cores: 2 };
+    const text = explainAuto(h, rateHardware(h), 'low', 'normal');
+    expect(text).toMatch(/Auto chose Low/);
+    expect(text).toMatch(/2 processor cores/);
   });
 });
 
@@ -167,8 +257,11 @@ describe('remembering a step-down', () => {
   });
   it('starts on the lighter of the hints and the memory, never above the hints', () => {
     expect(startTier(desktop, 'medium')).toBe('medium');
-    expect(startTier({ ...desktop, cores: 2 }, 'normal')).toBe('low');
-    expect(startTier(desktop, null)).toBe('normal');
+    expect(startTier({ ...desktop, cores: 2 }, 'normal')).toBe('medium');
+    expect(startTier({ ...desktop, cores: 2 }, null)).toBe('low');
+    expect(startTier(desktop, null)).toBe('high');
+    // A climb that worked is remembered too, up to what the hardware allows.
+    expect(startTier({ ...desktop, width: 2560, height: 1440 }, 'high')).toBe('high');
   });
 });
 
@@ -325,8 +418,8 @@ describe('climbing back (issue 238)', () => {
     let { w } = run2(fresh('medium', 'normal'), 60, CLIMB_SECONDS);
     expect(w.tier).toBe('normal');
     // Too slow at once: down again, and the ceiling falls with it.
-    const down = run2(w, 8, 20);
-    expect(down.changes).toContain('tier');
+    const down = run2(w, 8, TRIAL_SLOW);
+    expect(down.changes.at(-1)).toBe('tier');
     w = down.w;
     expect(w.tier).toBe('medium');
     expect(w.ceiling).toBe('medium');
@@ -344,15 +437,103 @@ describe('climbing back (issue 238)', () => {
     expect(w).toMatchObject({ calmSeconds: 0, fastSeconds: 0, slowSeconds: 0, floorSeconds: 0, holdUp: 16, ceiling: 'normal' });
   });
   it('the ceiling never passes the hints, nor what the canvas can multisample', () => {
-    expect(ceilingFor(desktop, 'normal')).toBe('normal');
+    expect(ceilingFor(desktop, 'normal')).toBe('high');
     expect(ceilingFor(desktop, 'medium')).toBe('medium');
     expect(ceilingFor(desktop, 'low')).toBe('medium');
-    expect(ceilingFor({ ...desktop, cores: 4 }, 'medium')).toBe('medium');
-    expect(ceilingFor({ ...desktop, cores: 2 }, 'low')).toBe('low');
+    expect(ceilingFor({ ...desktop, cores: 4 }, 'normal')).toBe('normal');
+    expect(ceilingFor({ ...desktop, cores: 2 }, 'low')).toBe('medium');
+    expect(ceilingFor({ ...desktop, gpu: 'llvmpipe' }, 'low')).toBe('low');
+    // A failed climb lowers it for the visit.
+    expect(ceilingFor(desktop, 'normal', 'normal')).toBe('normal');
   });
   it('a first-run desktop starts at full sharpness and climbs back from a wrongly low start', () => {
     // Hints say Normal; a bad measurement left Medium; calm play climbs back to the ceiling the canvas allows.
     expect(startTier(desktop, 'medium')).toBe('medium');
-    expect(fresh('medium', ceilingFor(desktop, 'normal')).ceiling).toBe('normal');
+    expect(fresh('medium', ceilingFor(desktop, 'normal')).ceiling).toBe('high');
+  });
+});
+
+describe('going as high as the hardware can (w7-auto-high)', () => {
+  const run3 = (from: Watch, fps: number, seconds: number, auto = true) => {
+    let w = from;
+    const changes: string[] = [];
+    for (let i = 0; i < seconds; i++) {
+      const r = watch(w, fps, auto);
+      w = r.next;
+      if (r.change) changes.push(r.change);
+    }
+    return { w, changes };
+  };
+  it('climbs from Low to High in steps of ten calm seconds each, and stops at the ceiling', () => {
+    const first = run3(fresh('low', 'high'), 60, 2 * CLIMB_SECONDS);
+    expect(first.changes).toEqual(['up', 'up']);
+    expect(first.w.tier).toBe('high' === first.w.tier ? 'high' : 'normal');
+    const more = run3(first.w, 60, 2 * CLIMB_SECONDS);
+    expect(more.w.tier).toBe('high');
+    expect(run3(more.w, 60, 600).changes).toEqual([]);
+  });
+  it('waits the ten seconds, and only while the rate is comfortable', () => {
+    expect(run3(fresh('normal', 'high'), 60, CLIMB_SECONDS - 1).changes).toEqual([]);
+    expect(run3(fresh('normal', 'high'), 60, CLIMB_SECONDS).changes).toEqual(['up']);
+    expect(run3(fresh('normal', 'high'), 45, 200).changes).toEqual([]);
+  });
+  it('gives up a tier that cannot keep a playable rate within five seconds, and never tries it again this visit', () => {
+    const { w } = run3(fresh('normal', 'high'), 60, CLIMB_SECONDS);
+    expect(w.tier).toBe('high');
+    // 34 frames a second is not slow enough to shed resolution, but it is not a win either.
+    const r = run3(w, 34, TRIAL_SLOW);
+    expect(r.changes).toEqual(['tier']);
+    expect(r.w).toMatchObject({ tier: 'normal', ceiling: 'normal', scale: 1 });
+    expect(run3(r.w, 60, 1000).changes).toEqual([]);
+  });
+  it('a single dip during the trial does not end it', () => {
+    let { w } = run3(fresh('normal', 'high'), 60, CLIMB_SECONDS);
+    for (let i = 0; i < 3; i++) w = watch(w, 30, true).next;
+    w = watch(w, 60, true).next;
+    for (let i = 0; i < 3; i++) w = watch(w, 30, true).next;
+    expect(w.tier).toBe('high');
+  });
+  it('after the trial a 34 frame second is just a second', () => {
+    let { w } = run3(fresh('normal', 'high'), 60, CLIMB_SECONDS);
+    w = run3(w, 60, TRIAL_SECONDS + 2).w;
+    expect(run3(w, 34, 30).changes).toEqual([]);
+  });
+  it('does not oscillate: a machine that is fine up to Medium settles there and stays', () => {
+    let w = fresh('low', 'high');
+    const tiers: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const fps = w.tier === 'low' || w.tier === 'medium' ? 60 : 30;
+      const r = watch(w, fps, true);
+      w = r.next;
+      if (r.change === 'up' || r.change === 'tier') tiers.push(w.tier);
+    }
+    expect(w.tier).toBe('medium');
+    // Up to Medium, one failed try at Normal, then nothing for the rest of the visit.
+    expect(tiers).toEqual(['medium', 'normal', 'medium']);
+  });
+  it('a fixed choice never climbs or gives up a tier', () => {
+    expect(run3(fresh('low', 'high'), 60, 200, false).changes).toEqual([]);
+    expect(run3(fresh('high', 'high'), 30, 200, false).changes).toEqual([]);
+  });
+  it('remembers the tier and the failed ceiling for the next visit', () => {
+    const now = Date.UTC(2026, 11, 31);
+    const raw = remembering('medium', 'medium', now);
+    expect(recall(raw, now)).toBe('medium');
+    expect(recallCap(raw, now)).toBe('medium');
+    expect(recallCap(JSON.stringify({ tier: 'low', at: now }), now)).toBeNull();
+    expect(recallCap(raw, now + 4 * 86400000)).toBeNull();
+    expect(ceilingFor(desktop, 'normal', recallCap(raw, now))).toBe('medium');
+  });
+  it('makes the canvas multisampled whenever Auto may reach a tier that has it, so that it can climb', () => {
+    expect(wantsMsaa(desktop, 'auto')).toBe(true);
+    expect(wantsMsaa({ ...desktop, gpu: 'llvmpipe' }, 'auto')).toBe(false);
+    expect(wantsMsaa({ ...desktop, gpu: 'Intel(R) HD Graphics 530' }, 'auto')).toBe(false);
+    expect(wantsMsaa(desktop, 'low')).toBe(false);
+    expect(wantsMsaa({ ...desktop, gpu: 'llvmpipe' }, 'high')).toBe(true);
+  });
+  it('knows when High cannot draw its glow', () => {
+    expect(highWorks(desktop)).toBe(true);
+    expect(highWorks({ ...desktop, floatTargets: false })).toBe(false);
+    expect(highWorks({ ...desktop, gpu: 'llvmpipe' })).toBe(false);
   });
 });

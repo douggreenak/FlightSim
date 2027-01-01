@@ -8,20 +8,76 @@ export function deviceHints(): Hints {
     shortSide: Math.min(screen.width || innerWidth, screen.height || innerHeight),
     cores: nav.hardwareConcurrency || null,
     memoryGb: nav.deviceMemory ?? null,
-    gpu: graphicsChip(),
+    width: innerWidth || screen.width,
+    height: innerHeight || screen.height,
+    dpr: devicePixelRatio || 1,
+    ...probeGraphics(),
   };
 }
 
-/** The graphics chip's name, from a throwaway context that is let go straight away. Safari and Firefox may hide it. */
-function graphicsChip(): string | null {
+/**
+ * Asks a throwaway context, let go straight away, what the graphics chip is called and what it can do: the biggest
+ * texture, the most multisampling, the most anisotropic filtering, and whether a half-float picture can be drawn into
+ * (tested by making one, not just by looking at the extension list). Safari and Firefox may hide the chip's name.
+ */
+function probeGraphics(): Pick<Hints, 'gpu' | 'maxTexture' | 'maxSamples' | 'maxAniso' | 'floatTargets'> {
+  const none = { gpu: null, maxTexture: null, maxSamples: null, maxAniso: null, floatTargets: null };
   try {
-    const gl = document.createElement('canvas').getContext('webgl');
-    if (!gl) return null;
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) {
+      // WebGL 1 only: the sim cannot draw High (no multisampled half-float picture) and the name is all there is to go on.
+      const old = canvas.getContext('webgl') as WebGLRenderingContext | null;
+      if (!old) return none;
+      const info = old.getExtension('WEBGL_debug_renderer_info');
+      const name = info ? String(old.getParameter(info.UNMASKED_RENDERER_WEBGL)) : null;
+      old.getExtension('WEBGL_lose_context')?.loseContext();
+      return { ...none, gpu: name || null, floatTargets: false };
+    }
     const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : null;
+    const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || null : null;
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    const out = {
+      gpu,
+      maxTexture: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || null,
+      maxSamples: Number(gl.getParameter(gl.MAX_SAMPLES)),
+      maxAniso: aniso ? Number(gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || null : null,
+      floatTargets: halfFloatTarget(gl),
+    };
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return name || null;
+    return out;
   } catch {
-    return null;
+    return none;
+  }
+}
+
+/** Makes a small RGBA16F picture and a framebuffer for it: true when the browser calls it complete. */
+function halfFloatTarget(gl: WebGL2RenderingContext): boolean {
+  try {
+    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
+    const texture = gl.createTexture(), buffer = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(buffer);
+    gl.deleteTexture(texture);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** True when the computer runs on a battery that is under a quarter full and not charging. Gives up after a moment (the call is missing in Firefox and Safari). */
+export async function lowBattery(): Promise<boolean> {
+  try {
+    const get = (navigator as Navigator & { getBattery?: () => Promise<{ charging: boolean; level: number }> }).getBattery;
+    if (!get) return false;
+    const b = await Promise.race([get.call(navigator), new Promise<null>(done => setTimeout(() => done(null), 200))]);
+    return !!b && !b.charging && b.level < 0.25;
+  } catch {
+    return false;
   }
 }
