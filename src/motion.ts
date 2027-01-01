@@ -1,5 +1,6 @@
 import type { Values } from './rig';
 import { spoilerAngles } from './sim/spoilers';
+import { fanDrawnRpm } from './sim/engineSpeed';
 
 /** Everything that moves on the drawn aircraft. */
 import type { LampName } from './sim/systems737';
@@ -19,6 +20,8 @@ export interface Motion {
   flex: number;
   /** Propeller RPM, or fan speed as N1 percent. */
   rpm: number;
+  /** The 737's fan speed of each engine, N1 percent (each fan turns at its own speed); `rpm` stands for both when absent. */
+  n1s?: readonly number[];
   /** Fuel aboard in pounds, and the local time of day in hours, for the Cessna's small gauges. */
   fuelLbs: number; clock: number;
   /** The master caution light, which lights with a caution on the engine display. */
@@ -86,7 +89,8 @@ export function jetValues(m: Motion): Values {
   for (let i = 0; i < 3; i++) values[`gear/gear[${i}]/position-norm`] = m.gear;
   for (let i = 0; i < 2; i++) {
     values[`controls/engines/engine[${i}]/throttle`] = m.throttle;
-    values[`engines/engine[${i}]/n1`] = m.rpm;
+    // The model turns each fan by 5 rpm for each unit of this property, in its own direction: give it the drawn speed over 5.
+    values[`engines/engine[${i}]/n1`] = fanDrawnRpm(m.n1s?.[i] ?? m.rpm) / 5;
     values[`engines/engine[${i}]/reverser-pos-norm`] = m.reverser;
   }
   const { left, right } = spoilerAngles({ wheel: m.aileron, brake: m.speedbrake, ground: m.groundSpoilers });

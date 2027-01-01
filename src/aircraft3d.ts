@@ -18,6 +18,7 @@ import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
 import { backlightAt, cabinLight, deck, shadeCabin } from './cabinShade';
 import { buildDecor } from './jetDecor';
+import { propAngle, propLook } from './sim/engineSpeed';
 import { fitSize, TEXTURE_CAP, textureBytes } from './textureBudget';
 
 export type AircraftId = 'c172' | 'b738max';
@@ -1103,7 +1104,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
-      spin += (m.rpm / 60) * Math.PI * 2 * m.dt;
+      spin = propAngle(spin, m.rpm, m.dt);
       for (const { type, lamp } of markerLamps) lamp.visible = m.marker === type;
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
@@ -1114,13 +1115,17 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       // The Cessna's tail lamp is on the rudder, and swings with it.
       pose(swung, rudder, values);
       lights.stern.position.copy(home).applyMatrix4(swung);
-      model.turn('propeller', spin % (Math.PI * 2));
-      model.turn('disc', spin % (Math.PI * 2));
-      // Blades blur into a disc once the engine is running.
-      const fast = m.rpm > 450;
+      // The Lycoming turns clockwise as the pilot sees it; the model's axis points at the pilot, so a positive turn is anticlockwise.
+      model.turn('propeller', -spin);
+      model.turn('disc', -spin);
+      // Slow blades are drawn as blades; the faster they go, the more they blur into a disc.
+      const look = propLook(m.rpm);
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
-      if (blades) blades.node.visible = !fast;
-      if (disc) disc.node.visible = fast;
+      if (blades) blades.node.visible = look.blades;
+      if (disc) {
+        disc.node.visible = look.disc > 0.01;
+        disc.node.traverse(o => { if (o instanceof THREE.Mesh && o.userData.discOpacity) (o.material as THREE.MeshStandardMaterial).opacity = o.userData.discOpacity * look.disc; });
+      }
     },
     instruments(canvas, figures) {
       windows.forEach((show, i) => show(figures[i] ?? ''));
@@ -1195,7 +1200,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: model === b ? 0.09 : 0.12, alphaTest: 0 });
+        o.userData.discOpacity = model === b ? 0.09 : 0.12;
+        o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: o.userData.discOpacity, alphaTest: 0 });
         o.castShadow = false;
       });
     }

@@ -1,3 +1,5 @@
+import { engineVoices } from './sim/engineSpeed';
+
 export interface Noises {
   /** Engine speed: RPM for the propeller, N1 percent for the jets. */
   rpm: number; jet: boolean; kts: number; aglFt: number; flaps: number; stalling: boolean; quiet: boolean;
@@ -81,17 +83,16 @@ export function createSound() {
     if (!audio || !parts) return;
     const set = (param: AudioParam, value: number) => param.setTargetAtTime(value, audio!.currentTime, 0.08);
     set(parts.out.gain, n.quiet ? 0 : 0.5);
-    const power = n.jet ? n.rpm / 100 : n.rpm / 2700;
-    // Four cylinders fire twice a turn; a two-blade propeller beats at the same rate.
-    set(parts.firing.frequency, Math.max(8, n.rpm / 30));
-    set(parts.beat.frequency, Math.max(8, n.rpm / 30) * 0.5);
-    set(parts.engine.filter.frequency, 200 + power * 700);
-    set(parts.engine.gain, n.jet ? 0 : 0.08 + power * 0.14);
-    set(parts.prop.gain, n.jet ? 0 : power * 0.12);
-    set(parts.whine.frequency, 300 + power * 2600);
-    set(parts.fan.gain, n.jet ? 0.004 + power * power * 0.025 : 0);
-    set(parts.roar.filter.frequency, n.jet ? 250 + power * 600 : 300);
-    set(parts.roar.gain, n.jet ? 0.15 + power * 0.9 : power * 0.5);
+    const v = engineVoices(n);
+    set(parts.firing.frequency, Math.max(8, v.firingHz));
+    set(parts.beat.frequency, Math.max(8, v.firingHz) * 0.5);
+    set(parts.engine.filter.frequency, v.filterHz || 200);
+    set(parts.engine.gain, v.engine);
+    set(parts.prop.gain, v.prop);
+    set(parts.whine.frequency, v.whineHz || 300);
+    set(parts.fan.gain, v.whine);
+    set(parts.roar.filter.frequency, v.roarHz);
+    set(parts.roar.gain, v.roar);
     set(parts.wind.gain, Math.min(1.2, (n.kts / (n.jet ? 320 : 150)) ** 2 * (1 + n.flaps * 0.6)));
     set(parts.stall.gain, n.stalling && !n.jet ? 0.09 : 0);
     set(parts.shaker, n.stalling && n.jet ? 0.16 : 0);

@@ -18,10 +18,18 @@
   <bleed>           0.04 </bleed>
   <idlen1>         22.0 </idlen1>
   <idlen2>         58.5 </idlen2>
-  <maxn1>         100.0 </maxn1>
+  <maxn1>          95.5 </maxn1>
   <maxn2>         100.0 </maxn2>
   <augmented>         0 </augmented>
   <injected>          0 </injected>
+
+  <!--
+    Fan speed N1 is a readout here: JSBSim takes thrust from core speed N2 alone, so these change only what the
+    dial shows and how the drawn fan turns. A LEAP-1B28 takes off at about 95% N1 (100% is 3856 rpm) and reaches
+    it in 8 or 9 seconds from ground idle, a second or two behind the core; it runs down to idle in about 7.
+  -->
+  <function name="N1SpoolUp"><value>8</value></function>
+  <function name="N1SpoolDown"><value>10.5</value></function>
 
   <function name="IdleThrust">
    <table>

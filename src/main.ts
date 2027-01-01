@@ -1319,7 +1319,7 @@ async function main() {
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
       flex: wingFlex(s.load, s.onGround, s.ias),
       fuelLbs: s.fuelLbs, clock: (filmHour ?? +$<HTMLSelectElement>('hour').value) + 0.17,
-      gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm,
+      gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, n1s: aircraft.jet ? s.engines.map(e => e.n1) : undefined,
       master: aircraft.jet && !wreck && !!sys?.power.lamps && masterCaution(allMessages(s, sysMessages)),
       powered: sys ? sys.power.lamps : true,
       lamps: sys ? LAMPS.filter(n => sys!.lamps(n)) : [],
@@ -1354,7 +1354,7 @@ async function main() {
     scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), ...link.pose },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);
     sound({
-      jet: aircraft.jet, rpm: shown?.m.rpm ?? (aircraft.jet ? s.n1 : s.rpm), kts: shown?.p.groundKts ?? s.ias, aglFt: shown?.p.aglFt ?? s.aglFt,
+      jet: aircraft.jet, rpm: shown?.m.rpm ?? (aircraft.jet ? s.engines.reduce((sum, e) => sum + e.n1, 0) / Math.max(1, s.engines.length) : s.rpm), kts: shown?.p.groundKts ?? s.ias, aglFt: shown?.p.aglFt ?? s.aglFt,
       flaps: shown?.m.flaps ?? s.flapsNorm, gear: shown?.m.gear ?? s.gearPos, onGround: shown?.p.onGround ?? s.onGround,
       stalling: !replay && s.aglFt > 5 && s.ias > 25 && s.alphaDeg > (aircraft.jet ? 12 : 13),
       quiet: (replay ? !replay.playing : paused || !!wreck) || !$<HTMLInputElement>('sounds').checked,

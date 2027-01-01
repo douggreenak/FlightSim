@@ -3,6 +3,7 @@ import { JSBSimSdk } from '@0x62/jsbsim-wasm';
 import { AIRCRAFT, type Aircraft } from './aircraft';
 import { crashReason, type Impact } from './crash';
 import { egtC } from './egt';
+import { windmillRpm } from './engineSpeed';
 import { trackOf } from './instruments';
 import { createGusts, type Roughness } from './air';
 
@@ -163,7 +164,12 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (aircraft.jet) lifting = groundSpoilers(lifting, onGround(), c.throttle, get('velocities/vg-fps') / 1.68781);
     set('fcs/speedbrake-cmd-norm', lifting ? 1 : c.speedbrake);
     if (aircraft.jet) set('fcs/spoiler-cmd-norm', lifting ? 1 : 0);
-    if (!aircraft.jet) set('fcs/mixture-cmd-norm', c.mixture);
+    if (!aircraft.jet) {
+      set('fcs/mixture-cmd-norm', c.mixture);
+      // Enriching the mixture of a stopped engine cranks it: the starter runs until it fires (JSBSim fires it at about 450 rpm).
+      set('propulsion/magneto_cmd', 3);
+      set('propulsion/starter_cmd', c.mixture > 0.25 && get('propulsion/total-fuel-lbs') > 1 && get('propulsion/engine/propeller-rpm') < 500 ? 1 : 0);
+    }
     set('fcs/flap-cmd-norm', c.flaps);
     set('fcs/pitch-trim-cmd-norm', c.trim);
     if (c.brake > 0.5) tapped = true;
@@ -289,7 +295,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     /** The way the aircraft is moving over the ground, degrees true: the heading, plus the drift of the wind. */
     trackTrue: trackOf(get('velocities/v-east-fps'), get('velocities/v-north-fps'), get('attitude/psi-deg')),
     vsFpm: get('velocities/h-dot-fps') * 60,
-    rpm: aircraft.jet ? 0 : get('propulsion/engine/propeller-rpm'),
+    rpm: aircraft.jet ? 0 : Math.max(get('propulsion/engine/propeller-rpm'), windmillRpm(get('velocities/vc-kts'))),
     n1: aircraft.jet ? get('propulsion/engine[0]/n1') : 0,
     engines: aircraft.jet ? [0, 1].map(i => {
       const n2 = get(`propulsion/engine[${i}]/n2`), pps = get(`propulsion/engine[${i}]/fuel-flow-rate-pps`);
