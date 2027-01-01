@@ -227,7 +227,9 @@ describe('entering and leaving cloud', () => {
     expect(sheetShown(0, 0)).toBe(0);
     expect(sheetShown(-1000, 0)).toBe(1);
     expect(sheetShown(500, 1)).toBe(0);
-    for (let m = 0; m < 200; m += 1) expect(Math.abs(sheetShown(m + 1, 0.2) - sheetShown(m, 0.2))).toBeLessThan(0.05);
+    for (let m = 0; m < 200; m += 0.25) expect(Math.abs(sheetShown(m + 0.25, 0.2) - sheetShown(m, 0.2))).toBeLessThan(0.05);
+    // A deck 20 m below the aircraft is plainly there (the tops of a cloud are soft only over the last few metres).
+    expect(sheetShown(20, 0.2)).toBe(1);
     for (let t = 0; t < 1; t += 0.01) expect(Math.abs(sheetShown(300, t + 0.01) - sheetShown(300, t))).toBeLessThan(0.05);
   });
 });

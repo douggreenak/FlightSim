@@ -126,11 +126,11 @@ export function underCloud(cloud: Cloud | null, altFt: number): number {
 
 /**
  * How much of a cloud sheet (the ceiling seen from below, the tops seen from above) is drawn, 0 to 1, for an aircraft `metres` from
- * its plane with the murk at `thick` (0 to 1): the sheet melts away over the last forty metres to it (the tops of a cloud are soft, not a floor), and is gone where the murk is full,
+ * its plane with the murk at `thick` (0 to 1): the sheet melts away over the last fifteen metres to it (the tops of a cloud are soft, not a floor, but a few metres above them the deck is plainly there), and is gone where the murk is full,
  * so that it neither stands as a wall in front of the windscreen nor vanishes in one frame as the aircraft enters.
  */
 export function sheetShown(metres: number, thick: number): number {
-  return smooth((Math.abs(metres) - 2) / 40) * (1 - smooth((thick - 0.35) / 0.65));
+  return smooth((Math.abs(metres) - 1) / 14) * (1 - smooth((thick - 0.35) / 0.65));
 }
 
 /** Visibility left when flying through a cloud layer, fading in over its edges. */
