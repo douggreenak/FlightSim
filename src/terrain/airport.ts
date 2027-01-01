@@ -99,12 +99,13 @@ export function asphalt() {
   c.width = c.height = size;
   const g = c.getContext('2d')!;
   const image = g.createImageData(size, size);
-  const stone = noiseField(size, 128, 9), stain = noiseField(size, 4, 23), grit = noiseField(size, 256, 71);
+  // Aggregate, not boulders: the stone noise starts at 9 cm and the grit is single pixels (4.7 cm), with a soft stain under them.
+  const stone = noiseField(size, 256, 9), stain = noiseField(size, 4, 23), grit = noiseField(size, 512, 71);
   let spark = 3;
   for (let i = 0; i < size * size; i++) {
     // Coarse patches, then aggregate, then the grain of the stones themselves.
     spark = (spark * 16807) % 2147483647;
-    const v = 74 + (stone[i] - 0.5) * 26 + (stain[i] - 0.5) * 14 + (grit[i] - 0.5) * 22 + (spark / 2147483647 - 0.5) * 12;
+    const v = 74 + (stone[i] - 0.5) * 20 + (stain[i] - 0.5) * 16 + (grit[i] - 0.5) * 14 + (spark / 2147483647 - 0.5) * 10;
     image.data.set([v, v + 1, v + 4, 255], i * 4);
   }
   g.putImageData(image, 0, 0);
