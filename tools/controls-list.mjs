@@ -349,8 +349,9 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     for (let i = starts.length - 1; i >= 0; i--) {
       await enter('#start', i);
       await sleep(1500);
-      const s = await until(x => x.alt > 0 && !x.wreck, 30000);
       const air = /In the air|approach|Sightseeing/.test(starts[i]);
+      // A ground start waits (briefly) for the ground under it to load, so the state still shows the last start for a while on a slow runner.
+      const s = await until(x => x.alt > 0 && !x.wreck && x.parked === !air, 30000);
       check(`start "${starts[i]}"`, !s.wreck && s.parked === !air, { parked: s.parked, alt: Math.round(s.alt), wreck: s.wreck });
     }
     await enter('#start', 1);
