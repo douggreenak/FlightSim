@@ -232,6 +232,8 @@ export interface Reflecting { lift: number; gain?: number; colour?: string }
 const STREAK_VERTEX = /* glsl */ `
   attribute vec3 aAt;
   attribute vec3 aTint;
+  attribute vec3 aBack;
+  attribute vec3 aAim;
   uniform float aLift, aGain, reach, maxDist;
   varying vec2 vLobe;
   varying vec3 vWorld, vLamp, vTint;
@@ -247,7 +249,8 @@ const STREAK_VERTEX = /* glsl */ `
     float d = max(length(toEye.xz), 0.5);
     float e = max(toEye.y, 0.25);
     float far = length(vec2(d, e));
-    vTint = aTint;
+    // Lamps that show another colour each way (runway edge and centreline lamps, threshold lamps) mirror the colour the eye sees.
+    vTint = dot(aAim, aAim) > 0.01 && dot(aAim, toEye) < 0.0 ? aBack : aTint;
     vLobe = position.xy;
     if (far > maxDist) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vec2 u = toEye.xz / d;
@@ -357,6 +360,11 @@ export function createStreaks(air: Atmosphere, reach: { value: number }) {
       for (let i = 0; i < count; i++) tint.set([c.r, c.g, c.b], i * 3);
       geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 3));
     }
+    const back = points.geometry.getAttribute('colourBack') as THREE.BufferAttribute | undefined;
+    const aim = points.geometry.getAttribute('aim') as THREE.BufferAttribute | undefined;
+    const plain = (a: THREE.BufferAttribute | undefined) => !!a && a.itemSize === 3 && a.array instanceof Float32Array && a.count === count;
+    geometry.setAttribute('aBack', new THREE.InstancedBufferAttribute(plain(back) ? back!.array as Float32Array : (geometry.getAttribute('aTint') as THREE.BufferAttribute).array as Float32Array, 3));
+    geometry.setAttribute('aAim', new THREE.InstancedBufferAttribute(plain(aim) ? aim!.array as Float32Array : new Float32Array(count * 3), 3));
     geometry.instanceCount = count;
     const material = new THREE.ShaderMaterial({
       uniforms: { ...shared, aLift: { value: tag.lift }, aGain: { value: tag.gain ?? 1 } },
