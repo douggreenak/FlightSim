@@ -26,9 +26,9 @@ describe('737 fan speed', () => {
     for (let n = 0; n < 104; n += 0.5) expect(fanDrawnRpm(n + 0.5)).toBeGreaterThanOrEqual(fanDrawnRpm(n));
     const idle = fanDrawnRpm(22), takeoff = fanDrawnRpm(95.5);
     expect(idle).toBeGreaterThan(60);
-    expect(takeoff).toBeGreaterThan(idle * 1.8);
-    // Under half the gap between two of the 18 blades (10 degrees) a picture: 1000 deg/s = 167 rpm is the limit at 60 Hz for the blades; the 1-fold swirl tolerates more.
-    expect((takeoff * 6) / 60).toBeLessThan(20);
+    expect(takeoff).toBeGreaterThan(idle * 1.3);
+    // Under half the gap between two of the 18 blades (20 degrees apart, so 10 degrees) a picture at 60 Hz, at every N1 to beyond the limit.
+    for (let n = 0; n <= 110; n += 0.5) expect((fanDrawnRpm(n) * 6) / 60).toBeLessThanOrEqual(10);
   });
   it('gives each engine its own fan speed in the drawn model', () => {
     const m = { aileron: 0, elevator: 0, rudder: 0, flaps: 0, flapLever: 0, speedbrake: 0, groundSpoilers: 0, speedbrakeLever: 0, gearLever: 1, gear: 1, throttle: 0, mixture: 0, trim: 0, reverser: 0, flex: 0, rpm: 22, fuelLbs: 0, clock: 12, dt: 0, n1s: [22, 0] } as Motion;

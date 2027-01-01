@@ -1196,11 +1196,11 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     domeLight = fittings.domeLight;
     cockpit.add(seatBelts(kit), windscreenFrame(kit), fittings.group, labelSheet(kit, CESSNA_LABELS).group, lettering.group);
     pedalFittings(kit, ['anim31', 'anim32'].flatMap(n => { const node = b.parts.get(n)?.node; return node ? [node] : []; }));
-    // The spinning blades are only a faint blur.
+    // The spinning blades are a translucent blur: clearly a disc, with the background seen through it.
     for (const model of [a, b]) {
       model.parts.get('disc')?.node.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.userData.discOpacity = model === b ? 0.09 : 0.12;
+        o.userData.discOpacity = model === b ? 0.5 : 0.6;
         o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: o.userData.discOpacity, alphaTest: 0 });
         o.castShadow = false;
       });

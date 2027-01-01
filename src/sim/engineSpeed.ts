@@ -28,18 +28,22 @@ const smooth = (a: number, b: number, x: number) => {
 /** Fan speed in rpm from N1 in percent. */
 export const fanRpm = (n1: number) => (Math.max(0, n1) / 100) * FAN_RPM_AT_100;
 
+/** The fan's blades are 20 degrees apart (18 of them); drawn, a picture must turn it by well under half of that. */
+export const FAN_DRAWN_MAX_RPM = 90;
+
 /**
  * The speed at which the fan is drawn turning, rpm. A screen shows 60 pictures a second: the real 850 rpm at idle
  * is a turn every four pictures, so the blades would seem to stand still or run backwards, and at take-off
  * (3700 rpm) it is a jumble. Up to 60 rpm the fan is drawn at its true speed (a windmilling fan); above that it
- * speeds up at a gentler rate, so that idle turns visibly slowly (about 90 rpm, 9 degrees a picture) and
- * take-off is fast (about 190 rpm) without being faster than half a blade gap a picture.
+ * speeds up gently to 90 rpm at take-off N1. 90 rpm is 9 degrees a picture at 60 Hz, under half of the 20 degree
+ * gap between two blades (the limit of 100 rpm), so the blades always seem to turn the right way; idle is about
+ * 66 rpm, a little slower.
  */
 export function fanDrawnRpm(n1: number) {
   const n = Math.max(0, n1);
   if (fanRpm(n) <= 60) return fanRpm(n);
   const knee = (60 / FAN_RPM_AT_100) * 100;
-  return 60 + 1.4 * (n - knee);
+  return Math.min(FAN_DRAWN_MAX_RPM, 60 + (FAN_DRAWN_MAX_RPM - 60) * ((n - knee) / (N1_TAKEOFF - knee)));
 }
 
 /** Blade passing frequency of the fan in Hz: the tone of the fan's whine. 18 blades at 64 turns a second is the take-off buzz. */
