@@ -222,7 +222,7 @@ export function dropInside(source: THREE.BufferGeometry, boxes: THREE.Box3[]): T
  * surface to light, so they only draw as black or sparkling dotted lines across a carpet or a panel.
  * `minLength` and `maxWidth` are in the model's metres.
  */
-export function dropSlivers(source: THREE.BufferGeometry, minLength = 0.08, maxWidth = 0.0015): THREE.BufferGeometry {
+export function dropSlivers(source: THREE.BufferGeometry, minLength = 0.08, maxWidth = 0.0015, where?: (centre: THREE.Vector3) => boolean): THREE.BufferGeometry {
   const index = source.index, at = source.getAttribute('position');
   const triangles = index ? index.count / 3 : at.count / 3;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
@@ -235,7 +235,7 @@ export function dropSlivers(source: THREE.BufferGeometry, minLength = 0.08, maxW
     const longest = Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a));
     const area = ab.subVectors(b, a).cross(ac.subVectors(c, a)).length() / 2;
     // The width is the height over the longest side: twice the area over that side.
-    if (longest > minLength && (2 * area) / longest < maxWidth) continue;
+    if (longest > minLength && (2 * area) / longest < maxWidth && (!where || where(ab.copy(a).add(b).add(c).multiplyScalar(1 / 3)))) continue;
     keep.push(corner(0), corner(1), corner(2));
   }
   if (keep.length === triangles * 3) return source;

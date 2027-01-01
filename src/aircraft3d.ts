@@ -548,6 +548,9 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       let node: THREE.Object3D = o;
       while (node.parent && node.parent !== gltf.scene) node = node.parent;
       if (paint.slivers?.includes(number)) o.geometry = dropSlivers(o.geometry, 0.08, 0.0015);
+      // The floor's fan of long triangles also has slivers a few millimetres wide, with baked-dark corners: each drew a black line
+      // across the carpet. Out they go; the underlay shows through where they were.
+      if (paint.underlay && number === paint.underlay.number) o.geometry = dropSlivers(o.geometry, 0.25, 0.012, c => c.y < -0.6);
       if (paint.cut?.[number]) o.geometry = dropInside(o.geometry, paint.cut[number]);
       if (rule) {
         o.geometry = dress(o.geometry, f => rule(f, node.name), paint.texels);
@@ -580,7 +583,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   if (paint.underlay) {
     // Two triangles and the attributes a dressed surface carries (its picture projected down, a flat colour, a level normal).
     const { number, kind, colour, corners } = paint.underlay, uvSize = paint.texels?.[kind] ?? 0.2;
-    const position = corners.flat(), tint = new THREE.Color(colour).multiplyScalar(0.7), index = [0, 1, 2, 0, 2, 3];
+    const position = corners.flat(), tint = new THREE.Color(colour).multiplyScalar(0.7), index = [0, 2, 1, 0, 3, 2];
     const floor = new THREE.BufferGeometry();
     floor.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
     floor.setAttribute('normal', new THREE.Float32BufferAttribute(corners.flatMap(() => [0, 1, 0]), 3));
@@ -1333,7 +1336,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     // The DME, the transponder's code and the clock above the engine gauges.
     lcd(cockpit, [0.144, -0.048, -0.3532], 0.062, 0.0105, '#ff7a30'),
     lcd(cockpit, [0.137, -0.136, -0.348], 0.086, 0.0095, '#ff7a30'),
-    lcd(cockpit, [-0.388, 0.087, -0.3672], 0.032, 0.0095, '#b8e6a0'),
+    // The chronometer's window sits in a domed bezel: a few millimetres forward of the model's glass, so that the bezel no longer cuts the digits off.
+    lcd(cockpit, [-0.388, 0.087, -0.3612], 0.032, 0.0095, '#b8e6a0'),
     // The autopilot's window, listing what it is doing.
     lcd(cockpit, [0.108, -0.0915, -0.3485], 0.092, 0.017, '#ff7a30'),
   ];
