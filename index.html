@@ -117,6 +117,8 @@
     <select id="quality" aria-label="Graphics quality"><option value="auto" selected>Auto graphics</option><option value="low">Low graphics</option><option value="medium">Medium graphics</option><option value="normal">Normal graphics</option><option value="high">High graphics</option></select>
     <div id="gpuBox"><span id="gpuName" title="What the sim asked the browser for is the high-performance card; the name is what the running picture really uses."></span> <button id="gpuWrong" type="button" aria-expanded="false" title="Tips for making the browser use a stronger graphics card">Wrong card?</button>
     <div id="gpuTip" role="note" hidden><p id="gpuHead"></p><ul id="gpuSteps"></ul><p id="gpuWhy"></p><button id="gpuDone" type="button" title="Hide this tip for good">Got it</button></div></div>
+
+    <label title="Keeps the picture at no less than 80% of the screen's sharpness and lets the frame rate drop first. Off: resolution may go down to 60% to hold the frame rate."><input id="sharp" type="checkbox" checked> Keep the picture sharp (lower frame rate instead of resolution)</label>
     <select id="livery" aria-label="Aircraft paint" title="The aircraft's paint" hidden></select>
     </div></details>
   </header>

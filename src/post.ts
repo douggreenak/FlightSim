@@ -93,7 +93,7 @@ const GLARE = {
  */
 export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
   let composer: EffectComposer | null = null, bloom: UnrealBloomPass | null = null, glare: ShaderPass | null = null;
-  let wanted = false, exposure = 1, ratio = 0;
+  let wanted = false, exposure = 1, ratio = 0, lean = false;
   let sunUse = { x: 0.5, y: 0.5, strength: 0, tint: new THREE.Color(1, 1, 1), aspect: 1.6 };
   const limit = () => Math.min(renderer.getPixelRatio(), 2);
   function build() {
@@ -106,6 +106,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
     composer.addPass(new RenderPass(scene, camera));
     // Only what is far brighter than sunlit white paint (which reaches about 1.3 here) glows: the sun's disc, lamps, stars.
     bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.4, 0.55, 2.0);
+    bloom.enabled = !lean;
     composer.addPass(bloom);
     glare = new ShaderPass(GLARE);
     glare.enabled = false;
@@ -121,6 +122,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   }
   return {
     get enabled() { return wanted; },
+    /** The frame-rate watch is shedding: the glow pass is skipped (the picture is toned and encoded as before). */
+    set lean(value: boolean) { lean = value; if (bloom) bloom.enabled = !value; },
     set enabled(value: boolean) {
       wanted = value;
       if (!value) drop();

@@ -18,7 +18,8 @@ import { AUTOBRAKE_LABEL, nextAutobrake, surfaceFactor, surfaceName } from './si
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
-import { afterWarmup, autoLabel, ceilingFor, CLIMB_SECONDS, describeResolution, explainAuto, fresh, highWorks, interrupted, isChoice, NAMES, rateHardware, recall, recallCap, remembering, slowAdvice, startTier, TIERS, wantsMsaa, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
+import { estimateRefresh, floorFor } from './resolution';
+import { afterWarmup, autoLabel, ceilingFor, CLIMB_SECONDS, describeChange, describeResolution, explainAuto, fresh, highWorks, interrupted, isChoice, NAMES, rateHardware, recall, recallCap, remembering, slowAdvice, startTier, TIERS, wantsMsaa, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
 import { deviceHints, lowBattery } from './ui/device';
 import { cardInUse } from './gpu';
 import { createGpuPanel } from './ui/gpuPanel';
@@ -941,30 +942,47 @@ async function main() {
     return `${NAMES[tier]}${plain}, ${describeResolution(r.width, r.height, r.ratio, r.scale)}`;
   };
   const ceiling = () => ceilingFor(hints, canvasTier, failedCap);
+  /** Keep the picture sharp (Settings): the resolution floor stays high and the frame rate gives way first. On by default. */
+  const sharpBox = $<HTMLInputElement>('sharp');
+  let sharp = true;
+  try { sharp = localStorage.getItem('sharp') !== '0'; } catch { /* storage disabled */ }
+  sharpBox.checked = sharp;
+  /** The display's refresh rate as measured from animation-frame gaps (60 until known), and the last thing the watch changed. */
+  let refresh = 60;
+  let lastChange: { text: string; at: number } | null = null;
+  const mint = (t: Tier, c: Tier) => fresh(t, c, sharp, refresh);
+  /** For the stats line: `shed 2 min ago: resolution 0.89x (19 fps, under 24 for 3 s)`, or what it is drawing with nothing shed. */
+  const whatChanged = (now: number) => {
+    const shedNow = watching.shed > 0 || watching.scale < 0.995;
+    if (!lastChange) return shedNow ? '' : ' · nothing shed';
+    const ago = Math.max(0, Math.round((now - lastChange.at) / 1000));
+    return ` · last change ${ago < 90 ? `${ago} s` : `${Math.round(ago / 60)} min`} ago: ${lastChange.text}${refresh !== 60 ? ` · screen ${refresh} Hz` : ''}`;
+  };
   /** Settings show the tier Auto is on and what it is drawing at. Kept current as Auto changes tier or resolution. */
   let labelled = '', liveFps = 0;
   function showTier() {
     // Frame rate in steps of five, so that the entry does not change every second.
     const shown = Math.round(liveFps / 5) * 5;
     const text = choice === 'auto' ? autoLabel(tier, hints.gpu, scene.resolution().height, shown) : 'Auto graphics';
-    const key = `${text}|${picture()}`;
+    const key = `${text}|${picture()}|${watching.shed}|${lastChange?.text ?? ''}|${sharp}`;
     if (key === labelled) return;
     labelled = key;
     autoOption.textContent = text;
-    document.body.dataset.graphics = JSON.stringify({ choice, tier, seed: rating.seed, ceiling: ceiling(), gpu: rating.gpu, notes: rating.notes, label: text, post: scene.resolution().post, floatTargets: hints.floatTargets, maxSamples: hints.maxSamples, maxAniso: hints.maxAniso, maxTexture: hints.maxTexture, cores: hints.cores, memoryGb: hints.memoryGb, dpr: hints.dpr });
-    quality.title = `Drawing now: ${picture()}. ${highNote()}${choice === 'auto' ? explainAuto(hints, rating, tier, canvasTier) : `${NAMES[tier]} is your choice and stays. On this hardware Auto would start on ${NAMES[rating.seed]}.`} Choosing a tier yourself keeps it; the sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and sheds some of that only while the frame rate is low.`;
+    document.body.dataset.graphics = JSON.stringify({ choice, tier, seed: rating.seed, ceiling: ceiling(), gpu: rating.gpu, notes: rating.notes, label: text, post: scene.resolution().post, floatTargets: hints.floatTargets, maxSamples: hints.maxSamples, maxAniso: hints.maxAniso, maxTexture: hints.maxTexture, cores: hints.cores, memoryGb: hints.memoryGb, dpr: hints.dpr, scale: scene.resolution().scale, ratio: scene.resolution().ratio, buffer: [scene.resolution().width, scene.resolution().height], shed: watching.shed, sharp, refresh, lastChange: lastChange?.text ?? null });
+    quality.title = `Drawing now: ${picture()}. ${highNote()}${choice === 'auto' ? explainAuto(hints, rating, tier, canvasTier) : `${NAMES[tier]} is your choice and stays. On this hardware Auto would start on ${NAMES[rating.seed]}.`} Choosing a tier yourself keeps it; the sim is drawn at your screen's own sharpness (up to 1x on Low, 1.25x on Medium, 1.5x on Normal, 2x on High) and, only when the frame rate stays low for a few seconds, first shrinks shadow maps, thins trees and drops the glow, and only then some resolution (never below ${Math.round(floorFor(tier, sharp) * 100)}%).${lastChange ? ` Last change: ${lastChange.text}.` : ''}`;
   }
   const highNote = () => (choice !== 'auto' && tier === 'high' && !highWorks(hints) ? 'High is on, but this graphics chip cannot draw the glow and exposure pass, so it is the Normal look with the longer reach. ' : '');
   /** Moves to a tier, and shows which one Auto is using. `keep` carries the watch's memory across a change Auto made itself. */
   function useTier(next: Tier, keep?: Watch) {
     tier = next;
     scene.setQuality(tier, hints.touch);
-    watching = keep ?? fresh(tier, ceiling());
+    watching = keep ?? mint(tier, ceiling());
+    scene.setShed(watching.shed);
     labelled = '';
     showTier();
   }
   // The measuring of the first calm seconds, which Auto uses once to settle its tier.
-  let watching: Watch = fresh(tier, ceilingFor(hints, canvasTier, failedCap)), warmup: number[] | null = choice === 'auto' ? [] : null;
+  let watching: Watch = mint(tier, ceilingFor(hints, canvasTier, failedCap)), warmup: number[] | null = choice === 'auto' ? [] : null;
   /** The tab was hidden or has just come back: whatever was being measured is not to be trusted. */
   let settleUntil = 0;
   document.addEventListener('visibilitychange', () => { settleUntil = performance.now() + 3000; });
@@ -987,6 +1005,7 @@ async function main() {
     failedCap = null;
     scale = 1;
     scene.setScale(1);
+    lastChange = null;
     warmup = choice === 'auto' ? [] : null;
     useTier(choice === 'auto' ? startTier(hints, null) : choice);
     quality.blur();
@@ -1006,7 +1025,21 @@ async function main() {
   $('slowAuto').onclick = () => chooseGraphics('auto');
   $('slowLow').onclick = () => chooseGraphics('low');
   $('slowDismiss').onclick = () => { slowDismissed = true; showSlow(false); };
-  addEventListener('resize', () => scene.syncRatio());
+  sharpBox.onchange = () => {
+    sharp = sharpBox.checked;
+    try { localStorage.setItem('sharp', sharp ? '1' : '0'); } catch { /* storage disabled */ }
+    // The floor changes at once: a picture shed below the new floor is brought up to it.
+    watching = { ...watching, sharp };
+    const floor = floorFor(tier, sharp);
+    if (scale < floor) scene.setScale((scale = floor));
+    labelled = '';
+    showTier();
+  };
+  // The screen's sharpness is read again whenever it may have changed: a resize (browser zoom, maximise, fullscreen), a move to another
+  // display, or Windows display scaling (checked each second in the frame loop as well, since not every browser says so).
+  const resync = () => { scene.syncRatio(); seenRatio = devicePixelRatio; gaps.length = 0; };
+  let seenRatio = devicePixelRatio;
+  addEventListener('resize', resync);
   // A phone or small tablet starts on the flat instrument panel: no cockpit model to draw, and the controls are large.
   const small = hints.touch && hints.shortSide <= 600;
   setView(link.view ?? (small ? 'panel' : 'cockpit'));
@@ -1160,6 +1193,7 @@ async function main() {
 
   const panel = $<HTMLCanvasElement>('panel').getContext('2d')!;
   const map = $<HTMLCanvasElement>('map').getContext('2d')!;
+  const gaps: number[] = [];
   let last = performance.now(), behind = 0, sinceTrack = 0, frames = 0, since = last, fps = 0, scale = 1, steady = 0;
 
   // The knobs and windows of the two cockpits, worked with the mouse.
@@ -1362,6 +1396,7 @@ async function main() {
     glide(look, dt);
     // Frames drawn each second, to judge whether a computer needs lower graphics.
     frames++;
+    if (!document.hidden && gaps.length < 240) gaps.push(gap);
     // A long gap is a hidden tab or a stall, not a slow computer: count again from here.
     if (gap > 1000) {
       frames = 1;
@@ -1370,14 +1405,23 @@ async function main() {
     }
     if (now - since >= 1000) {
       fps = liveFps = Math.round((frames * 1000) / (now - since));
+      if (devicePixelRatio !== seenRatio) resync();
+      // The display's rate, from the quick end of the animation-frame gaps; it may rise as more are seen, and starts again after a change of display.
+      if (gaps.length >= 240) {
+        const hz = estimateRefresh(gaps);
+        if (hz) watching = { ...watching, refresh: (refresh = hz) };
+        gaps.length = 0;
+      }
       frames = 0;
       since = now;
       // Judged only in steady flight, a few seconds after anything changes.
       steady = paused || document.hidden || now < settleUntil || scene.busy() > 0 ? 0 : steady + 1;
       if (steady === 0) watching = interrupted(watching);
       if (steady >= 4) {
-        const { next, change } = watchFrames({ ...watching, scale }, fps, choice === 'auto');
+        const before = { ...watching, scale, refresh };
+        const { next, change } = watchFrames(before, fps, choice === 'auto');
         watching = next;
+        if (change) lastChange = { text: describeChange(change, before, next, fps), at: now };
         if (change === 'tier' || change === 'up') {
           // Resolution is used up and it is still slow (a tier lighter), or it has been calm for several seconds (a tier richer): remember it for the next visit.
           scale = 1;
@@ -1387,6 +1431,9 @@ async function main() {
           steady = change === 'up' ? 2 : 1;
         } else if (change === 'scale') {
           scene.setScale((scale = next.scale));
+          steady = 1;
+        } else if (change === 'shed') {
+          scene.setShed(next.shed);
           steady = 1;
         }
       }
@@ -1682,7 +1729,7 @@ async function main() {
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     indicate(controls, aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))], aircraft.jet);
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : controls.brakeLeft || controls.brakeRight ? ` · ${controls.brakeLeft && controls.brakeRight ? '' : controls.brakeLeft ? 'LEFT ' : 'RIGHT '}BRAKE` : ''}${aircraft.jet && controls.autobrake ? ` · AUTOBRAKE ${AUTOBRAKE_LABEL[controls.autobrake]}${s.autobrakeOn ? ' ON' : ''}` : ''}${s.onGround && surfaceName(scene.surface()) !== 'dry' ? ` · RUNWAY ${surfaceName(scene.surface()).toUpperCase()}` : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : controls.brakeLeft || controls.brakeRight ? ` · ${controls.brakeLeft && controls.brakeRight ? '' : controls.brakeLeft ? 'LEFT ' : 'RIGHT '}BRAKE` : ''}${aircraft.jet && controls.autobrake ? ` · AUTOBRAKE ${AUTOBRAKE_LABEL[controls.autobrake]}${s.autobrakeOn ? ' ON' : ''}` : ''}${s.onGround && surfaceName(scene.surface()) !== 'dry' ? ` · RUNWAY ${surfaceName(scene.surface()).toUpperCase()}` : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}${whatChanged(now)}`;
     showSlow(slowAdvice(watching, choice) !== '');
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.${wreckInfo ? (showCrash ? ` [${crashLine(wreckInfo.numbers)}]` : ' (T: details)') : ''}` : now < landed.until ? landed.words : '';
     hintSince ||= now;

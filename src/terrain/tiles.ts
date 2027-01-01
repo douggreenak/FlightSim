@@ -96,5 +96,15 @@ export const DETAIL = {
 };
 export type Detail = typeof DETAIL.normal;
 
+/**
+ * A tier's detail with the tree budgets thinned while the frame-rate watch is shedding (level 2 and up): trees are drawn
+ * each frame from these numbers, so no tile is rebuilt. Everything that decides how a tile is built stays as it was.
+ */
+export function shedDetail(d: Detail, level: number): Detail {
+  if (level < 2) return d;
+  const k = level >= 3 ? 0.4 : 0.6, t = d.trees;
+  return { ...d, trees: { ...t, near: Math.round(t.near * k), shadow: Math.round(t.shadow * k), far: Math.round(t.far * k), ring: Math.round(t.ring * k), shadowM: Math.round(t.shadowM * k) } };
+}
+
 /** Terrarium encoding, in metres. */
 export const decodeHeight = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768;

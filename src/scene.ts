@@ -36,7 +36,7 @@ import { createPlumes } from './terrain/plumes';
 import { createPattern } from './terrain/pattern';
 import { createBridges, withDecks } from './terrain/bridges';
 import { decodeLots, decodeRoads, markDivided, type Lot, type Road, type RoadData } from './terrain/roads';
-import { DETAIL } from './terrain/tiles';
+import { DETAIL, shedDetail } from './terrain/tiles';
 import { ratioFor } from './quality';
 import { createClearway, createFlattener, createRunwayCheck } from './terrain/flatten';
 import { createGrass } from './terrain/grass';
@@ -178,7 +178,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const wetness = createWetness(air);
   const streaks = createStreaks(air, lampReach);
   scene.add(streaks.group);
-  let quality: keyof typeof DETAIL = 'normal', streaksAt = 0, mast: THREE.Vector3 | null = null;
+  let quality: keyof typeof DETAIL = 'normal', streakTier: keyof typeof DETAIL = 'normal', streaksAt = 0, mast: THREE.Vector3 | null = null;
   // A windsock left of each runway, by the touchdown zone, where the map marks none near.
   void airfields.parkedModel().then(pattern.dress).catch(e => console.warn('No traffic model', e));
   airfields.setRunways(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map(r => ({
@@ -413,7 +413,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
         mast = streaks.nearestFlood(pos, 70);
       } else mast = null;
     }
-    streaks.update(quality);
+    streaks.update(streakTier);
     nightLights.update(model, pos, turned, dark, mast, clock, inside);
     air.time.value = (performance.now() / 1000) % 1000;
     bake.update(air.time.value);
@@ -868,6 +868,32 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     scale = value;
     renderer.setPixelRatio(fullRatio * scale);
   }
+  /**
+   * The cheap things the frame-rate watch sheds before it lowers resolution (quality.ts `maxShed`): 1 halves the shadow
+   * maps, 2 also thins the trees (no rebuild: the budgets are read each frame), 3 also drops the glow pass and shortens
+   * the lamp reflections. Taken back in reverse order when the computer has room again.
+   */
+  let shedLevel = 0;
+  function applyShadowSize() {
+    const half = shedLevel >= 1 ? 0.5 : 1;
+    const size = DETAIL[tierName].shadowSize * half;
+    sceneryShadows.enabled = sun.castShadow = size > 0;
+    if (size > 0 && sun.shadow.mapSize.x !== size) {
+      // A new size needs a new map; the old one is let go.
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapSize.set(size, size);
+    }
+    sunShadow.resolution = (tierName === 'high' ? 2048 : 1024) * half;
+  }
+  const lean = (on: boolean) => { post.lean = on; streakTier = on && tierName !== 'low' ? 'medium' : tierName; };
+  function setShed(level: number) {
+    if (level === shedLevel) return;
+    shedLevel = level;
+    terrain.setDetail(shedDetail(DETAIL[tierName], level));
+    applyShadowSize();
+    lean(level >= 3);
+  }
   /** `light`: a phone or small tablet, which draws fewer pixels (software drawing always does). */
   let tierName: keyof typeof DETAIL = options.tier ?? 'normal', lightDevice = false;
   /** The screen's pixel ratio changed (browser zoom, or the window moved to another display): draw at the new sharpness. */
@@ -881,7 +907,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   function setQuality(name: keyof typeof DETAIL, light = false) {
     tierName = name;
     lightDevice = light;
-    terrain.setDetail(DETAIL[name]);
+    terrain.setDetail(shedDetail(DETAIL[name], shedLevel));
     buildings.setLite(name === 'low');
     streets.setPools(name !== 'low');
     traffic.setLite(name === 'low');
@@ -890,14 +916,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     fieldFai.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
     towns = DETAIL[name].towns;
-    const size = DETAIL[name].shadowSize;
-    sceneryShadows.enabled = sun.castShadow = size > 0;
-    if (size > 0 && sun.shadow.mapSize.x !== size) {
-      // A new size needs a new map; the old one is let go.
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
-      sun.shadow.mapSize.set(size, size);
-    }
+    applyShadowSize();
     // The Low tier keeps the cheap linear fog; the sky itself is baked and costs less than the gradient's cloud noise did.
     // The weather layer over the windscreen costs a window's worth of fill: not on Low.
     windowLayer = name !== 'low';
@@ -915,7 +934,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     post.enabled = name === 'high' && !software && options.floatTargets !== false;
     // Through post.ts the scene is drawn as linear light and encoded afterwards, so fogged materials must not decode it as sRGB.
     AERIAL.aerLinear.value = post.enabled ? 1 : 0;
-    sunShadow.resolution = name === 'high' ? 2048 : 1024;
+    applyShadowSize();
+    lean(shedLevel >= 3);
     lightClouds();
     air.skyDetail.value = name === 'low' ? 0 : 1;
     fullRatio = ratioFor(name, devicePixelRatio, light || software);
@@ -1053,7 +1073,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
     fieldList = data.fields.flatMap(f => f.buildings);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
-  }, setWindscreenAir, holdWindscreen, holdWetness, surface, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, setWindscreenAir, holdWindscreen, holdWetness, surface, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setShed, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

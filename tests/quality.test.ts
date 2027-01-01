@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { autoLabel, explainAuto, rateHardware, wantsMsaa, highWorks, recallCap, remembering, TRIAL_SECONDS, TRIAL_SLOW, afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, FAIL_SECONDS, FLOOR_SECONDS, fresh, HITCH_MS, interrupted, median, ratioFor, recall, RISE_SECONDS, seedTier, slowAdvice, startTier, TIERS, watch, WARMUP_FRAMES, WARMUP_SKIP, warmupStep, WARN_SECONDS, type Hints, type Watch } from '../src/quality';
+import { maxShed, describeChange, autoLabel, explainAuto, rateHardware, wantsMsaa, highWorks, recallCap, remembering, TRIAL_SECONDS, TRIAL_SLOW, afterWarmup, ceilingFor, CLIMB_SECONDS, describeResolution, FAIL_SECONDS, FLOOR_SECONDS, fresh, HITCH_MS, interrupted, median, ratioFor, recall, RISE_SECONDS, seedTier, slowAdvice, startTier, TIERS, watch, WARMUP_FRAMES, WARMUP_SKIP, warmupStep, WARN_SECONDS, type Hints, type Tier, type Watch } from '../src/quality';
 import { cleanGpuName, rateGpu } from '../src/hardware';
 import { DETAIL } from '../src/terrain/tiles';
-import { LEAST } from '../src/resolution';
+import { floorFor, LEAST, LEAST_SHARP, SHED_SECONDS } from '../src/resolution';
 
 const desktop: Hints = { touch: false, shortSide: 1080, cores: 8, memoryGb: 8, gpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11)' };
 
@@ -160,6 +160,9 @@ describe('the warm-up measurement', () => {
   });
 });
 
+/** A watch that has shed everything cheap and is at its resolution floor. */
+const worn = (tier: Tier, sharp = true): Watch => ({ ...fresh(tier, tier, sharp), shed: maxShed(tier), scale: floorFor(tier, sharp) });
+
 /** Runs the watch for a number of steady seconds at one frame rate. */
 function run(from: Watch, fps: number, seconds: number, auto = true) {
   let w = from;
@@ -179,16 +182,18 @@ describe('stepping down while flying', () => {
     expect(w.tier).toBe('normal');
     expect(w.scale).toBe(1);
   });
-  it('sheds resolution first, and tier only after sitting at the floor', () => {
-    const { w, changes } = run(fresh('normal'), 12, 22);
-    expect(changes[0]).toBe('scale');
+  it('sheds the cheap things first, then resolution, and the tier only after sitting at the floor', () => {
+    const { w, changes } = run(fresh('normal'), 12, 30);
+    expect(changes[0]).toBe('shed');
+    expect(changes.slice(0, 4)).toEqual(['shed', 'shed', 'shed', 'scale']);
     expect(changes).toContain('tier');
     expect(w.tier).toBe('medium');
-    // It starts again at full resolution on the new tier.
-    expect(changes.indexOf('tier')).toBeGreaterThan(2);
+    // It starts again at full resolution on the new tier, with nothing shed.
+    expect(w.scale).toBe(1);
+    expect(changes.indexOf('tier')).toBeGreaterThan(maxShed('normal') + 2);
   });
   it('waits the full time at the floor before dropping a tier', () => {
-    let w: Watch = { ...fresh('normal'), scale: LEAST };
+    let w = worn('normal');
     for (let i = 0; i < FLOOR_SECONDS - 1; i++) {
       const r = watch(w, 12, true);
       expect(r.change).toBeNull();
@@ -196,40 +201,170 @@ describe('stepping down while flying', () => {
     }
     const r = watch(w, 12, true);
     expect(r.change).toBe('tier');
-    expect(r.next).toMatchObject({ tier: 'medium', scale: 1, floorSeconds: 0 });
+    expect(r.next).toMatchObject({ tier: 'medium', scale: 1, shed: 0, floorSeconds: 0 });
   });
   it('a recovery resets the count at the floor', () => {
-    let w: Watch = { ...fresh('normal'), scale: LEAST };
+    let w = worn('normal');
     w = run(w, 12, FLOOR_SECONDS - 1).w;
     w = watch(w, 35, true).next; // fine for a second (and not enough to climb back)
     expect(w.floorSeconds).toBe(0);
   });
   it('walks down to Low and no further', () => {
-    const { w } = run(fresh('high'), 8, 600);
+    const { w } = run(fresh('high'), 8, 900);
     expect(w.tier).toBe('low');
     expect(w.scale).toBe(LEAST);
   });
-  it('never changes the tier when the player chose one', () => {
+  it('never changes the tier when the player chose one, and never goes below the sharp floor', () => {
     const { w, changes } = run(fresh('normal'), 8, 600, false);
     expect(w.tier).toBe('normal');
     expect(changes).not.toContain('tier');
-    expect(w.scale).toBe(LEAST);
+    expect(w.scale).toBe(LEAST_SHARP);
+    expect(w.shed).toBe(maxShed('normal'));
+  });
+  it('goes lower when the player prefers frame rate to sharpness', () => {
+    const { w } = run(fresh('normal', 'normal', false), 8, 600, false);
+    expect(w.scale).toBe(floorFor('normal', false));
+    expect(w.scale).toBeLessThan(LEAST_SHARP);
   });
   it('lets resolution climb back when the frame rate recovers', () => {
-    const slow = run(fresh('normal'), 15, 8).w;
+    const slow = run(fresh('normal'), 15, 60, false).w;
     expect(slow.scale).toBeLessThan(1);
-    expect(run(slow, 60, 30).w.scale).toBe(1);
+    const back = run(slow, 60, 60).w;
+    expect(back).toMatchObject({ scale: 1, shed: 0 });
+  });
+});
+
+describe('sharpness follows the screen (resize, zoom, display scaling, another monitor)', () => {
+  it('reads the pixel ratio each time it is asked, so a change of display is followed', () => {
+    // The ratio is a pure function of the tier and the current devicePixelRatio: nothing is cached between calls.
+    const seen = [1, 1.25, 1.5, 1.75, 2, 3].map(d => ratioFor('high', d));
+    expect(seen).toEqual([1, 1.25, 1.5, 1.75, 2, 2]);
+    expect(ratioFor('normal', 2)).toBe(1.5);
+    expect(ratioFor('normal', 1)).toBe(1);
+    expect(ratioFor('medium', 1.5)).toBe(1.25);
+  });
+  it('never draws fewer pixels than the screen has where the tier allows it (no browser upscaling on 125/150/175 percent)', () => {
+    for (const d of [1, 1.25, 1.5, 1.75]) expect(ratioFor('normal', d)).toBe(Math.min(1.5, d));
+  });
+  it('survives a nonsense ratio', () => {
+    for (const d of [0, -1, NaN, Infinity * 0]) expect(ratioFor('normal', d)).toBe(1);
+  });
+});
+
+describe('sustained slowness, not hitches (#238 blur hunt)', () => {
+  /** A per-second frame-rate trace: [fps, seconds] runs. */
+  const trace = (from: Watch, runs: [number, number][], auto = true) => {
+    let w = from;
+    const changes: string[] = [];
+    for (const [fps, n] of runs) for (let i = 0; i < n; i++) {
+      const r = watch(w, fps, auto);
+      w = r.next;
+      if (r.change) changes.push(r.change);
+    }
+    return { w, changes };
+  };
+  it('a hitch of one or two seconds never sheds anything', () => {
+    for (const hitch of [1, SHED_SECONDS - 1]) {
+      const { w, changes } = trace(fresh('normal'), [[60, 20], [5, hitch], [60, 20], [18, hitch], [60, 20]]);
+      expect(changes).toEqual([]);
+      expect(w).toMatchObject({ scale: 1, shed: 0, tier: 'normal' });
+    }
+  });
+  it('many separated hitches never add up', () => {
+    const runs: [number, number][] = [];
+    for (let i = 0; i < 40; i++) runs.push([60, 5], [10, 2]);
+    expect(trace(fresh('normal'), runs).changes).toEqual([]);
+  });
+  it('a steady 30 to 50 frames a second (a heavy scene) is left at full resolution', () => {
+    for (const fps of [30, 40, 50]) expect(trace(fresh('normal'), [[fps, 300]]).changes).toEqual([]);
+  });
+  it('sustained slowness sheds cheap things first, one step per slow run, then resolution, never below the floor', () => {
+    const { w, changes } = trace(fresh('normal'), [[10, 40]], false);
+    expect(changes.slice(0, 3)).toEqual(['shed', 'shed', 'shed']);
+    expect(changes.slice(3).every(c => c === 'scale')).toBe(true);
+    expect(w.scale).toBe(LEAST_SHARP);
+    expect(w.shed).toBe(3);
+  });
+  it('one step takes at least the slow-run length', () => {
+    const { changes } = trace(fresh('normal'), [[10, SHED_SECONDS - 1]]);
+    expect(changes).toEqual([]);
+  });
+  it('recovers in the reverse order (resolution, then the cheap things) and ends with everything back', () => {
+    let w = trace(fresh('normal'), [[10, 40]], false).w;
+    const order: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      const before = w;
+      const r = watch(w, 60, false);
+      w = r.next;
+      if (r.change) order.push(r.change === 'scale' ? 'scale' : `shed${before.shed}>${w.shed}`);
+    }
+    expect(order.filter(o => o === 'scale').length).toBeGreaterThan(0);
+    expect(order.indexOf('shed3>2')).toBeGreaterThan(order.lastIndexOf('scale'));
+    expect(w).toMatchObject({ scale: 1, shed: 0 });
+  });
+  it('cannot get stuck soft: a machine that sheds at 10 fps and then gives 30 to 50 comes all the way back', () => {
+    for (const fps of [30, 35, 40, 50]) {
+      let w = trace(fresh('normal'), [[10, 40]], false).w;
+      w = trace(w, [[fps, 400]], false).w;
+      expect(w.scale, `at ${fps} fps`).toBeGreaterThan(0.85);
+    }
+  });
+  it('60 Hz screens climb back at 55 and up', () => {
+    const w = trace(worn('normal'), [[56, 200]], false).w;
+    expect(w).toMatchObject({ scale: 1, shed: 0 });
+  });
+  it('does not flutter: shed, recover, shed stays a slow cycle on a machine that sits between', () => {
+    // 22 fps at a step down, 27 fps one step up: after a drop the next climb waits longer.
+    let w = worn('normal');
+    w = trace(w, [[60, 30]], false).w;
+    expect(w.holdUp).toBe(RISE_SECONDS);
+    const first = trace({ ...w, scale: 0.9, shed: 0 }, [[60, RISE_SECONDS], [10, SHED_SECONDS]], false).w;
+    expect(first.holdUp).toBe(2 * RISE_SECONDS);
+  });
+  it('simulated machines: frame rate follows pixels and shed levels; a steady state is reached and is never below the floor', () => {
+    // fps = full / (scale^2 * 0.9^shed); the fixed choice keeps the tier, so only shed levels and resolution move.
+    for (const full of [14, 20, 26, 30, 45, 60, 120]) {
+      let w = fresh('normal');
+      const seen: number[] = [];
+      for (let t = 0; t < 1500; t++) {
+        const fps = Math.min(60, full / (w.scale * w.scale * 0.9 ** w.shed));
+        w = watch(w, fps, false).next;
+        if (t > 1000) seen.push(w.scale + w.shed);
+      }
+      expect(w.scale).toBeGreaterThanOrEqual(LEAST_SHARP);
+      // A machine that can hold 30 at full cost ends at full resolution with nothing shed.
+      if (full >= 30) expect(w).toMatchObject({ scale: 1, shed: 0 });
+      // No machine is left stuck soft while it could afford more: at 20+ the picture is at least 0.89 some of the time.
+      if (full >= 20) expect(Math.max(...seen)).toBeGreaterThanOrEqual(0.89);
+    }
+  });
+  it('a faster screen judges against its own refresh rate', () => {
+    // 144 Hz screen: 30 fps is slow there (threshold 36), so it sheds; on 60 Hz it does not.
+    expect(trace({ ...fresh('normal'), refresh: 144 }, [[30, 10]], false).changes.length).toBeGreaterThan(0);
+    expect(trace({ ...fresh('normal'), refresh: 60 }, [[30, 10]], false).changes).toEqual([]);
+  });
+  it('explains what it did in words for the stats line', () => {
+    const w = fresh('normal');
+    const r = trace(w, [[10, 2]]).w;
+    const res = watch({ ...r }, 10, true);
+    expect(res.change).toBe('shed');
+    expect(describeChange('shed', r, res.next, 10)).toMatch(/smaller shadow maps \(10 fps, under 24 for 3 s\)/);
+    const low = watch({ ...worn('normal'), scale: 1 }, 10, true);
+    expect(low.change).toBeNull();
+    const sc = trace({ ...fresh('normal'), shed: 3 }, [[10, 2]]).w;
+    const res2 = watch(sc, 10, true);
+    expect(describeChange('scale', sc, res2.next, 10)).toMatch(/resolution 0\.90x/);
   });
 });
 
 describe('the slow-frame-rate warning (issue 189)', () => {
-  const stuck = (tier: Watch['tier'], seconds: number, scale = LEAST): Watch => ({ ...fresh(tier), scale, slowSeconds: seconds });
+  const stuck = (tier: Watch['tier'], seconds: number, scale = floorFor(tier, true)): Watch => ({ ...fresh(tier), scale, slowSeconds: seconds });
   it('stays quiet on a normal desktop, even for one bad second', () => {
     expect(slowAdvice(fresh('normal'), 'normal')).toBe('');
     expect(slowAdvice(watch(fresh('normal'), 17, false).next, 'normal')).toBe('');
   });
   it('stays quiet while the resolution still has room to drop', () => {
-    expect(slowAdvice(stuck('normal', 30, 0.8), 'normal')).toBe('');
+    expect(slowAdvice(stuck('normal', 30, 0.9), 'normal')).toBe('');
   });
   it('speaks only after sustained slowness at the lowest resolution', () => {
     expect(slowAdvice(stuck('normal', WARN_SECONDS - 1), 'normal')).toBe('');
@@ -381,11 +516,11 @@ describe('climbing back (issue 238)', () => {
     expect(watch(w, 60, true).change).toBeNull();
   });
   it('does not flutter: a drop right after a climb makes the next climb wait twice as long', () => {
-    let w: Watch = { ...fresh('normal'), scale: 0.7 };
+    let w: Watch = { ...fresh('normal'), scale: 0.85, shed: 3 };
     w = run2(w, 60, RISE_SECONDS).w;
-    expect(w.scale).toBeGreaterThan(0.7);
+    expect(w.scale).toBeGreaterThan(0.85);
     const climbed = w.scale;
-    w = watch(w, 15, true).next;
+    w = run2(w, 15, SHED_SECONDS).w;
     expect(w.scale).toBeLessThan(climbed);
     expect(w.holdUp).toBe(2 * RISE_SECONDS);
   });
@@ -405,7 +540,7 @@ describe('climbing back (issue 238)', () => {
   });
   it('Auto does not climb on a fixed choice, or while resolution is still being shed, or on a middling frame rate', () => {
     expect(run2(fresh('medium', 'normal'), 60, 2 * CLIMB_SECONDS, false).changes).toEqual([]);
-    expect(run2({ ...fresh('medium', 'normal'), scale: 0.8 }, 40, 2 * CLIMB_SECONDS).changes).toEqual([]);
+    expect(run2({ ...fresh('medium', 'normal'), scale: 0.8 }, 40, 2 * CLIMB_SECONDS).changes).not.toContain('up');
     expect(run2(fresh('medium', 'normal'), 48, 2 * CLIMB_SECONDS).changes).toEqual([]);
   });
   it('one dip does not undo minutes of calm', () => {
@@ -428,7 +563,7 @@ describe('climbing back (issue 238)', () => {
   it('a slow-down long after a climb is only a slow-down, and the tier may be tried again later', () => {
     let { w } = run2(fresh('medium', 'normal'), 60, CLIMB_SECONDS);
     w = run2(w, 60, FAIL_SECONDS + 1).w;
-    const down = run2(w, 8, 20).w;
+    const down = run2(w, 8, 30).w;
     expect(down.tier).toBe('medium');
     expect(down.ceiling).toBe('normal');
   });
