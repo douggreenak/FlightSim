@@ -1,0 +1,428 @@
+/**
+ * Wet pavement: the state that rain and melting snow leave on it, and how it shows.
+ *
+ *  - `wetStep` is the weather's effect on the ground over time (a film of water, standing puddles, a glaze of ice).
+ *  - `WET_GLSL` is what a pavement shader adds: darker colour, the sky mirrored more the lower one looks (Fresnel),
+ *    flat puddles that mirror it better, the sun, moon and landing light as stretched highlights (GGX), and the glitter of
+ *    snow crystals and ice. `pavementLit` puts it on the basic materials of runways, taxiways and aprons; the terrain's own
+ *    shader uses the same chunk for roads.
+ *  - `createStreaks` draws the classic long reflections of runway, approach and apron lights on wet pavement: each lamp
+ *    gets a strip of the ground that runs from its foot toward the viewer, lit by the same GGX highlight, so the streak
+ *    has the right length and width for where the eye is (long and thin from a low angle, short and wide from above).
+ *    It is off when the pavement is dry and on the Low tier.
+ */
+import * as THREE from 'three';
+import { lampLit, type Atmosphere } from './atmosphere';
+
+export interface Wetness {
+  /** A thin film of water over the pavement, 0 to 1. */
+  film: number;
+  /** How much of the surface stands in puddles, 0 to 1. */
+  puddle: number;
+  /** A glaze of ice over it, 0 to 1 (where the water froze). */
+  ice: number;
+}
+
+export interface WetInput {
+  /** Rain (not snow) is falling over the field. */
+  rain: boolean;
+  /** Snow is falling over the field. */
+  snowfall: boolean;
+  /** Air temperature at the field, null when unknown (taken as mild). */
+  tempC: number | null;
+  /** How much snow lies on the ground, 0 to 1. */
+  snowLying: number;
+}
+
+/** Seconds of real time: rain soaks the pavement in a little under a minute, puddles gather over a few minutes, and it all dries over a quarter of an hour or so. */
+export const WET_TIMES = { soak: 20, dry: 900, gather: 150, drain: 1500, freeze: 40, thaw: 60 };
+
+/** Where the pavement settles if the weather stays as it is: a film, puddles, and whether it freezes. */
+export function wetTarget(i: WetInput): Wetness {
+  const t = i.tempC ?? 10;
+  const melting = i.snowLying > 0.05 && i.snowLying < 0.9 && t > 0.5;
+  // Rain wets it through. Snow on ground above freezing melts into a film, and a light fall landing on warm pavement makes slush.
+  const film = i.rain ? 1 : i.snowfall && t > 0.5 ? 0.7 : melting ? Math.min(0.65, 0.2 + t * 0.1) : 0;
+  const puddle = i.rain ? 0.9 : melting ? Math.min(0.5, t * 0.08) : 0;
+  return { film, puddle, ice: 0 };
+}
+
+/**
+ * Moves the state on by `dt` seconds. Returns the same object. Ice forms where there is water and the air is below freezing, and a
+ * frozen film does not dry; it thaws when the air warms.
+ */
+export function wetStep(w: Wetness, dt: number, i: WetInput): Wetness {
+  const t = i.tempC ?? 10, target = wetTarget(i), step = Math.max(0, dt);
+  const freezing = t < -0.5;
+  if (target.film > w.film) w.film += (target.film - w.film) * (1 - Math.exp(-step / WET_TIMES.soak));
+  else if (!(freezing && w.ice > 0.05)) w.film = Math.max(target.film, w.film - step / WET_TIMES.dry);
+  if (target.puddle > w.puddle) w.puddle = Math.min(target.puddle, w.puddle + step / WET_TIMES.gather);
+  else if (!(freezing && w.ice > 0.05)) w.puddle = Math.max(target.puddle, w.puddle - step / WET_TIMES.drain);
+  w.puddle = Math.min(w.puddle, w.film);
+  // Freezing rain glazes at once; a wet surface freezes over a little while.
+  if (freezing && w.film > 0.05) w.ice = Math.min(1, w.ice + step / WET_TIMES.freeze);
+  else if (t > 0.5) w.ice = Math.max(0, w.ice - step / WET_TIMES.thaw);
+  return w;
+}
+
+/** The share of the wet look each tier gets: none on Low, the lamps' streaks and puddles from Medium up. */
+export const WET_TIER = { low: 0, medium: 1, normal: 1, high: 1 } as const;
+/** How far the streaks of lamps are drawn, metres, by tier. */
+export const STREAK_REACH = { low: 0, medium: 1400, normal: 3500, high: 6000 } as const;
+
+/** Creates the state and writes it, scaled for the tier, to the shared uniforms each frame. */
+export function createWetness(air: Atmosphere) {
+  const state: Wetness = { film: 0, puddle: 0, ice: 0 };
+  let known = false, held: Wetness | null = null, tier: keyof typeof WET_TIER = 'normal';
+  const write = () => {
+    const w = held ?? state, on = WET_TIER[tier];
+    air.wetFilm.value = w.film * on;
+    air.wetPuddle.value = w.puddle * on;
+    air.wetIce.value = w.ice * on;
+  };
+  return {
+    state,
+    /** Call every frame (with dt 0 while paused). The first call starts from where the weather would have left the ground. */
+    update(dt: number, input: WetInput) {
+      if (!known) {
+        known = true;
+        Object.assign(state, wetTarget(input));
+        state.ice = (input.tempC ?? 10) < -0.5 && state.film > 0.05 ? 1 : 0;
+      } else wetStep(state, dt, input);
+      write();
+    },
+    /** A link can hold the pavement as it is, to look at it (wet=1, ice=1); null lets the weather decide again. */
+    hold(value: Wetness | null) {
+      held = value;
+      write();
+    },
+    setTier(name: keyof typeof WET_TIER) {
+      tier = name;
+      write();
+    },
+    /** Whether any wet look is showing at all, so that the cost can be left out when dry. */
+    get showing() { return air.wetFilm.value + air.wetIce.value > 0.01; },
+  };
+}
+
+/** What the shaders below read, declared for materials that do not have them already (the terrain's shader does). */
+export const WET_UNIFORMS = /* glsl */ `
+  uniform vec3 sunDir, sunColor, horizon, zenith, moonDir;
+  uniform float daylight, dull, aurora, moonLit;
+  uniform float wetFilm, wetPuddle, wetIce;
+`;
+
+/** The noise, puddles and GGX highlight, for any shader that has declared the wet uniforms (`WET_UNIFORMS`, or `wetFilm, wetPuddle, wetIce`). */
+export const WET_NOISE_GLSL = /* glsl */ `
+  float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float wNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x), mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  // Where water stands: patches a few metres across, more of them the longer it has rained.
+  float puddleAt(vec2 p) {
+    float n = wNoise(p / 6.5) * 0.55 + wNoise(p / 1.9 + 5.3) * 0.3 + wNoise(p / 0.6 + 1.7) * 0.15;
+    float edge = 0.72 - 0.11 * wetPuddle;
+    return smoothstep(edge, edge + 0.07, n) * step(0.001, wetPuddle);
+  }
+  // The GGX highlight of a light in direction l on a level surface seen from the direction eye (both unit, pointing away from it), with Fresnel
+  // and the view term. 'tilt' is the small slope of the ripples. The surface is rougher along the line of sight than across it (wet asphalt
+  // scatters more that way), so at a low angle a lamp's highlight is a long, thin streak toward the viewer, not a round blob.
+  float wetLobe(vec2 tilt, vec3 eye, vec3 l, float a) {
+    vec3 h = normalize(eye + l);
+    h.xz -= tilt * h.y;
+    vec2 f = eye.xz / max(length(eye.xz), 1e-3), s = vec2(-f.y, f.x);
+    float ax = a * 0.45, ay = a, hx = dot(h.xz, s), hy = dot(h.xz, f);
+    float k = (hx * hx) / (ax * ax) + (hy * hy) / (ay * ay) + h.y * h.y;
+    float D = 1.0 / (3.14159 * ax * ay * k * k);
+    float nv = max(eye.y, 0.05), vh = max(dot(eye, h), 0.0);
+    float F = 0.03 + 0.97 * pow(1.0 - vh, 5.0);
+    return min(D * F * 0.25 / nv, 10.0);
+  }
+`;
+
+/** The wet look of a level pavement, and the glitter of snow and ice. Needs `BEAM` and `WET_UNIFORMS` (or the terrain's own declarations) first. */
+export const WET_GLSL = /* glsl */ `
+  ${WET_NOISE_GLSL}
+  // The sky as a wet surface mirrors it.
+  vec3 wetSky(vec3 r) {
+    float up = max(r.y, 0.0);
+    vec3 sky = mix(horizon, zenith, pow(up, 0.5));
+    sky += vec3(0.01, 0.07, 0.03) * aurora * up;
+    return sky;
+  }
+  // col is the dry colour of a level pavement at 'at'; the result is what it looks like with the water, ice and light on it.
+  vec3 wetPave(vec3 col, vec3 at, float glossy) {
+    float water = wetFilm * (1.0 - wetIce), glaze = wetIce;
+    if (max(water, glaze) <= 0.002) return col;
+    vec3 toEye = cameraPosition - at;
+    float dist = length(toEye);
+    vec3 eye = toEye / max(dist, 0.01);
+    float pool = puddleAt(at.xz) * water;
+    float calm = max(pool, glaze);
+    // A film ripples a little; puddles and ice lie flat. The ripples are left out far off, where they would only shimmer.
+    vec2 t = vec2(wNoise(at.xz * 1.7), wNoise(at.zx * 1.7 + 9.0)) - 0.5;
+    vec2 tilt = t * mix(0.16, 0.02, calm) * (1.0 - smoothstep(80.0, 400.0, dist));
+    vec3 n = normalize(vec3(tilt.x, 1.0, tilt.y));
+    // Wet asphalt is darker than dry, and water over it darker still; ice hardly darkens it.
+    col *= 1.0 - (0.42 * water + 0.25 * pool + 0.08 * glaze) * mix(0.55, 1.0, glossy);
+    if (glossy <= 0.0) return col;
+    float nv = max(dot(n, eye), 0.0);
+    float fresnel = 0.03 + 0.97 * pow(1.0 - nv, 5.0);
+    vec3 r = reflect(-eye, n);
+    float cover = clamp(water * 0.55 + pool * 0.45 + glaze * 0.9, 0.0, 1.0) * glossy;
+    col = mix(col, wetSky(r), clamp(fresnel * (0.5 + calm) * cover * 1.6, 0.0, 0.92));
+    float alpha = mix(0.3, 0.05, calm);
+    vec3 spec = vec3(0.0);
+    float lit = 1.0 - dull;
+    if (sunDir.y > 0.0) spec += sunColor * lit * wetLobe(tilt, eye, sunDir, alpha) * sunDir.y * 1.1;
+    if (moonDir.y > 0.0) spec += vec3(0.6, 0.68, 0.9) * moonLit * lit * (1.0 - smoothstep(0.1, 0.4, daylight)) * wetLobe(tilt, eye, moonDir, alpha) * moonDir.y * 0.5;
+    if (lamp > 0.0) spec += vec3(1.0, 0.9, 0.74) * wetLobe(tilt, eye, normalize(lampPos - at), mix(alpha, 0.5, 0.3)) * beam(at) * 0.9;
+    return col + spec * cover;
+  }
+  // Glitter of crystals in snow and on ice: single flakes that catch the sun, the moon or the landing light as the eye moves.
+  vec3 snowGlint(vec3 at, float amount) {
+    vec3 toEye = cameraPosition - at;
+    float dist = length(toEye);
+    float fade = 1.0 - smoothstep(30.0, 150.0, dist);
+    if (amount * fade <= 0.001) return vec3(0.0);
+    vec3 eye = toEye / dist;
+    vec2 cell = floor(at.xz * 8.0);
+    float present = step(0.8, wHash(cell + 41.7));
+    if (present <= 0.0) return vec3(0.0);
+    vec3 n = normalize(vec3((wHash(cell) - 0.5) * 1.3, 1.0, (wHash(cell + 17.3) - 0.5) * 1.3));
+    vec3 g = vec3(0.0);
+    float lit = 1.0 - dull;
+    if (sunDir.y > 0.02) g += sunColor * lit * pow(max(dot(n, normalize(eye + sunDir)), 0.0), 120.0) * 2.4;
+    if (moonDir.y > 0.02) g += vec3(0.6, 0.68, 0.9) * moonLit * lit * (1.0 - smoothstep(0.1, 0.4, daylight)) * pow(max(dot(n, normalize(eye + moonDir)), 0.0), 120.0) * 1.2;
+    if (lamp > 0.0) g += vec3(1.0, 0.9, 0.74) * pow(max(dot(n, normalize(eye + normalize(lampPos - at))), 0.0), 120.0) * beam(at) * 2.0;
+    return g * present * amount * fade;
+  }
+`;
+
+export type PavementKind = 'pave' | 'gravel' | 'snow';
+
+/**
+ * Makes a basic material of the airports' pavement answer to rain, ice and light: `pave` (asphalt and its paint) darkens and mirrors,
+ * `gravel` only darkens, `snow` glitters. It keeps what `lampLit` does (the landing light's pool).
+ */
+export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air: Atmosphere, kind: PavementKind): M {
+  lampLit(material, air);
+  const lamped = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    lamped.call(material, shader, renderer);
+    Object.assign(shader.uniforms, {
+      sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, zenith: air.zenith, moonDir: air.moonDir, daylight: air.daylight, dull: air.dull,
+      aurora: air.aurora, moonLit: air.moonLit, wetFilm: air.wetFilm, wetPuddle: air.wetPuddle, wetIce: air.wetIce,
+    });
+    const last = kind === 'snow'
+      ? 'outgoingLight += snowGlint(vAt, 1.0) * diffuseColor.a;'
+      : `outgoingLight = wetPave(outgoingLight, vAt, ${kind === 'pave' ? '1.0' : '0.0'});`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `${WET_UNIFORMS}\n${WET_GLSL}\nvoid main() {`)
+      .replace('#include <opaque_fragment>', `${last}\n#include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => `pavement-${kind}`;
+  return material;
+}
+
+/** What a lamp tags its Points with, to have its reflection drawn on wet ground: how high it stands over the pavement, and how strongly it reflects. */
+export interface Reflecting { lift: number; gain?: number; colour?: string }
+
+const STREAK_VERTEX = /* glsl */ `
+  attribute vec3 aAt;
+  attribute vec3 aTint;
+  uniform float aLift, aGain, reach, maxDist;
+  varying vec2 vLobe;
+  varying vec3 vWorld, vLamp, vTint;
+  varying float vGain;
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  void main() {
+    vec3 lamp = (modelMatrix * vec4(aAt, 1.0)).xyz;
+    // Just above the paint, so that the strip is never hidden in the pavement.
+    float lift = max(aLift, 0.05);
+    vec3 foot = vec3(lamp.x, lamp.y - lift + 0.16, lamp.z);
+    vec3 toEye = cameraPosition - foot;
+    float d = max(length(toEye.xz), 0.5);
+    float e = max(toEye.y, 0.25);
+    float far = length(vec2(d, e));
+    vTint = aTint;
+    vLobe = position.xy;
+    if (far > maxDist) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    vec2 u = toEye.xz / d;
+    vec2 side = vec2(-u.y, u.x);
+    // The strip runs from a little behind the lamp's foot to where the lamp's image has dropped, toward the eye.
+    float aFoot = atan(e, d);
+    float aNear = min(aFoot + 0.45, 1.25);
+    float sNear = e / tan(aNear);
+    float along = mix(-1.0, max(d - sNear, 1.0), position.y);
+    float s = max(d - along, 0.1);
+    float ro = length(vec2(s, e)), ri = length(vec2(along, lift));
+    // Half width: where the sideways tilt of the surface still throws the lamp to the eye (a few times the roughness).
+    float w = clamp(0.8 / (1.0 / ro + 1.0 / ri), 0.0, 2.0);
+    // Never thinner than a pixel or two, or it would break up into dashes.
+    w = max(w, 0.0034 * ro);
+    vec3 at = foot + vec3(u.x, 0.0, u.y) * along + vec3(side.x, 0.0, side.y) * position.x * w;
+    vWorld = at;
+    vLamp = lamp;
+    vGain = aGain;
+    // The lamps' own haze: a lamp is seen through less air than the ground it lights.
+    vTint *= exp(-pow(far / max(reach * 1.5, 1.0), 2.0) * 3.0);
+    gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const STREAK_FRAGMENT = /* glsl */ `
+  uniform float wetFilm, wetPuddle, wetIce;
+  varying vec2 vLobe;
+  varying vec3 vWorld, vLamp, vTint;
+  varying float vGain;
+  #include <common>
+  #include <logdepthbuf_pars_fragment>
+  ${WET_NOISE_GLSL}
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec3 toEye = cameraPosition - vWorld;
+    float dist = length(toEye);
+    vec3 eye = toEye / dist;
+    vec3 toLamp = vLamp - vWorld;
+    float ri = length(toLamp);
+    vec3 l = toLamp / ri;
+    float water = wetFilm * (1.0 - wetIce);
+    float pool = puddleAt(vWorld.xz) * water;
+    float calm = max(pool, wetIce);
+    float cover = clamp(water * 0.7 + pool * 0.3 + wetIce * 0.9, 0.0, 1.0);
+    vec2 t = vec2(wNoise(vWorld.xz * 1.7), wNoise(vWorld.zx * 1.7 + 9.0)) - 0.5;
+    vec2 tilt = t * mix(0.16, 0.02, calm) * (1.0 - smoothstep(80.0, 400.0, dist));
+    float lobe = wetLobe(tilt, eye, l, mix(0.25, 0.05, calm));
+    // A lamp's light falls off with distance squared; a soft floor keeps the far rows visible and the near ones from blowing out.
+    float lit = vGain / (1.0 + (ri * ri) / 4900.0);
+    // Fade where the strip ends, so that its edge is never a line.
+    float across = 1.0 - vLobe.x * vLobe.x;
+    float ends = smoothstep(0.0, 0.12, vLobe.y) * (1.0 - smoothstep(0.75, 1.0, vLobe.y));
+    vec3 colour = vTint * lobe * lit * cover * across * ends * 0.8;
+    // Rolled off by the brightest channel, so that a near lamp's streak goes white-hot, not a flat blue or yellow.
+    colour *= 1.4 / (1.0 + max(colour.r, max(colour.g, colour.b)));
+    if (max(colour.r, max(colour.g, colour.b)) < 0.002) discard;
+    gl_FragColor = vec4(colour, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * The streaks of lamps on wet pavement. Lamps are found by their tag (`userData.reflects`, a `Reflecting`) on the Points that draw them,
+ * wherever those are in the trees given to `sync`, so the airport code does not have to know about this. `update` hides them all when dry.
+ */
+export function createStreaks(air: Atmosphere, reach: { value: number }) {
+  const group = new THREE.Group();
+  group.visible = false;
+  const quad = new THREE.InstancedBufferGeometry();
+  // x across the strip, -1 to 1; y along it, 0 (behind the lamp) to 1 (toward the eye).
+  quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
+  quad.setIndex([0, 1, 2, 2, 1, 3]);
+  const maxDist = { value: 3500 as number };
+  interface Entry { mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; material: THREE.ShaderMaterial; source: THREE.Points }
+  const entries = new Map<string, Entry>();
+  const floods: THREE.Points[] = [];
+  const shared = { wetFilm: air.wetFilm, wetPuddle: air.wetPuddle, wetIce: air.wetIce, reach, maxDist };
+
+  const forget = (id: string) => {
+    const e = entries.get(id);
+    if (!e) return;
+    group.remove(e.mesh);
+    e.geometry.dispose();
+    e.material.dispose();
+    entries.delete(id);
+  };
+  const shown = (o: THREE.Object3D) => {
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false;
+    const m = (o as THREE.Points).material as THREE.Material | undefined;
+    return !m || m.visible;
+  };
+  const make = (points: THREE.Points, tag: Reflecting): Entry | null => {
+    const position = points.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!position || position.itemSize !== 3 || !(position.array instanceof Float32Array)) return null;
+    const count = position.count;
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.index = quad.index;
+    geometry.setAttribute('position', quad.getAttribute('position'));
+    geometry.setAttribute('aAt', new THREE.InstancedBufferAttribute(position.array, 3));
+    const colours = points.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (colours && colours.itemSize === 3 && colours.array instanceof Float32Array) geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(colours.array, 3));
+    else {
+      const c = new THREE.Color(tag.colour ?? (points.material as THREE.PointsMaterial).color ?? '#ffffff'), tint = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) tint.set([c.r, c.g, c.b], i * 3);
+      geometry.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 3));
+    }
+    geometry.instanceCount = count;
+    const material = new THREE.ShaderMaterial({
+      uniforms: { ...shared, aLift: { value: tag.lift }, aGain: { value: tag.gain ?? 1 } },
+      vertexShader: STREAK_VERTEX, fragmentShader: STREAK_FRAGMENT,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = 5;
+    group.add(mesh);
+    return { mesh, geometry, material, source: points };
+  };
+
+  return {
+    group,
+    /** Finds the tagged lamps in these trees (call now and then: airfields build and drop their lamps as the aircraft moves). */
+    sync(roots: THREE.Object3D[]) {
+      const seen = new Set<string>();
+      floods.length = 0;
+      for (const root of roots) {
+        root.updateWorldMatrix(true, false);
+        root.traverse(o => {
+          const points = o as THREE.Points;
+          if (!points.isPoints) return;
+          if (points.userData.flood) floods.push(points);
+          const tag = points.userData.reflects as Reflecting | undefined;
+          if (!tag) return;
+          seen.add(points.uuid);
+          let entry = entries.get(points.uuid);
+          if (entry && entry.source.geometry !== points.geometry) { forget(points.uuid); entry = undefined; }
+          if (!entry) {
+            entry = make(points, tag) ?? undefined;
+            if (!entry) return;
+            entries.set(points.uuid, entry);
+          }
+          entry.mesh.visible = shown(points);
+          points.updateWorldMatrix(true, false);
+          entry.mesh.matrix.copy(points.matrixWorld);
+          entry.mesh.matrixWorld.copy(points.matrixWorld);
+        });
+      }
+      for (const id of [...entries.keys()]) if (!seen.has(id)) forget(id);
+    },
+    /** The closest apron floodlight lamp heads within `within` metres of a point (world coordinates), or null. */
+    nearestFlood(at: THREE.Vector3, within: number): THREE.Vector3 | null {
+      let best: THREE.Vector3 | null = null, bestD = within * within;
+      const p = new THREE.Vector3();
+      for (const points of floods) {
+        const pos = points.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          p.fromBufferAttribute(pos, i).applyMatrix4(points.matrixWorld);
+          const d = p.distanceToSquared(at);
+          if (d < bestD) { bestD = d; best = (best ?? new THREE.Vector3()).copy(p); }
+        }
+      }
+      return best;
+    },
+    /** Shows the streaks when the pavement is wet or icy, out to `tier`'s reach. */
+    update(tier: keyof typeof STREAK_REACH) {
+      maxDist.value = STREAK_REACH[tier];
+      group.visible = STREAK_REACH[tier] > 0 && air.wetFilm.value + air.wetIce.value > 0.02;
+    },
+    dispose() {
+      for (const id of [...entries.keys()]) forget(id);
+      quad.dispose();
+    },
+  };
+}

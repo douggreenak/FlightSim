@@ -59,6 +59,8 @@ export function readLink(search: string) {
     fov: num('fov'), aim: q.get('aim')?.split(',').map(Number).filter(Number.isFinite) ?? null,
     /** Holds the windscreen's weather where asked, to look at it: glass=rain:0.8,ice:0.3,snow:0,dirt:0.4 */
     glass: Object.fromEntries((q.get('glass') ?? '').split(',').map(p => p.split(':')).filter(p => ['rain', 'snow', 'ice', 'dirt'].includes(p[0]) && Number.isFinite(Number(p[1]))).map(([k, v]) => [k, Number(v)])) as Partial<Record<'rain' | 'snow' | 'ice' | 'dirt', number>>,
+    /** Holds the pavement wet (wet=1; puddles and all) or glazed with ice (ice=1), to look at it. */
+    wet: num('wet') === null ? null : Math.min(1, Math.max(0, num('wet')!)), ice: num('ice') === null ? null : Math.min(1, Math.max(0, num('ice')!)),
     /** Looks out from the aircraft at a compass bearing and height, with the aircraft out of the picture, to look at the sky: sky=bearing,elevation in degrees. */
     sky: q.get('sky')?.split(',').map(Number).filter(Number.isFinite) ?? null,
     /** Holds moving parts where asked, to look at them: pose=flaps:1,aileron:-1 */

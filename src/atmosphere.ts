@@ -50,6 +50,10 @@ export function createAtmosphere() {
     lampPos: { value: new THREE.Vector3() },
     lampDir: { value: new THREE.Vector3(0, 0, -1) },
     lamp: { value: 0 },
+    /** Wet pavement (wet.ts): how much of a thin film of water lies on it, how much of it stands in puddles, and how much of it is glazed with ice; each 0 to 1. */
+    wetFilm: { value: 0 },
+    wetPuddle: { value: 0 },
+    wetIce: { value: 0 },
     /** The baked physical sky (skyLut.ts): on once it exists, the exposure that shows it, the horizon dip of the camera's height, and the table. */
     lutOn: { value: 0 },
     exposure: { value: 1 },

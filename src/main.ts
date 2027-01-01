@@ -976,6 +976,7 @@ async function main() {
     });
   }
   if (Object.keys(link.glass).length) scene.holdWindscreen(link.glass);
+  if (link.wet !== null || link.ice !== null) scene.holdWetness(link.wet, link.ice ?? 0);
   if (link.bare) document.body.classList.add('bare');
   watchIdle(uiMode(link.ui));
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;

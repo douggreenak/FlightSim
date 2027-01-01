@@ -24,6 +24,8 @@ import { createCityLights } from './terrain/citylights';
 import { createTraffic } from './terrain/traffic';
 import { createLandmarks, type LandmarkData } from './terrain/landmarks';
 import { createPrecipitation } from './precip';
+import { createStreaks, createWetness } from './wet';
+import { createNightLights } from './nightLights';
 import { createWindscreenWeather, type Windscreen } from './windscreenWeather';
 import { createMist } from './mist';
 import { airTempC, createEffects } from './effects';
@@ -164,6 +166,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   scene.add(runways.group);
   const airfields = createAirfields(local, terrain.heightAt, tarmac, envMap, sceneryShadows, air);
   scene.add(airfields.group);
+  // Rain, melt and ice on the pavement, the lamps' reflections in it (wet.ts), and the aircraft's own lamps as light on its surfaces (nightLights.ts).
+  const wetness = createWetness(air);
+  const streaks = createStreaks(air, lampReach);
+  scene.add(streaks.group);
+  let quality: keyof typeof DETAIL = 'normal', streaksAt = 0, mast: THREE.Vector3 | null = null;
   // A windsock left of each runway, by the touchdown zone, where the map marks none near.
   void airfields.parkedModel().then(pattern.dress).catch(e => console.warn('No traffic model', e));
   airfields.setRunways(airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map(r => ({
@@ -383,6 +390,19 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const nose = model.wheels[0] ?? [0, 0, 0];
     air.lampPos.value.copy(pos).add(new THREE.Vector3(nose[0], nose[1] + 0.5, nose[2] - 0.3).applyQuaternion(turned));
     air.lampDir.value.set(0, -0.07, -1).normalize().applyQuaternion(turned);
+    // Rain, melting snow and ice on the pavement; lamps found again now and then, as airfields build and drop theirs.
+    const settled = (envMap.userData.snow as number) >= 0.5;
+    wetness.update(motion.dt, { rain: !!cloud?.falling && !settled, snowfall: !!cloud?.falling && settled, tempC: fieldTempC, snowLying });
+    const clock = performance.now();
+    if (clock - streaksAt > 500) {
+      streaksAt = clock;
+      if (wetness.showing || dark > 0.02) {
+        streaks.sync([runways.group, airfields.group]);
+        mast = streaks.nearestFlood(pos, 70);
+      } else mast = null;
+    }
+    streaks.update(quality);
+    nightLights.update(model, pos, turned, dark, mast, clock);
     air.time.value = (performance.now() / 1000) % 1000;
     bake.update(air.time.value);
     air.starScale.value = renderer.getPixelRatio();
@@ -474,6 +494,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   // A dim, cool light, as the flood lights of a modern flight deck: the lit panels, not the lining, lead at night.
   const floods = [0, 1].map(() => Object.assign(new THREE.PointLight(FLOOD_COLOUR, 0, 3, 1.5), { visible: false }));
   scene.add(...floods);
+  const nightLights = createNightLights(scene, air);
   let dark = 0;
   const night = () => {
     floods.forEach((lamp, i) => (lamp.intensity = dark * flightDeck.level * FLOOD_POWER * (model.lamps[i]?.power ?? 0)));
@@ -760,6 +781,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
   /** A link can hold the windscreen's weather as it is, to look at it. */
   const holdWindscreen = (state: Partial<Windscreen>) => { glassHeld = state; };
+  /** A link can hold the pavement wet (0 to 1) or icy, to look at it. */
+  const holdWetness = (film: number | null, ice = 0) => wetness.hold(film === null && !ice ? null : { film: film ?? 1, puddle: film ?? 1, ice });
 
   /** Trades sharpness for speed on slower computers. */
   let fullRatio = 1, scale = 1;
@@ -803,6 +826,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The Low tier keeps the cheap linear fog; the sky itself is baked and costs less than the gradient's cloud noise did.
     // The weather layer over the windscreen costs a window's worth of fill: not on Low.
     windowLayer = name !== 'low';
+    quality = name;
+    wetness.setTier(name);
+    nightLights.setTier(name);
     setLowDetail(name === 'low');
     setTextureCap(TEXTURE_CAP[name]);
     model.setEffects(windowLayer);
@@ -918,7 +944,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
     fieldList = data.fields.flatMap(f => f.buildings);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
-  }, setWindscreenAir, holdWindscreen, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, setWindscreenAir, holdWindscreen, holdWetness, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

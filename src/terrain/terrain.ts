@@ -14,6 +14,7 @@ import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
 import { createWater, maskReach, type Water } from './water';
 import { SUN_SHADOW_GLSL, TERRAIN_LAYER } from './sunShadow';
+import { WET_GLSL } from '../wet';
 import { createElevation, download, imagery, type Dem } from './source';
 import { GROUP, remoteVegetation, type Slice } from './vegetation';
 import { within } from './polygons';
@@ -124,6 +125,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       uniform sampler2D waterMask, detailMap, vegMap, landMap;
       varying vec3 vSlope, vAt;
       ${BEAM}
+      uniform float wetFilm, wetPuddle, wetIce;
+      ${WET_GLSL}
       ${SUN_SHADOW_GLSL}
       // Ridged noise for mountain faces: creases run along one level of the soft noise, so they join up like ridge lines.
       float ridgeNoise(vec2 p) { return 1.0 - abs(2.0 * texture2D(detailMap, p).r - 1.0); }
@@ -1151,10 +1154,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float covered = smoothstep(0.08, 0.6, texture2D(cloudMap, at).r) * edge * cloudShade * (1.0 - dull);
         land *= mix(vec3(1.0), vec3(0.34, 0.41, 0.58), covered);
       }
+      // After rain the ground is darker, and slush on melting snow is greyer (wet.ts).
+      land *= 1.0 - wetFilm * (0.16 * (1.0 - snow) + 0.1 * snow) * (1.0 - wet);
       diffuseColor *= vec4(land, ground.a);
       // Under the northern lights the snow, and the ice, takes on a faint green glow.
       diffuseColor.rgb += vec3(0.003, 0.015, 0.007) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
       diffuseColor.rgb += beamAdd(rich, vAt);
+      // Wet roads mirror the sky and the lights; gravel only darkens. Snow and ice glitter close to (wet.ts).
+      if (wetFilm + wetIce > 0.002 && road > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, wetPave(diffuseColor.rgb, vAt, 1.0), road);
+#ifndef LITE
+      if (snow > 0.2 && wet < 0.5 && road < 0.5) diffuseColor.rgb += snowGlint(vAt, snow * (1.0 - wet));
+#endif
       // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
       // Only faces turned to the sun, only ground that stands above the Earth's shadow (sunLit), only high ground or snow: flat land and hills in the
       // dark never glow. The weight is alpenglow(elevation) in sky.ts, nothing from about 2 degrees up and nothing from 4 degrees down.

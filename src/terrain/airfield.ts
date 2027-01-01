@@ -6,6 +6,7 @@ import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
 import { lampGeometry, lampMaterial, type LampSpec } from './lamps';
 import { LAMP_COLOURS } from './lighting';
+import { pavementLit } from '../wet';
 import { APRON_DROP_M, PAVE } from './pavement';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
@@ -84,16 +85,18 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   /** Materials that dim with the daylight, with their full colour. */
   const lit: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor: number }[] = [];
   /** `floor` is the least the colour dims to after dark: signs are lit from inside. */
-  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2) => {
-    const material = lampLit(new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide }), air);
+  const paint = (colour: THREE.Color | string, map: THREE.Texture | null = null, floor = 0.2, wets?: 'pave' | 'gravel') => {
+    const basic = new THREE.MeshBasicMaterial({ map, color: colour, side: THREE.DoubleSide });
+    // Taxiways and aprons darken and mirror the sky when wet (wet.ts); signs keep to the landing light.
+    const material = wets ? pavementLit(basic, air, wets) : lampLit(basic, air);
     lit.push({ material, colour: material.color.clone(), floor });
     return material;
   };
   const materials = {
-    paved: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
-    loose: paint(new THREE.Color(2.5, 2.25, 1.85), tarmac),
-    apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac),
-    line: paint('#c9a21e'),
+    paved: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac, 0.2, 'pave'),
+    loose: paint(new THREE.Color(2.5, 2.25, 1.85), tarmac, 0.2, 'gravel'),
+    apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac, 0.2, 'pave'),
+    line: paint('#c9a21e', null, 0.2, 'pave'),
   };
 
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
@@ -576,11 +579,17 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const s = shapes[kind];
       if (s.i.length) out.add(mesh(s.p, s.uv, s.i, materials[kind]));
     }
-    if (lamps.length) out.add(new THREE.Points(lampGeometry(lamps), lamp));
-    if (centre.length) out.add(new THREE.Points(lampGeometry(centre), centreLamp));
+    // Tagged for wet.ts: taxiway lamps and the apron floods are mirrored in wet pavement, and the floods light the aircraft near them.
+    const tagged = (specs: LampSpec[], material: THREE.ShaderMaterial, tag: Record<string, unknown>) => {
+      const found = new THREE.Points(lampGeometry(specs), material);
+      Object.assign(found.userData, tag);
+      out.add(found);
+    };
+    if (lamps.length) tagged(lamps, lamp, { reflects: { lift: 0.3, gain: 0.025, colour: '#3a6cff' } });
+    if (centre.length) tagged(centre, centreLamp, { reflects: { lift: 0.2, gain: 0.025, colour: '#2ee878' } });
     if (guards.length) out.add(new THREE.Points(lampGeometry(guards), guardLamp));
     if (masts.length) {
-      out.add(new THREE.Points(lampGeometry(masts.map(({ at }) => ({ at: at.clone().setY(at.y + 11), colour: SODIUM, gain: 1.5 }))), sodium));
+      tagged(masts.map(({ at }) => ({ at: at.clone().setY(at.y + 11), colour: SODIUM, gain: 1.5 })), sodium, { reflects: { lift: 11.4, gain: 0.7, colour: '#ffb457' }, flood: true });
       const pools = new THREE.InstancedMesh(poolShape, poolMaterial, masts.length);
       masts.forEach(({ at, size }, k) => pools.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).scale(new THREE.Vector3(size, 1, size))));
       pools.computeBoundingSphere();

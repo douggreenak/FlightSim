@@ -889,6 +889,8 @@ export interface Aircraft3D {
   cdus: { screen: [number, number, number]; keys: { key: string; label: string; at: [number, number, number] }[] }[];
   /** The 737's pedestal radio windows, left column then right, each as active and standby, three rows: communication, navigation, ADF (where they are, once the model is loaded). */
   radioWindows?: () => [number, number, number][];
+  /** Where the right wingtip's navigation and strobe lamps are (the left is the mirror image), and how strongly they light what is near (nightLights.ts). */
+  nav: { tip: [number, number, number]; power: number };
   /** Lamps that light the cockpit after dark: where, and how bright at full dark. */
   lamps: { at: [number, number, number]; power: number }[];
   animate(m: Motion, inside: boolean): void;
@@ -1146,6 +1148,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const aircraft: Aircraft3D = {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13], lift: 0,
+    nav: { tip: [5.62, 0.53, 0.14], power: 1 },
     deck: { at: [0, 0, 0], get reach() { return lowDetail ? 7 : 12; }, show: seenFromOutside },
     // A little wider and less tilted down than the 737's, so that the windscreen pillar and the header frame the forward view.
     down: 0.26, fov: 80, displays: [], cdus: [],
@@ -1746,7 +1749,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const aircraft: Aircraft3D = {
     // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
-    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, down: 0.34, fov: 86, ready: false,
+    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, nav: { tip: [17.2, 0.9 + BODY_LIFT_M, 5.25], power: 4 }, down: 0.34, fov: 86, ready: false,
     // The flight deck model is centred on the first officer's eye; its windows sit 15.6 m forward of the body's middle and 0.8 m up in the body model.
     deck: {
       at: DECK_AT, get reach() { return lowDetail ? 25 : 45; },

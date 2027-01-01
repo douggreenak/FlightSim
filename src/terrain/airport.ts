@@ -4,6 +4,7 @@ import type { Airport } from '../scene';
 import { noiseField } from './noise';
 import { lampLit, type Atmosphere } from '../atmosphere';
 import { PAVE } from './pavement';
+import { pavementLit, type Reflecting } from '../wet';
 import { remainingBoards, remainingBoardsBack } from './signage';
 import { lampGeometry, lampMaterial, lampReach, type LampSpec } from './lamps';
 import { approachLamps, centreStations, edgeStations, endLights, flashPhase, hasCentreline, LAMP_COLOURS, papiRedCount, thresholdXs, touchdownLamps, FIELD_LIGHTS, type LampColour } from './lighting';
@@ -371,9 +372,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const papiMaterial = lampMaterial({ size: 6, within: 2500, least: 0.55, power: 1.5 });
   const colourOf = (name: LampColour) => new THREE.Color(LAMP_COLOURS[name]);
 
-  const lights = (list: LampSpec[], material: THREE.ShaderMaterial) => {
+  const lights = (list: LampSpec[], material: THREE.ShaderMaterial, reflects?: Reflecting) => {
     const geometry = lampGeometry(list);
-    group.add(new THREE.Points(geometry, material));
+    const lamps = new THREE.Points(geometry, material);
+    // Edge, threshold and approach lamps are mirrored in wet pavement (wet.ts): they stand this high over it.
+    if (reflects) lamps.userData.reflects = reflects;
+    group.add(lamps);
     return geometry;
   };
 
@@ -435,7 +439,10 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           const water = r.ends[0].id.endsWith('W'); // Float plane water lane.
           if (water) continue;
           const surface = (shape: THREE.BufferGeometry, map: THREE.Texture | null, extra: THREE.MeshBasicMaterialParameters = {}, floor?: number) => {
-            const material = lampLit(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, forceSinglePass: true, ...extra }), air);
+            const basic = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, forceSinglePass: true, ...extra });
+            // Pavement and its paint take on rain and ice, snow glitters; boards, banks and gravel keep to the landing light (gravel only darkens).
+            const material = map === snowTexture ? pavementLit(basic, air, 'snow') : map === rough ? pavementLit(basic, air, 'gravel')
+              : map && map !== atlas ? pavementLit(basic, air, 'pave') : lampLit(basic, air);
             surfaces.push({ material, colour: material.color.clone(), floor });
             group.add(new THREE.Mesh(shape, material));
           };
@@ -500,7 +507,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
-          const steady: LampSpec[] = [], flashing: LampSpec[] = [], posts: { at: THREE.Vector3; colour: string }[] = [];
+          const steady: LampSpec[] = [], low: LampSpec[] = [], lead: LampSpec[] = [], flashing: LampSpec[] = [], posts: { at: THREE.Vector3; colour: string }[] = [];
           const fore = along.clone();
           const listed = !!FIELD_LIGHTS[ap.id];
           // Gravel strips have lamps only where the lists say they are lit.
@@ -514,12 +521,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             }
             // Threshold and end lamps across the runway: green to an approaching pilot, red to one rolling out past them.
             for (const x of thresholdXs(width)) {
-              steady.push({ at: point(0, x, 0.3), colour: colourOf('red'), colourBack: colourOf('green'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
-              steady.push({ at: point(length, x, 0.3), colour: colourOf('green'), colourBack: colourOf('red'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
+              low.push({ at: point(0, x, 0.3), colour: colourOf('red'), colourBack: colourOf('green'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
+              low.push({ at: point(length, x, 0.3), colour: colourOf('green'), colourBack: colourOf('red'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
             }
             // Centreline lamps: in the pavement, white, red toward the far end.
             if (!loose && hasCentreline(ap.id, r.id, r.widthFt)) {
-              for (const { m, from0, from1 } of centreStations(length)) steady.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.6 });
+              for (const { m, from0, from1 } of centreStations(length)) low.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.6 });
             }
           }
           const stands: THREE.Matrix4[] = [];
@@ -532,7 +539,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             const facts = listed ? endLights(ap.id, end.id) : undefined;
             if (loose || !lamped) return;
             // Touchdown zone lamps: white barrettes down both sides of the centreline.
-            if (facts?.tdz) for (const l of touchdownLamps(length)) steady.push({ at: before(-l.m, l.x, 0.06), colour: colourOf('white'), aim: toPilot, sharp: 5, floor: 0.04, gain: 0.9 });
+            if (facts?.tdz) for (const l of touchdownLamps(length)) low.push({ at: before(-l.m, l.x, 0.06), colour: colourOf('white'), aim: toPilot, sharp: 5, floor: 0.04, gain: 0.9 });
             // Approach lighting, as the lists give it for this end.
             if (facts?.approach) {
               for (const l of approachLamps(facts.approach)) {
@@ -542,7 +549,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
                 if (l.flash) {
                   const [i, n] = l.flash;
                   flashing.push({ at, colour: colourOf('white'), aim: toPilot, sharp: 0.7, floor: 0.3, gain: 3.2, pulse: [2, (flashPhase(i, n) / 2), 0.06] });
-                } else steady.push({ at, colour: colourOf(l.colour), aim: toPilot, sharp: 1, floor: 0.22, gain: l.colour === 'white' ? 2 : 1.5 });
+                } else lead.push({ at, colour: colourOf(l.colour), aim: toPilot, sharp: 1, floor: 0.22, gain: l.colour === 'white' ? 2 : 1.5 });
               }
             }
             if (width < 22) return;
@@ -564,7 +571,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             rods.computeBoundingSphere();
             group.add(rods);
           }
-          if (steady.length) lights(steady, lampMaterialSteady);
+          if (steady.length) lights(steady, lampMaterialSteady, { lift: 0.8 });
+          if (low.length) lights(low, lampMaterialSteady, { lift: 0.2 });
+          if (lead.length) lights(lead, lampMaterialSteady, { lift: 1.5, gain: 0.5 });
           if (flashing.length) lights(flashing, strobeMaterial);
           if (posts.length) {
             // A short stem under each edge lamp and its lens, to be seen by day.
