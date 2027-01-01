@@ -1894,7 +1894,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
     radioWindows: () => radios.map(show => show.plane.position.toArray() as [number, number, number]),
     // One over the panel, one low over the pedestal, where the throttles and trim wheels are, and a dim dome light in the roof behind the overhead (its light falls off with distance).
-    lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }, { at: [0, 0.62, 0.6], power: 0.32, colour: '#ffe6c4' }],
+    lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }, ...(lowDetail ? [] : [{ at: [0, 0.62, 0.6] as [number, number, number], power: 0.32, colour: '#ffe6c4' }])],
     animate(m, within) {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
@@ -1979,7 +1979,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true, registration: PLAYER_REGISTRATION,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 23, 29, 36, 37], tone: { roofed: 0.74, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.78, 37: 0.8, 51: 0.7, 50: 0.8 } }, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 23, 29, 36, 37], tone: { roofed: 0.68, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.78, 37: 0.8, 51: 0.7, 50: 0.8 } }, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
