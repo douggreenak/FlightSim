@@ -12,7 +12,7 @@ describe('military ramps', () => {
     expect(baseAt({ lat: 64.815, lon: -147.856 })).toBeNull();
   });
   it('parks tankers and fighters at Eielson, helicopters at Wainwright, apart from each other', () => {
-    const half = () => 0.5;
+    const half = () => 0.2; // under the 30% parking chance, so every place is a candidate
     const force = parkMilitary(grid(64.664, -147.1), half);
     expect(force.filter(p => p.kind === 'tanker').length).toBeGreaterThan(2);
     expect(force.filter(p => p.kind === 'tanker').length).toBeLessThanOrEqual(8);
