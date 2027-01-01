@@ -51,7 +51,7 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
 @keyframes drift { to { transform: translate(var(--x1), var(--y1)) scale(var(--s1)); } }
 #loading video { object-fit: cover; opacity: 0; transition: opacity 1.2s ease; filter: saturate(1.1) contrast(1.07) brightness(0.93); }
 #loading.video video { opacity: 1; }
-#loading.video .slide { opacity: 0; }
+#loading.video .slide, #loading.video #loadingCaption { opacity: 0; }
 /* The grade: a cool shadow and a warm light laid over the stills, a vignette, and a dark foot for the words. */
 #loading .grade { pointer-events: none; background:
   linear-gradient(180deg, #050b1666 0%, transparent 22%, transparent 48%, #030810d9 100%),
