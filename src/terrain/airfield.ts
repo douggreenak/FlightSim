@@ -112,15 +112,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
   // Beside it, yellow on black, the sign that says which taxiway this is.
   // Larger than the real thing (about half as big again), so that the lettering reads from 150 m.
-  // Each board is two faces, front and back, each drawn from its own side only, so that the lettering reads the right way round
-  // from both (a single two-sided plane shows its picture in mirror image from behind).
-  const twoSided = (w: number, h: number) => mergeGeometries([
-    new THREE.PlaneGeometry(w, h).translate(0, 1.95, 0.03),
-    new THREE.PlaneGeometry(w, h).rotateY(Math.PI).translate(0, 1.95, -0.03),
-  ])!;
-  const signBoard = twoSided(5.6, 1.7);
-  const placeBoard = twoSided(1.8, 1.7);
-  const directionBoard = twoSided(5.6, 1.7);
+  const signBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
+  const placeBoard = new THREE.PlaneGeometry(1.8, 1.7).translate(0, 1.95, 0);
+  const directionBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
   const signPost = new THREE.CylinderGeometry(0.08, 0.08, 1.2, 6).translate(0, 0.6, 0);
   const signs = new Map<string, THREE.MeshBasicMaterial>();
   const SIGN_BACK = { hold: '#b3121a', place: '#0b0b0c', direction: '#f2c500' }, SIGN_INK = { hold: '#ffffff', place: '#f2c500', direction: '#0b0b0c' };
