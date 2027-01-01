@@ -13,7 +13,7 @@
  * computers that cannot draw into floating-point textures.
  */
 import * as THREE from 'three';
-import { AERIAL_KM, AERIAL_SLICES } from './atmos';
+import { AERIAL_KM, AERIAL_SLICES, SKY_RES } from './atmos';
 
 /** The uniforms every fogged material shares. */
 export const AERIAL = {
@@ -22,7 +22,9 @@ export const AERIAL = {
   /** 1 when the picture is drawn into a linear half-float target (High, through post.ts), where the shader's output is linear light; 0 when it goes to the screen already encoded as sRGB. */
   aerLinear: { value: 0 },
   aerAtlas: { value: null as THREE.Texture | null },
-  /** x: unused, y: exposure of the baked light, z: how much of the baked light is used (0 with the sun far below the horizon, where the table is only numerical noise that the exposure would blow up). */
+  /** The sky-view table the dome is drawn from: the haze far land melts into after sunset is read from it, so that land and sky meet without a seam. */
+  aerSky: { value: null as THREE.Texture | null },
+  /** x: unused, y: exposure of the baked light, z: how much of the baked light is used (0 with the sun far below the horizon, where the table is only numerical noise that the exposure would blow up), w: the horizon dip of the camera's height (the sky-view table's `skyBeta`). */
   aerCam: { value: new THREE.Vector4(0, 1, 1, 0) },
   /** Ground layer: extinction per metre, e-folding depth above its top, its top (metres above sea level), and a constant extinction per metre (cloud). */
   aerLayer: { value: new THREE.Vector4(0, 100, 0, 0) },
@@ -65,6 +67,7 @@ const PARS_FRAGMENT = /* glsl */ `
   uniform float aerMode;
   uniform float aerLinear;
   uniform sampler2D aerAtlas;
+  uniform sampler2D aerSky;
   uniform vec4 aerCam;
   uniform vec4 aerLayer;
   uniform vec3 aerSun;
@@ -78,6 +81,14 @@ const PARS_FRAGMENT = /* glsl */ `
     if (peak < 0.76) return c;
     float d = 0.24, np = 1.0 - d * d / (peak + d - 0.76);
     return c * (np / peak);
+  }
+  // The sky in direction d (unit) from the sky-view table, as the dome reads it; cosPhi is the cosine of the azimuth from the sun.
+  vec3 aerSkyAt(vec3 d, float cosPhi) {
+    float beta = aerCam.w, zh = 3.14159265 - beta, theta = acos(clamp(d.y, -1.0, 1.0));
+    float v = theta < zh ? 0.5 * (1.0 - sqrt(max(1.0 - theta / zh, 0.0))) : 0.5 * (1.0 + sqrt(max((theta - zh) / beta, 0.0)));
+    float u = sqrt(max((1.0 - cosPhi) * 0.5, 0.0));
+    vec2 res = vec2(${SKY_RES[0]}.0, ${SKY_RES[1]}.0);
+    return texture2D(aerSky, (vec2(u, v) * (res - 1.0) + 0.5) / res).rgb;
   }
   vec3 aerialApply(vec3 col) {
     if (aerMode < 0.5) {
@@ -124,14 +135,16 @@ const PARS_FRAGMENT = /* glsl */ `
     float cold = 1.0 - smoothstep(-0.16, -0.05, aerSun.y);
     S = mix(S, vec3(dot(S, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.78, 0.95, 1.3), cold * 0.75);
     // The same haze as the sky dome's: in the Earth's shadow opposite the sun after sunset it is blue-grey, and pink in the belt of Venus just above.
+    vec3 bandMul = vec3(1.0);
     if (aerBand.x > 0.0) {
       float shadowAngle = degrees(acos(clamp(dot(dir, -aerSun), -1.0, 1.0)));
       float inShadow = 1.0 - smoothstep(aerBand.y - 1.6, aerBand.y + 0.5, shadowAngle);
       float belt = smoothstep(aerBand.y - 0.6, aerBand.y + 1.8, shadowAngle) * (1.0 - smoothstep(aerBand.y + 1.8, aerBand.y + 9.0, shadowAngle));
       float away = smoothstep(0.2, 0.9, 0.5 - 0.5 * dot(normalize(dir.xz + 1e-4), normalize(aerSun.xz + 1e-4)));
       float kb = aerBand.x * away * (1.0 - smoothstep(0.12, 0.42, dir.y));
-      S *= mix(vec3(1.0), vec3(0.62, 0.7, 0.92), inShadow * kb * 0.7);
-      S = mix(S, S * vec3(1.4, 0.9, 0.98), belt * kb * 0.6);
+      bandMul = mix(vec3(1.0), vec3(0.62, 0.7, 0.92), inShadow * kb * 0.7);
+      bandMul = mix(bandMul, bandMul * vec3(1.4, 0.9, 0.98), belt * kb * 0.6);
+      S *= bandMul;
     }
     // Ice fog, inversion haze and cloud, in metres.
     // Inside cloud the aircraft itself fades toward the murk too: what is a few metres away is seen through 26 m of cloud more than it is (not the cockpit, within a few metres of the eye), so a close aircraft is half lost in it, not fully lit.
@@ -148,17 +161,18 @@ const PARS_FRAGMENT = /* glsl */ `
     // (blue light is taken out of a long path, so a plain multiply by the table's transmittance turns far hills olive) and the haze gives the blue back.
     float gone = 1.0 - smoothstep(-0.10, -0.01, aerSun.y);
     T = mix(T, vec3(dot(T, vec3(0.3333))), gone * 0.9);
-    // The far end of the table is the sky's own colour at the horizon in this direction (what the dome shows there): the haze far land melts into.
-    // Once the sun is down it is read at the horizon itself and not below it (the ray towards far ground ends in the ground, and is dark).
-    // With the sun far down the table is noise and the dome uses the faint blue night (lit by the moon if it is up); the same blend here.
-    float xiHaze = mix(xi, 0.5 + (0.5 + 0.5 * sqrt(max(dir.y, 0.0) + 0.004)) * 31.0, gone);
-    float xFar = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xiHaze) / ${(AERIAL_SLICES * 32).toFixed(1)};
-    vec3 haze = mix(aerNight, texture2D(aerAtlas, vec2(xFar, yS)).rgb * aerCam.y, aerCam.z);
+    // The haze far land melts into is the sky's own colour at the horizon in this direction. In daylight that is the far end of the aerial table; once the sun is down
+    // it is read from the sky-view table itself, at the horizon (the table of aerial slices only reaches 160 km, and the light that makes the horizon glow at dusk
+    // comes from air far beyond that). With the sun far down the tables are noise and the dome uses the faint blue night (lit by the moon if it is up): the same blend here.
+    float xFar = (${(AERIAL_SLICES - 1).toFixed(1)} * 32.0 + xi) / ${(AERIAL_SLICES * 32).toFixed(1)};
+    vec3 haze = texture2D(aerAtlas, vec2(xFar, yS)).rgb;
+    if (gone > 0.0) haze = mix(haze, aerSkyAt(normalize(vec3(dir.x, max(dir.y, 0.0) + 0.003, dir.z)), cosPhi) * bandMul, gone);
+    haze = mix(aerNight, haze * aerCam.y, aerCam.z);
     // The colour arrives sRGB-encoded when drawing to the screen, and as linear light when drawing into post.ts's target (which encodes it afterwards).
     vec3 lin = (aerLinear > 0.5 ? max(col, vec3(0.0)) : pow(max(col, vec3(0.0)), vec3(2.2))) * T + S;
     // Far land in twilight and at night: a glowing haze in the sky's colour, thicker the farther off, not black ridges and not the table's in-scattering (which is almost none with the sun down).
-    float thick = (1.0 - exp(-km / 42.0)) * 0.93 * gone * exp(-od);
-    lin = mix(lin, haze * (0.78 + 0.22 * smoothstep(30.0, 120.0, km)), thick);
+    float thick = smoothstep(10.0, 120.0, km) * 0.95 * gone * exp(-od);
+    lin = mix(lin, haze * (0.7 + 0.3 * smoothstep(30.0, 120.0, km)), thick);
     // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
     if (km > 100.0) lin = mix(lin, haze, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.95 * lift) * exp(-od));
     return aerLinear > 0.5 ? aerSoft(lin) : pow(aerSoft(lin), vec3(0.4545));

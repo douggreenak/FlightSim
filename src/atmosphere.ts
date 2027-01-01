@@ -262,7 +262,7 @@ export function createSkyDome(air: Atmosphere) {
           vec3 eq = skyTurn * d;
           vec2 at = vec2(fract(atan(eq.y, eq.x) / 6.2831853), 0.5 + asin(clamp(eq.z, -1.0, 1.0)) / 3.14159265);
           float dim = starShow * clear * (1.0 - 0.85 * moonLit * smoothstep(0.0, 0.35, moonDir.y)) * smoothstep(0.0, 0.3, d.y);
-          colour += texture2D(milkyWay, at).rgb * 0.30 * dim * (1.0 - 0.4 * min(aurora, 1.0));
+          colour += texture2D(milkyWay, at).rgb * 0.30 * dim * (1.0 - 0.65 * min(aurora, 1.0));
         }
         // The northern lights (auroraShader.ts): curtains you fly under, drawn from where the ray from the eye meets them.
         // They are added to the sky, so that the stars and the Milky Way still show through.

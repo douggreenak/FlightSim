@@ -207,6 +207,8 @@ export function skyViewDirection(u: number, v: number, r: number): { theta: numb
 /** Aerial-perspective table: slices of distance, finer near, out to `AERIAL_KM`. */
 export const AERIAL_SLICES = 32;
 export const AERIAL_KM = 160;
+/** Size of the sky-view table: how many steps across (azimuth from the sun) and down (from straight up to straight down). */
+export const SKY_RES = [192, 108];
 export const aerialSliceKm = (slice: number) => AERIAL_KM * (slice / AERIAL_SLICES) ** 2;
 export const aerialSliceAt = (km: number) => Math.sqrt(Math.min(Math.max(km, 0), AERIAL_KM) / AERIAL_KM) * AERIAL_SLICES;
 /** Elevation coordinate: the sine of the angle, spread so that the horizon gets the most texels. */

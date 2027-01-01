@@ -13,13 +13,13 @@
  */
 import * as THREE from 'three';
 import { AERIAL, LAYER_GLSL } from './aerial';
-import { AERIAL_KM, AERIAL_SLICES, EARTH_KM, MIE_CLEAN_EXT, OZONE, RAYLEIGH, RAYLEIGH_HEIGHT_KM, TOP_KM, airFor, luminance, sunColorFor, sunStrength, type AirState, type V3 } from './atmos';
+import { AERIAL_KM, AERIAL_SLICES, EARTH_KM, SKY_RES, MIE_CLEAN_EXT, OZONE, RAYLEIGH, RAYLEIGH_HEIGHT_KM, TOP_KM, airFor, luminance, sunColorFor, sunStrength, type AirState, type V3 } from './atmos';
 import { lightFor } from './sky';
 import type { Atmosphere } from './atmosphere';
 
 const f = (n: number) => n.toExponential(5);
 const v3 = (v: V3) => `vec3(${v.map(f).join(', ')})`;
-const TRANS = [256, 64], MULTI = 32, SKY = [192, 108], ATLAS = [AERIAL_SLICES * 32, 64];
+const TRANS = [256, 64], MULTI = 32, SKY = SKY_RES, ATLAS = [AERIAL_SLICES * 32, 64];
 
 const COMMON = /* glsl */ `
   #define PI 3.14159265359
@@ -280,6 +280,7 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
   AERIAL.aerSun.value = air.sunDir.value;
   AERIAL.aerBand.value = air.twilightBand.value;
   AERIAL.aerNight.value = air.nightSky.value;
+  AERIAL.aerSky.value = sky.texture;
 
   let state: AirState = airFor(50), snow = 0, sunEl = 45, aerial = true, altM = 134;
   let dirtyAir = true, dirtySun = true, bakedAlt = -1e9, bakedAt = 0, found: ReturnType<SkyLut['colours']> = null;
@@ -301,6 +302,7 @@ export function createSkyLut(renderer: THREE.WebGLRenderer, air: Atmosphere): Sk
     const r = EARTH_KM + Math.max(altM, 0) / 1000;
     shared.uCamR.value = r;
     air.skyBeta.value = Math.acos(Math.min(1, Math.sqrt(Math.max(r * r - EARTH_KM * EARTH_KM, 0)) / r));
+    AERIAL.aerCam.value.w = air.skyBeta.value;
     pass(m.sky, sky);
     if (aerial) pass(m.atlas, atlas);
     bakedAlt = altM;
