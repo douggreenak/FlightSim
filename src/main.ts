@@ -429,10 +429,23 @@ async function main() {
     });
   }
   auroraSelect.onchange = () => { updateAurora(fdm.state().lat); auroraSelect.blur(); };
+  /** How much the ground rises and falls within about five miles, feet; looked at every few seconds, not every frame. */
+  let relief = { at: -1e9, lat: 0, lon: 0, ft: 0 };
+  function reliefFt(s: { lat: number; lon: number }): number {
+    const now = performance.now();
+    if (now - relief.at < 4000 && distanceNm(relief, s) < 1) return relief.ft;
+    const heights: number[] = [];
+    for (const [nm, bearing] of [[0, 0], [2.5, 0], [2.5, 90], [2.5, 180], [2.5, 270], [5, 45], [5, 135], [5, 225], [5, 315]]) {
+      const h = scene.heightAt(nm ? destination(s, bearing, nm) : s);
+      if (h !== null) heights.push(h / 0.3048);
+    }
+    relief = { at: now, lat: s.lat, lon: s.lon, ft: heights.length > 3 ? Math.max(...heights) - Math.min(...heights) : relief.ft };
+    return relief.ft;
+  }
   function wind() {
     const surface = secretWind ?? [+windDir.value, +windKts.value] as [number, number];
     const aloft: [number, number] | null = secretWind || aloftKts.value === '' ? null : [+aloftDir.value, +aloftKts.value];
-    const { aglFt } = fdm.state();
+    const { aglFt, lat, lon } = fdm.state();
     const here = windAt(aglFt, surface, aloft);
     fdm.setWind(...here);
     // The navigation display shows the wind, unless it is a secret.
@@ -448,7 +461,7 @@ async function main() {
     const { cover = 0, baseFt = 0 } = parseClouds(clouds.value)[0] ?? {};
     const rough = roughness({
       windKts: surface[1], gustKts: live && surface[1] === live.wind[1] ? live.gustKts : 0, aglFt, sunElevation: sunUp, tempC,
-      baseAglFt: cover ? baseFt - 439 : null, cover: cover || 0,
+      baseAglFt: cover ? baseFt - 439 : null, cover: cover || 0, reliefFt: reliefFt({ lat, lon }),
     });
     const much = +$<HTMLSelectElement>('bumps').value;
     fdm.setRoughness({ across: much * Math.max(rough.across, much > 1 ? 4 : 0), upDown: much * Math.max(rough.upDown, much > 1 && aglFt > 60 ? 3 : 0) });

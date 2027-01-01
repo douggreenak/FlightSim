@@ -196,7 +196,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   function step() {
     wind.north = ease(wind.north, wind.toNorth);
     wind.east = ease(wind.east, wind.toEast);
-    const gust = gusts(STEP, rough);
+    const gust = gusts(STEP, rough, { tasFps: get('velocities/vt-fps'), aglFt: get('position/h-agl-ft'), spanFt: aircraft.spanFt });
     set('atmosphere/wind-north-fps', wind.north + gust.north);
     set('atmosphere/wind-east-fps', wind.east + gust.east);
     set('atmosphere/wind-down-fps', gust.down);
