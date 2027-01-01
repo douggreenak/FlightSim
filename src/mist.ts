@@ -87,7 +87,7 @@ export function createMist() {
         float alpha = soft * vFade * amount * mix(0.95, 0.42, vSpeck);
         if (alpha < 0.004) discard;
         // Some are darker grey, some brighter than the fog behind them; droplets catch the light and are brighter than the murk.
-        vec3 colour = mix(tint * mix(0.42, 1.04, vShade), tint * 1.3 + 0.06, vSpeck * (0.4 + 0.6 * vShade));
+        vec3 colour = mix(tint * mix(0.42, 1.04, vShade), tint * (1.15 + 0.3 * vShade) + 0.05, vSpeck);
         gl_FragColor = vec4(colour, alpha);
         #include <colorspace_fragment>
       }`,
