@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
 import { backlightAt, cabinLight, deck, roomSeenFromOutside, shadeCabin } from './cabinShade';
-import { buildDecor } from './jetDecor';
+import { buildDecor, windowShades } from './jetDecor';
 import { propAngle, propLook } from './sim/engineSpeed';
 import { createFanBlurs } from './fanBlur';
 import { createPropBlur } from './propBlur';
@@ -310,6 +310,16 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   finish?: (info: MaterialInfo, number: number) => [metal: number, rough: number] | undefined;
   /** What matte parts reflect in place of the sky: a cockpit is a dim room with bright windows. */
   probe?: THREE.Texture;
+  /** How much of their paint the cabin's surfaces keep (below 1 darkens): parts under the roof, and materials by number. Keeps white panels from clipping. */
+  tone?: { roofed?: number; by?: Record<number, number> };
+  /** Materials (by number) that get the baked-looking corner shade (cabinShade.ts): the lining and seats. */
+  shade?: number[];
+  /** Materials (by number) drawn in grey tones only: their picture's colour cast is taken out (the CDU bezels), so that a tint colour sets the whole look. */
+  neutral?: number[];
+  /** Materials (by number) whose edges catch a little light of their own after dark: the yoke and the levers. */
+  rim?: number[];
+  /** The pilot's own seat: the triangles of this material that pass the test (by their middle) are a mesh of their own, so that the view from the seat can leave them out. */
+  ownSeat?: { material: number; test: (x: number, y: number, z: number) => boolean };
   /** Material numbers of window glass, whose shapes are kept for the weather layer over the windscreen. */
   panes?: number[];
   /** Builds the wells, hinges and actuators under the 737's spoiler panels (only where the panels move). */
@@ -322,6 +332,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   ]);
   const glows: THREE.MeshStandardMaterial[] = [];
   const lit: THREE.MeshStandardMaterial[] = [];
+  /** How strongly the rims of the levers and the yoke glow, 0 by day. */
+  const rimGlow = { value: 0 };
   const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
@@ -451,9 +463,31 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     if (paint.cabin && !info.glass && !info.decal && !see) {
       const roofed = !!paint.outOfSun?.test(info.map ?? '');
       // (A roofed part's picture is too small and too far to show the grain, which only sparkles.)
-      shadeCabin(m, !lowDetail && !roofed && paint.cabin.detail.includes(number), roofed);
+      shadeCabin(m, !lowDetail && !roofed && paint.cabin.detail.includes(number), roofed, paint.tone?.by?.[number] ?? (roofed ? paint.tone?.roofed : undefined) ?? 1, !!paint.shade?.includes(number));
     }
     if (paint.lined?.includes(number)) Object.assign(m, { bumpMap: liner(), bumpScale: 0.6 });
+    if (paint.neutral?.includes(number)) {
+      const prior = m.onBeforeCompile, key = m.customProgramCacheKey;
+      m.onBeforeCompile = (shader, renderer) => {
+        prior.call(m, shader, renderer);
+        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.rgb = vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)));`);
+      };
+      m.customProgramCacheKey = () => `${key.call(m)}grey`;
+    }
+    if (paint.rim?.includes(number)) {
+      // The edges of the yoke and levers catch the panel light after dark: a soft rim of the backlight's colour, more where the surface turns away.
+      const prior = m.onBeforeCompile, key = m.customProgramCacheKey;
+      m.onBeforeCompile = (shader, renderer) => {
+        prior.call(m, shader, renderer);
+        shader.uniforms.rimGlow = rimGlow;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float rimGlow;')
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            totalEmissiveRadiance += vec3(1.0, 0.82, 0.62) * rimGlow * pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.2);`);
+      };
+      m.customProgramCacheKey = () => `${key.call(m)}rim`;
+    }
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
       m.emissive.set('#ffffff');
@@ -539,6 +573,23 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     }
   });
   for (const [parent, mesh] of extra) parent.add(mesh);
+  const ownSeat: THREE.Mesh[] = [];
+  if (paint.ownSeat) {
+    const { material, test } = paint.ownSeat;
+    const found: THREE.Mesh[] = [];
+    gltf.scene.traverse(o => { if (o instanceof THREE.Mesh && Number((o.material as THREE.Material).name) === material && o.geometry.index) found.push(o); });
+    for (const o of found) {
+      const [mine, rest] = splitTriangles(o.geometry, test, o.matrixWorld);
+      if (!mine.length) continue;
+      const seat = new THREE.Mesh(withIndex(o.geometry, mine), o.material);
+      seat.name = `${o.name}-own-seat`;
+      seat.castShadow = o.castShadow;
+      seat.receiveShadow = o.receiveShadow;
+      o.geometry = withIndex(o.geometry, rest);
+      o.parent!.add(seat);
+      ownSeat.push(seat);
+    }
+  }
   for (const node of gltf.scene.children) {
     parts.set(node.name, { node, axis: new THREE.Vector3(...(node.userData.axis as [number, number, number])), home: node.position.clone() });
   }
@@ -548,15 +599,18 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     p?.node.quaternion.setFromAxisAngle(p.axis, angle);
   };
   const reflect = new Map<THREE.MeshStandardMaterial, number>();
+  /** The lining goes darker as the light goes: a flight deck at night is black, with the panels and a few lamps lit. */
   /** The sky reflected in the paint goes out with the daylight. */
-  const darken = (dark: number) => [...materials, ...derived].forEach(m => {
+  const darken = (dark: number) => [...materials, ...derived].forEach((m, i) => {
+    if (i === 0) lining(dark);
     if (!reflect.has(m)) reflect.set(m, m.envMapIntensity);
     // Lacquered paint keeps more of its shine after dark: lamps and the moon still glint off it.
     m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);
     if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
   });
+  const lining = (dark: number) => { for (const n of paint.lined ?? []) { const m = materials[n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - 0.4 * dark); } };
   /** Backlit panels come up as it gets dark. */
-  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; };
+  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.5 * dark; };
   /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
   let probeYaw = NaN;
   const yaw = (angle: number) => {
@@ -577,10 +631,33 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const wells = paint.wells ? addSpoilerWells(gltf.scene, envMap, !lowDetail) : null;
   const drive = rig(gltf.scene);
   const lettering = paint.registration ? registrationDecals(gltf.scene, list, paint.registration) : null;
-  return { group: gltf.scene, parts, turn, lettering, drive: wells ? (values: Values, dt: number) => { drive(values, dt); wells.update(values); } : drive, glows, darken, backlit, materials, list, windows, yaw, repaint };
+  return { group: gltf.scene, ownSeat, parts, turn, lettering, drive: wells ? (values: Values, dt: number) => { drive(values, dt); wells.update(values); } : drive, glows, darken, backlit, materials, list, windows, yaw, repaint };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
+
+/** The triangles of an indexed geometry, as two index lists: those whose middle passes the test (in the geometry's own space), and the rest. */
+export function splitTriangles(geometry: THREE.BufferGeometry, test: (x: number, y: number, z: number) => boolean, world?: THREE.Matrix4): [Uint32Array, Uint32Array] {
+  const index = geometry.index!, at = geometry.getAttribute('position'), mine: number[] = [], rest: number[] = [];
+  const v = new THREE.Vector3(), sum = new THREE.Vector3();
+  for (let i = 0; i + 2 < index.count; i += 3) {
+    sum.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) sum.add(v.fromBufferAttribute(at, index.getX(i + k)));
+    sum.multiplyScalar(1 / 3);
+    if (world) sum.applyMatrix4(world);
+    const out = test(sum.x, sum.y, sum.z) ? mine : rest;
+    out.push(index.getX(i), index.getX(i + 1), index.getX(i + 2));
+  }
+  return [Uint32Array.from(mine), Uint32Array.from(rest)];
+}
+/** A geometry that shares another's vertices but draws only the given triangles. */
+function withIndex(from: THREE.BufferGeometry, list: Uint32Array): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  for (const name of Object.keys(from.attributes)) g.setAttribute(name, from.getAttribute(name));
+  g.setIndex(new THREE.BufferAttribute(list, 1));
+  g.computeBoundingSphere();
+  return g;
+}
 
 const halos: THREE.SpriteMaterial[] = [];
 let haloPicture: THREE.CanvasTexture | undefined;
@@ -898,7 +975,7 @@ export interface Aircraft3D {
   /** Where the right wingtip's navigation and strobe lamps are (the left is the mirror image), and how strongly they light what is near (nightLights.ts). */
   nav: { tip: [number, number, number]; power: number };
   /** Lamps that light the cockpit after dark: where, and how bright at full dark. */
-  lamps: { at: [number, number, number]; power: number }[];
+  lamps: { at: [number, number, number]; power: number; /** Light colour when it is not the usual cool flood light. */ colour?: string }[];
   animate(m: Motion, inside: boolean): void;
   /**
    * The flight deck seen through the windows from outside: where the cockpit group stands in the body's own space, the camera
@@ -1793,8 +1870,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const faceUp = new THREE.Vector3(1, 0, 0).cross(slope);
 
   const aircraft: Aircraft3D = {
-    // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
-    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, nav: { tip: [17.2, 0.9 + BODY_LIFT_M, 5.25], power: 4 }, down: 0.34, fov: 86, ready: false,
+    // The eye sits between the captain's flight display and navigation display, a little further back than the seat's front, with a wide lens so that the whole glareshield and all four displays fit at 16:9.
+    group, cockpit, chase: [62, 13], eye: [-0.36, 0.345, 0.1], lift: BODY_LIFT_M, nav: { tip: [17.2, 0.9 + BODY_LIFT_M, 5.25], power: 4 }, down: 0.34, fov: 98, ready: false,
     // The flight deck model is centred on the first officer's eye; its windows sit 15.6 m forward of the body's middle and 0.8 m up in the body model.
     deck: {
       at: DECK_AT, get reach() { return lowDetail ? 25 : 45; },
@@ -1803,6 +1880,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         deckSeen = on;
         // The flight deck's own glass is the haze of the view from the seat; from outside the outside model's windows serve.
         if (inside?.materials[41]) inside.materials[41].visible = !on;
+        // The captain's own seat is left out of the view from the seat (it is where the eye is), and drawn again when the deck is seen from outside.
+        for (const seat of inside?.ownSeat ?? []) seat.visible = on;
         deckShadows(cockpit, on);
         if (on) weatherOn.group.visible = false;
         roomSeen();
@@ -1814,8 +1893,8 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     contactReach: 5,
     displays: DISPLAYS.map(({ name, at }) => ({ name, at })),
     radioWindows: () => radios.map(show => show.plane.position.toArray() as [number, number, number]),
-    // One over the panel, and one low over the pedestal, where the throttles and trim wheels are.
-    lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }],
+    // One over the panel, one low over the pedestal, where the throttles and trim wheels are, and a dim dome light in the roof behind the overhead (its light falls off with distance).
+    lamps: [{ at: [-0.5, 0.495, -0.18], power: 1 }, { at: [0, 0.05, -0.2], power: 0.8 }, { at: [0, 0.62, 0.6], power: 0.32, colour: '#ffe6c4' }],
     animate(m, within) {
       lights.flash(lights.beacon);
       const model = within ? inside : outside;
@@ -1900,7 +1979,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       roughness: 0.25, env: 0.9, tinted: 0.66, glass: '#172028', glow: { on: 'max-Models-Liveries-9-ASA.webp', map: 'max-glow.webp' }, wells: true, registration: PLAYER_REGISTRATION,
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
-    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#c9c4b4', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
+    load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 23, 29, 36, 37], tone: { roofed: 0.74, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.78, 37: 0.8, 51: 0.7, 50: 0.8 } }, retouch: Object.fromEntries([1, 2, 3].map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, boldLegend])), trim: { 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' } }),
   ]).then(([a, b]) => {
     outside = a;
     inside = b;
@@ -1908,6 +1987,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     gearParts = a.group.children.filter(n => (n.userData.anim as Step[] | undefined)?.some(step => step.v.startsWith('gear/gear[')));
     // The annunciators come lit in the model: leave only the dark, labelled panels, and light the master caution from the state.
     b.materials[4].visible = false;
+    for (const seat of b.ownSeat) seat.visible = deckSeen;
     lenses = warningLenses(b.materials[7], base() + 'tex/max-Models-Cockpit-MCWS.webp');
     lenses.show(master);
     // The aileron is carried by every bending section, so it shows how the tip moves.
@@ -1921,6 +2001,9 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     body.add(a.group);
     cockpit.add(b.group);
     for (const pane of b.windows) weatherOn.add(pane);
+    // Roller shades part way down the side windows.
+    const shades = windowShades(b.windows);
+    if (shades) cockpit.add(shades);
     cockpit.add(weatherOn.group);
     // Sit the radio windows and display screens on the pedestal top, wherever the model has it.
     const solid: THREE.Mesh[] = [];

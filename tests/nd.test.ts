@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawTerrain, atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
+import { drawTerrain, terrainAlertNm, atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
 import { trackOf } from '../src/sim/instruments';
 import type { VorReading } from '../src/nav/vor';
 
@@ -162,14 +162,40 @@ describe('terrain overlay (TERR)', () => {
     lat: Float64Array.from(heights.map((_, i) => 64 + i * 0.01)), lon: new Float64Array(heights.length).fill(-147),
     ft: Float32Array.from(heights), count: heights.length, complete: true, known: 1,
   });
-  const data = (altFt: number) => ({ s: { altFt, gearPos: 0 } }) as unknown as Parameters<typeof drawTerrain>[1];
+  const data = (altFt: number, groundKts = 250) => ({ s: { altFt, gearPos: 0, groundKts } }) as unknown as Parameters<typeof drawTerrain>[1];
   const at = () => [0, 0] as [number, number];
 
-  it('draws a sparse stipple of dots, not a solid fill: at most four small dots to a cell', () => {
+  it('draws a sparse stipple of dots, not a solid fill: at most three small dots to a cell', () => {
     const { g, dots } = recorder();
     drawTerrain(g, data(10000), grid([13000, 13000, 13000, 13000]), at, 1);
     expect(Object.keys(dots)).toEqual(['#ff3b2f']);
-    expect(dots['#ff3b2f']).toBe(16);
+    expect(dots['#ff3b2f']).toBe(12);
+  });
+
+  it('keeps yellow and red for terrain that is near: the same ground far off is a faint olive dot, every other cell', () => {
+    const near = recorder(), far = recorder();
+    const where = (x: number, y: number) => () => [x, y] as [number, number];
+    // 250 kt: the alert reaches 8.3 NM; the scale is one pixel to the mile.
+    drawTerrain(near.g, data(10000), grid([13000]), where(0, -6), 1);
+    drawTerrain(far.g, data(10000), grid([13000, 11500]), where(0, -60), 1);
+    expect(near.dots['#ff3b2f']).toBe(3);
+    expect(far.dots['#ff3b2f']).toBeUndefined();
+    expect(far.dots['#ffd21a']).toBeUndefined();
+    expect(far.dots['#8a8a5a']).toBe(1);
+  });
+
+  it('widens the alert with ground speed, within 3 to 20 NM', () => {
+    expect(terrainAlertNm(0)).toBe(3);
+    expect(terrainAlertNm(150)).toBe(5);
+    expect(terrainAlertNm(300)).toBe(10);
+    expect(terrainAlertNm(900)).toBe(20);
+  });
+
+  it('draws the dim greens as one dot in a cell, and only in every other cell for the far-below ground', () => {
+    const { g, dots } = recorder();
+    drawTerrain(g, data(10000), grid([8000, 8000, 9200, 9200]), at, 1);
+    expect(dots['#1f9a33']).toBe(1);
+    expect(dots['#3ccf4c']).toBe(2);
   });
 
   it('draws fewer dots for ground near the aircraft than for ground well above it', () => {

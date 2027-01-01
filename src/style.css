@@ -220,7 +220,11 @@ dialog a { color: #7cc4ff; }
 /* The button that puts the radios away is on every screen: they cover part of the cockpit's own radios and dials. */
 #panelToggle[aria-pressed=false] { background: #3a3f46; }
 /* The 737's three displays side by side need more width than the Cessna's dials. */
-@media (min-width: 761px) { #panel.wide { max-width: min(1150px, calc(100vw - 310px)); } }
+/* The panel view fits the window: as wide as the room beside the radios allows and no taller than the window leaves (--aspect is the drawing's shape, set with its size), and clear of the credits line. */
+@media (min-width: 761px) {
+  #panel.wide { max-width: min(calc(100vw - 440px), calc((100vh - 230px) * var(--aspect, 3.9))); }
+  body:not(.cockpit):not(.outside) footer { bottom: 34px; }
+}
 
 /* The controller screen. */
 #padBox { width: 640px; }

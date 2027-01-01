@@ -410,6 +410,7 @@ async function main() {
     canvas.width = width * SHARP;
     canvas.height = (!aircraft.jet && view === 'cockpit' ? PANEL_HEIGHT : 344) * SHARP;
     canvas.style.width = `${width}px`;
+    canvas.style.setProperty('--aspect', String(width / (canvas.height / SHARP)));
   }
   const VIEWS: View[] = ['cockpit', 'panel', 'outside', 'flyby'];
   // The flight as it was, for watching again.

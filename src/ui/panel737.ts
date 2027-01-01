@@ -552,9 +552,11 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
 
   // The route, in magenta, a small star at each waypoint.
   if (m.route.length > 1) {
-    g.strokeStyle = MAGENTA; g.lineWidth = 2.2; g.beginPath();
-    m.route.forEach((p, i) => (i ? g.lineTo(...at(p, scale)) : g.moveTo(...at(p, scale))));
-    g.stroke();
+    // Over the terrain dots: a dark edge under the magenta keeps the line whole where the ground is stippled.
+    const trace = () => { g.beginPath(); m.route.forEach((p, i) => (i ? g.lineTo(...at(p, scale)) : g.moveTo(...at(p, scale)))); g.stroke(); };
+    if (nd.terr) { g.strokeStyle = '#000000b0'; g.lineWidth = 5; g.lineJoin = 'round'; trace(); }
+    g.strokeStyle = MAGENTA; g.lineWidth = 2.2;
+    trace();
     if (nd.wpt) m.route.forEach((p, i) => {
       if (!i && p.id === 'HERE') return;
       const [x, y] = at(p, scale);
@@ -643,18 +645,22 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   text(g, two.id || '-----', 440, 329, 14, CYAN, 'right');
 }
 
+/** How far from the aircraft, in nautical miles, ground near or above its level is marked yellow or red: what it covers in about two minutes (3 to 20). */
+export const terrainAlertNm = (groundKts: number) => Math.max(3, Math.min(20, (groundKts || 0) / 30));
+
 /**
- * The terrain overlay: a stipple of fine translucent dots, as the ground proximity display of a real
- * 737 draws it, so that the map and the track stay legible through it. Each sampled cell holds up to
- * four dots (a corner each): the sparse ones are ground a thousand feet or more below the aircraft or
- * within 500 ft of its level, the densest is terrain more than 2000 ft above it. The colours are
- * the class of `terrainClass`: two greens, yellow, red.
+ * The terrain overlay: a sparse, faint stipple of fine dots, as the ground proximity display of a real 737 draws it,
+ * so that the map, the route and the track stay legible through it. Ground well below the aircraft is a few dim green
+ * dots. Yellow and red are kept for terrain that is near (within `terrainAlertNm` of the aircraft) and near its level or
+ * above it; the same ground further off is only a faint olive stipple, so that a range full of mountains is not a wall
+ * of warning colours. The colours are the classes of `terrainClass`.
  */
 export function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number) {
   const gear = d.s.gearPos > 0.5, altFt = d.s.altFt, here = { lat: 0, lon: 0 };
-  const colours = ['', '#1d9d2f', '#38e045', '#ffd21a', '#ff3b2f'];
-  // The dots of a cell, as corner offsets in pixels, for each density. Neighbouring cells use the other diagonal.
-  const corner = 1.5, dotSize = 2.2;
+  const alert = terrainAlertNm(d.s.groundKts) * scale;
+  const colours = ['', '#1f9a33', '#3ccf4c', '#ffd21a', '#ff3b2f'], faint = '#8a8a5a';
+  // Each kind of dot: its colour, its alpha, and the dots a cell holds (corner offsets in pixels; neighbours use the other diagonal).
+  const corner = 1.5, dotSize = 1.7;
   const spots: [number, number][] = [[-corner, -corner], [corner, corner], [corner, -corner], [-corner, corner]];
   const lists: Record<string, number[]> = {};
   for (let i = 0; i < grid.count; i++) {
@@ -664,20 +670,26 @@ export function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: La
     if (!cls) continue;
     here.lat = grid.lat[i]; here.lon = grid.lon[i];
     const [x, y] = at(here, scale);
-    const level = cls === 3 && Math.abs(ft - altFt) < 500;
-    // Dots in a cell: one for the far-below green, two for the near green and for ground level with the aircraft, three for yellow above, four for red.
-    const count = cls === 1 ? 1 : cls === 2 || level ? 2 : cls === 3 ? 3 : 4;
-    const key = `${cls}:${count}:${i & 1}`;
-    (lists[key] ??= []).push(x, y);
+    const near = Math.hypot(x, y) <= alert;
+    // Far below: one dot in every other cell. The near green: one dot a cell. Far ground at or above the aircraft: a faint olive dot in every other cell.
+    // Near and level with the aircraft: two dots; near and well above it: three (yellow) or four (red).
+    let kind: string, count: number;
+    if (cls === 1) { if (i & 1) continue; kind = 'a'; count = 1; }
+    else if (cls === 2) { kind = 'b'; count = 1; }
+    else if (!near) { if (i & 1) continue; kind = 'f'; count = 1; }
+    else { kind = cls === 3 ? 'y' : 'r'; count = cls === 4 ? 3 : Math.abs(ft - altFt) < 500 ? 2 : 3; }
+    (lists[`${kind}:${count}:${i & 1}`] ??= []).push(x, y);
   }
+  const style: Record<string, [string, number]> = { a: [colours[1], 0.5], b: [colours[2], 0.55], f: [faint, 0.4], y: [colours[3], 0.85], r: [colours[4], 0.9] };
   g.save();
-  g.globalAlpha = 0.85;
   for (const [key, list] of Object.entries(lists)) {
-    const [cls, count, parity] = key.split(':').map(Number);
-    g.fillStyle = colours[cls];
-    const first = parity ? 2 : 0;
+    const [kind, count, parity] = key.split(':');
+    const [colour, alpha] = style[kind];
+    g.fillStyle = colour;
+    g.globalAlpha = alpha;
+    const first = Number(parity) ? 2 : 0;
     for (let k = 0; k < list.length; k += 2) {
-      for (let n = 0; n < count; n++) {
+      for (let n = 0; n < Number(count); n++) {
         const [dx, dy] = spots[(first + n) % 4];
         g.fillRect(list[k] + dx - dotSize / 2, list[k + 1] + dy - dotSize / 2, dotSize, dotSize);
       }

@@ -383,6 +383,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     floods.forEach((lamp, i) => {
       const at = model.lamps[i];
       if (at) lamp.position.copy(flightDeckAt).add(new THREE.Vector3(...at.at).applyQuaternion(turned));
+      lamp.color.set(at?.colour ?? FLOOD_COLOUR);
     });
     // The landing and taxi light comes on after dark, from the nose gear, aimed a little below the nose. It is left on in the
     // air (its pool thins out and is gone by 900 m, so it lights only what is near) and goes off in the high air.
@@ -492,7 +493,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   sun.shadow.normalBias = 0.02;
   scene.add(sun.target);
   // A dim, cool light, as the flood lights of a modern flight deck: the lit panels, not the lining, lead at night.
-  const floods = [0, 1].map(() => Object.assign(new THREE.PointLight(FLOOD_COLOUR, 0, 3, 1.5), { visible: false }));
+  const floods = [0, 1, 2].map(() => Object.assign(new THREE.PointLight(FLOOD_COLOUR, 0, 3, 1.5), { visible: false }));
   scene.add(...floods);
   const nightLights = createNightLights(scene, air);
   let dark = 0;
@@ -501,7 +502,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // A light at no strength still costs every lit pixel its share of the shader. Out of the scene by day (the aircraft's
     // shaders are rebuilt once as the dark comes on, and once as it goes), with a margin so that it never flickers at the edge.
     const on = floods[0].visible ? dark > 0.002 : dark > 0.004;
-    for (const lamp of floods) lamp.visible = on;
+    // Only as many lamps as the flight deck has: each one in the scene costs every lit pixel.
+    floods.forEach((lamp, i) => (lamp.visible = on && i < model.lamps.length));
     model.dim(dark);
   };
   const shadow = createAircraftShadow(air);

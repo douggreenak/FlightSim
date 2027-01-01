@@ -12,7 +12,9 @@ import * as THREE from 'three';
  */
 export const cabinLight = { ambient: { value: 0.95 }, roof: { value: 0.35 }, bump: { value: 0.9 }, mottle: { value: 0.18 },
   /** Seen through the windows from outside, a flight deck is a shaded room: how much of the fill (sky, environment) and of the direct light (sun, lamps) reaches what is seen. 1 from the seat. */
-  outsideFill: { value: 1 }, outsideDirect: { value: 1 } };
+  outsideFill: { value: 1 }, outsideDirect: { value: 1 },
+  /** The soft shoulder on the light that leaves a surface (0 none): bright panels roll off instead of clipping to white. */
+  shoulder: { value: 0.5 } };
 
 /** The flood lights over the panel after dark: cool and dim, so that the backlit panels lead (the lining stays grey, not sepia). */
 export const FLOOD_COLOUR = '#aebdd8';
@@ -70,7 +72,7 @@ export function stipple(): THREE.DataTexture {
 
 /** Adds the cabin light, and the detail where asked, to a lit material. Safe to call once per material. */
 /** `roofed`: the part sits under the roof, out of the sun's shadow picture, so that the direct light on it is scaled down (`cabinLight.roof`) instead. */
-export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean, roofed = false) {
+export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean, roofed = false, albedo = 1, shade = false) {
   const prior = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prior?.call(material, shader, renderer);
@@ -78,6 +80,7 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
     shader.uniforms.cabinRoof = cabinLight.roof;
     shader.uniforms.outsideFill = cabinLight.outsideFill;
     shader.uniforms.outsideDirect = cabinLight.outsideDirect;
+    shader.uniforms.cabinShoulder = cabinLight.shoulder;
     if (detail) {
       shader.uniforms.grainMap = { value: stipple() };
       shader.uniforms.grainBump = cabinLight.bump;
@@ -96,10 +99,19 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
         uniform float cabinRoof;
         uniform float outsideFill;
         uniform float outsideDirect;
+        uniform float cabinShoulder;
         varying vec3 vPart;
         varying vec3 vPartN;
         ${detail ? `uniform sampler2D grainMap;\nuniform float grainBump;\nuniform float grainMottle;${planes}` : ''}`)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+        ${shade ? `{
+          // A baked-looking shade for a flight deck's lining and seats: darker where two of the walls, roof and floor meet, and toward the floor.
+          vec3 q = clamp(abs(vPart) / vec3(1.25, 0.9, 1.1), 0.0, 1.0);
+          float ex = smoothstep(0.6, 1.0, q.x), ey = smoothstep(0.55, 0.95, q.y), ez = smoothstep(0.7, 1.0, q.z);
+          float corner = clamp(ex * ey + ey * ez + ex * ez, 0.0, 1.0);
+          diffuseColor.rgb *= (1.0 - 0.32 * corner) * (1.0 - 0.22 * smoothstep(0.2, -0.9, vPart.y));
+        }` : ''}
+        ${albedo !== 1 ? `diffuseColor.rgb *= ${albedo.toFixed(3)};` : ''}
         ${detail ? `vec3 grainW = pow(abs(normalize(vPartN)), vec3(6.0));
         grainW /= grainW.x + grainW.y + grainW.z;
         vec3 broad = grainAt(vPart, grainW, 1.3);
@@ -119,7 +131,14 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
         reflectedLight.indirectDiffuse *= outsideFill;
         reflectedLight.indirectSpecular *= outsideFill;
         reflectedLight.directDiffuse *= outsideDirect;
-        reflectedLight.directSpecular *= outsideDirect;`);
+        reflectedLight.directSpecular *= outsideDirect;`)
+      // The light that leaves the surface rolls off softly past the middle of the range, so that white paint and lettering keep their contrast.
+      .replace('#include <opaque_fragment>', `
+        {
+          float top = max(max(outgoingLight.r, outgoingLight.g), outgoingLight.b);
+          outgoingLight *= (1.0 + 0.25 * cabinShoulder) / (1.0 + cabinShoulder * top);
+        }
+        #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}`;
+  material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}${shade ? 'S' : ''}${albedo.toFixed(3)}`;
 }

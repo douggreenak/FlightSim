@@ -114,6 +114,51 @@ export function speakerGrille() {
 
 interface Item { cast: [number, number, number]; dir: [number, number, number]; size: [number, number]; depth: number; texture: THREE.Texture; mirror: boolean; glow?: THREE.Texture }
 
+/**
+ * A roller shade pulled a third of the way down each side window: the band of each side pane above `top - drop`, cut out of the pane's
+ * own triangles and set a few millimetres in from the glass, so that it follows the pane's shape. Returns nothing if there are no side panes.
+ * Thin (a few dozen triangles): the shade is a picture, not a mechanism.
+ */
+export function windowShades(panes: readonly THREE.BufferGeometry[], drop = 0.14, inset = 0.004): THREE.Mesh | null {
+  const out: number[] = [];
+  let top = -Infinity;
+  const triangles: THREE.Vector3[][] = [];
+  for (const g of panes) {
+    const at = g.getAttribute('position'), index = g.index;
+    const n = index ? index.count : at.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const tri = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(at, index ? index.getX(i + k) : i + k));
+      // Side windows only: their middle is well off the centre line.
+      if (Math.abs((tri[0].x + tri[1].x + tri[2].x) / 3) < 0.7) continue;
+      triangles.push(tri);
+      for (const v of tri) top = Math.max(top, v.y);
+    }
+  }
+  if (!triangles.length) return null;
+  const line = top - drop;
+  for (const tri of triangles) {
+    // Clip the triangle to the part above the line (one plane of Sutherland-Hodgman), then fan it.
+    const poly: THREE.Vector3[] = [];
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k + 1) % 3], ina = a.y >= line, inb = b.y >= line;
+      if (ina) poly.push(a);
+      if (ina !== inb) poly.push(a.clone().lerp(b, (line - a.y) / (b.y - a.y)));
+    }
+    for (let k = 1; k + 1 < poly.length; k++) {
+      for (const v of [poly[0], poly[k], poly[k + 1]]) out.push(v.x - Math.sign(v.x) * inset, v.y, v.z);
+    }
+  }
+  if (!out.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  geometry.computeVertexNormals();
+  const material = new THREE.MeshStandardMaterial({ color: '#8a8679', roughness: 0.95, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.15 });
+  shadeCabin(material, false);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'window-shades';
+  return mesh;
+}
+
 export function buildDecor(cast: Cast) {
   const group = new THREE.Group();
   const lights: THREE.MeshStandardMaterial[] = [];
@@ -121,7 +166,8 @@ export function buildDecor(cast: Cast) {
   const items: Item[] = [
     // Behind and beside each pilot: the oxygen mask boxes on the side walls, a circuit breaker panel on the back wall.
     { cast: [0.4, 0.0, 0.66], dir: [1, 0, 0], size: [0.15, 0.19], depth: 0.04, texture: o2, mirror: true },
-    { cast: [0.2, 0.45, 0.8], dir: [0, 0, 1], size: [0.2, 0.3], depth: 0.012, texture: breakers, mirror: false },
+    // The alcove behind the pedestal is 0.6 m wide and its roof comes down to about 0.55 m: the panels sit inside it, clear of its side walls and roof, not half in them.
+    { cast: [0.11, 0.25, 0.8], dir: [0, 0, 1], size: [0.18, 0.26], depth: 0.012, texture: breakers, mirror: false },
     { cast: [0.5, 0.3, 0.0], dir: [0, 1, 0], size: [0.36, 0.31], depth: 0.012, texture: ceiling, mirror: false, glow: ceilingGlow },
   ];
   const up = new THREE.Vector3(0, 1, 0);
