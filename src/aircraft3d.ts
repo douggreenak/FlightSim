@@ -1216,7 +1216,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(weatherOn.group);
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
-    group.add(a.group, cabinSeenFromOutside(b), cessnaPilot());
+    group.add(a.group, cabinSeenFromOutside(b));
     lettering = placards();
     lettering.material.color.setScalar(0.74 * (1 - 0.8 * darkness));
     // The headliner and the windscreen frame are made for the eye inside the cabin: from outside they would stand proud of the glass.
@@ -1272,56 +1272,6 @@ function deckShadows(root: THREE.Object3D, seen: boolean) {
       mesh.castShadow = mesh.userData.castsShadow;
     }
   });
-}
-
-/** A pilot in the left seat, low-poly, in a headset: what shows through the windscreen from outside. */
-function cessnaPilot() {
-  const g = new THREE.Group();
-  const stuff = (color: string, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
-  const skin = stuff('#c8977a'), shirt = stuff('#e8e6df'), trousers = stuff('#2f3540'), dark = stuff('#16171a', 0.5), strap = stuff('#202126');
-  const add = (mesh: THREE.Mesh, at: [number, number, number], scale?: [number, number, number]) => {
-    mesh.position.set(...at);
-    if (scale) mesh.scale.set(...scale);
-    mesh.castShadow = true;
-    g.add(mesh);
-    return mesh;
-  };
-  /** A rod between two points. */
-  const limb = (from: [number, number, number], to: [number, number, number], radius: number, material: THREE.Material) => {
-    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), v = b.clone().sub(a);
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, v.length(), 4, 8), material);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize());
-    mesh.castShadow = true;
-    g.add(mesh);
-    return mesh;
-  };
-  const x = -0.23;
-  add(new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), shirt), [x, -0.02, 0.3], [1.15, 1, 0.62]);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.08, 10), skin), [x, 0.19, 0.25]);
-  add(new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), skin), [x, 0.275, 0.22], [0.92, 1.1, 1.02]);
-  // Headset: a band over the crown, ear cups and a boom.
-  const band = add(new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 6, 20, Math.PI), dark), [x, 0.275, 0.22]);
-  band.rotation.set(0, Math.PI / 2, 0);
-  for (const side of [-1, 1]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 12).rotateZ(Math.PI / 2), dark), [x + side * 0.097, 0.265, 0.22]);
-  limb([x - 0.1, 0.25, 0.15], [x - 0.06, 0.22, 0.07], 0.004, dark);
-  // Sunglasses.
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.03, 0.01), dark), [x, 0.285, 0.12]);
-  // Arms reaching the yoke, and legs to the rudder pedals.
-  for (const side of [-1, 1]) {
-    const shoulder: [number, number, number] = [x + side * 0.19, 0.08, 0.3], elbow: [number, number, number] = [x + side * 0.24, -0.12, 0.12], hand: [number, number, number] = [x + side * 0.12, -0.05, -0.28];
-    limb(shoulder, elbow, 0.038, shirt);
-    limb(elbow, hand, 0.032, shirt);
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), skin), hand);
-    const hip: [number, number, number] = [x + side * 0.09, -0.34, 0.27], knee: [number, number, number] = [x + side * 0.1, -0.3, -0.18], foot: [number, number, number] = [x + side * 0.11, -0.6, -0.5];
-    limb(hip, knee, 0.065, trousers);
-    limb(knee, foot, 0.05, trousers);
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.22), dark), [foot[0], foot[1] - 0.03, foot[2] - 0.05]);
-  }
-  // The shoulder belt, over the left shoulder and across to the right hip.
-  limb([x - 0.14, 0.14, 0.2], [x + 0.14, -0.28, 0.17], 0.018, strap);
-  g.userData.noShadow = true;
-  return g;
 }
 
 /** The cabin as seen through the windows from outside: the interior's own parts, dimmed by the tinted glass. */
@@ -1508,92 +1458,6 @@ function warningLenses(material: THREE.MeshStandardMaterial, url: string) {
   };
 }
 
-/** A limb or body part drawn as a tube between two points, in cockpit metres. */
-function tube(from: [number, number, number], to: [number, number, number], radius: number, material: THREE.Material, radiusTo = radius) {
-  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), length = a.distanceTo(b);
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTo, radius, length, 12), material);
-  mesh.position.copy(a).add(b).multiplyScalar(0.5);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-}
-
-const ball = (at: [number, number, number], radius: number, material: THREE.Material, scale: [number, number, number] = [1, 1, 1]) => {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), material);
-  mesh.position.set(...at);
-  mesh.scale.set(...scale);
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-};
-
-/**
- * A pilot sitting at the given seat: x is the seat's side of the flight deck, the eye is at y 0.345 and z 0.02.
- * The pilot whose eye is the camera has no head, which would be in the way.
- */
-function pilot(x: number, head: boolean) {
-  // Lit like the flight deck round them (skylight by day, the flood lights at night), not by the sun alone.
-  const cloth = (color: string, roughness = 0.9) => {
-    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity: 0.15 });
-    shadeCabin(m, false);
-    return m;
-  };
-  const jacket = cloth('#1d2740'), shirt = cloth('#e6e8ec'), trousers = cloth('#171c28'), skin = cloth('#c99a7c', 0.7), hair = cloth('#2b2118');
-  const shoes = cloth('#0d0d0f', 0.5), gold = cloth('#c9a227', 0.5), headset = cloth('#17181b', 0.5), eyes = cloth('#14120f', 0.4);
-  const group = new THREE.Group();
-  const at = (dx: number) => x + dx;
-  // Hips on the seat, thighs forward to the knees, shins down to the pedals.
-  for (const side of [-1, 1] as const) {
-    group.add(tube([at(side * 0.1), -0.4, 0.2], [at(side * 0.115), -0.37, -0.18], 0.062, trousers, 0.056));
-    group.add(tube([at(side * 0.115), -0.37, -0.18], [at(side * 0.12), -0.8, -0.27], 0.054, trousers, 0.042));
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.26), shoes);
-    foot.position.set(at(side * 0.12), -0.86, -0.34);
-    foot.castShadow = foot.receiveShadow = true;
-    group.add(foot);
-  }
-  group.add(ball([at(0), -0.4, 0.2], 0.14, trousers, [1.25, 0.6, 1.1]));
-  // Torso, in a jacket, leaning a little back into the seat.
-  const torso = tube([at(0), -0.35, 0.22], [at(0), 0.13, 0.2], 0.17, jacket, 0.2);
-  torso.scale.set(1.15, 1, 0.8);
-  group.add(torso);
-  // Arms: upper arms down from the shoulders, forearms forward to the yoke grips.
-  for (const side of [-1, 1] as const) {
-    const shoulder: [number, number, number] = [at(side * 0.22), 0.1, 0.2];
-    const elbow: [number, number, number] = [at(side * 0.27), -0.14, 0.12];
-    const hand = new THREE.Vector3(at(side * 0.135), -0.09, -0.3);
-    // The sleeve stops short of the hand, with a gold cuff stripe at its end.
-    const along = (t: number) => new THREE.Vector3(...elbow).lerp(hand, t).toArray() as [number, number, number];
-    group.add(ball(shoulder, 0.06, jacket));
-    group.add(tube(shoulder, elbow, 0.05, jacket, 0.045));
-    group.add(ball(elbow, 0.045, jacket));
-    group.add(tube(elbow, along(0.88), 0.045, jacket, 0.038));
-    group.add(tube(along(0.8), along(0.86), 0.041, gold, 0.041));
-    group.add(ball(hand.toArray() as [number, number, number], 0.04, skin, [1, 0.9, 1.4]));
-  }
-  if (head) {
-    group.add(tube([at(0), 0.13, 0.2], [at(0), 0.2, 0.16], 0.045, skin));
-    group.add(ball([at(0), 0.3, 0.14], 0.092, skin, [0.92, 1.12, 1]));
-    group.add(ball([at(0), 0.335, 0.165], 0.094, hair, [0.96, 0.9, 1]));
-    // The face looks forward (towards -z): a nose, brows and eyes, and ears.
-    group.add(ball([at(0), 0.285, 0.046], 0.017, skin, [0.8, 1.2, 1.3]));
-    for (const side of [-1, 1] as const) {
-      group.add(ball([at(side * 0.034), 0.318, 0.06], 0.009, eyes, [1.3, 0.8, 0.6]));
-      group.add(ball([at(side * 0.034), 0.333, 0.058], 0.008, hair, [2, 0.4, 0.7]));
-      group.add(ball([at(side * 0.088), 0.295, 0.13], 0.02, skin, [0.45, 1.1, 0.9]));
-      // The headset's ear cups.
-      group.add(ball([at(side * 0.097), 0.295, 0.13], 0.033, headset, [0.55, 1, 1]));
-    }
-    // ... joined over the crown by its band, with the boom to the mouth.
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.006, 6, 20, Math.PI), headset);
-    band.position.set(at(0), 0.295, 0.13);
-    band.castShadow = true;
-    group.add(band);
-    group.add(tube([at(0.097), 0.285, 0.1], [at(0.035), 0.25, 0.04], 0.003, headset));
-    // The collar and tie.
-    group.add(tube([at(0), 0.13, 0.12], [at(0), -0.1, 0.07], 0.012, shirt, 0.045));
-  }
-  return group;
-}
-
 /** The 737's panels that glow after dark: those with an 'on' picture use it, and the rest light up as they are. */
 const BACKLIT: Record<string, string | true> = (() => {
   const co = 'max-Models-Cockpit-', ov = `${co}Overhead-`;
@@ -1716,7 +1580,6 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   let decor: ReturnType<typeof buildDecor> | undefined;
   /** The flight deck is drawn through the windows from outside. */
   let deckSeen = false;
-  let copilotShown: THREE.Object3D | undefined;
   /** The landing gear legs, wheels and links of the outside model: not drawn while they are folded inside. */
   let gearParts: THREE.Object3D[] = [];
   /** How brightly the panels' own lettering glows: with the dark, the electrics and the dimmer. */
@@ -1845,12 +1708,6 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cockpit.add(bezel, lamp);
     return material;
   });
-  // The first officer in the right seat. The captain's seat is the camera's: a body drawn there would only show as arms and knees in the way (the model's yoke is left bare).
-  const copilot = pilot(0.5, true);
-  weld(copilot);
-  cockpit.add(copilot);
-  copilotShown = copilot;
-
   // The mode control panel: course, speed, heading, altitude, vertical speed, course.
   const windows = ([[-0.243, 0.036], [-0.153, 0.064], [-0.059, 0.036], [0.037, 0.064], [0.118, 0.064], [0.249, 0.036]] as const)
     .map(([x, width]) => lcd(cockpit, [x, 0.181, -0.6165], width, 0.018, '#f4f1e4'));
@@ -1882,7 +1739,6 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         deckSeen = on;
         // The flight deck's own glass is the haze of the view from the seat; from outside the outside model's windows serve.
         if (inside?.materials[41]) inside.materials[41].visible = !on;
-        if (copilotShown) copilotShown.visible = !on;
         deckShadows(cockpit, on);
         if (on) weatherOn.group.visible = false;
         roomSeen();

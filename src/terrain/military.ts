@@ -18,6 +18,10 @@ export interface Spot extends LatLon {
   angle: number;
   /** Whether an airliner-sized aircraft would fit on the apron here. */
   roomy?: boolean;
+  /** Which apron, row and place along the row this is: what decides if a light aircraft stands here. */
+  group?: number;
+  row?: number;
+  col?: number;
 }
 
 /** Chooses which of an apron's places are taken at a military field, and by what. */
@@ -31,7 +35,7 @@ export function parkMilitary<S extends Spot>(spots: S[], random: () => number): 
   }
   for (const spot of spots) {
     const base = baseAt(spot);
-    if (!base || random() > 0.7) continue;
+    if (!base || random() > 0.3) continue;
     const kind: Kind = base === 'force' ? 'fighter' : 'helicopter';
     if (clear(spot, kind)) taken.push({ spot, kind });
   }

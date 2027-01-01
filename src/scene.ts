@@ -181,7 +181,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     bridges.clear();
     navSites.clear();
     effects.clear();
-    airfields.clear();
+    airfields.setStart(at);
     runways.build(origin);
     cumulus.clear();
   }

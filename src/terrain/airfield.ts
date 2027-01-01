@@ -7,6 +7,7 @@ import { lampLit, type Atmosphere } from '../atmosphere';
 import { dwindle } from './airport';
 import { APRON_DROP_M, PAVE } from './pavement';
 import { frosted } from './airport';
+import { area, nearPath, taken, unit } from './tiedowns';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
 import { crossingAt, filletStops, filletWiden, finerEnds, holdPoints, joinEnds, joinToPaths, roundCorners, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
@@ -18,6 +19,8 @@ export interface Aeroway {
   windsocks: [number, number][];
 }
 
+/** An apron bigger than this is an airline ramp, where light aircraft are not tied down. */
+const BIG_APRON_M2 = 130000;
 const SHOW_NM = 6, CELL = 0.05;
 /** Within this many metres a parked aircraft is drawn in full. */
 const DETAIL_M = 400;
@@ -73,6 +76,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const group = new THREE.Group();
   const sites = new Map<string, Site>();
   let brightness = 1, waiting = 0, lite = false;
+  /** Where the flight begins, which no aircraft is parked on. */
+  let startAt: LatLon | null = null;
   /** The runways, so that taxiways can be joined to them and stopped short of them. */
   let runways: RunwayRect[] = [];
   /** Materials that dim with the daylight, with their full colour. */
@@ -414,7 +419,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     }
     if (failed) return undefined;
 
-    const spots: Spot[] = [];
+    const spots: (Spot & { big?: boolean })[] = [];
     for (const [loose, outline] of site.data.aprons) {
       // Real pavement has rounded corners.
       const path = roundCorners(outline, 9);
@@ -470,13 +475,19 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const angle = long[0] || long[1] ? Math.atan2(long[1], long[0]) : Math.atan2(b.y - a.y, b.x - a.x);
       const u = new THREE.Vector2(Math.cos(angle), Math.sin(angle)), v = new THREE.Vector2(-u.y, u.x);
       const us = flat.map(p => p.dot(u)), vs = flat.map(p => p.dot(v));
+      const apronArea = area(flat.map(p => [p.x, p.y] as [number, number]));
+      const group = Math.round(path[0][0] * 1e4) * 31 + Math.round(path[0][1] * 1e4);
+      let row = -1;
       for (let across = Math.min(...vs) + 14; across < Math.max(...vs) - 8; across += 34) {
+        row++;
+        let col = -1;
         for (let along = Math.min(...us) + 10; along < Math.max(...us) - 8; along += 15) {
+          col++;
           const p = u.clone().multiplyScalar(along).addScaledVector(v, across);
           const clear = [[0, 0], [8, 0], [-8, 0], [0, 7], [0, -7]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)));
           if (!clear) continue;
           const roomy = [[24, 0], [-24, 0], [0, 22], [0, -22]].every(([x, y]) => inside(p.clone().addScaledVector(u, x).addScaledVector(v, y)));
-          spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle, roomy });
+          spots.push({ lat: path[0][0] + p.y / M_PER_DEG, lon: path[0][1] + p.x / (M_PER_DEG * Math.cos((path[0][0] * Math.PI) / 180)), angle, roomy, group, row, col, big: apronArea > BIG_APRON_M2 });
         }
       }
       // Floodlight masts on a loose grid over the apron, well inside its edge; a big apron gets wider spacing and bigger pools,
@@ -495,15 +506,33 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
     }
 
-    // As many aircraft as a computer can draw, spread evenly over every apron of this patch of airfield.
+    // A few light aircraft tied down, as on a real ramp: about a fifth of the places (a tenth on Low) in runs along a row,
+    // never on a runway, a taxiway or the aircraft's starting place, and the same for the same field every time.
     const parked: THREE.Matrix4[] = [];
     let seed = 41;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const share = Math.min(0.5, 150 / spots.length);
-    for (const { lat, lon, angle } of spots) {
-      if (baseAt({ lat, lon }) || random() > share) continue;
+    const fits = (s: Spot & { big?: boolean }) => {
+      if (s.big || baseAt(s)) return false;
       // The airliners' gates at Fairbanks are no place to tie down a light aircraft.
-      if (Math.hypot((lat - 64.8172) * M_PER_DEG, (lon + 147.868) * 47400) < 160) continue;
+      if (Math.hypot((s.lat - 64.8172) * M_PER_DEG, (s.lon + 147.868) * 47400) < 400) return false;
+      // Nor on the airline and cargo ramps of Anchorage International.
+      if (Math.hypot((s.lat - 61.168) * M_PER_DEG, (s.lon + 149.98) * 53700) < 1800) return false;
+      const from: [number, number] = [s.lat, s.lon], rel = (p: [number, number]) => metres(from, p);
+      if (startAt && Math.hypot(...rel([startAt.lat, startAt.lon])) < 70) return false;
+      if (here.some(r => nearPath([rel(r.a), rel(r.b)], 0, 0, r.widthM / 2 + 45))) return false;
+      return !site.data.taxiways.some(t => nearPath(t[1].map(p => rel(p)), 0, 0, 22));
+    };
+    const share = lite ? 0.1 : 0.2;
+    const chosen = spots.filter(s => taken(s.group ?? 0, s.row ?? 0, s.col ?? 0, share) && fits(s));
+    // A field is never left dead: at least a couple of aircraft where there is a ramp.
+    if (chosen.length < 2 && spots.length >= 6) {
+      const rest = spots.filter(s => !chosen.includes(s)).sort((p, q) => unit(p.group ?? 0, p.row ?? 0, p.col ?? 0, 9) - unit(q.group ?? 0, q.row ?? 0, q.col ?? 0, 9));
+      for (const s of rest) {
+        if (chosen.length >= 2) break;
+        if (fits(s)) chosen.push(s);
+      }
+    }
+    for (const { lat, lon, angle } of chosen) {
       const at = ground([lat, lon], PARKED_HEIGHT - APRON_DROP_M);
       if (!at) return undefined;
       // Noses point across the row; the model faces north.
@@ -566,10 +595,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       light.position.copy(at);
       out.add(light);
     }
-    // Floatplanes along the pond, about half the places taken.
+    // Floatplanes along the pond, about a quarter of the places taken (fewer on Low).
     const moored: THREE.Matrix4[] = [];
     for (const { lat, lon, angle } of site.data.moorings) {
-      if (random() > 0.55) continue;
+      if (random() > (lite ? 0.12 : 0.25)) continue;
       const at = ground([lat, lon], PARKED_HEIGHT);
       if (!at) return undefined;
       moored.push(new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle), new THREE.Vector3(1, 1, 1)));
@@ -665,8 +694,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     },
     /** The Low tier draws apron lamps as points only, with no pools of light. */
     setLite(on: boolean) {
+      const changed = lite !== on;
       lite = on;
       shade();
+      // Fewer aircraft are parked on Low.
+      if (changed) clear();
     },
     load(data: Aeroway) {
       const site = (p: [number, number]) => {
@@ -690,6 +722,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         s.data.moorings.push(m);
       }
       clear(); // Build again with them.
+    },
+    /** Where the aircraft starts: nothing is parked there. */
+    setStart(at: LatLon) {
+      startAt = at;
+      clear();
     },
     /** The runways, which taxiways run on to and stop short of. */
     setRunways(list: RunwayRect[]) {
