@@ -406,19 +406,19 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     };
 
     // A taxiway drawn on into or across a runway is cut at the runway's edges: the runway is there already.
-    const pieces = site.data.taxiways.flatMap(([loose, whole, name]) => splitAtRunways(whole, here).map(raw => ({ loose, raw, whole, name })));
-    for (const { loose, raw, whole, name } of pieces) {
+    const pieces = site.data.taxiways.flatMap(([loose, whole, name]) => splitAtRunways(whole, here).map((raw, j, all) => ({ loose, raw, whole, name, /** Whether each end was cut where the taxiway crosses a runway (it goes on beyond it): no fillet there. */ crossing: [j > 0, j < all.length - 1] })));
+    for (const { loose, raw, whole, name, crossing } of pieces) {
       // Close the gap to a runway the line stops short of, and widen the pavement into it.
       const joined = joinEnds(raw, here);
       // An end that stops short of another taxiway runs on to it.
       const hooked = joinToPaths(joined.path, site.data.taxiways.filter(t => t[1] !== whole).map(t => t[1]), 30, joined.meets);
       // Each joined end gets a fillet: an arc of 24 m where it meets a runway, 14 m on another taxiway (whose own edge lies a few metres off the tip).
       const fillets = [0, 1].map(k => {
-        if (!hooked.meets[k]) return null;
+        if (!hooked.meets[k] || crossing[k]) return null;
         const runway = joined.meets[k];
         return { at: k ? hooked.path[hooked.path.length - 1] : hooked.path[0], r: runway ? 24 : 14, edge: runway ? 0 : 6.5 };
       });
-      const path = finerEnds(hooked.path, hooked.meets, 5, 25, fillets.flatMap(f => (f ? filletStops(f.r, f.edge) : [])));
+      const path = finerEnds(hooked.path, [hooked.meets[0] && !crossing[0], hooked.meets[1] && !crossing[1]], 5, 25, fillets.flatMap(f => (f ? filletStops(f.r, f.edge) : [])));
       const tips = fillets.filter((f): f is NonNullable<typeof f> => !!f);
       // How much wider than the taxiway the pavement is at p, and how close it is to meeting the pavement it joins.
       const flare = (p: [number, number]) => Math.max(0, ...tips.map(t => filletWiden(Math.hypot(...metres(t.at, p)) - t.edge, t.r)));
