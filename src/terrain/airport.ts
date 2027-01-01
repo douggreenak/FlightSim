@@ -517,7 +517,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             // Edge lamps every 200 ft, a little outside the pavement, white but yellow over the last 2000 ft that a pilot rolls down.
             // Each shines along the runway both ways (brightest along it, dimmer from the side) and shows the yellow only to the pilot it warns.
             for (const { m, from0, from1 } of edgeStations(length)) for (const x of [-width / 2 - 2, width / 2 + 2]) {
-              steady.push({ at: point(m, x, 0.85), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 2, floor: 0.5, gain: 1.6 });
+              steady.push({ at: point(m, x, 0.85), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 2, floor: 0.5, gain: 1.9 });
               posts.push({ at: point(m, x, 0.3), colour: LAMP_COLOURS[from0 === 'yellow' ? 'yellow' : 'white'] });
             }
             // Threshold and end lamps across the runway: green to an approaching pilot, red to one rolling out past them.
@@ -527,7 +527,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             }
             // Centreline lamps: in the pavement, white, red toward the far end.
             if (!loose && hasCentreline(ap.id, r.id, r.widthFt)) {
-              for (const { m, from0, from1 } of centreStations(length)) low.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.6 });
+              for (const { m, from0, from1 } of centreStations(length)) low.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.8 });
             }
           }
           const stands: THREE.Matrix4[] = [];
@@ -550,7 +550,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
                 if (l.flash) {
                   const [i, n] = l.flash;
                   flashing.push({ at, colour: colourOf('white'), aim: toPilot, sharp: 0.7, floor: 0.3, gain: 3.2, pulse: [2, (flashPhase(i, n) / 2), 0.06] });
-                } else lead.push({ at, colour: colourOf(l.colour), aim: toPilot, sharp: 1, floor: 0.22, gain: l.colour === 'white' ? 2 : 1.5 });
+                } else lead.push({ at, colour: colourOf(l.colour), aim: toPilot, sharp: 1, floor: 0.22, gain: l.colour === 'white' ? 2.4 : 1.6 });
               }
             }
             if (width < 22) return;
@@ -616,7 +616,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
               g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
               g.setIndex(index);
               // Seen from the front only, so that the numeral never shows back to front.
-              surface(g, atlas, { side: THREE.FrontSide }, 0.6);
+              // Lit from inside (or retro-reflective under the landing light): the numeral stays bright after dark.
+              surface(g, atlas, { side: THREE.FrontSide }, 1.1);
               const legMesh = new THREE.InstancedMesh(leg, stubs, legs.length);
               legs.forEach((m, k) => legMesh.setMatrixAt(k, m));
               legMesh.computeBoundingSphere();

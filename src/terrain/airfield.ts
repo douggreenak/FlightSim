@@ -160,10 +160,26 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const map = new THREE.CanvasTexture(c);
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 8;
-      material = paint('#ffffff', map, 0.62);
+      // Internally lit: a little over full brightness at any hour (after dark the board is a lamp), and seen from the front only (the back is a second board, so that the letters never read mirrored).
+      material = paint('#ffffff', map, 1.15);
+      material.side = THREE.FrontSide;
       signs.set(key, material);
     }
     return material;
+  };
+
+  /**
+   * A sign board at `post` facing `face`, with its picture on both sides: the back is a second board a hand's width behind, turned the
+   * other way, so that a pilot who meets the sign from behind (on the runway, or taxiing out the other way) reads it the right way round.
+   */
+  const board = (shape: THREE.BufferGeometry, material: THREE.Material, post: THREE.Vector3, face: THREE.Vector3) => {
+    const front = new THREE.Mesh(shape, material), back = new THREE.Mesh(shape, material);
+    front.position.copy(post);
+    front.lookAt(face.setY(post.y));
+    // Exactly behind the front along its own facing, 4 cm, and turned the other way.
+    back.position.copy(post).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(front.quaternion), -0.04);
+    back.quaternion.copy(front.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+    return [front, back];
   };
 
   const socks = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -348,22 +364,16 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // The board stands beside the taxiway, on the left, facing the aircraft as it comes.
       const post = offset(h.at, ne * (half + 5), nn * (half + 5), 0), toward = offset(h.at, ne * (half + 5) - te * 10, nn * (half + 5) - tn * 10, 0);
       if (!post || !toward) return void (failed = true);
-      const sign = new THREE.Mesh(signBoard, signFor(h.runway.replace('/', ' - ')));
-      sign.position.copy(post);
-      sign.lookAt(toward.setY(post.y));
       const stand = new THREE.Mesh(signPost, pole);
       stand.position.copy(post);
-      out.add(sign, stand);
+      out.add(...board(signBoard, signFor(h.runway.replace('/', ' - ')), post, toward), stand);
       if (name) {
         // On the right of the taxiway, so that the pilot reads both signs without turning.
         const side = offset(h.at, -ne * (half + 5), -nn * (half + 5), 0), face = offset(h.at, -ne * (half + 5) - te * 10, -nn * (half + 5) - tn * 10, 0);
         if (!side || !face) return void (failed = true);
-        const place = new THREE.Mesh(placeBoard, signFor(name, 'place'));
-        place.position.copy(side);
-        place.lookAt(face.setY(side.y));
         const leg = new THREE.Mesh(signPost, pole);
         leg.position.copy(side);
-        out.add(place, leg);
+        out.add(...board(placeBoard, signFor(name, 'place'), side, face), leg);
       }
     };
 
@@ -397,12 +407,9 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const back = edge + 18, side = half + 5;
       const post = offset(tip, -he * back + le * side, -hn * back + ln * side, 0), face = offset(tip, -he * (back + 10) + le * side, -hn * (back + 10) + ln * side, 0);
       if (!post || !face) return void (failed = true);
-      const board = new THREE.Mesh(directionBoard, signFor(`${left ? cross.name : ''}|${right ? cross.name : ''}`, 'direction'));
-      board.position.copy(post);
-      board.lookAt(face.setY(post.y));
       const stand = new THREE.Mesh(signPost, pole);
       stand.position.copy(post);
-      out.add(board, stand);
+      out.add(...board(directionBoard, signFor(`${left ? cross.name : ''}|${right ? cross.name : ''}`, 'direction'), post, face), stand);
       directions++;
     };
 
@@ -445,7 +452,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
             centre.push({ at: at.clone().setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
             if (i > 0) centre.push({ at: at.clone().lerp(points[i - 1], 0.5).setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
           }
-          if (kind !== 'line' && !loose && i % 2 === 0) for (const s of [1, -1]) lamps.push({ at: at.clone().addScaledVector(side, s).setY(at.y + 0.35), colour: TAXI_BLUE, gain: 1.5 });
+          if (kind !== 'line' && !loose && i % 2 === 0) for (const s of [1, -1]) lamps.push({ at: at.clone().addScaledVector(side, s).setY(at.y + 0.35), colour: TAXI_BLUE, gain: 1.0 });
         });
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);

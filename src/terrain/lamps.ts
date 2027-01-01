@@ -16,6 +16,42 @@ export const lampClock = { value: 0 };
 export const lampRain = { value: 0 };
 /** Screen size factor: lamps grow on big screens so that they keep their look. */
 export const lampScale = { value: 1 };
+/**
+ * Far-lamp look, as x: the least size of a lamp in pixels (below it the lamp is drawn this size and dimmed by the area lost), y: how much
+ * brighter a lamp is far off than close (a point keeps its light as it shrinks), z: how much of the halo goes far off (rows stay lines), w: unused.
+ */
+export const lampTune = { value: new THREE.Vector4(2.3, 2.0, 0.4, 0) };
+
+/**
+ * How overlapping lamps combine. `max` keeps the brightest: a row of lamps seen along its length (edge lamps, approach lights on a long
+ * final) stays a line of steady brightness, where `add` would pile the overlaps up to white and, with bloom, a glowing blob.
+ */
+export function setLampBlend(material: THREE.ShaderMaterial, mode: 'max' | 'add') {
+  material.blending = THREE.CustomBlending;
+  material.blendEquation = mode === 'max' ? THREE.MaxEquation : THREE.AddEquation;
+  material.blendEquationAlpha = material.blendEquation;
+  material.blendSrc = THREE.OneFactor;
+  material.blendDst = THREE.OneFactor;
+  material.blendSrcAlpha = THREE.OneFactor;
+  material.blendDstAlpha = THREE.OneFactor;
+  material.needsUpdate = true;
+}
+
+/**
+ * How a far lamp is drawn, in plain code (the shader does the same): a lamp whose true size `want` (pixels) is under `floorPx` is drawn
+ * `floorPx` across, dimmed by the area it gave up, so that the light is kept and the dot does not crawl from pixel to pixel as the view moves.
+ * Returns the drawn size and the share of the brightness kept.
+ */
+export function lampDraw(want: number, floorPx: number) {
+  const drawn = Math.max(want, floorPx);
+  return { drawn, share: (want * want) / (drawn * drawn) };
+}
+
+/** The far-lamp waver of the shader: the factor on a lamp's brightness at `dist` metres and `t` seconds for a lamp at phase `phase`. Small and slow. */
+export const lampWaver = (dist: number, t: number, phase: number) => {
+  const x = Math.min(1, Math.max(0, (dist - 1200) / (8000 - 1200)));
+  return 1 + 0.05 * (x * x * (3 - 2 * x)) * Math.sin(t * 2.1 + phase);
+};
 
 export interface LampSpec {
   at: THREE.Vector3;
@@ -87,15 +123,16 @@ export interface LampShader {
 export function lampMaterial(o: LampShader) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
-      reach: lampReach, time: lampClock, scale: lampScale, rain: lampRain,
+      reach: lampReach, time: lampClock, scale: lampScale, rain: lampRain, tune4: lampTune,
       size: { value: o.size }, level: { value: 1 }, within: { value: o.within ?? 700 }, least: { value: o.least ?? 0.3 }, power: { value: o.power ?? 1 },
     },
     vertexShader: /* glsl */`
       uniform float reach, time, scale, size, within, least, power, rain;
+      uniform vec4 tune4;
       attribute vec3 colourBack, aim, pulse;
       attribute vec4 tune;
       varying vec3 vColour;
-      varying float vLevel, vHaze, vBloom;
+      varying float vLevel, vHaze, vBloom, vFar;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
@@ -120,31 +157,45 @@ export function lampMaterial(o: LampShader) {
           // Lamps are aimed a little above the horizon: from straight overhead they are weak.
           level *= 1.0 - 0.55 * smoothstep(0.2, 0.85, v.y);
         }
-        // A flash: on for pulse.z seconds, pulse.x times a second, starting pulse.y after the top of each cycle.
+        // A flash: on for pulse.z seconds, pulse.x times a second, starting pulse.y after the top of each cycle. A short flash dies away over
+        // about a tenth of a second, as a xenon tube does, so that a sequenced row reads as a running streak in one frame as well as in motion.
         if (pulse.x > 0.0) {
           float t = mod(time * pulse.x, 1.0) / pulse.x - pulse.y;
-          level *= step(0.0, t) * step(t, pulse.z);
+          if (t < 0.0) t += 1.0 / pulse.x;
+          float tail = pulse.z < 0.2 ? exp(-max(t - pulse.z, 0.0) * 22.0) : step(t, pulse.z);
+          level *= (t <= pulse.z ? 1.0 : tail) * step(0.0, t);
         }
-        // Shimmer of far lamps in unsteady air: small, and only where the light has a long way through it.
-        float far = smoothstep(1200.0, 7000.0, dist);
-        level *= 1.0 + 0.16 * far * sin(time * 11.0 + dot(wp.xz, vec2(0.173, 0.291)) * 3.7) * sin(time * 3.1 + wp.x * 0.05);
+        // Far off (1 to 8 NM and beyond) a lamp is a point of fixed brightness: how far it is, 0 inside 1200 m to 1 past 8 km.
+        float far = smoothstep(1200.0, 8000.0, dist);
+        // Unsteady air: a faint slow waver of the far lamps, a few percent and a couple of times a second at most, so that a row never
+        // flickers from one frame to the next (a lamp under a pixel across would otherwise come and go).
+        level *= 1.0 + 0.05 * far * sin(time * 2.1 + dot(wp.xz, vec2(0.173, 0.291)) * 3.7);
         float haze = exp(-pow(dist / max(reach * power * sqrt(tune.x), 1.0), 2.0) * 3.0);
         // In haze and fog each lamp has a wide soft glow round it, and the point itself is weaker.
         float scatter = smoothstep(26000.0, 3000.0, reach) * smoothstep(150.0, 2500.0, dist);
         vBloom = scatter;
+        vFar = far * (1.0 - scatter);
         // Controllers turn the runway lights up as the visibility falls (brightness steps 3 to 5).
         level *= 1.0 + 0.5 * smoothstep(20000.0, 4000.0, reach);
         vHaze = haze;
         vColour = tint;
-        vLevel = level * tune.x;
         float grow = clamp(within / max(-mv.z, 1.0), least, 1.0);
-        gl_PointSize = size * scale * grow * (0.72 + 0.28 * min(level * tune.x, 2.0)) * (1.0 + 2.0 * scatter + 0.6 * rain) * (0.85 + 0.15 * sqrt(tune.x));
+        float want = size * scale * grow * (0.72 + 0.28 * min(level * tune.x, 2.0)) * (1.0 + 1.6 * scatter + 0.6 * rain) * (0.85 + 0.15 * sqrt(tune.x));
+        // A point smaller than about two pixels crawls and blinks as the view moves (it falls between pixel centres), so it is drawn that
+        // size and dimmed by the area it gave up: the row keeps its light, the eye still sees a steady dot.
+        float floorPx = tune4.x * scale;
+        float drawn = max(want, floorPx);
+        float share = (want * want) / (drawn * drawn);
+        // Lamps that pile into one pixel (a row seen along its length) must not add to white: the nearer rows stay in range of the tone curve.
+        vLevel = level * tune.x * share * mix(1.0, tune4.y, vFar);
+        gl_PointSize = drawn;
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */`
       uniform float level, rain;
       varying vec3 vColour;
-      varying float vLevel, vHaze, vBloom;
+      uniform vec4 tune4;
+      varying float vLevel, vHaze, vBloom, vFar;
       #include <common>
       #include <logdepthbuf_pars_fragment>
       void main() {
@@ -152,9 +203,9 @@ export function lampMaterial(o: LampShader) {
         vec2 q = (gl_PointCoord - 0.5) * 2.0;
         float r2 = dot(q, q);
         if (r2 > 1.0) discard;
-        // A small hot core, a coloured halo, and in haze a wide faint bloom.
+        // A small hot core, a coloured halo, and in haze a wide faint bloom. Far off the halo is kept modest so that rows of lamps stay lines.
         float core = exp(-r2 * 12.0);
-        float halo = exp(-r2 * 2.8) * 0.75;
+        float halo = exp(-r2 * 2.8) * 0.75 * (1.0 - tune4.z * vFar);
         float bloom = exp(-r2 * 1.7) * 0.6 * vBloom;
         float flare = rain * exp(-q.x * q.x * 70.0) * exp(-abs(q.y) * 2.2) * 0.3;
         float strength = (core * (1.0 - 0.5 * vBloom) + halo * (1.0 + 0.6 * rain) + bloom + flare) * clamp(vLevel, 0.0, 3.0) * vHaze * level;
@@ -165,8 +216,9 @@ export function lampMaterial(o: LampShader) {
         #include <colorspace_fragment>
       }`,
     transparent: true, depthWrite: false, vertexColors: false,
-    blending: o.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    blending: THREE.NormalBlending,
   });
+  if (o.additive) setLampBlend(material, 'max');
   // `color` is a vertex attribute here: three only declares it when vertex colours are on, and the shader reads it by that name.
   material.vertexColors = true;
   material.toneMapped = true;

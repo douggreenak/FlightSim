@@ -190,13 +190,17 @@ export const WET_GLSL = /* glsl */ `
     vec2 cell = floor(at.xz * 8.0);
     float present = step(0.8, wHash(cell + 41.7));
     if (present <= 0.0) return vec3(0.0);
+    // A flake is a soft round spot somewhere in its cell, not the whole square cell: a hard square reads as a sparkle quad.
+    vec2 spot = vec2(wHash(cell + 5.1), wHash(cell + 9.7)) * 0.3 + 0.35;
+    float disc = 1.0 - smoothstep(0.1, 0.36, length(fract(at.xz * 8.0) - spot));
+    if (disc <= 0.0) return vec3(0.0);
     vec3 n = normalize(vec3((wHash(cell) - 0.5) * 1.3, 1.0, (wHash(cell + 17.3) - 0.5) * 1.3));
     vec3 g = vec3(0.0);
     float lit = 1.0 - dull;
     if (sunDir.y > 0.02) g += sunColor * lit * pow(max(dot(n, normalize(eye + sunDir)), 0.0), 120.0) * 2.4;
     if (moonDir.y > 0.02) g += vec3(0.6, 0.68, 0.9) * moonLit * lit * (1.0 - smoothstep(0.1, 0.4, daylight)) * pow(max(dot(n, normalize(eye + moonDir)), 0.0), 120.0) * 1.2;
     if (lamp > 0.0) g += vec3(1.0, 0.9, 0.74) * pow(max(dot(n, normalize(eye + normalize(lampPos - at))), 0.0), 120.0) * beam(at) * 2.0;
-    return g * present * amount * fade;
+    return g * present * disc * amount * fade;
   }
 `;
 
