@@ -58,7 +58,7 @@ export function createMcp(box: HTMLElement, modes: Modes, now: () => { headingMa
     press: (m: 'hdg' | 'nav' | 'app' | 'alt' | 'spd') => button(m).click(),
     reset(jet: boolean) {
       box.hidden = false;
-      box.querySelector('b')!.textContent = jet ? 'Autopilot' : 'KAP 140 autopilot';
+      box.querySelector('b')!.textContent = 'Autopilot';
       // The Cessna's flies no throttle.
       input('spd').parentElement!.hidden = !jet;
       for (const m of ['hdg', 'alt', 'spd']) input(m).value = '';

@@ -1,7 +1,7 @@
 import type { LatLon } from '../nav/geo';
 import type { Road } from '../terrain/roads';
 import type { Water } from '../terrain/water';
-import { paintRelief, reliefZoom } from './mapRelief';
+import { contourStepFt, paintContours, paintRelief, reliefZoom, spotHeights, type Spot } from './mapRelief';
 
 /** The lowest road rank (0 motorway to 5 residential) worth drawing at a map radius: the busier roads first, side streets only close in. */
 export function roadRankLimit(radiusNm: number): number {
@@ -18,6 +18,12 @@ export function stillFits(kept: { radius: number; turn: number; w: number; h: nu
 export function placeRankLimit(radiusNm: number): number {
   return radiusNm <= 15 ? 3 : radiusNm <= 45 ? 2 : 1;
 }
+
+/** A map at least this many pixels across is the big one, which gets contour lines and spot heights. */
+export const BIG_MAP = 360;
+
+/** A height in metres as the feet an altimeter reads, with a comma: 5,240. */
+export const feetLabel = (m: number): string => String(Math.round((m * 3.28084) / 10) * 10).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /** Pixels of the spare canvas to a cell of the relief grid. */
 const RELIEF_CELL = 4;
@@ -38,7 +44,10 @@ export function createMapBase(height?: (p: LatLon, zoom: number) => number | nul
   let spare: HTMLCanvasElement | null = null;
   // The shaded relief has a canvas of its own, so that it can be painted again as elevation tiles arrive without redrawing every road.
   let relief: HTMLCanvasElement | null = null, reliefGrid: HTMLCanvasElement | null = null;
+  let lastGrid: { heights: Float32Array; cols: number; rows: number } | null = null;
   let reliefWaiting = false, reliefAt = 0, reliefTries = 0, reliefPlace: { from: LatLon; px: number; cos: number; turn: number } | null = null;
+  // Contour lines and spot heights, for the big map only, made once the elevation tiles are all in.
+  let contours: HTMLCanvasElement | null = null, contoursReady = false, spots: Spot[] = [];
   let places: [string, number, number, number][] = [];
   let kept: { radius: number; turn: number; w: number; h: number; dx: number; dy: number } | null = null;
   let anchor: LatLon = { lat: 0, lon: 0 }, version = 0, drawnVersion = -1;
@@ -79,19 +88,52 @@ export function createMapBase(height?: (p: LatLon, zoom: number) => number | nul
         kept = { ...now, dx: 0, dy: 0 };
         drawnVersion = version;
         reliefPlace = { from: anchor, px, cos, turn };
-        reliefWaiting = !!height; reliefAt = 0; reliefTries = 0;
+        reliefWaiting = !!height; reliefAt = 0; reliefTries = 0; contoursReady = false; spots = [];
       }
       // Tiles still on their way: look again about twice a second until the picture is whole.
       if (reliefWaiting && reliefPlace && performance.now() - reliefAt > 500) {
         reliefAt = performance.now();
         // Offline, or a tile that never comes: give up after about twenty seconds rather than sample for ever.
         reliefWaiting = paintHeights(w * 2, h * 2, reliefPlace) && ++reliefTries < 40;
+        // Once the picture is whole (or given up on), the lines and the hill tops, which cost more than the shading, are made once.
+        if (!reliefWaiting && w >= BIG_MAP && lastGrid) paintLines(w * 2, h * 2, radiusNm, lastGrid);
       }
       const [ox, oy] = project(own, anchor);
       if (relief && height) g.drawImage(relief, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
+      if (contoursReady && contours) g.drawImage(contours, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
       g.drawImage(spare, Math.round(w / 2 + ox), Math.round(h / 2 + oy), w, h, 0, 0, w, h);
+      if (contoursReady && spots.length) drawSpots(g, w, h, Math.round(w / 2 + ox), Math.round(h / 2 + oy));
     },
   };
+
+  /** Contour lines into their own canvas, and the hill tops to name. */
+  function paintLines(w: number, h: number, radiusNm: number, grid: { heights: Float32Array; cols: number; rows: number }) {
+    contours ??= document.createElement('canvas');
+    if (contours.width !== w || contours.height !== h) { contours.width = w; contours.height = h; }
+    const c = contours.getContext('2d')!, image = c.createImageData(w, h);
+    paintContours(grid.heights, grid.cols, grid.rows, w, h, contourStepFt(radiusNm), image.data);
+    c.putImageData(image, 0, 0);
+    spots = spotHeights(grid.heights, grid.cols, grid.rows, 8, 150, 40);
+    contoursReady = true;
+  }
+
+  /** The highest hill tops in view, each a small triangle with its height in feet; spread apart, and clear of the scale, key and aircraft. */
+  function drawSpots(g: CanvasRenderingContext2D, w: number, h: number, sx: number, sy: number) {
+    const shown: [number, number][] = [];
+    g.font = '10px sans-serif'; g.lineJoin = 'round';
+    for (const spot of spots) {
+      if (shown.length >= 5) break;
+      const x = (spot.col + 0.5) * RELIEF_CELL - sx, y = (spot.row + 0.5) * RELIEF_CELL - sy;
+      const text = feetLabel(spot.m), wide = g.measureText(text).width;
+      if (x < 8 || x + wide + 10 > w - 30 || y < 16 || y > h - 44 || (x > w - 70 && y > h - 80) || (Math.abs(x - w / 2) < 30 && Math.abs(y - h / 2) < 30)) continue;
+      if (shown.some(([u, v]) => Math.hypot(u - x, v - y) < 80)) continue;
+      shown.push([x, y]);
+      g.fillStyle = '#e6d9b4';
+      g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 3.5, y + 2); g.lineTo(x - 3.5, y + 2); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(6,10,13,0.8)'; g.lineWidth = 3; g.strokeText(text, x + 6, y + 3);
+      g.fillText(text, x + 6, y + 3);
+    }
+  }
 
   /** Samples the elevation tiles over the spare canvas's area and paints the relief. True while some tile is still missing. */
   function paintHeights(w: number, h: number, at: { from: LatLon; px: number; cos: number; turn: number }): boolean {
@@ -114,6 +156,7 @@ export function createMapBase(height?: (p: LatLon, zoom: number) => number | nul
     const gc = reliefGrid.getContext('2d')!, image = gc.createImageData(cols, rows);
     // Wide cells are lit by their real ground size, which is north-up in metres, whatever the turn.
     paintRelief(heights, cols, rows, cellNm * 1852, image.data);
+    lastGrid = { heights, cols, rows };
     gc.putImageData(image, 0, 0);
     relief ??= document.createElement('canvas');
     if (relief.width !== w || relief.height !== h) { relief.width = w; relief.height = h; }

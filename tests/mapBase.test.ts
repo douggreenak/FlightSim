@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roadRankLimit, stillFits } from '../src/ui/mapBase';
+import { feetLabel, roadRankLimit, stillFits } from '../src/ui/mapBase';
 
 describe('the map base layer', () => {
   it('draws side streets only when close in', () => {
@@ -22,5 +22,14 @@ describe('the map base layer', () => {
     expect(stillFits(base, { ...base, turn: 0.3 })).toBe(false);
     expect(stillFits(base, { ...base, dx: 80 })).toBe(false);
     expect(stillFits(base, { ...base, dy: -80 })).toBe(false);
+  });
+});
+
+describe('spot heights', () => {
+  it('are written in feet with a comma, as an altimeter reads', () => {
+    expect(feetLabel(0)).toBe('0');
+    expect(feetLabel(133.8)).toBe('440');
+    expect(feetLabel(1524)).toBe('5,000');
+    expect(feetLabel(6190)).toBe('20,310');
   });
 });

@@ -4,6 +4,9 @@ import type { Airport } from '../scene';
 import type { Stretch } from '../nav/airways';
 import type { createMapBase } from './mapBase';
 
+/** The dark edge round map text, and the plate behind the scale and the key. */
+const HALO = 'rgba(6,10,13,0.8)', PLATE = 'rgba(8,12,16,0.6)';
+
 export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: LatLon, headingTrue: number,
   track: LatLon[], radiusNm: number, route: LatLon[], tuned: { station?: Navaid; obs: number }[], airports: Airport[] = [], airways: Stretch[] = [], explain = false, variation = 0, base?: ReturnType<typeof createMapBase>) {
   const { width: w, height: h } = g.canvas;
@@ -20,20 +23,30 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   // Victor airways lie underneath, each a radial or two joined up.
   g.font = '10px sans-serif'; g.lineWidth = 1;
   const written: [number, number][] = [];
+  /** Text with a thin dark halo, so that it reads over relief, water and roads alike. */
+  const write = (text: string, x: number, y: number) => {
+    const width = g.lineWidth;
+    g.lineJoin = 'round'; g.lineWidth = 3; g.strokeStyle = HALO; g.strokeText(text, x, y); g.lineWidth = width;
+    g.fillText(text, x, y);
+  };
   /** Text goes only where there is not some already. */
   const label = (text: string, x: number, y: number) => {
-    if (x < -10 || x > w || y < 10 || y > h - 34 || (x > w - 70 && y > h - 80) || written.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 12)) return;
+    if (x < -10 || x > w || y < 10 || y > h - 40 || (x > w - 70 && y > h - 80) || written.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 12)) return;
     written.push([x, y]);
-    g.fillText(text, x, y);
+    // The station names come after and keep clear of what is already written.
+    taken.push({ x, y: y - 9, w: g.measureText(text).width, h: 11 });
+    write(text, x, y);
   };
   // Names of stations and fields are placed once everything else is down: nearest first, each at the first free corner.
   // The scale, the key, the north arrow and the aircraft keep their places clear.
   const bar = [50, 20, 10, 5, 2, 1].find(n => n <= radiusNm / 2) ?? 1;
   type Box = { x: number; y: number; w: number; h: number };
-  const taken: Box[] = [
-    { x: 0, y: h - 30, w: Math.max(170, 40 + bar * px), h: 30 }, { x: w - 56, y: h - 70, w: 56, h: 70 },
-    { x: w - 26, y: 4, w: 26, h: 34 }, { x: w / 2 - 12, y: h / 2 - 14, w: 24, h: 26 },
-  ];
+  const range = `Map radius ${Math.round(radiusNm)} NM · magnetic north up`;
+  g.font = '11px sans-serif';
+  const scaleBox: Box = { x: 0, y: h - 34, w: Math.max(g.measureText(range).width + 12, 16 + bar * px + g.measureText(`${bar} NM`).width), h: 34 };
+  const keyBox: Box = { x: w - 58, y: h - 72, w: 58, h: 72 }, northBox: Box = { x: w - 28, y: 2, w: 26, h: 38 };
+  g.font = '10px sans-serif';
+  const taken: Box[] = [scaleBox, keyBox, northBox, { x: w / 2 - 12, y: h / 2 - 14, w: 24, h: 26 }];
   const tags: { text: string; x: number; y: number; colour: string; rank: number }[] = [];
   const clear = (b: Box) => b.x >= 2 && b.y >= 2 && b.x + b.w <= w - 2 && b.y + b.h <= h - 2 &&
     !taken.some(t => b.x < t.x + t.w && t.x < b.x + b.w && b.y < t.y + t.h && t.y < b.y + b.h);
@@ -116,13 +129,13 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
     g.font = 'bold 13px sans-serif'; g.fillStyle = '#fc0';
     for (const [word, way] of [['FROM', course], ['TO', course + 180]] as const) {
       const [x, y] = xy(destination(first, wrap360(way), radiusNm * 0.55));
-      g.fillText(word, x - g.measureText(word).width / 2, y);
+      write(word, x - g.measureText(word).width / 2, y);
     }
     // The radial the aircraft is on, whichever way it points.
     const [x, y] = xy(first), [ox, oy] = xy(own);
     g.strokeStyle = g.fillStyle = '#fff'; g.beginPath(); g.moveTo(x, y); g.lineTo(ox, oy); g.stroke();
     const radial = String(Math.round(radialFrom(first, own)) % 360).padStart(3, '0');
-    g.fillText(`R-${radial}`, (x + ox) / 2 + 5, (y + oy) / 2 - 4);
+    write(`R-${radial}`, (x + ox) / 2 + 5, (y + oy) / 2 - 4);
   }
 
   g.strokeStyle = '#f6f'; g.lineWidth = 2; g.beginPath();
@@ -142,7 +155,7 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
         g.strokeStyle = '#d96'; g.lineWidth = 1; g.beginPath(); g.moveTo(...xy(n));
         g.lineTo(...end(-2.5)); g.lineTo(...end(0)); g.lineTo(...xy(n)); g.lineTo(...end(2.5)); g.lineTo(...end(0)); g.stroke();
         g.fillStyle = '#d96'; const [lx, ly] = end(0), ils = `${n.id} ${n.freq}`;
-        g.fillText(ils, lx + 4, ly + 4); taken.push({ x: lx + 4, y: ly - 5, w: g.measureText(ils).width, h: 11 });
+        write(ils, lx + 4, ly + 4); taken.push({ x: lx + 4, y: ly - 5, w: g.measureText(ils).width, h: 11 });
       }
       continue;
     }
@@ -164,11 +177,18 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   for (const { text, x, y, colour } of tags.sort((a, b) => a.rank - b.rank || room(a) - room(b))) {
     g.fillStyle = colour;
     const wide = g.measureText(text).width;
-    for (const [dx, dy] of [[6, -4], [6, 12], [-6 - wide, -4], [-6 - wide, 12]]) {
+    // The corners beside the mark first. Where they are taken (two stations a few pixels apart, or one under the aircraft),
+    // the name stands further off with a thin line back to its mark.
+    const near = [[6, -4], [6, 12], [-6 - wide, -4], [-6 - wide, 12]], far = [24, 44].flatMap(d => [[d, -d], [d, d + 8], [-d - wide, -d], [-d - wide, d + 8]]);
+    for (const [i, [dx, dy]] of [...near, ...far].entries()) {
       const box = { x: x + dx, y: y + dy - 9, w: wide, h: 11 };
       if (!clear(box)) continue;
       taken.push(box);
-      g.fillText(text, x + dx, y + dy);
+      if (i >= near.length) {
+        g.strokeStyle = colour; g.globalAlpha = 0.55; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y);
+        g.lineTo(Math.max(box.x, Math.min(box.x + wide, x)), box.y + (box.y > y ? 0 : box.h)); g.stroke(); g.globalAlpha = 1;
+      }
+      write(text, x + dx, y + dy);
       break;
     }
   }
@@ -196,13 +216,20 @@ export function drawMap(g: CanvasRenderingContext2D, navaids: Navaid[], own: Lat
   g.scale(icon, icon);
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -10); g.lineTo(6, 8); g.lineTo(0, 4); g.lineTo(-6, 8); g.fill();
   g.restore();
-  // A scale bar, a round number of miles long, and the range.
-  g.strokeStyle = g.fillStyle = '#999'; g.lineWidth = 2; g.beginPath();
-  g.moveTo(6, h - 24); g.lineTo(6, h - 20); g.lineTo(6 + bar * px, h - 20); g.lineTo(6 + bar * px, h - 24); g.stroke();
-  g.fillText(`${bar} NM`, 10 + bar * px, h - 18);
-  g.fillText(`${Math.round(radiusNm)} NM · magnetic north up`, 6, h - 6);
+  // A scale bar, a round number of miles long, and the range, on a dark plate of their own.
+  const plate = (b: Box) => {
+    g.fillStyle = PLATE; g.beginPath();
+    if (g.roundRect) g.roundRect(b.x, b.y, b.w, b.h, 4); else g.rect(b.x, b.y, b.w, b.h);
+    g.fill();
+  };
+  g.font = '11px sans-serif';
+  plate({ ...scaleBox, x: 2, y: scaleBox.y - 2, w: scaleBox.w - 2 }); plate(keyBox); plate(northBox);
+  g.strokeStyle = g.fillStyle = '#c4c9cf'; g.lineWidth = 2; g.beginPath();
+  g.moveTo(6, h - 25); g.lineTo(6, h - 21); g.lineTo(6 + bar * px, h - 21); g.lineTo(6 + bar * px, h - 25); g.stroke();
+  g.fillText(`${bar} NM`, 10 + bar * px, h - 19);
+  g.fillStyle = '#aab2bc'; g.fillText(range, 6, h - 6);
   // North arrow, and a key to the colours.
-  g.beginPath(); g.moveTo(w - 14, 8); g.lineTo(w - 9, 22); g.lineTo(w - 14, 18); g.lineTo(w - 19, 22); g.fill();
+  g.fillStyle = '#c4c9cf'; g.beginPath(); g.moveTo(w - 14, 8); g.lineTo(w - 9, 22); g.lineTo(w - 14, 18); g.lineTo(w - 19, 22); g.fill();
   g.textAlign = 'center'; g.fillText('N', w - 14, 34); g.textAlign = 'left';
   [['#6e6', 'VOR'], ['#d96', 'ILS'], ['#3d9bd0', 'Flown'], ['#fc0', 'OBS 1'], ['#c7f', 'OBS 2']].forEach(([colour, name], i) => {
     g.fillStyle = colour; g.fillRect(w - 52, h - 66 + i * 12, 8, 3); g.fillText(name, w - 40, h - 61 + i * 12);

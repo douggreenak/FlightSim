@@ -342,11 +342,17 @@ header #start, header #aircraft { text-overflow: ellipsis; }
   body.cockpit:not(.radios-all) footer { overflow-y: auto; gap: 6px; padding: 6px; bottom: 34px; }
 }
 
-/* The larger map: as wide as the screen allows up to 440 px, and the header makes room for it. Not on phones, where the map is small by choice. */
+/* The larger map. In the 3D cockpit it is capped to the free space above the cockpit's own panel (about 45% of the window's height in the
+   Cessna) or above the 737's autopilot panel (about 41%), so that it never covers them; on the flat panel and outside it may be 440 px.
+   --zoom is the style sheet's own enlargement on very large screens, which the lengths here must allow for. Not on phones, where the map is small by choice. */
+:root { --zoom: 1; }
 @media (min-width: 761px) and (min-height: 601px) {
-  body.bigmap #map { width: min(440px, calc(100vw - 24px), calc(100vh - 170px)); }
+  body.bigmap { --bigmap: min(440px, calc((100vw - 24px) / var(--zoom)), calc((100vh - 170px) / var(--zoom))); }
+  body.bigmap.cockpit { --bigmap: min(600px, calc((100vw - 24px) / var(--zoom)), calc(44vh / var(--zoom) - 58px)); }
+  body.bigmap.cockpit.jet { --bigmap: min(600px, calc((100vw - 24px) / var(--zoom)), calc(40.5vh / var(--zoom) - 58px)); }
+  body.bigmap #map { width: var(--bigmap); }
   body.bigmap aside { max-width: calc(100vw - 8px); }
-  body.bigmap #top { max-width: calc(100vw - 480px); }
+  body.bigmap #top { max-width: calc(100vw - var(--bigmap) * var(--zoom) - 40px); }
 }
 @media (max-width: 760px), (max-height: 600px) { #mapBig { display: none; } }
 
@@ -408,8 +414,8 @@ aside > div { display: flex; gap: 4px; margin-top: 5px; }
 aside button { padding: 2px 7px; font-size: 12px; }
 #map { border-radius: 6px; }
 
-/* The radios column. */
-footer { padding: 6px; border-radius: 10px; }
+/* The radios column. Its opened pages are opaque: the cockpit's own small print must not show through the radio's. */
+footer { padding: 6px; border-radius: 10px; background: #14181d; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .radio { border: 1px solid var(--line); background: #ffffff0a; border-radius: 8px; }
 .more > summary { border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
 .more > summary:hover, .more[open] > summary { color: var(--text); }
@@ -479,5 +485,16 @@ body.idle:not(.cockpit) footer:not(:hover):not(:focus-within) #mcp { opacity: 0;
 body.idle.outside:not(.cockpit) footer:not(:hover) #panel { opacity: 0.85; }
 /* Larger screens (1440p and up): the same things, a quarter larger, so that they stay readable. */
 @media (min-width: 2200px) and (min-height: 1200px) {
+  :root { --zoom: 1.25; }
   #top, aside, #ctl, #helpBox, #status, #credits, body.cockpit footer { zoom: 1.25; }
 }
+
+/* The Graphics choice has the whole row, so that Auto can say what it chose and what the picture runs at. */
+#settings #quality { flex: 1 1 100%; max-width: 100%; text-overflow: ellipsis; }
+
+/* The hint that the picture is running slowly: an amber bar under the top bar, where it is seen, with the one click that helps. */
+#slowNote { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 560px; padding: 7px 10px; border-radius: 10px; border: 1px solid #ffc857aa; background: #3a2c0cf2; color: #ffe2a0; font-size: 13px; box-shadow: 0 4px 16px #0006; }
+#slowNote[hidden] { display: none; }
+#slowNote b { color: #fff; }
+#slowNote button { padding: 3px 10px; }
+#slowNote .dismiss { margin-left: auto; padding: 1px 7px; }

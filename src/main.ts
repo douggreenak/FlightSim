@@ -639,6 +639,7 @@ async function main() {
     autopilot.reset(aircraft.jet ? 'jet' : 'light');
     callouts.reset();
     mcp.reset(aircraft.jet);
+    document.body.classList.toggle('jet', aircraft.jet);
     touch.setAircraft(aircraft.jet);
     scene.setAircraft(aircraft.id);
     showFov();
@@ -720,6 +721,7 @@ async function main() {
       if (start.altFt !== undefined) Object.assign(autopilot.modes, { hdg, alt, nav, app });
       callouts.reset();
       mcp.reset(aircraft.jet);
+      document.body.classList.toggle('jet', aircraft.jet);
       touch.setAircraft(aircraft.jet);
       scene.setAircraft(aircraft.id);
       showFov();
@@ -954,6 +956,20 @@ async function main() {
     quality.blur();
   };
   useTier(tier);
+  // The slow-picture hint is a bar of its own under the top bar (the old tail of the status line was easy to miss), with one click for each way out.
+  const slowNote = $('slowNote');
+  let slowShown = false, slowDismissed = false;
+  const showSlow = (on: boolean) => {
+    on &&= !slowDismissed;
+    if (on === slowShown) return;
+    slowShown = on;
+    slowNote.hidden = !on;
+    if (on) slowNote.querySelector('span')!.innerHTML = `<b>Running slowly</b> (${liveFps} frames/s on ${NAMES[tier]} graphics). Try:`;
+  };
+  const chooseGraphics = (value: Choice) => { quality.value = value; quality.onchange?.(new Event('change')); showSlow(false); };
+  $('slowAuto').onclick = () => chooseGraphics('auto');
+  $('slowLow').onclick = () => chooseGraphics('low');
+  $('slowDismiss').onclick = () => { slowDismissed = true; showSlow(false); };
   addEventListener('resize', () => scene.syncRatio());
   // A phone or small tablet starts on the flat instrument panel: no cockpit model to draw, and the controls are large.
   const small = hints.touch && hints.shortSide <= 600;
@@ -986,10 +1002,20 @@ async function main() {
   if (link.aim?.length === 3) Object.assign(look, { aim: link.aim });
   if (link.sky?.length === 2) Object.assign(look, { sky: link.sky });
   // A larger map, drawn at its own larger size, for the zoomed-out view where 300 pixels hold too little.
+  // The big map is drawn at the size the style sheet gives it (which keeps it above the cockpit's own panel or the 737's MCP), so that its text stays sharp.
+  const mapCanvas = $<HTMLCanvasElement>('map');
+  const sizeBigMap = () => {
+    if (!document.body.classList.contains('bigmap')) return;
+    // The style sheet may enlarge the map's window on a very large screen (zoom); the picture is drawn at the size before that, as the other controls are.
+    const side = Math.round(mapCanvas.getBoundingClientRect().width / (parseFloat(getComputedStyle(document.querySelector('aside')!).zoom) || 1));
+    if (side >= 200 && mapCanvas.width !== side) mapCanvas.width = mapCanvas.height = side;
+  };
+  new ResizeObserver(sizeBigMap).observe(mapCanvas);
   $('mapBig').onclick = () => {
-    const big = !document.body.classList.contains('bigmap'), canvas = $<HTMLCanvasElement>('map');
+    const big = !document.body.classList.contains('bigmap');
     document.body.classList.toggle('bigmap', big);
-    canvas.width = canvas.height = big ? 440 : 300;
+    mapCanvas.width = mapCanvas.height = 300;
+    sizeBigMap();
     $('mapBig').setAttribute('aria-pressed', String(big));
     $('mapBig').textContent = big ? 'Small map' : 'Big map';
   };
@@ -1609,7 +1635,8 @@ async function main() {
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     indicate(controls, aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))], aircraft.jet);
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}${slowAdvice(watching, choice)}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}`;
+    showSlow(slowAdvice(watching, choice) !== '');
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.${wreckInfo ? (showCrash ? ` [${crashLine(wreckInfo.numbers)}]` : ' (T: details)') : ''}` : now < landed.until ? landed.words : '';
     hintSince ||= now;
     const hint = now - hintSince < 25_000 && !flown && fromRunway && now >= landed.until && !paused && !wreck && state.onGround && !challengeSelect.value && !document.querySelector<HTMLDetailsElement>('header details')!.open;

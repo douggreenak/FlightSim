@@ -52,6 +52,17 @@ describe('the map zoomed far out', () => {
       }
     }
   });
+  it('still names FAI at 160 NM, where it lies a few pixels from the aircraft, and keeps the scale text apart from the range', () => {
+    for (const radius of [20, 40, 80, 160]) {
+      const { texts } = draw(radius);
+      expect(texts.some(t => /^FAI /.test(t.text)), `FAI at ${radius} NM`).toBe(true);
+      const bar = texts.find(t => /^\d+ NM$/.test(t.text))!, range = texts.find(t => /^Map radius \d+ NM/.test(t.text))!;
+      expect(bar, `scale at ${radius} NM`).toBeTruthy();
+      expect(range.text).toContain(`${radius} NM`);
+      // The two lines of the scale block never share a line.
+      expect(Math.abs(bar.y - range.y)).toBeGreaterThanOrEqual(10);
+    }
+  });
   it('draws airports as a few dots, not a stroke for every strip', () => {
     const near = draw(40).calls, far = draw(160).calls;
     expect(far.stroke).toBeLessThan(near.stroke);

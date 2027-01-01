@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import places from '../public/data/places.json';
 import { placeRankLimit } from '../src/ui/mapBase';
-import { paintRelief, reliefZoom, shade, SEA, tint } from '../src/ui/mapRelief';
+import { contourStepFt, exaggerationFor, paintContours, paintRelief, reliefZoom, shade, SEA, spotHeights, tint } from '../src/ui/mapRelief';
 
 describe('shaded relief for the map', () => {
   it('tints the sea blue and rises from green lowland to white peaks', () => {
@@ -59,5 +59,60 @@ describe('place names on the map', () => {
     let last = 3;
     for (const r of [5, 10, 20, 40, 80, 160]) { expect(placeRankLimit(r)).toBeLessThanOrEqual(last); last = placeRankLimit(r); }
     expect(placeRankLimit(160)).toBe(1);
+  });
+});
+
+describe('contour lines and spot heights for the big map', () => {
+  /** A cone 2000 m high in the middle of a 64 x 64 grid, 40 m per metre of distance from its edge. */
+  const cone = (() => {
+    const cols = 64, rows = 64, heights = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) heights[r * cols + c] = Math.max(0, 2000 - 60 * Math.hypot(c - 32, r - 32));
+    return { cols, rows, heights };
+  })();
+
+  it('draws rings round a hill, and none on flat or missing ground', () => {
+    const { cols, rows, heights } = cone, out = new Uint8ClampedArray(256 * 256 * 4);
+    const marked = paintContours(heights, cols, rows, 256, 256, 1000, out);
+    expect(marked).toBeGreaterThan(100);
+    expect(out[3]).toBe(0);
+    // The hill top lies inside the 6,000 ft ring (1829 m): no line through the very middle.
+    expect(out[(128 * 256 + 128) * 4 + 3]).toBe(0);
+    const flat = new Float32Array(cols * rows).fill(300), none = new Float32Array(cols * rows).fill(NaN);
+    expect(paintContours(flat, cols, rows, 128, 128, 500, new Uint8ClampedArray(128 * 128 * 4))).toBe(0);
+    expect(paintContours(none, cols, rows, 128, 128, 500, new Uint8ClampedArray(128 * 128 * 4))).toBe(0);
+  });
+  it('draws more lines at a closer interval', () => {
+    const count = (step: number) => paintContours(cone.heights, cone.cols, cone.rows, 256, 256, step, new Uint8ClampedArray(256 * 256 * 4));
+    expect(count(1000)).toBeGreaterThan(count(4000));
+  });
+  it('leaves the sea without lines', () => {
+    const sea = new Float32Array(64 * 64).fill(0);
+    expect(paintContours(sea, 64, 64, 64, 64, 250, new Uint8ClampedArray(64 * 64 * 4))).toBe(0);
+  });
+  it('spaces the lines wider as the map zooms out', () => {
+    let last = 0;
+    for (const r of [5, 10, 20, 40, 80, 160]) { expect(contourStepFt(r)).toBeGreaterThanOrEqual(last); last = contourStepFt(r); }
+    expect(contourStepFt(160)).toBeGreaterThan(contourStepFt(10));
+  });
+  it('finds the hill top, and only hills that stand clear of the ground round them', () => {
+    const spots = spotHeights(cone.heights, cone.cols, cone.rows, 8, 150, 10);
+    expect(spots).toHaveLength(1);
+    expect(spots[0]).toMatchObject({ col: 32, row: 32 });
+    expect(spots[0].m).toBeCloseTo(2000, 0);
+    expect(spotHeights(new Float32Array(64 * 64).fill(900), 64, 64, 8, 150, 10)).toEqual([]);
+  });
+  it('keeps the peaks apart and the highest first', () => {
+    const cols = 64, rows = 32, heights = new Float32Array(cols * rows);
+    for (const [cx, cy, top] of [[10, 16, 1500], [14, 16, 1400], [50, 16, 1800]]) {
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) heights[r * cols + c] = Math.max(heights[r * cols + c], top - 100 * Math.hypot(c - cx, r - cy));
+    }
+    const spots = spotHeights(heights, cols, rows, 8, 150, 10);
+    expect(spots.map(s => s.m)).toEqual([...spots.map(s => s.m)].sort((a, b) => b - a));
+    expect(spots[0].col).toBe(50);
+    expect(spots.filter(s => s.col < 20)).toHaveLength(1);
+  });
+  it('shows slopes more when the map is zoomed out, where a hill is averaged over miles', () => {
+    expect(exaggerationFor(8000)).toBeGreaterThan(exaggerationFor(500));
+    expect(exaggerationFor(1e6)).toBeLessThanOrEqual(9);
   });
 });
