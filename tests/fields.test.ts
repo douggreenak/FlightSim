@@ -14,11 +14,12 @@ describe('the other fields', () => {
 
   it('are fields the airport list has, with buildings near their runways', () => {
     const known = airports.airports as { id: string; runways: { ends: { lat: number; lon: number }[] }[] }[];
-    expect(list.map(f => f.id).sort()).toEqual(['ANC', 'BTT', 'D66', 'ENN', 'FYU', 'MRI']);
+    expect(list.map(f => f.id).sort()).toEqual(['ANC', 'BTT', 'D66', 'EIL', 'ENN', 'FYU', 'MRI']);
     for (const f of list) {
       const ap = known.find(a => a.id === f.id)!;
       const end = ap.runways[0].ends[0];
-      expect(f.buildings.length).toBeGreaterThan(f.id === 'ENN' ? 3 : 5);
+      // Eielson's hangars are drawn by military.ts: its entry holds a fuel stand and tanks only.
+      expect(f.buildings.length).toBeGreaterThan(f.id === 'ENN' ? 3 : f.id === 'EIL' ? -1 : 5);
       for (const b of f.buildings) {
         expect(['terminal', 'hangar', 'shed']).toContain(b.kind);
         expect(b.ring.length).toBeGreaterThanOrEqual(3);
@@ -31,10 +32,10 @@ describe('the other fields', () => {
 
   it('put a fuel stand by the apron of each bush strip, and only those', () => {
     for (const f of list) {
-      const small = ['BTT', 'FYU', 'ENN', 'D66'].includes(f.id);
+      const small = ['BTT', 'FYU', 'ENN', 'D66', 'EIL'].includes(f.id);
       expect(!!f.fuel).toBe(small);
       for (const [lat, lon, heading] of f.fuel ?? []) {
-        const first = f.buildings[0].box;
+        const first = f.buildings[0]?.box ?? [64.6656, -147.1014];
         expect(Math.hypot((lat - first[0]) * 111320, (lon - first[1]) * 111320 * Math.cos((lat * Math.PI) / 180))).toBeLessThan(1500);
         expect(heading).toBeGreaterThanOrEqual(0);
         expect(heading).toBeLessThan(360);

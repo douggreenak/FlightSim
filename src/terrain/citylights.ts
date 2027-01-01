@@ -4,7 +4,7 @@ import { LAMP_CELL, lampsAlong, type Road } from './roads';
 
 const SHOW_NM = 30, PER_FRAME = 4;
 /** Soft pools of light on the road under each lamp: within this many nautical miles, at most this many, a radius in metres. */
-const POOL_NM = 0.9, POOL_MOST = 2600, POOL_RADIUS = 11, POOL_RENEW_NM = 0.25;
+const POOL_NM = 0.9, POOL_MOST = 2600, POOL_RADIUS = 9, POOL_RENEW_NM = 0.25;
 
 /** The towns after dark: a lamp at each point along their roads, seen from miles away. */
 export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
@@ -91,10 +91,10 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         #include <logdepthbuf_fragment>
         float r = length(vSpot);
         float pool = smoothstep(1.0, 0.0, r);
-        pool *= pool;
+        pool *= pool * pool;
         // Ochre at the lamp, the light thinning and reddening a little toward the edge.
         vec3 colour = mix(vec3(1.0, 0.5, 0.14), vec3(1.0, 0.66, 0.26), pool);
-        gl_FragColor = vec4(colour * pool * 0.34 * night * vFade, 1.0);
+        gl_FragColor = vec4(colour * pool * 0.2 * night * vFade, 1.0);
         #include <colorspace_fragment>
       }
     `,

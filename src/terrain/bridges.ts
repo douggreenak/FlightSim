@@ -150,7 +150,7 @@ export function createBridges(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       const lateral = (p: THREE.Vector3, off: number, y: number) => p.clone().addScaledVector(side, off).setY(p.y + y);
       // The deck: concrete body and a dark road on it.
       parts.push(slab(lateral(a, 0, -0.75), lateral(b, 0, -0.75), width + 1.6, 1.3, 0.4, '#8b8a85'));
-      parts.push(slab(lateral(a, 0, -0.04), lateral(b, 0, -0.04), width, 0.08, 0.4, '#2b2d30'));
+      parts.push(slab(lateral(a, 0, -0.04), lateral(b, 0, -0.04), width, 0.08, 0.4, '#3b3e42'));
       // Parapet barriers along both edges, with a thin rail on top.
       for (const off of [-1, 1]) {
         parts.push(slab(lateral(a, off * (width / 2 + 0.55), 0.35), lateral(b, off * (width / 2 + 0.55), 0.35), 0.5, 0.85, 0.4, '#a7a6a0'));

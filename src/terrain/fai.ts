@@ -70,7 +70,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   const faiGroup = new THREE.Group();
   group.add(faiGroup);
   /** Other fields: their hangars, sheds and terminals, built as the aircraft comes near. */
-  interface Field { id: string; at: LatLon; buildings: FaiBuilding[]; /** Self-serve fuel stands: latitude, longitude, heading of its front. */ fuel: [number, number, number][]; group: THREE.Group; built: boolean }
+  interface Field { id: string; at: LatLon; buildings: FaiBuilding[]; /** Self-serve fuel stands: latitude, longitude, heading of its front. */ fuel: [number, number, number][]; /** Mapped storage tanks: latitude, longitude, radius in metres. */ tanks: [number, number, number][]; group: THREE.Group; built: boolean }
   let fields: Field[] = [];
   /** The runways, as two ends each, to tell a hangar which side the aircraft are on. */
   let strips: [LatLon, LatLon][] = [];
@@ -323,6 +323,17 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       else hangar(out, b, y, n, towardRunway(local({ lat: b.box[0], lon: b.box[1] })));
     }
     field.group.add(...out.meshes());
+    for (const [lat, lon, radius] of field.tanks) {
+      const y = heightAt({ lat, lon });
+      if (y === null) return false;
+      // A steel tank: a drum a little taller than it is wide (12 m at most), a paler top, standing on its ring wall.
+      const high = Math.max(3.5, Math.min(12, radius * 1.4));
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, high, 16), tube);
+      drum.position.copy(local({ lat, lon })).setY(y + high / 2 - 0.2);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.96, radius, 0.5, 16), stone);
+      lid.position.copy(drum.position).setY(y + high - 0.1);
+      field.group.add(drum, lid);
+    }
     for (const [lat, lon, heading] of field.fuel) {
       const y = heightAt({ lat, lon });
       if (y === null) return false;
@@ -377,12 +388,14 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     clear,
     get waiting() { return 0; },
     /** The other fields' buildings, and the runways (two ends each) that their hangars face. */
-    loadFields(list: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][] }[], runways: [LatLon, LatLon][]) {
+    loadFields(list: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][]; tanks?: [number, number, number][] }[], runways: [LatLon, LatLon][]) {
       strips = runways;
       for (const f of fields) group.remove(f.group);
-      fields = list.filter(f => f.buildings.length).map(f => {
-        const sum = f.buildings.reduce((t, b) => [t[0] + b.box[0], t[1] + b.box[1]], [0, 0]);
-        const field: Field = { id: f.id, at: { lat: sum[0] / f.buildings.length, lon: sum[1] / f.buildings.length }, buildings: f.buildings, fuel: f.fuel ?? [], group: new THREE.Group(), built: false };
+      fields = list.filter(f => f.buildings.length || f.fuel?.length).map(f => {
+        // The middle of what it has: its buildings, else its fuel stand.
+        const spots = f.buildings.length ? f.buildings.map(b => [b.box[0], b.box[1]]) : (f.fuel ?? []).map(p => [p[0], p[1]]);
+        const sum = spots.reduce((t, b) => [t[0] + b[0], t[1] + b[1]], [0, 0]);
+        const field: Field = { id: f.id, at: { lat: sum[0] / spots.length, lon: sum[1] / spots.length }, buildings: f.buildings, fuel: f.fuel ?? [], tanks: f.tanks ?? [], group: new THREE.Group(), built: false };
         field.group.visible = false;
         group.add(field.group);
         return field;

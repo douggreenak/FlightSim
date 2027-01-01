@@ -462,10 +462,10 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const dormers = luck(b, 12) < 0.4 && run >= 10 && span >= 7 ? (run >= 16 ? 2 : 1) : 0;
           for (let k = 0; k < dormers; k++) {
             const u = dormers === 1 ? (luck(b, 13) - 0.5) * run * 0.3 : (k ? 1 : -1) * run * 0.22;
-            const v = span * 0.2, y = rise * (1 - 0.4) + 0.45;
+            const v = span * 0.2, y = rise * (1 - 0.4) + 0.1;
             onRoof(u, v, y, 1.9, 1.5, 1.6, '#cfcac0');
             // The dormer's two roof slopes, and the dark window in its face.
-            for (const side of [-1, 1]) onRoof(u, v + side * 0.5, y + 1.15, 2.3, 0.14, 1.1, roofColour, side * (across ? -0.6 : 0.6));
+            for (const side of [-1, 1]) onRoof(u, v + side * 0.5, y + 0.95, 2.3, 0.14, 1.1, roofColour, side * (across ? -0.6 : 0.6));
             onRoof(u, v + 0.82, y + 0.05, 1.0, 0.8, 0.08, '#2a3036');
           }
           // Plumbing vents: thin pipes with a cap, on the back slope near the ridge.
@@ -590,7 +590,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         const away = Math.abs(cell.centre.lat - at.lat) < 0.3 ? distanceNm(cell.centre, at) : 99;
         const near = Math.abs(cell.centre.lat - at.lat) < 0.1 && away < SHOW_NM;
         // The ring beyond the detailed neighbourhoods, one cell a frame; let go again well past it.
-        if (!near && away < FAR_NM && !cell.far && !builtFar) {
+        if (!near && away < FAR_NM && !cell.far && !builtFar && !walls.defines?.LITE) {
           cell.far = makeFar(cell.list);
           if (cell.far) {
             group.add(cell.far);
@@ -598,7 +598,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
           }
         }
         if (cell.far) {
-          if ((near && cell.mesh) || away > FAR_KEEP_NM) dropFar(cell);
+          if ((near && cell.mesh) || away > FAR_KEEP_NM || walls.defines?.LITE) dropFar(cell);
         }
         if (near && !cell.mesh) waiting++;
         if (near && !cell.mesh && !built) {

@@ -30,9 +30,12 @@ FIELDS = {
     "FYU": ((66.5720, -145.2480), (66.55, -145.29, 66.59, -145.21), 40),
     "ENN": ((64.5488, -149.0745), (64.52, -149.12, 64.58, -149.03), 40),
     "D66": ((64.0501, -145.7225), (64.03, -145.76, 64.07, -145.68), 40),
+    # Eielson's hangars are drawn by military.ts; this gives it the fuel farm and a stand on the civil side.
+    "EIL": ((64.6656, -147.1014), (64.62, -147.20, 64.71, -147.00), 0),
 }
+TANKS_REACH = 2200
 # Fields that get a fuel stand (the big ones have their own fuel farms and fuelling in the map's buildings).
-FUEL = ("BTT", "FYU", "ENN", "D66")
+FUEL = ("BTT", "FYU", "ENN", "D66", "EIL")
 REACH = 120
 
 aeroway = json.load(open(os.path.join(HERE, "..", "public", "data", "aeroway.json")))
@@ -45,7 +48,7 @@ for fid, (centre, (s, w, n, e), most) in FIELDS.items():
 
     query = (f'[out:json][timeout:120];(way["building"]({s},{w},{n},{e});way["aeroway"~"hangar|terminal"]({s},{w},{n},{e});'
              f'relation["building"]({s},{w},{n},{e}););out tags geom;')
-    path = fetch("fields-" + fid, query)
+    path = fetch("fields-" + fid, query) if most else None
     # Pavement near the field, as points every ~20 m.
     paving = []
     rings = [p for _, p in aeroway["aprons"]] + [p for _, p, *_ in aeroway["taxiways"]]
@@ -57,7 +60,7 @@ for fid, (centre, (s, w, n, e), most) in FIELDS.items():
             steps = max(1, int(math.hypot(bx - ax, by - ay) / 20))
             paving += [(ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps) for i in range(steps)]
     found = []
-    for way in elements([path]):
+    for way in (elements([path]) if path else []):
         tags, geom = way.get("tags", {}), way.get("geometry") or []
         if "building" not in tags and "aeroway" not in tags or len(geom) < 4:
             continue
@@ -79,6 +82,26 @@ for fid, (centre, (s, w, n, e), most) in FIELDS.items():
     found.sort(key=lambda t: -t[0])
     kept = [item for _, item in found[:most]]
     field = {"id": fid, "buildings": kept}
+    if fid in FUEL:
+        # Storage tanks the map has near the field (a fuel farm, a power plant's tanks): [lat, lon, radius m], biggest first.
+        tq = f'[out:json][timeout:120];nwr["man_made"="storage_tank"]({s},{w},{n},{e});out tags geom center;'
+        tanks = []
+        for el in json.load(open(fetch("tanks-" + fid, tq)))["elements"]:
+            c = el.get("center") or ({"lat": el["lat"], "lon": el["lon"]} if "lat" in el else None)
+            if not c:
+                continue
+            x, y = xy(c["lat"], c["lon"])
+            if math.hypot(x, y) > TANKS_REACH:
+                continue
+            geom = el.get("geometry") or []
+            radius = 3.0
+            if len(geom) > 3:
+                pts = [xy(p["lat"], p["lon"]) for p in geom[:-1]]
+                radius = max(1.5, min(20.0, math.sqrt(abs(sum(ax * by - bx * ay for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1]))) / 2 / math.pi)))
+            tanks.append([round(c["lat"], 5), round(c["lon"], 5), round(radius, 1)])
+        tanks.sort(key=lambda t: -t[2])
+        if tanks:
+            field["tanks"] = tanks[:24]
     if fid in FUEL:
         # The apron ring nearest the field's middle, and on it the vertex nearest the buildings (or the apron's middle).
         aprons = []

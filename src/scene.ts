@@ -1005,7 +1005,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       terrain.setPaved([...apronRings, ...padRings]);
     }
     gateList = gates.outlines().filter((_, i) => i >= 0).map(o => ({ kind: 'terminal', ring: o.ring, box: [0, 0, 0, 0, 0] }));
-  }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][] }[] }) => {
+  }, loadFields: (data: { fields: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][]; tanks?: [number, number, number][] }[] }) => {
     // The concourses and terminals drawn at the gates replace any box the map has under or against them.
     const clash = (b: FaiBuilding) => withinAny(gateList, b.box[0], b.box[1]) || b.ring.some(([lat, lon]) => withinAny(gateList, lat, lon));
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
