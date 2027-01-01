@@ -294,6 +294,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   cabin?: { detail: number[] };
   /** Materials whose hairline triangles (long edges with no width, which draw as stray dotted lines) are taken out of the model's body. */
   slivers?: number[];
+  /** A floor of the same surface laid a few millimetres under a fan of triangles, so that the hairline cracks where the fan's long triangles meet (T-junctions: they showed as black lines across the carpet) show carpet and not the dark behind. `corners` run round the floor, in the model's space. */
+  underlay?: { number: number; kind: string; colour: string; corners: [number, number, number][] };
   /** Boxes (in the model's space), by material number, whose triangles are cut out of the model to be replaced by better parts. */
   cut?: Record<number, THREE.Box3[]>;
   /** Materials whose parts are too small to throw a shadow that is seen (switches, knobs, sockets): left out of the shadow picture, which saves drawing them twice. */
@@ -575,6 +577,23 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       o.receiveShadow = !roofed;
     }
   });
+  if (paint.underlay) {
+    // Two triangles and the attributes a dressed surface carries (its picture projected down, a flat colour, a level normal).
+    const { number, kind, colour, corners } = paint.underlay, uvSize = paint.texels?.[kind] ?? 0.2;
+    const position = corners.flat(), tint = new THREE.Color(colour).multiplyScalar(0.7), index = [0, 1, 2, 0, 2, 3];
+    const floor = new THREE.BufferGeometry();
+    floor.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    floor.setAttribute('normal', new THREE.Float32BufferAttribute(corners.flatMap(() => [0, 1, 0]), 3));
+    floor.setAttribute('uv', new THREE.Float32BufferAttribute(corners.flatMap(([x, , z]) => [x / uvSize, z / uvSize]), 2));
+    floor.setAttribute('color', new THREE.Float32BufferAttribute(corners.flatMap(() => [tint.r, tint.g, tint.b]), 3));
+    floor.setAttribute('across', new THREE.Float32BufferAttribute(corners.map(() => 0), 1));
+    floor.setIndex(index);
+    const mesh = new THREE.Mesh(floor, surface(number, kind, true));
+    mesh.name = 'underlay';
+    mesh.receiveShadow = true;
+    const body = gltf.scene.children.find(n => n.name === 'body') ?? gltf.scene;
+    body.add(mesh);
+  }
   for (const [parent, mesh] of extra) parent.add(mesh);
   const ownSeat: THREE.Mesh[] = [];
   if (paint.ownSeat) {
@@ -1212,7 +1231,7 @@ function registrationDecals(scene: THREE.Object3D, list: MaterialInfo[], first: 
 }
 
 /** The Cessna's cabin lights: a dome light (a warm tungsten white) and a map light. */
-const DOME_COLOUR = '#ffbe78', MAP_COLOUR = '#ffb066';
+const DOME_COLOUR = '#ffd9a8', MAP_COLOUR = '#ffc48c';
 
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
@@ -1327,7 +1346,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     down: 0.31, fov: 80, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     // The dome light over the middle of the cabin and the map light over the pilot's shoulder: dim, warm, and the player's to switch.
-    lamps: [{ at: [0, 0.5, 0.5], power: 0.7, colour: DOME_COLOUR, switched: true }, { at: [-0.3, 0.42, 0.12], power: 0.38, colour: MAP_COLOUR, switched: true }], ready: false,
+    lamps: [{ at: [0, 0.5, 0.5], power: 0.6, colour: DOME_COLOUR, switched: true }, { at: [-0.3, 0.42, 0.12], power: 0.32, colour: MAP_COLOUR, switched: true }], ready: false,
     cabinLamps(on) {
       lampsOn = on;
       lampLens();
@@ -1406,6 +1425,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     load('c172-cockpit', envMap, {
       roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, glowColour: '#ff6a3c', trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
       furnish: { 11: hardwareLook, 12: cabinLook }, texels: CABIN_TEXELS, surfaces: { 12: CABIN_SURFACES, 11: { '': { rough: 0.42, env: 0.5 }, kick: { ...CABIN_SURFACES.kick, shader: undefined } } }, grain: [12], clear: [1, 16], slivers: [0, 3, 11, 12, 14, 33, 36],
+      // The floor's fan of long triangles has hairline cracks at its T-junctions: a carpet underneath, a few millimetres down, fills them.
+      underlay: { number: 12, kind: 'carpet', colour: '#dccaaa', corners: [[-0.44, -0.678, -0.6], [0.44, -0.678, -0.6], [0.44, -0.726, 1.05], [-0.44, -0.726, 1.05]] },
       // The fuel selector's cross-shaped handle, which is replaced by a real lever (`fuelSelector`).
       cut: { 11: [new THREE.Box3(new THREE.Vector3(-0.065, -0.63, -0.305), new THREE.Vector3(0.065, -0.616, -0.18))] },
       retouch: { 'c172p-Models-Interior-Panel-Instruments-kap140-kap140.webp': kap140Face },

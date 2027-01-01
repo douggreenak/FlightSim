@@ -403,7 +403,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       } else mast = null;
     }
     streaks.update(quality);
-    nightLights.update(model, pos, turned, dark, mast, clock);
+    nightLights.update(model, pos, turned, dark, mast, clock, inside);
     air.time.value = (performance.now() / 1000) % 1000;
     bake.update(air.time.value);
     air.starScale.value = renderer.getPixelRatio();

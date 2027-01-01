@@ -161,5 +161,8 @@ describe('carpet creases', () => {
     expect(kind).toBe('carpet');
     // Its normals are turned up, so the carpet light falls on it like the rest of the floor.
     expect(out.getAttribute('normal').getY(0)).toBe(1);
+    // And its picture runs across the strip's length (projected down the face, not along the wall normal it was given).
+    const uv = out.getAttribute('uv');
+    expect(Math.abs(uv.getX(1) - uv.getX(0))).toBeGreaterThan(1);
   });
 });

@@ -109,7 +109,11 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
     const texel = typeof texels === 'number' ? texels : texels[look?.kind ?? ''] ?? texels[''] ?? 0.2;
     const mid = (piece.min.x + piece.max.x) / 2, half = Math.max(1e-6, (piece.max.x - piece.min.x) / 2);
     // Texture coordinates by the face's main direction.
-    const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    // (A long thin triangle on a crease keeps the normals of the corner it touches: projected along those, its picture runs along the
+    // strip and stands still across it, and the normal map of a surface with no change of picture across it goes to black. So where the
+    // model's normal and the triangle's own face disagree, the picture is projected along the face.)
+    const proj = Math.abs(plane.dot(n)) < 0.5 ? plane : n;
+    const ax = Math.abs(proj.x), ay = Math.abs(proj.y), az = Math.abs(proj.z);
     for (let k = 0; k < 3; k++) {
       const p = k === 0 ? a : k === 1 ? b : c;
       const [u, v] = ay >= ax && ay >= az ? [p.x, p.z] : ax >= az ? [p.z, p.y] : [p.x, p.y];

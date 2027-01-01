@@ -38,10 +38,12 @@ export function createNightLights(scene: THREE.Scene, air: Atmosphere) {
     setTier(name: Tier) { tier = name; },
     /**
      * `dark` is 0 by day to 1 at night, `at` and `turned` the aircraft's place and attitude, `mast` the closest apron floodlight
-     * (or null), `ms` the clock that times the strobes.
+     * (or null), `ms` the clock that times the strobes. `inside`: the eye is in the cockpit, where the wingtip lamps, the strobes and
+     * the apron floodlight (point lights that shine through the fuselage, which casts no shadow from them) would only wash the cabin
+     * with green, red and white; the wing is not seen lit by them from the seat, so they stay off.
      */
-    update(model: NightModel, at: THREE.Vector3, turned: THREE.Quaternion, dark: number, mast: THREE.Vector3 | null, ms: number) {
-      const on = tier !== 'low' && dark > (nav[0].visible ? 0.02 : 0.05);
+    update(model: NightModel, at: THREE.Vector3, turned: THREE.Quaternion, dark: number, mast: THREE.Vector3 | null, ms: number, inside = false) {
+      const on = tier !== 'low' && !inside && dark > (nav[0].visible ? 0.02 : 0.05);
       const power = model.nav.power;
       for (let i = 0; i < 2; i++) {
         const side = i ? 1 : -1;
@@ -63,7 +65,7 @@ export function createNightLights(scene: THREE.Scene, air: Atmosphere) {
       landing.intensity = lit ? 260 * air.lamp.value : 0;
       show(landing, lit);
       // The apron floodlight, if one is within reach: lights the aircraft from above.
-      const flooded = on && mast !== null;
+      const flooded = on && mast !== null && !inside;
       if (mast) {
         flood.position.copy(mast);
         flood.intensity = 220 * Math.min(1, dark * 1.3);

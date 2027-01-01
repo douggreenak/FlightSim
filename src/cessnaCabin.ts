@@ -129,7 +129,8 @@ export function seatBelts(kit: CabinKit) {
     webbing.normalMap = kit.dataTexture('cabin-webbing-normal.webp');
     webbing.normalScale.setScalar(0.8);
   }
-  const metal = new THREE.MeshStandardMaterial({ color: '#a5a8ae', roughness: 0.32, metalness: 0.95, envMap: kit.probe, envMapIntensity: 0.7 });
+  // Steel that reads as steel in a dim cabin: bright and only part metal, since what it could mirror is dark.
+  const metal = new THREE.MeshStandardMaterial({ color: '#cfd2d7', roughness: 0.3, metalness: 0.55, envMap: kit.probe, envMapIntensity: 0.9 });
   const dark = new THREE.MeshStandardMaterial({ color: '#1b1c20', roughness: 0.5, metalness: 0.3, envMap: kit.probe, envMapIntensity: 0.4 });
   const red = new THREE.MeshStandardMaterial({ color: '#b3231e', roughness: 0.45, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
   const stitching = new THREE.MeshBasicMaterial({ map: stitchPatch(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: '#9a9484' });
@@ -165,8 +166,8 @@ export function seatBelts(kit: CabinKit) {
     } else {
       // A steel buckle: a brushed body with a raised rim, the red release button in its face and the webbing's steel loop behind.
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.058), metal);
-      const well = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.004, 0.044), dark);
-      well.position.set(0, 0.0085, -0.002);
+      const well = new THREE.Mesh(new THREE.BoxGeometry(0.023, 0.003, 0.025), dark);
+      well.position.set(0, 0.0082, -0.008);
       const button = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.018), red);
       button.position.set(0, 0.0105, -0.006);
       const loop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.008), metal);
@@ -545,15 +546,21 @@ export function trimWheelIndex(kit: CabinKit, wheel: THREE.Object3D) {
   const radius = 0.0878, centre = v3(-0.0425, -0.447, -0.406);
   const stripe = new THREE.MeshStandardMaterial({ color: '#e0b21c', roughness: 0.55, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
   const pointer = new THREE.MeshStandardMaterial({ color: '#ece9df', roughness: 0.5, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
-  // The stripe: a shallow block lying on the rim at the top of the wheel, and a bar down each flank from it.
-  const mark = new THREE.Mesh(new THREE.BoxGeometry(0.0125, 0.0032, 0.022), stripe);
-  mark.position.set(centre.x, centre.y + radius + 0.0006, centre.z);
-  wheel.add(mark);
+  // The index marks: the yellow take-off stripe (a block across the rim with a bar down each flank) and five white marks at 60-degree
+  // steps, so that the turning wheel always shows some of its marks above the pedestal. `around` sets a block on the rim at an angle from the top.
+  const around = (angle: number, w: number, length: number, material: THREE.Material) => {
+    const block = new THREE.Mesh(new THREE.BoxGeometry(w, 0.0032, length), material);
+    block.position.set(centre.x, centre.y + (radius + 0.0006) * Math.cos(angle), centre.z + (radius + 0.0006) * Math.sin(angle));
+    block.rotation.x = angle;
+    wheel.add(block);
+  };
+  around(0, 0.0125, 0.022, stripe);
   for (const dx of [-0.0058, 0.0058]) {
     const flank = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.02, 0.0042), stripe);
     flank.position.set(centre.x + dx, centre.y + radius - 0.009, centre.z);
     wheel.add(flank);
   }
+  for (let k = 1; k < 6; k++) around((k * Math.PI) / 3, 0.0125, 0.008, pointer);
   // The pointer: a small white tab fixed above the rim, on the pedestal's top, pointing down at the stripe.
   const fixed = new THREE.Group();
   const tab = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.009, 0.016), pointer);
