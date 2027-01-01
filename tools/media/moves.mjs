@@ -153,9 +153,9 @@ export function expandMove(move, ctx) {
     // Every move is written as metres from the aircraft, so that moves of different kinds can follow one another in one shot.
     if (props.orbitR !== undefined) {
       const c = freeCamera(props, ctx.ac(t));
-      const { orbitR, orbitAz, orbitEl, ...rest } = props;
+      const rest = { ...props };
+      for (const k of ['orbitR', 'orbitAz', 'orbitEl']) delete rest[k];
       props = { dx: round(c.east), dy: round(c.north), dz: round(c.up), ...rest };
-      void orbitR; void orbitAz; void orbitEl;
     }
     if (move.ground !== undefined) props = { ...props, ground: move.ground };
     for (const [k, v] of Object.entries(props)) if (typeof v === 'number' && !Number.isFinite(v)) throw new Error(`move ${name}: ${k} is not a number at ${t.toFixed(2)} s`);

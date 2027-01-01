@@ -20,6 +20,10 @@ import { resolveSettings, subframeOffsets, clipArgs, assembleArgs, SHUTTER } fro
 import { woff2ToSfnt } from '../tools/media/font.mjs';
 // @ts-expect-error Plain scripts.
 import { parseArgs } from '../tools/media/args.mjs';
+// @ts-expect-error Plain scripts.
+import { describeFilm } from '../tools/media/run.mjs';
+// @ts-expect-error Plain scripts.
+import { trailerNames as filmNames } from '../tools/media/trailer.mjs';
 
 const shotFile = JSON.parse(readFileSync('tools/media/shots.json', 'utf8'));
 const shots = shotFile.shots.map((s: object) => ({ ...shotFile.defaults, ...s }));
@@ -159,6 +163,17 @@ describe('frames from a path', () => {
     expect(freeCamera({ dx: 5, dy: 6, dz: 7, pitch: -3 }, {})).toMatchObject({ east: 5, north: 6, up: 7, pitch: -3, fov: 60 });
     const toPlace = freeCamera({ dx: 0, dy: 0, dz: 0, lookAt: { lat: 64.001, lon: -147, alt: 1000 } }, { lat: 64, lon: -147, alt: 1000 });
     expect(toPlace.heading).toBeCloseTo(0);
+  });
+  it('passes a low-camera allowance on, only when a film asks for it', () => {
+    const low = { ...seg, camera: { view: 'outside', mode: 'free', keys: [{ t: 0, dx: 0, dy: -30, dz: 1, lookAt: 'aircraft', ground: 0.4 }] } };
+    expect(frameSpec(low, 1, 1, 1).look.free.ground).toBe(0.4);
+    expect(frameSpec(seg, 1, 1, 1).look.free.ground).toBeUndefined();
+    expect('ground' in freeCamera({ dx: 1 }, {})).toBe(false);
+  });
+  it('carries the 737 spoilers and reversers into the controls and the figures', () => {
+    const f = frameSpec({ ...seg, aircraft: [{ t: 0, lat: 64, lon: -147, speedbrake: 1, reverse: 1 }] }, 0, 0, 1);
+    expect(f.controls).toMatchObject({ speedbrake: 1, reverse: 1 });
+    expect(f.state).toMatchObject({ speedbrakePos: 1, reverserPos: 1 });
   });
   it('turns a look path into yaw and pitch in radians', () => {
     const f = frameSpec({ ...seg, camera: { view: 'cockpit', mode: 'look', keys: [{ t: 0, yaw: 90, pitch: -10, lens: 0.5 }] } }, 0, 0, 1);
@@ -605,6 +620,26 @@ describe('the command line', () => {
     expect(() => parseArgs(['--res', 'huge'])).toThrow();
     expect(() => parseArgs(['--what'])).toThrow(/Unknown option/);
     expect(() => parseArgs(['--only'])).toThrow(/needs a value/);
+  });
+});
+
+describe('npm run media with no arguments', () => {
+  it('makes the screenshots and then every film that is in tools/media/trailers (and --only trailer keeps that)', () => {
+    expect(filmNames()).toEqual(['aircraft', 'showreel', 'teaser']);
+    const all = parseArgs([]);
+    expect(all.what).toEqual({ shots: true, trailer: true });
+    expect(all.names).toBeNull();
+    expect(parseArgs(['--only', 'trailer']).what).toEqual({ shots: false, trailer: true });
+    expect(parseArgs(['--only', 'showreel']).names).toEqual(['showreel']);
+  });
+  it('lists each film with its length, segments, size and the pictures it needs', () => {
+    const show = describeFilm('showreel', {}), draft = describeFilm('showreel', { quality: 'draft' }), teaser = describeFilm('teaser', {});
+    expect(show.seconds).toBeGreaterThan(84);
+    expect(show).toMatchObject({ segments: 16, width: 2560, height: 1440, fps: 30, blur: 2 });
+    expect(show.pictures).toBeGreaterThan(draft.pictures);
+    expect(draft).toMatchObject({ width: 960, height: 540, blur: 1 });
+    expect(teaser.seconds).toBeGreaterThan(14.5);
+    expect(describeFilm('showreel', { width: 3840, height: 2160 })).toMatchObject({ width: 3840, height: 2160 });
   });
 });
 
