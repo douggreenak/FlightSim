@@ -942,16 +942,50 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
 for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']])
   GROUPS[`${plane} crash and reverse`] = async t => {
     const { open, state, until, check, key, keyDown, keyUp, run, click, sleep } = t;
+    const setting = v => run(`(() => { const s = document.getElementById('afterCrash'); s.value = '${v}'; s.dispatchEvent(new Event('change')); })()`);
+    const dive = async () => {
+      await run("document.getElementById('leveler').checked = false");
+      await keyDown('ArrowUp');
+      const s = await until(x => x.wreck || x.crashes > 0, 90000);
+      await keyUp('ArrowUp');
+      return s;
+    };
+    // The default: a dive into the ground is a notice, not the end of the flight.
     await open(`aircraft=${id}&${AIR}`);
-    await run("document.getElementById('leveler').checked = false");
-    await keyDown('ArrowUp');
-    let s = await until(x => x.wreck, 90000);
-    await keyUp('ArrowUp');
-    check('diving into the ground ends the flight', !!s.wreck, s.wreck);
+    await run("localStorage.removeItem('set-afterCrash')");
+    await open(`aircraft=${id}&${AIR}`);
+    check('the default after a crash is to keep flying', (await state()).afterCrash === 'keep');
+    let s = await dive();
+    check('diving into the ground shows a notice, and does not end the flight', s.crashes === 1 && s.notice && !s.wreck, [s.crashes, s.notice, s.wreck]);
+    const spot = { lat: s.lat, lon: s.lon };
+    await sleep(3000);
+    s = await state();
+    check('the aircraft lies level on the ground where it struck, at rest, and the flight model still runs',
+      Math.abs(s.lat - spot.lat) < 0.005 && Math.abs(s.lon - spot.lon) < 0.01 && Math.abs(s.pitch) < 8 && Math.abs(s.roll) < 8 && s.ias < 40 && s.alt < 6000 && !s.wreck,
+      [s.lat, s.lon, s.pitch, s.roll, s.ias, s.alt, s.wreck]);
+    await click('#crashKeep');
+    check('Keep flying closes the notice', !(await state()).notice);
+    // Power on and roll: it can take off again.
+    await keyDown('KeyR');
+    s = await until(x => x.ias > 30, 60000);
+    await keyUp('KeyR');
+    check('it can roll again after the crash', s.ias > 30 && !s.wreck, [s.ias, s.wreck]);
+    // Restart here.
+    await open(`aircraft=${id}&${AIR}`);
+    s = await dive();
+    check('a second crash shows the notice again', s.crashes === 1 && s.notice, [s.crashes, s.notice]);
+    await click('#crashRestart');
+    s = await until(x => !x.notice && x.alt > 1000 && x.ias > 60, 30000);
+    check('Restart here starts a new flight in the air above the spot', !s.notice && !s.wreck && s.alt > 1000 && s.crashes === 0, [s.notice, s.alt, s.crashes]);
+    // The other choice: the flight stops at a crash until it is restarted.
+    await setting('stop');
+    s = await dive();
+    check('with the setting "stop the flight", diving into the ground ends the flight', !!s.wreck && !s.notice, [s.wreck, s.notice]);
     await key('Enter');
     await sleep(2000);
     s = await state();
     check('Enter starts again', !s.wreck && s.alt > 3000, [s.wreck, s.alt]);
+    await setting('keep');
     if (id !== 'b738max') return;
     await open(`aircraft=${id}`);
     await run("window.dispatchEvent(new Event('touchstart'))");

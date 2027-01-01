@@ -22,13 +22,17 @@ export interface Scenario {
   frame?: number;
   /** The run stops here with no crash when true (for example once parked after landing). */
   done?: (ctx: Ctx) => boolean;
+  /** As the page does by default: a crash puts the aircraft back on the ground where it is, and the flight goes on. */
+  keepFlying?: boolean;
 }
 /** How the page turns ground heights and physics steps into a verdict, so that the harness can run the old code and the new. */
 export interface Guard {
   frame(fdm: Fdm, groundFt: number | null, dt: number): void;
-  after(fdm: Fdm, t: number): { reason: string; numbers?: CrashReport['numbers'] } | null;
+  after(fdm: Fdm, t: number): { reason: string; numbers?: CrashReport['numbers']; kind?: 'crash' | 'stuck' } | null;
   /** Called when the run starts at a new place. */
   reset(fdm: Fdm, start: Start): void;
+  /** Puts the aircraft level on the ground where it is, at rest. */
+  recover?(fdm: Fdm): void;
 }
 
 /** What the page did before the false-crash work: the raw ground height every frame, and the one-moment rules as they were. */
@@ -55,11 +59,16 @@ export function modern(): Guard {
     reset: (fdm, start) => { guard = createFlightGuard(fdm, STEP); guard.reset(start); },
     frame: (_fdm, g, dt) => guard.frame(g, dt),
     after: () => guard.step(),
+    recover: () => guard.recover(),
   };
 }
 export interface Result {
   name: string; crash: { t: number; reason: string; agl: number; vs: number; pitch: number; roll: number; altFt: number; groundFt: number } | null;
   minAgl: number; maxSink: number; touchdownVs: number | null; endT: number;
+  /** With `keepFlying`: every crash notice (time and reason) and every quiet lift out of the ground. */
+  crashes: { t: number; reason: string }[]; lifts: number;
+  /** The state at the end of the run. */
+  final: ReturnType<Fdm['state']> | null;
 }
 
 const fdms = new Map<string, Fdm>();
@@ -76,7 +85,7 @@ export async function run(s: Scenario, guard: Guard): Promise<Result> {
   guard.reset(fdm, s.start);
   const cosLat = Math.cos((s.start.lat * Math.PI) / 180);
   const frame = s.frame ?? 1 / 60;
-  const out: Result = { name: s.name, crash: null, minAgl: Infinity, maxSink: 0, touchdownVs: null, endT: 0 };
+  const out: Result = { name: s.name, crash: null, minAgl: Infinity, maxSink: 0, touchdownVs: null, endT: 0, crashes: [], lifts: 0, final: null };
   let behind = 0, t = 0, wasGround = fdm.state().onGround;
   const ctx = (): Ctx => {
     const st = fdm.state();
@@ -96,16 +105,22 @@ export async function run(s: Scenario, guard: Guard): Promise<Result> {
       if (!wasGround && st.onGround && out.touchdownVs === null) out.touchdownVs = Math.min(0, now.state.vsFpm);
       wasGround = st.onGround;
       const verdict = guard.after(fdm, t);
-      if (verdict) {
+      if (verdict && s.keepFlying && guard.recover) {
+        if (verdict.kind === 'stuck') out.lifts++; else out.crashes.push({ t, reason: verdict.reason });
+        guard.recover(fdm);
+        if (AIRCRAFT[s.aircraft].retractableGear) c = { ...c, gear: 1 };
+      } else if (verdict) {
         const reason = verdict.reason;
         out.crash = { t, reason, agl: st.aglFt, vs: st.vsFpm, pitch: st.pitch, roll: st.roll, altFt: st.altFt, groundFt: st.altFt - st.aglFt };
         out.endT = t;
+        out.final = fdm.state();
         return out;
       }
-      if (s.done?.(ctx())) { out.endT = t; return out; }
+      if (s.done?.(ctx())) { out.endT = t; out.final = fdm.state(); return out; }
     }
   }
   out.endT = t;
+  out.final = fdm.state();
   return out;
 }
 

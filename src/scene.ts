@@ -925,5 +925,5 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     // The water reads the wind it is blown by: toward, not from, in the scene's axes (x east, z south).
     const toward = ((from + 180) * Math.PI) / 180, ms = kts * 0.5144;
     air.wind.value.set(Math.sin(toward) * ms, -Math.cos(toward) * ms);
-  }, setAurora, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, heightReady: terrain.heightReady, drawnHeightAt: terrain.drawnHeightAt, farHeightAt: terrain.farHeightAt, farHeightReady: terrain.farHeightReady, mapHeightAt: terrain.mapHeightAt };
+  }, setAurora, setOrigin, setAircraft, render, cockpit: () => model, heightAt: terrain.heightAt, onWater: terrain.onWater, heightReady: terrain.heightReady, drawnHeightAt: terrain.drawnHeightAt, farHeightAt: terrain.farHeightAt, farHeightReady: terrain.farHeightReady, mapHeightAt: terrain.mapHeightAt };
 }

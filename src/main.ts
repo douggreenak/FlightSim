@@ -44,7 +44,7 @@ import { teaching } from './ui/training';
 import { drawMap } from './ui/map';
 import { fetchWeather, type LiveWeather } from './weather';
 import { DEFAULT_KP, fetchKp } from './aurora';
-import { landingReport } from './sim/touchdown';
+import { landingReport, onRunway } from './sim/touchdown';
 import { createRecorder } from './replay';
 import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
@@ -571,6 +571,13 @@ async function main() {
   let wreck: string | null = null;
   // The numbers behind the crash (ground height, sink, attitude), so that a report of a false one can be diagnosed: T shows them, ?crashinfo starts with them shown.
   let wreckInfo: CrashReport | null = null, showCrash = link.crashInfo;
+  // After a crash the flight goes on where it is (the default) or stops (the setting): a notice asks what to do next.
+  const afterCrash = $<HTMLSelectElement>('afterCrash');
+  try { const kept = localStorage.getItem('set-afterCrash'); if (kept === 'keep' || kept === 'stop') afterCrash.value = kept; } catch { /* storage disabled */ }
+  afterCrash.addEventListener('change', () => { try { localStorage.setItem('set-afterCrash', afterCrash.value); } catch { /* storage disabled */ } afterCrash.blur(); });
+  const crashNotice = $('crashNotice');
+  let crashes = 0, noticeUntil = 0;
+  const hideNotice = () => { crashNotice.hidden = true; noticeUntil = 0; };
   // The ground height given to the flight model and the verdict that the flight is over (see sim/flightGuard.ts), one per aircraft.
   const guards = new Map<typeof fdm, ReturnType<typeof createFlightGuard>>();
   const guardOf = () => guards.get(fdm) ?? guards.set(fdm, createFlightGuard(fdm, STEP)).get(fdm)!;
@@ -648,6 +655,8 @@ async function main() {
     track = [];
     paused = false;
     wreck = wreckInfo = null;
+    crashes = 0;
+    hideNotice();
     flying = 0;
     landed.until = 0;
     challengePanel.show(challenge);
@@ -713,6 +722,7 @@ async function main() {
       wind();
       recorder.clear();
       wreck = wreckInfo = null;
+      hideNotice();
       flying = 0;
       landed.until = 0;
       // A challenge was set for the aircraft it began in.
@@ -978,6 +988,7 @@ async function main() {
     if (e.code === 'KeyL') leveler.click();
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
+    if (e.code === 'Escape' && !crashNotice.hidden) hideNotice();
     if (e.code === 'KeyT' && wreckInfo) showCrash = !showCrash;
     if (e.code === 'KeyV') nextView();
     if (e.code === 'KeyY') toggleReplay();
@@ -1042,6 +1053,16 @@ async function main() {
     }
     return keys;
   }
+
+  // After a crash: carry on where the aircraft lies (the default), or start a new flight in the air above the spot.
+  $('crashKeep').onclick = hideNotice;
+  $('crashRestart').onclick = async () => {
+    hideNotice();
+    if (loading) return;
+    const here = fdm.state(), ground = scene.farHeightAt(here);
+    challengeSelect.value = '';
+    await restart({ lat: here.lat, lon: here.lon, headingTrue: here.headingTrue, groundElevFt: (ground ?? 135) / 0.3048, altFt: (ground ?? 135) / 0.3048 + 1500 });
+  };
 
   // Double-click the map to carry on from somewhere else.
   $<HTMLCanvasElement>('map').ondblclick = async e => {
@@ -1311,6 +1332,7 @@ async function main() {
       }
     }
     // Buttons still work while paused, so that pause can be released.
+    if (noticeUntil && now > noticeUntil) hideNotice();
     if (paused || wreck) joystickButtons(0);
     if (!paused && !wreck) {
       const throttle = controls.throttle;
@@ -1325,7 +1347,10 @@ async function main() {
       const before = fdm.state();
       const guard = guardOf(), ground = scene.heightAt(before);
       // The terrain under the aircraft (feet), or null while its tile is not loaded: the guard decides what the flight model is told.
-      guard.frame(ground === null ? null : ground / 0.3048, dt);
+      // A landing on mapped water (outside the runways, which sit near lakes) counts as a crash: the aircraft has no floats. Looked for only when low.
+      const wet = before.aglFt < 30 && scene.onWater(before) && [[25, 0], [-25, 0], [0, 25], [0, -25]].every(([n, e]) => scene.onWater({ lat: before.lat + n / 111320, lon: before.lon + e / (111320 * Math.cos((before.lat * Math.PI) / 180)) }))
+        && !onRunway({ ...before, sinkFpm: before.vsFpm }, airports);
+      guard.frame(ground === null ? null : ground / 0.3048, dt, wet);
       const variation = magnetic.point([before.lat, before.lon]).decl;
       for (behind += dt; behind >= STEP; behind -= STEP) {
         const state = fdm.state(), one = radios.tuned()[0];
@@ -1340,11 +1365,28 @@ async function main() {
         fdm.step();
         const crashed = guard.step();
         if (crashed) {
-          wreck = crashed.reason;
-          wreckInfo = crashed;
           // Left in the console and the page's data, so that a flight wrongly ended can be explained afterwards.
           console.info(`[crash] ${crashed.reason} ${crashLine(crashed.numbers)}`);
-          document.body.dataset.crash = JSON.stringify({ reason: crashed.reason, ...crashed.numbers });
+          const keep = crashed.kind === 'stuck' || afterCrash.value !== 'stop';
+          if (crashed.kind !== 'stuck') document.body.dataset.crash = JSON.stringify({ reason: crashed.reason, ...crashed.numbers });
+          if (keep) {
+            // The flight goes on in the same place: level on the ground there, at rest, with the engine still running.
+            guard.recover();
+            if (aircraft.retractableGear) controls.gear = 1;
+            if (crashed.kind !== 'stuck') {
+              controls.throttle = 0;
+              Object.assign(autopilot.modes, { hdg: null, alt: null, nav: false, app: false, spd: null });
+              wreckInfo = crashed;
+              crashes++;
+              $('crashWhy').textContent = `${crashed.reason}${showCrash ? ` [${crashLine(crashed.numbers)}]` : ''}`;
+              crashNotice.hidden = false;
+              noticeUntil = now + 25_000;
+            }
+            flying = 0;
+            continue;
+          }
+          wreck = crashed.reason;
+          wreckInfo = crashed;
           break;
         }
         // A bounce is part of the same landing, so only a real flight counts.
@@ -1547,7 +1589,7 @@ async function main() {
     document.body.dataset.controls = JSON.stringify({ ...controls, view, paused, modes: autopilot.modes, gearPos: s.gearPos, flapsPos: s.flapsNorm,
       brakePos: s.speedbrakePos, spoilers: s.groundSpoilerPos, reverser: s.reverserPos, parked: s.parked, rpm: aircraft.jet ? s.n1 : s.rpm,
       systems: sys && { engines: sys.engines.map(e => e.state), apuRpm: Math.round(sys.apu.rpm), main: sys.power.main, standby: sys.power.standby, lamps: sys.power.lamps, ac: sys.buses.ac, battery: Math.round(sys.battery.pct), pumps: sys.switches.pumps, hyd: sys.hyd.map(Math.round) },
-      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, gs: s.groundKts, steerDeg: s.steerDeg, yawRate: s.yawRate, pitch: s.pitch, roll: s.roll, wreck, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
+      lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, gs: s.groundKts, steerDeg: s.steerDeg, yawRate: s.yawRate, pitch: s.pitch, roll: s.roll, wreck, crashes, notice: !crashNotice.hidden, afterCrash: afterCrash.value, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
     if (scene.busy() === 0) uncover();
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;

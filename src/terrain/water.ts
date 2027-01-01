@@ -194,6 +194,16 @@ export function createWater() {
       });
     },
     get loaded() { return bodies.length > 0; },
+    /** Whether the point lies on mapped water (not on one of its islands). */
+    at(lat: number, lon: number): boolean {
+      for (const b of bodies) {
+        if (lat < b.s || lat > b.n || lon < b.w || lon > b.e) continue;
+        let water = false;
+        b.rings.forEach((ring, i) => { if (!b.holes[i] && !water && inside(lon, lat, ring)) water = true; });
+        if (water && !b.rings.some((ring, i) => b.holes[i] && inside(lon, lat, ring))) return true;
+      }
+      return false;
+    },
     /** Red for water, green where built up and blue for roads, north at the top; null for none of them. */
     mask(tile: Tile): OffscreenCanvas | null {
       const lon = (x: number) => (x / 2 ** tile.z) * 360 - 180;

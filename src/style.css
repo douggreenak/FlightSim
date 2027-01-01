@@ -14,6 +14,12 @@ footer { max-height: calc(100vh - 120px); }
 footer[hidden] { display: none; }
 body.bare #top, body.bare aside, body.bare footer, body.bare #credits { display: none; }
 #status:empty { display: none; }
+#crashNotice { position: fixed; top: 40%; left: 50%; transform: translateX(-50%); z-index: 5; background: #1b1e22ee; border-radius: 8px; padding: 10px 14px; font-size: 15px; max-width: min(560px, 92vw); text-align: center; }
+#crashNotice[hidden] { display: none; }
+#crashNotice button { margin: 6px 3px 0; padding: 4px 12px; }
+#crashNotice #crashKeep { background: #2e6b3a; }
+#crashWhy { display: block; font-size: 11px; opacity: 0.75; }
+#crashWhy:empty { display: none; }
 #status.hint { top: 96px; font-size: 13px; opacity: 0.85; max-width: min(560px, 60vw); pointer-events: none; }
 input, select, button { background: #2b3036; color: inherit; border: 1px solid #555; border-radius: 4px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 62px; }

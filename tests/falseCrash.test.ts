@@ -148,6 +148,32 @@ describe('the ground height changing under an aircraft in the air', () => {
   }, 60000);
 });
 
+describe('hard landings that a relaxed sim forgives', () => {
+  // The flight model touches down at about 80 percent of the sink rate the pilot asks for (it is held only until the wheels meet the ground).
+  it.each(ids.flatMap(id => [1200, 1600].map(fpm => [id, fpm] as const)))('%s: a landing asked at %i fpm is not a crash', async (id, fpm) => {
+    const { after } = await both({
+      name: `${id} hard landing ${fpm} fpm`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 400, approach: true }, seconds: 80, ground: flat, crash: false,
+      pilot: f => sinkPilot(f, id, () => -fpm, { rollout: true }), done,
+    });
+    expect(after.crash).toBeNull();
+    expect(after.touchdownVs).toBeLessThan(-800);
+  }, 60000);
+
+  it.each(ids)('%s: a nose-down, bouncing arrival at 1200 fpm and flying on in a touch and go', async id => {
+    const { after } = await both({
+      name: `${id} touch and go at 1200 fpm`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 300, approach: true }, seconds: 100, ground: flat, crash: false,
+      pilot: f => {
+        const land = sinkPilot(f, id, () => -1200), go = takeoffPilot(f, id, id === 'c172' ? 55 : 145);
+        // Power on at the first touch, as in a touch and go: no pilot keeps pushing down after a bounce.
+        let touched = false;
+        return x => { touched ||= x.state.onGround; return touched ? go(x) : land(x); };
+      },
+    });
+    expect(after.crash).toBeNull();
+    expect(after.final!.aglFt).toBeGreaterThan(50);
+  }, 60000);
+});
+
 describe('real crashes are still reported', () => {
   it.each(ids)('%s: a 2000 fpm dive into flat ground', async id => {
     const { after } = await both({
@@ -158,10 +184,10 @@ describe('real crashes are still reported', () => {
     expect(after.crash!.agl).toBeGreaterThan(-25);
   }, 60000);
 
-  it.each(ids)('%s: a hard landing at 1600 fpm', async id => {
+  it.each([['c172', 3500], ['b738max', 2500]] as const)('%s: a landing that sinks at %i fpm breaks the aircraft', async (id, fpm) => {
     const { after } = await both({
-      name: `${id} landing 1600 fpm`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 400, approach: true }, seconds: 60, ground: flat, crash: true,
-      pilot: f => sinkPilot(f, id, () => -1600),
+      name: `${id} landing ${fpm} fpm`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 400, approach: true }, seconds: 60, ground: flat, crash: true,
+      pilot: f => sinkPilot(f, id, () => -fpm),
     });
     expect(after.crash?.reason).toMatch(/too hard/);
   }, 60000);
@@ -190,6 +216,74 @@ describe('real crashes are still reported', () => {
     });
     expect(after.crash).not.toBeNull();
   }, 60000);
+});
+
+describe('the flight goes on after a crash, in the same place', () => {
+  /** Dives until the crash, then (once it rests on the ground) takes off again from where it lies. */
+  const diveThenFly = (id: (typeof ids)[number]) => (f: Awaited<ReturnType<typeof fdmFor>>) => {
+    let fast = false, go: ReturnType<typeof takeoffPilot> | null = null;
+    return (x: Ctx) => {
+      if (x.state.groundKts > 50) fast = true;
+      if (fast && !go && x.state.onGround && x.state.groundKts < 8 && Math.abs(x.state.vsFpm) < 200) go = takeoffPilot(f, id, id === 'c172' ? 55 : 145, x.state.headingTrue);
+      return go ? go(x) : { ...x.c, elevator: 0.5, throttle: 1 };
+    };
+  };
+  it.each(ids)('%s: a dive into the ground, then on its wheels at the spot, at rest, and flying again', async id => {
+    const fdm = await fdmFor(id);
+    const sc: Scenario = {
+      name: `${id} dive, keep flying`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 1500 }, seconds: 150, ground: flat,
+      pilot: diveThenFly(id)(fdm), keepFlying: true,
+    };
+    const r = await run(sc, modern());
+    out.push({ before: await run({ ...sc, keepFlying: false }, legacy), after: r, crash: true });
+    expect(r.crashes.length).toBe(1);
+    expect(r.crashes[0].reason).toMatch(/hit the ground/);
+    expect(r.lifts).toBe(0);
+    // It took off again, and nothing more was called a crash.
+    expect(r.final!.aglFt).toBeGreaterThan(100);
+    expect(r.final!.ias).toBeGreaterThan(id === 'c172' ? 50 : 120);
+  }, 120000);
+
+  it.each(ids)('%s: after the crash it lies level on the ground right where it struck, with no speed', async id => {
+    const fdm = await fdmFor(id);
+    const sc: Scenario = {
+      name: `${id} dive, rest`, aircraft: id, start: { ...RUNWAY, altFt: FIELD_FT + 1500 }, seconds: 30, ground: flat,
+      pilot: x => (x.t < 12 ? { ...x.c, elevator: 0.5, throttle: 1 } : { ...x.c, throttle: 0, brake: 1, elevator: 0 }), keepFlying: true,
+    };
+    const r = await run(sc, modern());
+    expect(r.crashes.length).toBe(1);
+    const s = r.final!, a = AIRCRAFT[id];
+    expect(s.onGround).toBe(true);
+    expect(Math.abs(s.pitch)).toBeLessThan(8);
+    expect(Math.abs(s.roll)).toBeLessThan(8);
+    expect(s.groundKts).toBeLessThan(3);
+    expect(s.aglFt).toBeGreaterThan(a.groundHeightFt - 1.5);
+    expect(s.aglFt).toBeLessThan(a.groundHeightFt + 1.5);
+    void fdm;
+  }, 120000);
+
+  it('stopping the flight is still possible: without keepFlying the run ends at the crash', async () => {
+    const { after } = await both({
+      name: 'c172 dive, stop the flight', aircraft: 'c172', start: { ...RUNWAY, altFt: FIELD_FT + 1500 }, seconds: 40, ground: flat, crash: true,
+      pilot: () => x => ({ ...x.c, elevator: 0.5, throttle: 1 }),
+    });
+    expect(after.crash).not.toBeNull();
+    expect(after.crashes).toHaveLength(0);
+  }, 60000);
+
+  it('737: gear up on the runway at speed is a crash, and the flight goes on with the gear down afterwards', async () => {
+    const fdm = await fdmFor('b738max');
+    const sc: Scenario = {
+      name: 'b738max gear up, keep flying', aircraft: 'b738max', start: { ...RUNWAY, altFt: FIELD_FT + 300, approach: true }, seconds: 70, ground: flat,
+      // The gear is commanded up only at the start; after the crash the page has put the handle down, and nothing raises it again.
+      pilot: (p => (x: Ctx) => ({ ...p(x), gear: x.t < 0.05 ? 0 : x.c.gear }))(sinkPilot(fdm, 'b738max', () => -350, { rollout: true })), keepFlying: true,
+    };
+    const r = await run(sc, modern());
+    expect(r.crashes.length).toBeGreaterThanOrEqual(1);
+    expect(r.crashes.length).toBeLessThan(3);
+    expect(r.final!.aglFt).toBeGreaterThan(2);
+    void fdm;
+  }, 120000);
 });
 
 describe('the table', () => {

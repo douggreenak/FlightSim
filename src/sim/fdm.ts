@@ -283,7 +283,43 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     onGround: onGround(),
     wingReachFt: aircraft.wingReachFt,
     wingClearFt: aircraft.wingClearFt,
+    gsKts: get('velocities/vg-fps') / 1.68781,
+    hardFpm: aircraft.hardFpm,
   });
+  /**
+   * After a crash the flight goes on where it is: the aircraft is put level on the ground surface right under where it
+   * struck (on its wheels, at the parked ride height), at rest, and keeps its heading, fuel, engines and controls.
+   * Only the flight model's own attitude and velocity can be set in JSBSim by way of the initial conditions, so this runs them
+   * again on the same instance. `groundFt` is the terrain height the flight model was given.
+   */
+  function recover(groundFt: number) {
+    const s = state();
+    const lat = s.lat, lon = s.lon, heading = s.headingTrue;
+    const flaps = get('fcs/flap-pos-norm'), engines = aircraft.jet ? [0, 1].map(i => get(`propulsion/engine[${i}]/n1`) > 5) : [true];
+    for (const w of ['north', 'east', 'down']) set(`atmosphere/wind-${w}-fps`, 0);
+    set('ic/lat-geod-deg', lat);
+    set('ic/long-gc-deg', lon);
+    set('ic/terrain-elevation-ft', groundFt);
+    set('position/terrain-elevation-asl-ft', groundFt);
+    set('ic/psi-true-deg', heading);
+    set('ic/theta-deg', 0);
+    set('ic/phi-deg', 0);
+    set('ic/vg-kts', 0);
+    set('ic/h-agl-ft', aircraft.groundHeightFt);
+    // A wreck has its gear down: there is nothing to slide on otherwise.
+    if (aircraft.retractableGear) set('gear/gear-pos-norm', 1);
+    set('fcs/flap-pos-norm', flaps);
+    sdk.runIc();
+    if (!aircraft.jet) set('propulsion/set-running', -1);
+    else engines.forEach((on, i) => { if (on) { set('propulsion/active_engine', i); set('propulsion/set-running', i); } });
+    if (aircraft.jet) set('propulsion/active_engine', -1);
+    holdHeading = null;
+    wingBias = 0;
+    lifting = false;
+    reverser = 0;
+    parked = false;
+  }
+
   /** The verdict of this moment alone; the page uses a flight guard, which is patient. */
   const crash = () => crashReason(impact());
 
@@ -329,7 +365,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, state, assist, crash, impact, get, set };
+  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, recover, state, assist, crash, impact, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

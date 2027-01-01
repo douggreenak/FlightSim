@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import data from '../public/data/water.json';
-import { bends, curveLine, islands, maskReach } from '../src/terrain/water';
+import { bends, createWater, curveLine, islands, maskReach } from '../src/terrain/water';
 import { tileWidthM, tileXY } from '../src/terrain/tiles';
 
 describe('water outlines', () => {
@@ -97,5 +97,23 @@ describe('the shore band beside mapped water (#210)', () => {
     expect(width(15, 1024)).toBeCloseTo(14, 3);
     // A coarse tile cannot be blurred less than it was drawn.
     expect(maskReach(5, at(13), 256).lod).toBe(0);
+  });
+});
+
+describe('water under a point', () => {
+  // A lake with an island: rings are (lat, lon, lat, lon, ...).
+  const lake = [[0, 0, 0, 10, 10, 10, 10, 0], [4, 4, 4, 6, 6, 6, 6, 4]];
+  const w = createWater();
+  w.load([lake]);
+  it('is true on the water, false on the shore, beyond it and on an island', () => {
+    expect(w.at(2, 2)).toBe(true);
+    expect(w.at(5, 5)).toBe(false);
+    expect(w.at(11, 5)).toBe(false);
+    expect(w.at(-1, -1)).toBe(false);
+  });
+  it('does not put the Fairbanks runway on the water', () => {
+    const real = createWater();
+    real.load(data as number[][][]);
+    expect(real.at(64.8032, -147.885)).toBe(false);
   });
 });

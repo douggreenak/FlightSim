@@ -1460,6 +1460,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Land cover group (see GROUP in vegetation.ts) and tree height in metres; null while the data is on its way. */
     vegetationAt: (p: LatLon) => vegetation.classAt(p),
     treeHeightAt: (p: LatLon) => vegetation.heightAt(p),
+    /** Mapped water under the point. */
+    onWater: (p: LatLon) => water.at(p.lat, p.lon),
     heightAt(p: LatLon): number | null {
       const h = elevation.heightAt(p);
       // Levelled as the finest mesh of the tier levels it, so that the aircraft stands on the surface that is drawn.
