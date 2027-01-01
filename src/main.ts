@@ -24,6 +24,7 @@ import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
 import { createMarker, markerKeyed } from './ui/audio';
+import { clampFov, readFov } from './camera';
 import { createScene, type Airport, type View } from './scene';
 import { regionKind, regionsWanted } from './terrain/regions';
 import { AIR_KINDS, type AirKind } from './atmos';
@@ -121,6 +122,27 @@ async function main() {
     try { localStorage.setItem('set-deckLights', deckLights.value); } catch { /* storage disabled */ }
   });
   scene.setDeckLights(+deckLights.value / 100);
+  // The field of view: the aircraft's own until the player moves the slider (then it is remembered).
+  const fovBox = $<HTMLInputElement>('fov'), fovOut = $('fovOut'), fovReset = $<HTMLButtonElement>('fovReset');
+  let fovOwn = readFov(new URLSearchParams(location.search).get('fov')) ?? readFov(lookup('set-fov'));
+  const showFov = () => {
+    const deg = fovOwn ?? scene.aircraftFov();
+    fovBox.value = String(deg);
+    fovOut.textContent = String(deg);
+    fovReset.hidden = fovOwn === null;
+  };
+  const useFov = () => { scene.setFov(fovOwn); showFov(); };
+  fovBox.addEventListener('input', () => {
+    fovOwn = clampFov(+fovBox.value);
+    try { localStorage.setItem('set-fov', String(fovOwn)); } catch { /* storage disabled */ }
+    useFov();
+  });
+  fovReset.addEventListener('click', () => {
+    fovOwn = null;
+    try { localStorage.removeItem('set-fov'); } catch { /* storage disabled */ }
+    useFov();
+  });
+  useFov();
 
   const fai = airports.find(a => a.id === 'FAI')!;
   const main = fai.runways.find(r => r.id === '02L/20R')!;
@@ -559,6 +581,7 @@ async function main() {
     mcp.reset(aircraft.jet);
     touch.setAircraft(aircraft.jet);
     scene.setAircraft(aircraft.id);
+    showFov();
     void offerPaints();
     sizePanel();
     // Ready the radios for the approach.
@@ -637,6 +660,7 @@ async function main() {
       mcp.reset(aircraft.jet);
       touch.setAircraft(aircraft.jet);
       scene.setAircraft(aircraft.id);
+      showFov();
       void offerPaints();
       sizePanel();
       wind();
@@ -1052,7 +1076,7 @@ async function main() {
     tip: () => `${name} · click to ${look.focus === name ? 'go back' : 'look closely'}`,
     press: () => {
       const m = scene.cockpit();
-      focusOn(look, name, facing(m.eye, at, m.down, 0.34 / m.lens));
+      focusOn(look, name, facing(m.eye, at, m.down, 23.8 / scene.cockpitFov()));
     },
   }));
   // The control display units: a screen to look closely at, and the keys of the keypad.
@@ -1063,7 +1087,7 @@ async function main() {
       const m = scene.cockpit(), n = unit.keys.find(k => k.key === 'N');
       // The middle of the unit: halfway from the screen's centre to the middle of the letters.
       const mid = (n ? [0, 1, 2].map(k => (unit.screen[k] + n.at[k]) / 2) : unit.screen) as [number, number, number];
-      focusOn(look, `CDU ${i + 1}`, facing(m.eye, mid, m.down, 0.17 / m.lens));
+      focusOn(look, `CDU ${i + 1}`, facing(m.eye, mid, m.down, 11.9 / scene.cockpitFov()));
     },
   } as Dial, ...unit.keys.map((k): Dial => ({
     at: k.at, radius: 0.0045,

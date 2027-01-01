@@ -7,6 +7,10 @@ describe('links to a place', () => {
     expect(l.start).toEqual({ lat: 64.8, lon: -147.8, headingTrue: 90, groundElevFt: 439, altFt: 2000 });
     expect(l).toMatchObject({ month: 1, hour: null, view: 'outside', paused: true });
   });
+  it('reads a field of view', () => {
+    expect(readLink('?fov=75').fov).toBe(75);
+    expect(readLink('').fov).toBeNull();
+  });
   it('ignores a link without a position, and bad numbers', () => {
     expect(readLink('').start).toBeNull();
     expect(readLink('?lat=abc&lon=2').start).toBeNull();

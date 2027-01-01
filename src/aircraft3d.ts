@@ -865,8 +865,8 @@ export interface Aircraft3D {
   wheels: [number, number, number][];
   /** Height in metres over the ground at which the contact shadow under the aircraft has faded out: more for a big aircraft. */
   contactReach?: number;
-  /** How wide the cockpit view is to begin with, as a share of the usual: the 737's displays are small. */
-  lens: number;
+  /** How wide the cockpit view is to begin with, in degrees across on a 16:9 screen (see camera.ts). */
+  fov: number;
   /** Displays that can be clicked to look closely at, where each is in the cockpit. */
   displays: { name: string; at: [number, number, number] }[];
   /** The 737's control display units: where each screen is and where each key of its keypad is (filled in once the model is loaded). */
@@ -1132,7 +1132,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     group, cockpit, chase: [17, 4.2], eye: [-0.23, 0.285, 0.13], lift: 0,
     deck: { at: [0, 0, 0], get reach() { return lowDetail ? 7 : 12; }, show: seenFromOutside },
     // A little wider and less tilted down than the 737's, so that the windscreen pillar and the header frame the forward view.
-    down: 0.14, lens: 1.1, displays: [], cdus: [],
+    down: 0.26, fov: 80, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     lamps: [{ at: [-0.23, 0.415, -0.07], power: 0.5 }], ready: false,
     animate(m, within) {
@@ -1873,7 +1873,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
 
   const aircraft: Aircraft3D = {
     // Eye a little in from the captain's seat and a wider lens than the Cessna's, so that all four displays fit at 16:9, the engine display included.
-    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, down: 0.27, lens: 0.92, ready: false,
+    group, cockpit, chase: [62, 13], eye: [-0.42, 0.345, -0.02], lift: BODY_LIFT_M, down: 0.34, fov: 86, ready: false,
     // The flight deck model is centred on the first officer's eye; its windows sit 15.6 m forward of the body's middle and 0.8 m up in the body model.
     deck: {
       at: DECK_AT, get reach() { return lowDetail ? 25 : 45; },

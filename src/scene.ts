@@ -9,7 +9,7 @@ import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, 
 import { TEXTURE_CAP } from './textureBudget';
 import { createAtmosphere, createReflections, createSkyDome, createStars, readStars } from './atmosphere';
 import { auroraFor, DEFAULT_KP } from './aurora';
-import { bearingTrue, distanceNm, type LatLon } from './nav/geo';
+import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
@@ -38,6 +38,7 @@ import { createAircraftShadow, strength } from './aircraftShadow';
 import { createTerrain } from './terrain/terrain';
 import { createSunShadow, sunReaches } from './terrain/sunShadow';
 import { createPost, glareStrength } from './post';
+import { aboveGround, CLEARANCE_M, horizontalFov, MAX_VERTICAL_DEG, REFERENCE_ASPECT, scaledHorizontal, SOFT_M, verticalFov } from './camera';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
 import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
@@ -211,31 +212,74 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     camera.lookAt(pos);
   }
 
+  /** The world position back to a place on the map (the inverse of `local`). */
+  const unlocal = (v: THREE.Vector3): LatLon => {
+    const d = Math.hypot(v.x, v.z);
+    return d < 1e-3 ? origin : destination(origin, (Math.atan2(v.x, -v.z) * 180) / Math.PI, d / M_PER_NM);
+  };
+  /** The ground as drawn under the camera has been read at this place and time, and how far it lay above the aircraft's ground. */
+  const drawn = { x: NaN, z: NaN, at: 0, lead: 0 };
+  /** Height of the ground (or runway) under the camera, metres, or null where no height is known yet. */
+  function floorUnder(at: THREE.Vector3): number | null {
+    const place = unlocal(at);
+    const ground = terrain.heightAt(place) ?? terrain.farHeightAt(place);
+    if (ground === null) return null;
+    // The mesh on show can lie a little above the ground the aircraft stands on (a coarse tile on a slope). Read it only
+    // near the ground, a few times a second: cutting a ray through the mesh is not cheap.
+    if (at.y - ground < 40) {
+      const now = performance.now();
+      if (!(Math.hypot(at.x - drawn.x, at.z - drawn.z) < 6 && now - drawn.at < 400)) {
+        const seen = terrain.drawnHeightAt(place);
+        Object.assign(drawn, { x: at.x, z: at.z, at: now, lead: seen === null ? 0 : Math.max(0, Math.min(25, seen - ground)) });
+      }
+      return ground + drawn.lead;
+    }
+    return ground;
+  }
+  /** Lifts the camera to the floor if it is under it. Returns true if it moved. */
+  function keepAboveGround(inside: boolean): boolean {
+    const floor = floorUnder(camera.position), k = inside ? 'inside' : 'outside';
+    const y = aboveGround(camera.position.y, floor, CLEARANCE_M[k], SOFT_M[k]);
+    if (y === camera.position.y) return false;
+    camera.position.y = y;
+    return true;
+  }
+
+  /** The player's own width setting (degrees across on a 16:9 screen), or null for each aircraft's own. */
+  let fovSetting: number | null = null;
+  /** How wide each view is to begin with, degrees across on a 16:9 screen: the cockpit per aircraft, the others a natural lens. */
+  const viewWidth = (view: View) => view === 'cockpit' ? model.fov : view === 'panel' ? 78 : 70;
+  /** The vertical field of view (degrees) of a view at a lens of 1, for a screen of this shape. */
+  function viewFov(view: View, aspect: number) {
+    return verticalFov(scaledHorizontal(viewWidth(view), fovSetting, model.fov), aspect);
+  }
   /** Milliseconds the CPU takes to hand a frame to the graphics card, smoothed. */
   let submit = 0;
   function render(p: LatLon & { altFt: number; aglFt: number; pitch: number; roll: number; headingTrue: number; onGround: boolean; groundKts: number; reverserPos: number }, view: View,
     motion: Motion, look: { yaw: number; pitch: number; distance?: number; lens?: number; tele?: number; aim?: number[]; sky?: number[]; free?: FreeCamera }, covered = 0) {
     const { clientWidth: w, clientHeight: h } = canvas;
-    // The fly-by camera zooms in as the aircraft draws away.
-    // Outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
-    const lens = view === 'outside' ? look.tele ?? 1 : view === 'flyby'
-      ? (look.lens ?? 1) * Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))) / 70
-      : (look.lens ?? 1) * (view === 'cockpit' ? model.lens : 1);
+    // The lens, in degrees top to bottom, follows from a width across on a 16:9 screen and the shape of this one (camera.ts).
+    // The fly-by camera zooms in as the aircraft draws away; outside, only a link asks for a long lens (tele); the wheel moves the camera instead.
+    const aspect = w / h;
+    const lens = view === 'outside' ? look.tele ?? 1 : look.lens ?? 1;
+    const base = view === 'flyby'
+      ? verticalFov(horizontalFov(Math.round(Math.max(12, Math.min(60, (Math.atan(((model.chase[0] * 1.1) / Math.max(1, camera.position.distanceTo(lastPos)))) * 360) / Math.PI))), REFERENCE_ASPECT), aspect)
+      : viewFov(view, aspect);
+    const vertical = Math.max(2, Math.min(MAX_VERTICAL_DEG, base * lens));
     const size = `${w}x${h}@${renderer.getPixelRatio()}:${view}:${covered}${look.free ? ':free' : ''}`;
     // A film's own camera (tools/media) has its own field of view: vertical degrees.
     const fovHeld = look.free?.fov ?? 0;
     // Easing in on a display changes the lens every frame: that must not resize the canvas each time.
-    if (size !== sized || lens !== lensed || fovHeld !== fovSet) {
+    if (size !== sized || vertical !== lensed || fovHeld !== fovSet) {
       fovSet = fovHeld;
       if (size !== sized) {
         renderer.setSize(w, h, false);
         post.setSize(w, h);
       }
       sized = size;
-      lensed = lens;
-      camera.aspect = w / h;
-      // On a tall screen, such as a phone held upright, see more up and down to keep some width.
-      camera.fov = fovHeld || Math.max(70, Math.min(100, (Math.atan(0.6 / camera.aspect) * 360) / Math.PI)) * lens;
+      lensed = vertical;
+      camera.aspect = aspect;
+      camera.fov = fovHeld || vertical;
       // With the flat instrument panel showing, raise the horizon above it.
       // In the cockpit, centre the view in what the radios at the side leave clear.
       // Held upright, the radios lie along the bottom instead, so the panel is raised above them.
@@ -260,8 +304,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model.cockpit.position.copy(flightDeckAt);
     model.cockpit.quaternion.copy(turned);
     model.cockpit.visible = inside;
+    // Where the camera looks at, for views that aim it: kept so that lifting the camera off the ground can aim it again.
+    let aimAt: THREE.Vector3 | null = null;
     if (view === 'flyby') {
       flyby(p, pos, model.chase[0]);
+      aimAt = pos;
     } else if (view === 'outside' && look.sky) {
       // A link asked to look at the sky: from the aircraft's place, at a bearing and height, the aircraft itself left out.
       const az = (look.sky[0] * Math.PI) / 180, el = (look.sky[1] * Math.PI) / 180;
@@ -273,6 +320,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       const target = look.aim ? pos.clone().add(new THREE.Vector3(...(look.aim as [number, number, number])).applyQuaternion(turned)) : pos;
       camera.position.copy(target).add(new THREE.Vector3(-back * Math.sin(h2), up + back * Math.sin(-look.pitch) * 0.8, back * Math.cos(h2)));
       camera.lookAt(target);
+      aimAt = target;
     } else {
       const eye = (inside ? new THREE.Vector3(...model.eye) : new THREE.Vector3(0, model.eye[1] + 0.4, -1.5)).add(new THREE.Vector3(0, model.lift, 0));
       camera.position.add(eye.applyQuaternion(turned));
@@ -287,6 +335,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       camera.position.copy(at);
       camera.quaternion.setFromEuler(new THREE.Euler(f.pitch * rad, -f.heading * rad, -f.roll * rad, 'YXZ'));
     }
+    // Never under the ground, in any view: dragged down, zoomed, or swung round the aircraft on the apron.
+    const lifted = keepAboveGround(inside);
+    if (lifted && aimAt && !look.free) camera.lookAt(aimAt);
     // Seen from outside through the windows: the flight deck itself, drawn at its place in the body while the camera is close
     // enough to make it out (beyond that the tinted glass hides it, and it is not drawn at all).
     const deckFrom = flightDeckAt.clone().add(new THREE.Vector3(...model.deck.at).applyQuaternion(turned));
@@ -821,7 +872,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     night();
   };
 
-  return { project, cost, setDeckLights, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  /** The player's width setting (degrees across on 16:9), or null for the aircraft's own. */
+  const setFov = (deg: number | null) => { fovSetting = deg; sized = ''; };
+  /** The cockpit's usual vertical field of view at this moment, degrees: what a lens of 1 shows. */
+  const cockpitFov = () => viewFov('cockpit', camera.aspect);
+  return { project, cost, setDeckLights, setFov, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {
