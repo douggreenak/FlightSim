@@ -595,6 +595,7 @@ GROUPS['737 systems'] = async t => {
   check('cold and dark has no power and stopped engines', !s.systems.main && !s.systems.lamps && s.systems.engines.every(e => e === 'off'), s.systems);
   check('with the setting showing cold and dark', (await run("document.getElementById('startState').value")) === 'cold');
   check('the flight deck lights dimmer is there and starts at the usual level', (await run("document.getElementById('deckLights').value")) === '100');
+  check('the Cessna cabin lights switch is there and starts on', (await run("document.getElementById('cabinLamps').checked")) === true);
   await click('#systemsOpen');
   check('the pad says to switch the battery on', /battery/i.test(await text('#systems .hint')), await text('#systems .hint'));
   await click('#systems [data-row="0:0"]');

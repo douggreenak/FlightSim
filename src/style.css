@@ -250,6 +250,8 @@ dialog a { color: #7cc4ff; }
 @media (max-width: 1100px) { #status.hint { left: 8px; right: auto; transform: none; top: auto; bottom: 45%; max-width: min(320px, 50vw); } }
 /* Looking at the aircraft from outside, the instruments draw back. */
 @media (min-height: 601px) and (min-width: 761px) { body.outside footer { zoom: 0.68; } }
+/* ...and the big autopilot box and the flat gauge panel go altogether: they are the cockpit's own, and cover the aircraft. The radios stay. */
+body.outside #mcp, body.outside #panel { display: none; }
 /* Names on the touch sliders, and room for whole names on a narrow screen. */
 #touch .label { font-size: 10px; text-shadow: 0 0 3px #000; pointer-events: none; }
 #touch .label.power { writing-mode: vertical-rl; align-self: center; margin-right: -6px; }

@@ -132,6 +132,14 @@ async function main() {
     try { localStorage.setItem('set-deckLights', deckLights.value); } catch { /* storage disabled */ }
   });
   scene.setDeckLights(+deckLights.value / 100);
+  // The Cessna's dome and map lights, on unless the player has switched them off (remembered).
+  const cabinLamps = $<HTMLInputElement>('cabinLamps');
+  try { cabinLamps.checked = localStorage.getItem('set-cabinLamps') !== '0'; } catch { /* storage disabled */ }
+  cabinLamps.addEventListener('change', () => {
+    scene.setCabinLamps(cabinLamps.checked);
+    try { localStorage.setItem('set-cabinLamps', cabinLamps.checked ? '1' : '0'); } catch { /* storage disabled */ }
+  });
+  scene.setCabinLamps(cabinLamps.checked);
   // The field of view: the aircraft's own until the player moves the slider (then it is remembered).
   const fovBox = $<HTMLInputElement>('fov'), fovOut = $('fovOut'), fovReset = $<HTMLButtonElement>('fovReset');
   let fovOwn = readFov(new URLSearchParams(location.search).get('fov')) ?? readFov(lookup('set-fov'));

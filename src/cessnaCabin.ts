@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /**
  * The small fittings of the Cessna's cabin that its model leaves out or draws as plain slabs: seat belts with
@@ -162,12 +163,15 @@ export function seatBelts(kit: CabinKit) {
       grip.position.z = 0.03;
       piece.add(plate, slot, grip);
     } else {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.018, 0.06), dark);
-      const button = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.004, 0.016), red);
-      button.position.set(0, 0.0115, -0.006);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.043, 0.006, 0.01), metal);
-      cap.position.set(0, 0.002, 0.036);
-      piece.add(body, button, cap);
+      // A steel buckle: a brushed body with a raised rim, the red release button in its face and the webbing's steel loop behind.
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.058), metal);
+      const well = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.004, 0.044), dark);
+      well.position.set(0, 0.0085, -0.002);
+      const button = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.018), red);
+      button.position.set(0, 0.0105, -0.006);
+      const loop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.008), metal);
+      loop.position.set(0, 0.001, 0.034);
+      piece.add(body, well, button, loop);
     }
     const z = direction.clone().addScaledVector(up, -direction.dot(up)).normalize();
     const x = new THREE.Vector3().crossVectors(up, z).normalize();
@@ -355,13 +359,29 @@ export function pedalFittings(kit: CabinKit, pedals: THREE.Object3D[]) {
       if (normal.z < 0) normal.negate();
       normal.normalize();
       const z = hit?.point.z ?? -0.52;
-      // The pad and its ribs are one mesh (a draw call each, not eight).
-      const parts = [new THREE.BoxGeometry(0.1, 0.05, 0.007)];
-      for (let i = -3; i <= 3; i++) parts.push(new THREE.BoxGeometry(0.094, 0.0035, 0.0045).translate(0, i * 0.0068, 0.0055));
+      // The rudder pedal's rubber: a flat black pad over the face of the plate, with fine ribs across it (one mesh, one draw call).
+      const parts = [new THREE.BoxGeometry(0.104, 0.09, 0.007)];
+      for (let i = -5; i <= 5; i++) parts.push(new THREE.BoxGeometry(0.098, 0.0032, 0.0042).translate(0, i * 0.0078, 0.0052));
       const pad = new THREE.Mesh(mergeGeometries(parts)!, rubber);
       pad.quaternion.setFromUnitVectors(v3(0, 0, 1), normal);
-      pad.position.set(x, -0.55, z).addScaledVector(normal, 0.0045);
+      pad.position.set(x, -0.567, z).addScaledVector(normal, 0.0045);
       node.add(pad);
+      // The toe brake on top of it: a smaller rubber pad on a hinge bar along the plate's top edge, tilted back toward the pilot,
+      // on two short arms. It moves with the rudder pedal it belongs to.
+      const hingeY = -0.506, lean = 0.6;
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.0058, 0.0058, 0.11, 10).rotateZ(Math.PI / 2), steel);
+      hinge.position.set(x, hingeY, z - 0.004);
+      const brakeParts = [new THREE.BoxGeometry(0.096, 0.046, 0.009)];
+      for (let i = -3; i <= 3; i++) brakeParts.push(new THREE.BoxGeometry(0.09, 0.0032, 0.004).translate(0, i * 0.0062, 0.0062));
+      const brake = new THREE.Mesh(mergeGeometries(brakeParts)!, rubber);
+      brake.rotation.x = -lean;
+      brake.position.set(x, hingeY + 0.023 * Math.cos(lean) + 0.002, z - 0.004 - 0.023 * Math.sin(lean) + 0.004);
+      node.add(hinge, brake);
+      for (const dx of [-0.036, 0.036]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.02, 0.008), steel);
+        arm.position.set(x + dx, hingeY + 0.006, z - 0.004);
+        node.add(arm);
+      }
       // The master cylinder's rod: from the plate's back, forward through the firewall.
       const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.16, 8).rotateX(Math.PI / 2), steel);
       rod.position.set(x, -0.585, -0.63);
@@ -424,4 +444,124 @@ export function lettering(kit: CabinKit, labels: Label[]) {
   group.add(mesh);
   group.userData.noShadow = true;
   return { group, material };
+}
+
+/**
+ * The fuel selector, at the foot of the pedestal: a black lever on a steel hub, turned to BOTH, over the model's own detent plate (its four stop blocks and the engraved
+ * BOTH, LEFT, RIGHT, OFF placard drawn over it). It stands in for the model's flat cross-shaped handle, which is cut out. The
+ * plate's middle is at (0, -0.6305, -0.243).
+ */
+export function fuelSelector(kit: CabinKit, setting: 'both' | 'left' | 'right' | 'off' = 'both') {
+  const g = new THREE.Group();
+  const lever = new THREE.MeshStandardMaterial({ color: '#17171a', roughness: 0.42, metalness: 0.25, envMap: kit.probe, envMapIntensity: 0.5 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#9a9da3', roughness: 0.3, metalness: 0.95, envMap: kit.probe, envMapIntensity: 0.8 });
+  const y = -0.6305, centre = v3(0, y, -0.243);
+  g.position.copy(centre);
+  // The lever: a tapered arm from the hub, with a raised finger grip at the tip, turned to point at the setting.
+  const arm = new THREE.Group();
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.017, 0.013, 20), steel);
+  hub.position.y = 0.0095;
+  const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.003, 10), lever);
+  screwHead.position.y = 0.0175;
+  const taper = new THREE.Shape();
+  taper.moveTo(-0.011, 0);
+  taper.lineTo(0.011, 0);
+  taper.lineTo(0.0065, -0.052);
+  taper.lineTo(-0.0065, -0.052);
+  taper.closePath();
+  const blade = new THREE.Mesh(new THREE.ExtrudeGeometry(taper, { depth: 0.007, bevelEnabled: true, bevelSize: 0.0012, bevelThickness: 0.0012, bevelSegments: 1 }).rotateX(Math.PI / 2), lever);
+  blade.position.y = 0.0135;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.012, 0.014), lever);
+  grip.position.set(0, 0.015, -0.047);
+  arm.add(blade, hub, screwHead, grip);
+  // Forward (-z) is BOTH; a quarter turn to each side is LEFT and RIGHT, toward the pilot OFF.
+  arm.rotation.y = { both: 0, right: -Math.PI / 2, off: Math.PI, left: Math.PI / 2 }[setting];
+  g.add(arm);
+  g.traverse(o => { (o as THREE.Mesh).castShadow = false; });
+  g.userData.noShadow = true;
+  return g;
+}
+
+/** A box with softly rounded edges and texture coordinates in metres over `texel`, for cushions. */
+function cushion(w: number, h: number, d: number, radius: number, texel = 0.09) {
+  const g = new RoundedBoxGeometry(w, h, d, 3, radius), uv = g.getAttribute('uv');
+  const k = Math.max(w, h, d) / texel;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k, uv.getY(i) * k);
+  return g;
+}
+
+/**
+ * What the model's front seats lack: a padded headrest on two steel posts above each seat back, and two rolled bolsters up the
+ * edges of each back, in the seats' own tweed. They follow the lean of the back, found by casting rays at it, so that they sit on it
+ * wherever the model puts it.
+ */
+export function seatDetails(kit: CabinKit) {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshStandardMaterial({ color: '#b9a57f', map: kit.texture('cabin-tweed.webp'), roughness: 0.95, metalness: 0, envMap: kit.probe, envMapIntensity: 0.12 });
+  if (!kit.low) {
+    cloth.normalMap = kit.dataTexture('cabin-tweed-normal.webp');
+    cloth.normalScale.setScalar(1);
+  }
+  const steel = new THREE.MeshStandardMaterial({ color: '#8b8e94', roughness: 0.35, metalness: 0.9, envMap: kit.probe, envMapIntensity: 0.6 });
+  for (const cx of [-0.235, 0.22]) {
+    // The front face of the seat back near its top, and the lean of the back from two heights.
+    const high = kit.cast(v3(cx, 0.09, -0.05), v3(0, 0, 1)), low = kit.cast(v3(cx, -0.3, -0.05), v3(0, 0, 1));
+    if (!high || !low) continue;
+    const lean = Math.atan2(high.point.z - low.point.z, high.point.y - low.point.y);
+    const up = v3(0, Math.cos(lean), Math.sin(lean)), toward = v3(0, Math.sin(lean), -Math.cos(lean));
+    // `at(s, t)`: s up the back from the cast point on its face, t out of the face toward the pilot, at x.
+    const at = (x: number, s: number, t = 0) => v3(x, high.point.y, high.point.z).addScaledVector(up, s).addScaledVector(toward, t);
+    const orient = (o: THREE.Object3D) => o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(1, 0, 0), up, toward.clone().negate()));
+    // The headrest: a padded block with a slightly dished face, and two posts into the back.
+    const pad = new THREE.Mesh(cushion(0.2, 0.19, 0.07, 0.024), cloth);
+    orient(pad);
+    pad.position.copy(at(cx, 0.135, -0.03));
+    g.add(pad);
+    for (const dx of [-0.045, 0.045]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 10), steel);
+      orient(post);
+      post.position.copy(at(cx + dx, 0.0, -0.004));
+      g.add(post);
+    }
+    // Bolsters: a rolled edge each side of the back, from the seat to the shoulders.
+    for (const dx of [-0.145, 0.145]) {
+      const roll = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42, 4, 12), cloth);
+      orient(roll);
+      roll.position.copy(at(cx + dx, -0.3, 0.001));
+      g.add(roll);
+    }
+  }
+  g.traverse(o => { (o as THREE.Mesh).castShadow = false; });
+  g.userData.noShadow = true;
+  return g;
+}
+
+/**
+ * The trim wheel's index: a yellow stripe across the rim of the wheel that turns with it (so the wheel shows the trim as it is turned),
+ * and a fixed white pointer over the rim on the pedestal. With no trim the stripe is under the pointer, which is the take-off setting
+ * (the TAKE-OFF placard beside it). The wheel is the model's `anim15`: 0.0875 m in radius about (x -0.0425, y -0.447, z -0.406), 11 mm wide.
+ */
+export function trimWheelIndex(kit: CabinKit, wheel: THREE.Object3D) {
+  const radius = 0.0878, centre = v3(-0.0425, -0.447, -0.406);
+  const stripe = new THREE.MeshStandardMaterial({ color: '#e0b21c', roughness: 0.55, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  const pointer = new THREE.MeshStandardMaterial({ color: '#ece9df', roughness: 0.5, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  // The stripe: a shallow block lying on the rim at the top of the wheel, and a bar down each flank from it.
+  const mark = new THREE.Mesh(new THREE.BoxGeometry(0.0125, 0.0032, 0.022), stripe);
+  mark.position.set(centre.x, centre.y + radius + 0.0006, centre.z);
+  wheel.add(mark);
+  for (const dx of [-0.0058, 0.0058]) {
+    const flank = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.02, 0.0042), stripe);
+    flank.position.set(centre.x + dx, centre.y + radius - 0.009, centre.z);
+    wheel.add(flank);
+  }
+  // The pointer: a small white tab fixed above the rim, on the pedestal's top, pointing down at the stripe.
+  const fixed = new THREE.Group();
+  const tab = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.009, 0.016), pointer);
+  tab.position.set(centre.x, centre.y + radius + 0.0105, centre.z);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0042, 0.006, 3).rotateZ(Math.PI), pointer);
+  tip.position.set(centre.x, centre.y + radius + 0.0035, centre.z);
+  fixed.add(tab, tip);
+  fixed.traverse(o => { (o as THREE.Mesh).castShadow = false; });
+  fixed.userData.noShadow = true;
+  return fixed;
 }

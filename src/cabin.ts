@@ -17,7 +17,8 @@ export interface Look {
 /** The shade a flattened surface gets, about the average of what the models bake. */
 const EVEN = 0.7;
 
-export interface Facet { centre: THREE.Vector3; normal: THREE.Vector3; piece: Piece }
+/** `normal` is the model's own (from its vertex normals, which a long thin triangle on a crease gets wrong); `plane` is the way the triangle itself faces, from its corners. */
+export interface Facet { centre: THREE.Vector3; normal: THREE.Vector3; plane: THREE.Vector3; piece: Piece }
 /** Says how to paint one triangle, or leaves it be. */
 export type Rule = (facet: Facet) => Look | undefined;
 
@@ -101,7 +102,8 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
     else n.subVectors(c, b).cross(a.clone().sub(b)).normalize();
     centre.copy(a).add(b).add(c).divideScalar(3);
     const piece = list[of[t]];
-    const look = rule({ centre, normal: n, piece });
+    const plane = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    const look = rule({ centre, normal: n, plane, piece });
     let kind = kinds.indexOf(look?.kind ?? '');
     if (kind < 0) kind = kinds.push(look!.kind!) - 1;
     const texel = typeof texels === 'number' ? texels : texels[look?.kind ?? ''] ?? texels[''] ?? 0.2;
@@ -187,6 +189,28 @@ export function cloth(size = 128, seed = 7) {
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 16;
   return map;
+}
+
+/** Takes out the triangles whose middle lies in any of the boxes (a part of the model that is to be replaced by a better one). */
+export function dropInside(source: THREE.BufferGeometry, boxes: THREE.Box3[]): THREE.BufferGeometry {
+  const geometry = source.index ? source.toNonIndexed() : source.clone();
+  const at = geometry.getAttribute('position'), triangles = at.count / 3;
+  const centre = new THREE.Vector3(), keep: number[] = [];
+  for (let t = 0; t < triangles; t++) {
+    centre.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) centre.add(new THREE.Vector3().fromBufferAttribute(at, t * 3 + k));
+    centre.divideScalar(3);
+    if (!boxes.some(b => b.containsPoint(centre))) keep.push(t);
+  }
+  if (keep.length === triangles) return source;
+  const out = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) {
+    const from = geometry.getAttribute(name) as THREE.BufferAttribute, size = from.itemSize;
+    const data = new (from.array.constructor as new (n: number) => Float32Array)(keep.length * 3 * size);
+    keep.forEach((t, i) => { for (let k = 0; k < 3 * size; k++) data[i * 3 * size + k] = from.array[t * 3 * size + k]; });
+    out.setAttribute(name, new THREE.BufferAttribute(data, size, from.normalized));
+  }
+  return out;
 }
 
 /**

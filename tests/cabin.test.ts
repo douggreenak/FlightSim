@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { dress, dropSlivers, pieces, splitByKind } from '../src/cabin';
+import { dress, dropInside, dropSlivers, pieces, splitByKind } from '../src/cabin';
 import { cast, strength } from '../src/aircraftShadow';
 
 /** A floor quad fanned from one corner, with uneven baked shade, beside a separate wall triangle. */
@@ -132,5 +132,34 @@ describe('flight deck night lighting', () => {
     expect(backlightAt(0)).toBeGreaterThan(0.3);
     expect(backlightAt(0)).toBeLessThan(backlightAt(0.5));
     expect(backlightAt(9)).toBe(backlightAt(1.5));
+  });
+});
+
+describe('dropInside', () => {
+  it('cuts out the triangles whose middle lies in a box, and keeps the others with all their attributes', () => {
+    const g = room();
+    // The floor fan is two triangles near x 0 to 1; the wall triangle is at x 5 to 6.
+    const none = dropInside(g, [new THREE.Box3(new THREE.Vector3(20, 20, 20), new THREE.Vector3(21, 21, 21))]);
+    expect(none).toBe(g);
+    const out = dropInside(g, [new THREE.Box3(new THREE.Vector3(4, -1, -1), new THREE.Vector3(7, 2, 1))]);
+    expect(out.getAttribute('position').count).toBe(6);
+    expect(out.getAttribute('normal').count).toBe(6);
+    for (let i = 0; i < 6; i++) expect(out.getAttribute('position').getX(i)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('carpet creases', () => {
+  it('treats a long thin triangle lying flat at floor height as carpet, level, whatever its vertex normals say', async () => {
+    const { cabinLook } = await import('../src/aircraft3d');
+    // A 0.76 m by 3 mm strip in the floor plane, its corner normals those of the wall it touches (pointing across the cabin).
+    const g = new THREE.BufferGeometry();
+    // (Repeated until it is part of a piece as big as the cabin lining: small pieces are seats and hardware.)
+    g.setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: 1001 }, () => [-0.409, -0.672, -0.55, 0.353, -0.672, -0.543, 0.353, -0.672, -0.539]).flat(), 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: 1001 }, () => [1, 0, 0, 1, 0, 0, 1, 0, 0]).flat(), 3));
+    let kind: string | undefined;
+    const out = dress(g, f => { const look = cabinLook(f); kind = look?.kind; return look; });
+    expect(kind).toBe('carpet');
+    // Its normals are turned up, so the carpet light falls on it like the rest of the floor.
+    expect(out.getAttribute('normal').getY(0)).toBe(1);
   });
 });

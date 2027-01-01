@@ -496,9 +496,15 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const floods = [0, 1, 2].map(() => Object.assign(new THREE.PointLight(FLOOD_COLOUR, 0, 3, 1.5), { visible: false }));
   scene.add(...floods);
   const nightLights = createNightLights(scene, air);
-  let dark = 0;
+  let dark = 0, cabinLampsOn = true;
   const night = () => {
-    floods.forEach((lamp, i) => (lamp.intensity = dark * flightDeck.level * FLOOD_POWER * (model.lamps[i]?.power ?? 0)));
+    floods.forEach((lamp, i) => {
+      const entry = model.lamps[i];
+      lamp.color.set(entry?.colour ?? FLOOD_COLOUR);
+      // A cabin lamp the player has switched off gives nothing; the dimmer setting scales the rest.
+      lamp.intensity = dark * flightDeck.level * FLOOD_POWER * (entry?.power ?? 0) * (entry?.switched && !cabinLampsOn ? 0 : 1);
+    });
+    model.cabinLamps?.(cabinLampsOn);
     // A light at no strength still costs every lit pixel its share of the shader. Out of the scene by day (the aircraft's
     // shaders are rebuilt once as the dark comes on, and once as it goes), with a margin so that it never flickers at the edge.
     const on = floods[0].visible ? dark > 0.002 : dark > 0.004;
@@ -934,11 +940,17 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     night();
   };
 
+  /** The Cessna's dome and map lights at night: on or off (the player's switch). */
+  const setCabinLamps = (on: boolean) => {
+    cabinLampsOn = on;
+    night();
+  };
+
   /** The player's width setting (degrees across on 16:9), or null for the aircraft's own. */
   const setFov = (deg: number | null) => { fovSetting = deg; sized = ''; };
   /** The cockpit's usual vertical field of view at this moment, degrees: what a lens of 1 shows. */
   const cockpitFov = () => viewFov('cockpit', camera.aspect);
-  return { project, cost, setDeckLights, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  return { project, cost, setDeckLights, setCabinLamps, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {

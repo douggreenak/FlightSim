@@ -89,8 +89,9 @@ def carpet():
     """Cut-loop carpet: many tiny tufts, darker between them, a little longer-range patchiness."""
     tufts = blur(rng.standard_normal((N, N)), 1.1)
     tufts = tufts / tufts.std()
-    height = norm01(tufts + 0.5 * noise(2.5) + 0.15 * noise(20))
-    albedo = 0.45 + 0.5 * height ** 1.3 + 0.06 * noise(8) + 0.05 * (rng.random((N, N)) - 0.5)
+    # Little long-range patchiness (it read as camouflage when it was strong) and a lighter, even pile.
+    height = norm01(tufts + 0.12 * noise(2.5) + 0.1 * noise(20))
+    albedo = 0.62 + 0.34 * height ** 1.3 + 0.03 * noise(8) + 0.04 * (rng.random((N, N)) - 0.5)
     save("carpet", grey(albedo), height, 3.0)
 
 

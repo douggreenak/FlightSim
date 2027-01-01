@@ -13,9 +13,11 @@ export interface WindscreenView extends Windscreen {
 }
 
 /**
- * Gives each pane of a glass mesh its own flat coordinates: `pane` in metres across the two longest
- * sides (the second runs up the glass), and `edge` from 0 to 1 over the pane, for frost to grow in from the rim.
- * A pane is a run of connected triangles that face much the same way, so a curved or bent windscreen is a few panes.
+ * Gives each piece of glass its own flat coordinates: `pane` in metres across (`x` or `z`, whichever the glass is longer in) and up
+ * the glass (`y`), and `edge` from 0 to 1 over the whole piece, for frost and snow to grow in from the rim.
+ * A piece is every triangle joined to the others at a corner (to the nearest centimetre) while neighbours bend less than about
+ * 70 degrees, so a windscreen bent into two or three flat panes is ONE piece with one continuous set of coordinates: a
+ * coverage or noise pattern drawn from them has no seam where the flat panes meet. Glass that lies nearly flat is measured on its two longest sides.
  */
 export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
@@ -30,7 +32,6 @@ export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
   });
   const parent = Array.from({ length: triangles }, (_, i) => i);
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  // Triangles that share a corner (to the nearest centimetre) and face within about 25 degrees of each other are one pane.
   const corners = new Map<string, number[]>();
   for (let i = 0; i < at.count; i++) {
     const key = `${Math.round(at.getX(i) * 100)},${Math.round(at.getY(i) * 100)},${Math.round(at.getZ(i) * 100)}`;
@@ -40,7 +41,7 @@ export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
   }
   for (const list of corners.values()) {
     for (let i = 1; i < list.length; i++) {
-      if (Math.abs(normals[list[0]].dot(normals[list[i]])) > 0.9) parent[find(list[i])] = find(list[0]);
+      if (Math.abs(normals[list[0]].dot(normals[list[i]])) > 0.34) parent[find(list[i])] = find(list[0]);
     }
   }
   const box = new Map<number, THREE.Box3>();
@@ -50,13 +51,15 @@ export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
     if (!bounds) box.set(root, bounds = new THREE.Box3());
     bounds.expandByPoint(a.fromBufferAttribute(at, i));
   }
-  const pane = new Float32Array(at.count * 2), edge = new Float32Array(at.count * 2);
+  const pane = new Float32Array(at.count * 2), edge = new Float32Array(at.count * 2), span = new Float32Array(at.count * 2);
   const axes = new Map<number, { a: number; b: number; min: number[]; size: number[] }>();
   for (const [root, bounds] of box) {
     const size = bounds.getSize(new THREE.Vector3()).toArray();
+    // Across: x or z, whichever is longer; up: y, unless the glass lies flat (then its two longest sides).
+    const across = size[0] >= size[2] ? 0 : 2;
+    const upright = size[1] >= 0.12 * Math.max(size[0], size[2]);
     const order = [0, 1, 2].sort((x, y) => size[y] - size[x]).slice(0, 2);
-    // The horizontal one first; the other runs up the glass.
-    const [p, q] = order.includes(0) ? [0, order.find(i => i !== 0)!] : order.sort((x, y) => x - y);
+    const [p, q] = upright ? [across, 1] : order.includes(0) ? [0, order.find(i => i !== 0)!] : order.sort((x, y) => x - y);
     axes.set(root, { a: p, b: q, min: bounds.min.toArray(), size });
   }
   for (let i = 0; i < at.count; i++) {
@@ -64,9 +67,11 @@ export function panes(source: THREE.BufferGeometry): THREE.BufferGeometry {
     const point = a.fromBufferAttribute(at, i).toArray();
     pane.set([point[u], point[v]], i * 2);
     edge.set([(point[u] - min[u]) / Math.max(size[u], 1e-4), (point[v] - min[v]) / Math.max(size[v], 1e-4)], i * 2);
+    span.set([size[u], size[v]], i * 2);
   }
   geometry.setAttribute('pane', new THREE.BufferAttribute(pane, 2));
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 2));
+  geometry.setAttribute('span', new THREE.BufferAttribute(span, 2));
   return geometry;
 }
 
@@ -77,14 +82,20 @@ const VERTEX = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 attribute vec2 pane;
 attribute vec2 edge;
+attribute vec2 span;
 varying vec2 vPane;
 varying vec2 vEdge;
+varying vec2 vSpan;
 varying vec3 vWorld;
 varying vec3 vLocal;
+varying float vSide;
 void main() {
   vPane = pane;
   vEdge = edge;
+  vSpan = span;
   vLocal = position;
+  // How upright and side-on the glass stands: 1 for a door window, little for the raked windscreen.
+  vSide = abs(normalize(mat3(modelMatrix) * normal).x);
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
@@ -106,6 +117,7 @@ uniform float time;
 uniform vec3 sunDir;
 varying vec2 vPane;
 varying vec2 vEdge;
+varying vec2 vSpan;
 varying vec3 vWorld;
 varying vec3 vLocal;
 
@@ -116,6 +128,7 @@ float noise3(vec3 x) {
   return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
+varying float vSide;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec2 hash2(vec2 p) { float h = hash(p); return vec2(h, hash(p + h * 17.0)); }
@@ -237,13 +250,15 @@ void main() {
   float frame = 1.0 - smoothstep(0.0, 0.1, min(min(vEdge.x, 1.0 - vEdge.x), 1.0 - vEdge.y));
   vec3 sheen = vec3(0.5, 0.49, 0.46) * low * 0.07 + vec3(0.55, 0.68, 0.8) * frame * 0.04;
   colour += (vec3(0.006, 0.014, 0.02) + sheen) * (0.15 + 0.85 * light);
-  alpha += 0.04 + low * 0.03;
+  // Side windows are tinted a little darker and greener than the windscreen.
+  colour += vec3(0.0, 0.003, 0.004) * vSide * (0.15 + 0.85 * light);
+  alpha += 0.04 + low * 0.03 + 0.11 * vSide;
 
   // The sun's light scatters from anything on the glass; a clean pane has only a faint bloom.
   vec3 ray = normalize(vWorld - cameraPosition);
   float c = max(dot(ray, sunDir), 0.0);
-  float dirty = 0.25 + 1.6 * dirt + 1.2 * clamp(wet + snow + ice, 0.0, 1.0);
-  float bloom = (0.035 * pow(c, 5.0) + 0.2 * pow(c, 48.0) + 0.6 * pow(c, 400.0)) * dirty * glare;
+  float dirty = 0.45 + 1.6 * dirt + 1.2 * clamp(wet + snow + ice, 0.0, 1.0);
+  float bloom = (0.045 * pow(c, 5.0) + 0.1 * pow(c, 16.0) + 0.22 * pow(c, 48.0) + 0.7 * pow(c, 400.0)) * dirty * glare;
   colour += vec3(1.0, 0.93, 0.8) * bloom;
 
   gl_FragColor = vec4(colour, min(alpha, 1.0));

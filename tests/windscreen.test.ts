@@ -38,6 +38,19 @@ describe('windscreen panes', () => {
     expect([e.getX(0), e.getY(0), e.getX(6), e.getY(6)]).toEqual([0, 0, 0, 0]);
     expect([e.getX(8), e.getY(8)]).toEqual([1, 1]);
   });
+  it('makes a windscreen of two bent flat panes one piece, with one run of coordinates across their join', () => {
+    // Two panes meeting at the middle (x 0) at a 40 degree bend: the far edges are 0 and 1, the join is the middle.
+    const bend = 0.7, left = [-1, 0, -bend, 0, 0, 0, 0, 0.4, 0, -1, 0, -bend, 0, 0.4, 0, -1, 0.4, -bend];
+    const right = [0, 0, 0, 1, 0, -bend, 1, 0.4, -bend, 0, 0, 0, 1, 0.4, -bend, 0, 0.4, 0];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...left, ...right], 3));
+    const out = panes(g), e = out.getAttribute('edge'), span = out.getAttribute('span');
+    expect(e.getX(0)).toBeCloseTo(0, 5);
+    expect(e.getX(1)).toBeCloseTo(0.5, 5);
+    expect(e.getX(7)).toBeCloseTo(1, 5);
+    expect(span.getX(0)).toBeCloseTo(2, 5);
+    expect(span.getY(0)).toBeCloseTo(0.4, 5);
+  });
   it('is drawn whenever it is on (clean glass has a tint and a sheen), and never when it is off', () => {
     const layer = createWindscreen();
     const view = { rain: 0, snow: 0, ice: 0, dirt: 0, sun: new THREE.Vector3(0, 1, 0), glare: 0, light: 1, kts: 0 };
