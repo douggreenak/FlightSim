@@ -47,15 +47,54 @@ def recolour(image):
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def repaint(image, objects):
-    """`image` is height x width x 3; `objects` are the mesh's, as read from the .ac file."""
+# Where each band ends, as a share of the way from the front edge of the green to the front of the navy. In
+# photographs of the aircraft the green is a narrow stripe (about a fifth), the bright light blue the widest, and the
+# mid blue a little narrower than it; the traced edges had the green twice as wide and the light blue too narrow.
+SPLIT = (0.0, 0.19, 0.65, 1.0)
+LOWEST = 8.4  # No band starts further forward than this (aft, metres)
+
+
+def band_edges(up):
+    """Front edge of the green, light blue, mid blue and navy bands at each height `up`, in metres aft."""
+    def edge(i):
+        xs, aft = EDGES[i]
+        # Below the lowest traced point the band carries on down in a straight line, so that it sweeps on towards the
+        # keel and does not drop straight down (which left steps in the paint along the belly).
+        slope = (aft[1] - aft[0]) / (xs[1] - xs[0])
+        return np.maximum(np.where(up < xs[0], aft[0] + (up - xs[0]) * slope, np.interp(up, xs, aft)), LOWEST)
+    front, back = edge(0), edge(3)
+    return [front + (back - front) * f for f in SPLIT]
+
+
+# The colours of the finished picture (measured in it), to touch it up without the artwork. The navy is the one the
+# fin and the body had; in daylight photographs it is a little bluer and has no red in it (a sunlit fin is about 0, 36, 74).
+FINISHED = (WHITE, (176, 208, 104), (108, 188, 230), (36, 108, 176), (5, 26, 66))
+FINISHED_NAVY = ((13, 22, 61), FINISHED[4])
+
+
+def touch_up_navy(image):
+    """Moves the body and fin's deep navy to the bluer one in `FINISHED`, soft edges and all."""
+    source = image.astype(np.float32)
+    old, new = FINISHED_NAVY
+    far = np.sqrt(((source - old) ** 2).sum(axis=2))
+    shift = np.clip(1 - (far - 14) / 30, 0, 1)[..., None] * (np.array(new, np.float32) - old)
+    return np.clip(source + shift, 0, 255).astype(np.uint8)
+
+
+def repaint(image, objects, palette=(WHITE, GREEN, LIGHT, MID, NAVY)):
+    """`image` is height x width x 3; `objects` are the mesh's, as read from the .ac file.
+
+    `palette` says which colours the picture has: the artwork's own, or `FINISHED`.
+    """
+    white, green, light, mid, navy = palette
     h, w = image.shape[:2]
     source = image.astype(np.float32)
     far = lambda colour: np.sqrt(((source - colour) ** 2).sum(axis=2))
     # Only paint is changed: outlines, windows and lettering stay.
     # Blues and greens, with the soft edges between them, so no old outline is left behind.
-    coloured = (np.minimum.reduce([far(c) for c in (GREEN, LIGHT, MID)]) < 40) | (source[..., 2] - source[..., 0] > 30)
-    paint = coloured | (far(WHITE) < 12) | (far(NAVY) < 30)
+    spread = source.max(axis=2) - source.min(axis=2)
+    coloured = (np.minimum.reduce([far(c) for c in (green, light, mid)]) < 40) | (source[..., 2] - source[..., 0] > 30) | (spread > 34)
+    paint = coloured | (far(white) < 12) | (far(navy) < 30)
     out = image.copy()
     for o in objects:
         # Only these: small parts borrow scraps of artwork from all over the sheet.
@@ -69,7 +108,7 @@ def repaint(image, objects):
                 tri = (refs[0], refs[t], refs[t + 1])
                 at = np.array([verts[r[0]] for r in tri])
                 uv = np.array([(r[1] * o["rep"][0] + o["off"][0], r[2] * o["rep"][1] + o["off"][1]) for r in tri])
-                if at[:, 0].max() < 9:
+                if at[:, 0].max() < 8.2:
                     continue
                 x, y = uv[:, 0] * w, (1 - uv[:, 1]) * h
                 a, b = max(0, int(x.min()) - 2), min(w, int(x.max()) + 3)
@@ -89,20 +128,23 @@ def repaint(image, objects):
                 inside = (l0 >= -slack[0]) & (l1 >= -slack[1]) & (l2 >= -slack[2])
                 aft = l0 * at[0, 0] + l1 * at[1, 0] + l2 * at[2, 0]
                 up = l0 * at[0, 1] + l1 * at[1, 1] + l2 * at[2, 1]
-                edges = [np.interp(up, *e) for e in EDGES]
+                edges = band_edges(up)
                 colour = np.empty(aft.shape + (3,), np.float32)
-                colour[:] = WHITE
-                for edge, band in zip(edges, (GREEN, LIGHT, MID, NAVY)):
+                colour[:] = white
+                for edge, band in zip(edges, (green, light, mid, navy)):
                     over = np.clip((aft - edge) * 60 + 0.5, 0, 1)[..., None]
                     colour = colour * (1 - over) + np.array(band, np.float32) * over
                 region = (slice(c, d), slice(a, b))
                 ahead = aft < edges[0]
                 behind = aft > edges[3] + 0.02
-                change = inside & (up > -1.2) & (up < 4.6) & paint[region]
+                # The bands run down the sides to the keel, where the belly's own picture takes over (it is the fourth strip
+                # of the sheet, below the two sides and the roof).
+                sides = y.mean() < 0.266 * h
+                change = inside & (up > (-2.0 if sides else -1.2)) & (up < 4.6) & paint[region]
                 # Ahead of the bands only stray colour is cleared; behind them, stray
                 # bands on the body, but not the hood drawn round the face on the fin.
                 # Some panels of the body are very long: nothing forward of the tail is touched.
-                change &= aft > 9.2
+                change &= aft > (8.3 if sides else 9.2)
                 change &= ~ahead | (coloured[region] & (up > 0))
                 # The registration and flag are left as they are.
                 change &= ~((aft < 12.4) & (up > 1.05) & (up < 1.9))
@@ -117,3 +159,56 @@ def repaint(image, objects):
                     pane = inside & (np.hypot(dx, dy) <= ROUND)
                     out[region][pane] = np.where(up[pane][:, None] > BLIND, UPPER, LOWER)
     return out
+
+
+# The winglet's stripes. Each of the two winglet pictures (box as x0, x1, y0, y1 in 4096 pixels) has the four bands fanned
+# across the blade's foot. On the aircraft (N913AK and N806AK in photographs) the green is a fine line, the light blue takes
+# close to half of the stripe, the mid blue most of the rest, and only the lowest edge is dark: the drawn green was more
+# than a third and the navy a fifth.
+WINGLET_BOXES = ((2650, 3250, 3500, 4080), (3300, 3900, 3500, 4080))
+WINGLET_SPLIT = (0.0, 0.17, 0.62, 0.92, 1.0)
+
+
+def winglet_bands(image, box=None, split=WINGLET_SPLIT, palette=FINISHED):
+    """Divides each winglet's stripe between the bands again, along straight lines across it (`split`: where each starts)."""
+    out = image.copy()
+    colours = np.stack([np.array(c, np.float32) for c in palette[1:]])
+    for x0, x1, y0, y1 in ([box] if box else WINGLET_BOXES):
+        reg = image[y0:y1, x0:x1].astype(np.float32)
+        h, w = reg.shape[:2]
+        ys, xs = np.mgrid[0:h, 0:w]
+        dist = np.sqrt(((reg[..., None, :] - colours) ** 2).sum(axis=3))
+        band = dist.argmin(axis=2)
+        # Coloured pixels, and the soft edge round them.
+        stripe = (dist.min(axis=2) < 40) & (reg.max(axis=2) - reg.min(axis=2) > 30)
+        if stripe.sum() < 1000:
+            continue
+        # The stripe's own direction is that of the green band; `across` points from the green to the navy.
+        pts = np.stack([xs[stripe & (band == 0)], ys[stripe & (band == 0)]], 1).astype(np.float32)
+        centre = pts.mean(axis=0)
+        axis = np.linalg.svd(pts - centre, full_matrices=False)[2][0]
+        across = np.array([-axis[1], axis[0]], np.float32)
+        t = (xs - centre[0]) * across[0] + (ys - centre[1]) * across[1]
+        if t[stripe & (band == 3)].mean() < t[stripe & (band == 0)].mean():
+            t = -t
+        top, bottom = np.percentile(t[stripe & (band == 0)], 2), np.percentile(t[stripe & (band == 3)], 98)
+        share = (t - top) / (bottom - top)
+        new = reg.copy()
+        edge = stripe | (ndimage_grow(stripe) & (np.abs(reg - 255).max(axis=2) > 12) & (reg.max(axis=2) > 90))
+        # Straight edges, soft by about a pixel.
+        paint = np.broadcast_to(colours[0], reg.shape).copy()
+        for i in range(1, 4):
+            cut = np.clip((share - split[i]) * (bottom - top) / 1.6 + 0.5, 0, 1)[..., None]
+            paint += cut * (colours[i] - colours[i - 1])
+        new[edge & (share > -0.01)] = paint[edge & (share > -0.01)]
+        out[y0:y1, x0:x1] = np.clip(new, 0, 255).astype(np.uint8)
+    return out
+
+
+def ndimage_grow(mask, steps=2):
+    """The mask grown by `steps` pixels in every direction."""
+    grown = mask.copy()
+    for _ in range(steps):
+        p = np.pad(grown, 1)
+        grown = p[1:-1, 1:-1] | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:]
+    return grown
