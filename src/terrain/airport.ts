@@ -5,6 +5,8 @@ import { noiseField } from './noise';
 import { lampLit, type Atmosphere } from '../atmosphere';
 import { PAVE } from './pavement';
 import { remainingBoards, remainingBoardsBack } from './signage';
+import { lampGeometry, lampMaterial, lampReach, type LampSpec } from './lamps';
+import { approachLamps, centreStations, edgeStations, endLights, flashPhase, hasCentreline, LAMP_COLOURS, papiRedCount, thresholdXs, touchdownLamps, FIELD_LIGHTS, type LampColour } from './lighting';
 
 const M_PER_FT = 0.3048;
 
@@ -27,8 +29,7 @@ function glow() {
   return new THREE.CanvasTexture(c);
 }
 
-/** How far lamps carry through the haze, in metres: the scene's visibility, set each frame. */
-export const lampReach = { value: 60000 };
+export { lampReach };
 
 /**
  * How far a lamp carries for a given meteorological visibility. Visibility is read by day against dark objects; a lamp is its own
@@ -355,27 +356,23 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const lens = new THREE.MeshBasicMaterial({ color: '#8f8f88' });
   const stem = new THREE.CylinderGeometry(0.1, 0.16, 0.5, 8), head = new THREE.CylinderGeometry(0.17, 0.17, 0.12, 10), leg = new THREE.BoxGeometry(0.14, 0.7, 0.14);
   const rod = new THREE.CylinderGeometry(0.035, 0.05, 1.5, 6);
-  let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute }[] = [];
-  let beacons: THREE.BufferAttribute[] = [];
-  /** The runway end identifier strobes (REIL): a pair at each threshold of a long runway. */
-  let reils: THREE.BufferAttribute[] = [];
+  let papis: { at: THREE.Vector3; lamps: THREE.BufferAttribute; glide: number; count: 2 | 4 }[] = [];
   /** Ploughed snow along the runway edges, there only in winter. */
   let berms: THREE.Mesh[] = [];
   /** Snow lying on the pavement, there in proportion to how much has fallen. */
   let sheets: THREE.Mesh[] = [];
   const snowTexture = snowSheet();
   let brightness = 1, snow = 0;
-  /** Lamps keep a fixed size on screen, so they can be picked out from miles away. */
-  const lampMaterial = dwindle(new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }));
-  /** Approach lights are far brighter than edge lamps, so they carry farther in haze. */
-  const approachMaterial = dwindle(new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }), 700, 0.3, 1.5);
-  /** Strobes are drawn by adding light, so that their dark half-cycle leaves no black dot. */
-  const strobeMaterial = dwindle(new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 2500, 0.55, 1.5);
-  const papiMaterial = dwindle(new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, map: lamp, vertexColors: true, transparent: true, depthWrite: false }), 2500, 0.55, 1.5);
+  /** Runway, approach and threshold lamps: points with a halo that add their light, brightest along the beam. */
+  const lampMaterialSteady = lampMaterial({ size: 4.6, within: 700, least: 0.3, power: 1, additive: true });
+  /** Flashers and strobes: bigger and brighter, and there by day as well. */
+  const strobeMaterial = lampMaterial({ size: 8, within: 2500, least: 0.55, power: 1.5, additive: true });
+  /** The PAPI: drawn over the sky rather than added to it, so that its red stays red by day. */
+  const papiMaterial = lampMaterial({ size: 6, within: 2500, least: 0.55, power: 1.5 });
+  const colourOf = (name: LampColour) => new THREE.Color(LAMP_COLOURS[name]);
 
-  const lights = (points: THREE.Vector3[], colours: THREE.Color[], material: THREE.PointsMaterial) => {
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours.flatMap(c => [c.r, c.g, c.b]), 3));
+  const lights = (list: LampSpec[], material: THREE.ShaderMaterial) => {
+    const geometry = lampGeometry(list);
     group.add(new THREE.Points(geometry, material));
     return geometry;
   };
@@ -393,8 +390,6 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     group.clear();
     surfaces.length = 0;
     papis = [];
-    beacons = [];
-    reils = [];
     berms = [];
     sheets = [];
   }
@@ -411,16 +406,16 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       sheet.visible = snow > 0.05;
       (sheet.material as THREE.MeshBasicMaterial).opacity = Math.min(1, snow);
     }
-    // By day only the PAPI shows from a distance; edge and approach lamps come on in poor light.
-    lampMaterial.visible = brightness < 0.75;
-    lampMaterial.size = brightness < 0.5 ? 6 : 4;
-    lampMaterial.opacity = brightness < 0.5 ? 1 : 0.7;
-    approachMaterial.visible = lampMaterial.visible;
-    approachMaterial.size = lampMaterial.size + 1;
-    approachMaterial.opacity = lampMaterial.opacity;
-    strobeMaterial.visible = lampMaterial.visible;
+    // By day only the PAPI and the flashers show from a distance; edge and approach lamps come on in poor light.
+    const dusk = brightness < 0.75, night = brightness < 0.6;
+    lampMaterialSteady.visible = dusk;
+    lampMaterialSteady.uniforms.size.value = night ? 5.2 : 3.6;
+    lampMaterialSteady.uniforms.level.value = night ? 1 : 0.8;
+    strobeMaterial.uniforms.level.value = night ? 1 : 0.8;
+    strobeMaterial.uniforms.size.value = night ? 8 : 6.5;
     // The lenses of the edge lamps glow once the lamps are on.
     lens.color.set(brightness < 0.75 ? '#ffffff' : '#8f8f88');
+    if (brightness < 0.75) lens.color.multiplyScalar(2.4);
   }
 
   return {
@@ -505,21 +500,72 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
-          const points: THREE.Vector3[] = [], colours: THREE.Color[] = [], lead: THREE.Vector3[] = [], leadColours: THREE.Color[] = [];
-          const add = (p: THREE.Vector3, colour: string) => { points.push(p); colours.push(new THREE.Color(colour)); };
+          const steady: LampSpec[] = [], flashing: LampSpec[] = [], posts: { at: THREE.Vector3; colour: string }[] = [];
+          const fore = along.clone();
+          const listed = !!FIELD_LIGHTS[ap.id];
           // Gravel strips have lamps only where the lists say they are lit.
-          const lamped = !loose || !!r.lit, posts: { at: THREE.Vector3; colour: string }[] = [];
+          const lamped = !loose || !!r.lit;
           if (lamped) {
-            for (let m = 0; m <= length; m += 60) for (const x of [-width / 2 - 2, width / 2 + 2]) {
-              const colour = m > length - 600 ? '#ffc040' : '#fff4d8';
-              add(point(m, x, 0.8), colour);
-              posts.push({ at: point(m, x, 0.3), colour });
+            // Edge lamps every 200 ft, a little outside the pavement, white but yellow over the last 2000 ft that a pilot rolls down.
+            // Each shines along the runway both ways (brightest along it, dimmer from the side) and shows the yellow only to the pilot it warns.
+            for (const { m, from0, from1 } of edgeStations(length)) for (const x of [-width / 2 - 2, width / 2 + 2]) {
+              steady.push({ at: point(m, x, 0.62), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 2, floor: 0.42, gain: 1.1 });
+              posts.push({ at: point(m, x, 0.3), colour: LAMP_COLOURS[from0 === 'yellow' ? 'yellow' : 'white'] });
             }
-            for (let x = -width / 2; x <= width / 2; x += 3) {
-              add(point(0, x, 0.8), '#30ff70');
-              add(point(length, x, 0.8), '#ff3030');
+            // Threshold and end lamps across the runway: green to an approaching pilot, red to one rolling out past them.
+            for (const x of thresholdXs(width)) {
+              steady.push({ at: point(0, x, 0.3), colour: colourOf('red'), colourBack: colourOf('green'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
+              steady.push({ at: point(length, x, 0.3), colour: colourOf('green'), colourBack: colourOf('red'), aim: fore, both: true, sharp: 1.5, floor: 0.2, gain: 1.15 });
+            }
+            // Centreline lamps: in the pavement, white, red toward the far end.
+            if (!loose && hasCentreline(ap.id, r.id, r.widthFt)) {
+              for (const { m, from0, from1 } of centreStations(length)) steady.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.6 });
             }
           }
+          const stands: THREE.Matrix4[] = [];
+          r.ends.forEach((end, e) => {
+            const dir = e ? -1 : 1;
+            /** Outward from this threshold, toward the pilot arriving. */
+            const toPilot = fore.clone().multiplyScalar(-dir);
+            /** A place `m` metres before this threshold (negative: past it) and x metres right of the runway's centreline as this pilot sees it. */
+            const before = (m: number, x: number, lift: number) => e ? point(length + m, -x, lift) : point(-m, x, lift);
+            const facts = listed ? endLights(ap.id, end.id) : undefined;
+            if (loose || !lamped) return;
+            // Touchdown zone lamps: white barrettes down both sides of the centreline.
+            if (facts?.tdz) for (const l of touchdownLamps(length)) steady.push({ at: before(-l.m, l.x, 0.06), colour: colourOf('white'), aim: toPilot, sharp: 5, floor: 0.04, gain: 0.9 });
+            // Approach lighting, as the lists give it for this end.
+            if (facts?.approach) {
+              for (const l of approachLamps(facts.approach)) {
+                const at = before(l.m, l.x, 1.5);
+                const base = before(l.m, l.x, 0);
+                stands.push(new THREE.Matrix4().makeTranslation(base.x, base.y + 0.75, base.z));
+                if (l.flash) {
+                  const [i, n] = l.flash;
+                  flashing.push({ at, colour: colourOf('white'), aim: toPilot, sharp: 0.7, floor: 0.3, gain: 3.2, pulse: [2, (flashPhase(i, n) / 2), 0.06] });
+                } else steady.push({ at, colour: colourOf(l.colour), aim: toPilot, sharp: 1, floor: 0.22, gain: l.colour === 'white' ? 2 : 1.5 });
+              }
+            }
+            if (width < 22) return;
+            // The PAPI: four boxes 9 m apart, 15 m off the edge and 300 m in from the threshold. Unlisted fields with a wide runway get one on the left.
+            const papi = facts?.papi ?? (listed ? undefined : { side: 'L' as const, deg: 3 });
+            if (papi) {
+              const count = papi.lamps ?? 4, sign = papi.side === 'L' ? -1 : 1;
+              const boxes = Array.from({ length: count }, (_, i) => before(-300, sign * (half + 15 + i * 9), 0.7));
+              const white = colourOf('white');
+              const g = lights(boxes.map(at => ({ at, colour: white, aim: toPilot, sharp: 40, floor: 0, gain: 1.8 })), papiMaterial);
+              papis.push({ at: boxes[0], lamps: g.getAttribute('color') as THREE.BufferAttribute, glide: papi.deg, count: count as 2 | 4 });
+            }
+            // The end identifier lights: a white strobe each side of the threshold, flashing together once a second.
+            if (facts?.reil) for (const k of [-1, 1]) flashing.push({ at: before(3, k * (half + 10), 0.8), colour: colourOf('white'), aim: toPilot, sharp: 1.2, floor: 0.2, gain: 3.5, pulse: [1, 0, 0.09] });
+          });
+          if (stands.length) {
+            const rods = new THREE.InstancedMesh(rod, stubs, stands.length);
+            stands.forEach((m, k) => rods.setMatrixAt(k, m));
+            rods.computeBoundingSphere();
+            group.add(rods);
+          }
+          if (steady.length) lights(steady, lampMaterialSteady);
+          if (flashing.length) lights(flashing, strobeMaterial);
           if (posts.length) {
             // A short stem under each edge lamp and its lens, to be seen by day.
             const stems = new THREE.InstancedMesh(stem, stubs, posts.length), lenses = new THREE.InstancedMesh(head, lens, posts.length);
@@ -567,47 +613,19 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
               group.add(legMesh);
             }
           }
-          if (width > 40 && !loose) {
-            // Approach lights lead in to the threshold, each on its post.
-            const stands: THREE.Matrix4[] = [];
-            const approach = (m: number, x: number) => {
-              lead.push(point(-m, x, 1.5));
-              leadColours.push(new THREE.Color('#ffffff'));
-              const base = point(-m, x, 0);
-              stands.push(new THREE.Matrix4().makeTranslation(base.x, base.y + 0.75, base.z));
-            };
-            for (let m = 30; m <= 720; m += 30) for (const x of [-3, 0, 3]) approach(m, x);
-            for (let x = -15; x <= 15; x += 3) approach(300, x);
-            const rods = new THREE.InstancedMesh(rod, stubs, stands.length);
-            stands.forEach((m, k) => rods.setMatrixAt(k, m));
-            rods.computeBoundingSphere();
-            group.add(rods);
-          }
-          if (points.length) lights(points, colours, lampMaterial);
-          if (lead.length) lights(lead, leadColours, approachMaterial);
-
-          if (width < 30 || loose) continue;
-          for (const [from, dir] of [[0, 1], [length, -1]]) {
-            const side = -dir * (width / 2 + 15);
-            const boxes = [0, 1, 2, 3].map(i => point(from + dir * 300, side - dir * i * 9, 0.6));
-            const white = new THREE.Color('#fff');
-            const g = lights(boxes, [white, white, white, white], papiMaterial);
-            papis.push({ at: boxes[0], lamps: g.getAttribute('color') as THREE.BufferAttribute });
-            // The end identifier lights: a white strobe each side of the threshold.
-            const strobes = [-1, 1].map(k => point(from - dir * 4, k * (width / 2 + 12), 0.8));
-            reils.push(lights(strobes, [white, white], strobeMaterial).getAttribute('color') as THREE.BufferAttribute);
-          }
         }
       }
       shadeSurfaces();
-      // A rotating beacon beside every field with a long runway, flashing white and green by turns.
+      // A rotating beacon beside every field with a long runway, flashing white and green by turns (about 26 flashes a minute in all).
+      const beacons: LampSpec[] = [];
       for (const ap of airports) {
         const long = ap.runways.find(r => r.widthFt * M_PER_FT > 40 && !isLoose(r.surface));
         if (!long || distanceNm(origin, long.ends[0]) > 40) continue;
         const [a, b] = long.ends.map(e => local(e).setY((e.elevFt ?? ap.elevFt) * M_PER_FT));
         const at = a.clone().lerp(b, 0.5).add(new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(260)).setY(a.y + 22);
-        beacons.push(lights([at], [new THREE.Color('#fff')], papiMaterial).getAttribute('color') as THREE.BufferAttribute);
+        beacons.push({ at, colour: colourOf('white'), gain: 3, pulse: [0.45, 0, 0.3] }, { at: at.clone(), colour: new THREE.Color('#40ff70'), gain: 3, pulse: [0.45, 1.1, 0.3] });
       }
+      if (beacons.length) lights(beacons, lampMaterialSteady);
     },
     setSnow(value: number) {
       snow = value;
@@ -620,23 +638,11 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     },
     /** Colours the PAPI lamps for where the eye is. */
     update(eye: THREE.Vector3) {
-      // By night and dusk only, a flash each second or so.
-      const beat = (performance.now() / 750) % 4, lit = brightness < 0.75 && beat % 1 < 0.25;
-      for (const lamp of beacons) {
-        lamp.setXYZ(0, lit ? (beat < 2 ? 1 : 0.1) : 0, lit ? 1 : 0, lit ? (beat < 2 ? 1 : 0.3) : 0);
-        lamp.needsUpdate = true;
-      }
-      // The end identifier lights flash together, about once a second, by night and dusk.
-      const strobeOn = brightness < 0.75 && (performance.now() / 1000) % 1 < 0.12;
-      for (const lamp of reils) {
-        for (let i = 0; i < 2; i++) lamp.setXYZ(i, strobeOn ? 1 : 0, strobeOn ? 1 : 0, strobeOn ? 1 : 0);
-        lamp.needsUpdate = true;
-      }
-      for (const { at, lamps } of papis) {
+      for (const { at, lamps, glide, count } of papis) {
         const angle = (Math.atan2(eye.y - at.y, Math.hypot(eye.x - at.x, eye.z - at.z)) * 180) / Math.PI;
-        const reds = papiReds(angle);
+        const reds = papiRedCount(angle, glide, count);
         // Lamps run outward from the runway; the red ones are nearest it.
-        for (let i = 0; i < 4; i++) lamps.setXYZ(i, 1, i < reds ? 0.08 : 1, i < reds ? 0.05 : 0.95);
+        for (let i = 0; i < count; i++) lamps.setXYZ(i, i < reds ? 1 : 1, i < reds ? 0.05 : 0.93, i < reds ? 0.02 : 0.85);
         lamps.needsUpdate = true;
       }
     },

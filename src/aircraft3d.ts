@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { doubleFlash } from './terrain/lighting';
 import { SHARP } from './ui/panel';
 import { paintCdu } from './ui/cduDraw';
 import { LENSES } from './ui/lampSpots';
@@ -639,11 +640,20 @@ function lamps(group: THREE.Group, tip: [number, number, number], tail: [number,
   return {
     stern,
     wingtips: [[red, strobes[0]], [green, strobes[1]]],
-    /** A red beacon once a second or so, and a double white flash from each wingtip. */
+    /**
+     * A red beacon about fifty times a minute, and the white strobes (wingtips and tail) in a double flash about every 1.2 s, as
+     * on a real airliner: each flash is a burst of glare a few times the size of the resting lamp, then nothing.
+     */
     flash(beacon: THREE.Mesh) {
       const t = performance.now();
-      beacon.visible = t % 1200 < 120;
-      for (const s of strobes) s.visible = t % 1400 < 50 || (t % 1400 > 150 && t % 1400 < 200);
+      const burst = (m: THREE.Mesh, on: boolean, size: number) => { (m.children[0] as THREE.Sprite | undefined)?.scale.setScalar(on ? size : 0.022); };
+      const beat = t % 1200 < 140;
+      beacon.visible = beat;
+      burst(beacon, beat, 0.04);
+      const on = doubleFlash(t, 1200);
+      for (const s of strobes) { s.visible = on; burst(s, on, 0.06); }
+      // The tail lamp stays on, and flares with the strobe that sits beside it.
+      burst(stern, on, 0.045);
     },
     beacon: lamp('#ff3018', top, size * 1.3),
   };

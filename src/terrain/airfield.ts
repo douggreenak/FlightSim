@@ -4,7 +4,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { lampLit, type Atmosphere } from '../atmosphere';
-import { dwindle } from './airport';
+import { lampGeometry, lampMaterial, type LampSpec } from './lamps';
+import { LAMP_COLOURS } from './lighting';
 import { APRON_DROP_M, PAVE } from './pavement';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
@@ -191,10 +192,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   pen.fillRect(0, 0, 32, 32);
   const roundMap = new THREE.CanvasTexture(round);
   // Taxiway edge lamps are blue and small beside the runway's, and carry less far in haze; the centreline lamps are green.
-  const lamp = dwindle(new THREE.PointsMaterial({ color: '#3a6cff', size: 3.6, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 450, 0.5, 0.7);
-  const centreLamp = dwindle(new THREE.PointsMaterial({ color: '#2ee878', size: 3.2, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 380, 0.5, 0.6);
-  // Apron floodlights: a sodium lamp head high on a mast, and a soft warm pool of light on the ramp under it.
-  const sodium = dwindle(new THREE.PointsMaterial({ color: '#ffb457', size: 5.5, sizeAttenuation: false, map: roundMap, transparent: true, depthWrite: false }), 900, 0.4, 1.0);
+  const lamp = lampMaterial({ size: 3.4, within: 450, least: 0.5, power: 0.7, additive: true });
+  const centreLamp = lampMaterial({ size: 3.2, within: 380, least: 0.5, power: 0.6, additive: true });
+  const sodium = lampMaterial({ size: 5.5, within: 900, least: 0.4, power: 1.0, additive: true });
+  /** Runway guard lights at holding positions: a pair of yellow lamps that flash in turn. */
+  const guardLamp = lampMaterial({ size: 5.5, within: 1200, least: 0.5, power: 1.2, additive: true });
+  const TAXI_BLUE = new THREE.Color(LAMP_COLOURS.blue), TAXI_GREEN = new THREE.Color(LAMP_COLOURS.green), SODIUM = new THREE.Color(LAMP_COLOURS.sodium), GUARD = new THREE.Color(LAMP_COLOURS.yellow);
   const poolShape = new THREE.PlaneGeometry(52, 52).rotateX(-Math.PI / 2);
   const poolMaterial = (() => {
     const c = document.createElement('canvas');
@@ -292,7 +295,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     };
     const out = new THREE.Group();
     const shapes = { paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] }, apron: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
-    const lamps: THREE.Vector3[] = [], centre: THREE.Vector3[] = [], masts: { at: THREE.Vector3; size: number }[] = [];
+    const lamps: LampSpec[] = [], centre: LampSpec[] = [], guards: LampSpec[] = [], masts: { at: THREE.Vector3; size: number }[] = [];
     const push = (kind: keyof typeof shapes, v: THREE.Vector3) => {
       const s = shapes[kind];
       s.p.push(v.x, v.y, v.z);
@@ -321,6 +324,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         if (!dashed) quad(along, -half, half);
         else for (let x = -half; x < half - 0.9; x += 2) quad(along, x, x + 1);
       }
+      // Guard lights: a yellow pair either side of the holding position, flashing in turn, facing the aircraft as it comes.
+      const guardAim = new THREE.Vector3(-te, 0, tn);
+      [1, -1].forEach((s, k) => {
+        const at = offset(h.at, ne * s * (half + 2.2) - te * 3, nn * s * (half + 2.2) - tn * 3, 1.0);
+        if (at) guards.push({ at, colour: GUARD, aim: guardAim, sharp: 2, floor: 0.15, gain: 2, pulse: [0.8, k * 0.625, 0.5] });
+      });
       // The board stands beside the taxiway, on the left, facing the aircraft as it comes.
       const post = offset(h.at, ne * (half + 5), nn * (half + 5), 0), toward = offset(h.at, ne * (half + 5) - te * 10, nn * (half + 5) - tn * 10, 0);
       if (!post || !toward) return void (failed = true);
@@ -398,8 +407,13 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const next: [number, number] = [push(kind, at.clone().sub(side).setY(at.y + lift)), push(kind, at.clone().add(side).setY(at.y + lift))];
           if (last) shapes[kind].i.push(last[0], last[1], next[0], next[0], last[1], next[1]);
           last = next;
-          if (kind === 'line' && !loose) centre.push(at.clone().setY(at.y + 0.2));
-          if (kind !== 'line' && !loose && i % 2 === 0) lamps.push(at.clone().add(side).setY(at.y + 0.3), at.clone().sub(side).setY(at.y + 0.3));
+          if (kind === 'line' && !loose) {
+            // In-pavement green lamps every 12 m or so, facing along the taxiway both ways.
+            const aim = along.clone().setY(0);
+            centre.push({ at: at.clone().setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
+            if (i > 0) centre.push({ at: at.clone().lerp(points[i - 1], 0.5).setY(at.y + 0.1), colour: TAXI_GREEN, aim, both: true, sharp: 6, floor: 0.07, gain: 0.85 });
+          }
+          if (kind !== 'line' && !loose && i % 2 === 0) for (const s of [1, -1]) lamps.push({ at: at.clone().addScaledVector(side, s).setY(at.y + 0.35), colour: TAXI_BLUE, gain: 0.55 });
         });
       };
       strip(loose ? 'loose' : 'paved', half, 0, true);
@@ -562,10 +576,11 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const s = shapes[kind];
       if (s.i.length) out.add(mesh(s.p, s.uv, s.i, materials[kind]));
     }
-    if (lamps.length) out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(lamps), lamp));
-    if (centre.length) out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(centre), centreLamp));
+    if (lamps.length) out.add(new THREE.Points(lampGeometry(lamps), lamp));
+    if (centre.length) out.add(new THREE.Points(lampGeometry(centre), centreLamp));
+    if (guards.length) out.add(new THREE.Points(lampGeometry(guards), guardLamp));
     if (masts.length) {
-      out.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(masts.map(({ at }) => at.clone().setY(at.y + 11))), sodium));
+      out.add(new THREE.Points(lampGeometry(masts.map(({ at }) => ({ at: at.clone().setY(at.y + 11), colour: SODIUM, gain: 1.5 }))), sodium));
       const pools = new THREE.InstancedMesh(poolShape, poolMaterial, masts.length);
       masts.forEach(({ at, size }, k) => pools.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).scale(new THREE.Vector3(size, 1, size))));
       pools.computeBoundingSphere();
@@ -671,7 +686,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     });
     // The ramps are floodlit after dark.
     if (brightness < 0.5) materials.apron.color.lerp(new THREE.Color(0.6, 0.52, 0.4).multiply(frosted(snow * 0.5)), 1 - brightness * 2);
-    lamp.visible = centreLamp.visible = sodium.visible = brightness < 0.6;
+    lamp.visible = centreLamp.visible = sodium.visible = guardLamp.visible = brightness < 0.6;
     // The light pools on the ramps cost fill, so the Low tier has the lamp heads only.
     poolMaterial.visible = brightness < 0.6 && !lite;
     poolMaterial.opacity = Math.min(1, (0.6 - brightness) / 0.3);

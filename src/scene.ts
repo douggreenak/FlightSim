@@ -13,7 +13,8 @@ import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { createAirfields, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
-import { asphalt, createAirports, lampRange, lampReach } from './terrain/airport';
+import { asphalt, createAirports, lampRange } from './terrain/airport';
+import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
 import { type Moon, earthShadowBand, murkBrightness, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
@@ -404,6 +405,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     fieldFai.update(p, towns);
     gates.update(p, towns);
     lampReach.value = lampRange((scene.fog as THREE.Fog).far);
+    lampClock.value = (performance.now() / 1000) % 3600;
+    lampScale.value = Math.min(2, Math.max(0.8, renderer.domElement.height / 900));
     streets.update(p, dark, (scene.fog as THREE.Fog).far, renderer.getPixelRatio());
     airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
@@ -419,6 +422,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     const falling = !!cloud?.falling && p.altFt < cloud.topFt, snowing = (envMap.userData.snow as number) >= 0.5;
     precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight);
+    lampRain.value += ((falling ? 1 : 0) - lampRain.value) * Math.min(1, motion.dt * 0.8);
     if (inside) {
       // What is on the windscreen, and the sun in it.
       const glass = windscreenWeather.update(motion.dt, {
