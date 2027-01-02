@@ -9,7 +9,7 @@ import { gpsReading } from './nav/gps';
 import { indicatedAltitude, windAt } from './sim/instruments';
 import { roughness, usualTempC } from './sim/air';
 import { createGpsBox } from './ui/gpsBox';
-import { centred, createLook, facing, focusOn, glide } from './ui/look';
+import { centred, createLook, facing, facingBoth, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { pickPaint, readLink } from './ui/link';
 import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, startGround, type CrashReport } from './sim/crash';
@@ -55,7 +55,7 @@ import { unreachable } from './terrain/source';
 import { stretches } from './nav/airways';
 import { wingFlex } from './motion';
 import { drawPanel, FLAT_WIDTH, PANEL_HEIGHT, SHARP } from './ui/panel';
-import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, EICAS_AT, createAltAlert, eicas, toggleEicas, cycleMinimums, drawPanel737, nd, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
+import { SCREEN_W, SCREEN_H, STANDBY_W, ND_SWITCHES, ND_SWITCH_X, ND_SWITCH_Y, ND_SWITCH_W, MINS_AT, EICAS_AT, createAltAlert, eicas, toggleEicas, cycleMinimums, drawPanel737, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, stepMinimums, toggleMinimums } from './ui/panel737';
 import { createTerrainOverlay } from './ui/terrainMap';
 import { allMessages, masterCaution } from './ui/engineDisplay';
 import { createSystems737, LAMPS } from './sim/systems737';
@@ -82,6 +82,8 @@ const cycleText = (iso: string) => {
   const [y, m, d] = iso.split('-');
   return `${d}${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][Number(m) - 1] ?? ''}${(y ?? '').slice(2)}`;
 };
+/** How many degrees top to bottom the view covers when it looks at the flight and navigation displays together (Q). */
+const DISPLAYS_VIEW_DEG = 34;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const json = async (path: string) => {
   const res = await fetch(import.meta.env.BASE_URL + path);
@@ -1086,6 +1088,9 @@ async function main() {
   if (link.wet !== null || link.ice !== null) scene.holdWetness(link.wet, link.ice ?? 0);
   if (link.bare) document.body.classList.add('bare');
   watchIdle(uiMode(link.ui));
+  let showDisplays = link.look === 'displays';
+  if (link.ndRange !== null) nd.range = Math.max(0, ND_RANGES.findIndex(r => r >= link.ndRange!) < 0 ? ND_RANGES.length - 1 : ND_RANGES.findIndex(r => r >= link.ndRange!));
+  nd.terr = link.terr;
   if (link.yaw !== null) look.yaw = (link.yaw * Math.PI) / 180;
   if (link.pitch !== null) look.pitch = (link.pitch * Math.PI) / 180;
   if (link.zoom !== null) look.distance = link.zoom;
@@ -1123,6 +1128,7 @@ async function main() {
     if (e.code === 'Escape' && !crashNotice.hidden) hideNotice();
     if (e.code === 'KeyT' && wreckInfo) showCrash = !showCrash;
     if (e.code === 'KeyV') nextView();
+    if (e.code === 'KeyQ' && aircraft.jet && view === 'cockpit') lookAtDisplays();
     if (e.code === 'KeyY') toggleReplay();
     if (e.code === 'KeyM') toggleMap();
     const obs = { Comma: [0, -1], Period: [0, 1], Semicolon: [1, -1], Quote: [1, 1] }[e.code];
@@ -1302,6 +1308,17 @@ async function main() {
       focusOn(look, name, facing(m.eye, at, m.down, 23.8 / scene.cockpitFov()));
     },
   }));
+  // The captain's flight display and the navigation display together, filling the view (the Q key, or link look=displays):
+  // at the usual wide lens their figures are only a few pixels tall. Pressed again, it goes back.
+  const displaysPose = () => {
+    const m = scene.cockpit(), a = m.displays[0]?.at, b = m.displays[1]?.at;
+    if (!a || !b) return null;
+    return facingBoth(m.eye, a, b, m.down, DISPLAYS_VIEW_DEG / scene.cockpitFov());
+  };
+  const lookAtDisplays = () => {
+    const pose = displaysPose();
+    if (pose) focusOn(look, 'Flight displays', pose);
+  };
   // The control display units: a screen to look closely at, and the keys of the keypad.
   const cduDials = (): Dial[] => scene.cockpit().cdus.flatMap((unit, i) => [{
     at: unit.screen, radius: 0.045,
@@ -1430,6 +1447,10 @@ async function main() {
     scene.setDrawing(!(loadScreen.covering() && covered && warmth !== 'built'));
     const gap = now - last, dt = Math.min(0.1, gap / 1000);
     last = now;
+    if (showDisplays && !loading && view === 'cockpit' && aircraft.jet) {
+      const pose = displaysPose();
+      if (pose) { Object.assign(look, pose); showDisplays = false; }
+    }
     glide(look, dt);
     // Frames drawn each second, to judge whether a computer needs lower graphics.
     frames++;

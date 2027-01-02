@@ -45,6 +45,8 @@ export interface TerrainGrid {
   complete: boolean;
   /** Share of the cells that have a height, 0 to 1. */
   known: number;
+  /** The summits in view, highest first (few, well apart): named on the display with their height. */
+  peaks?: { lat: number; lon: number; ft: number }[];
 }
 
 /** The screen the grid is laid over: a half disc, its centre `cy` from the top, heading up. */
@@ -72,6 +74,8 @@ export function sampleGrid(own: LatLon, headingTrue: number, rangeNm: number, sa
   const pixelM = (156543 * cosLat) / 2 ** z, spread = (rangeNm * 1852 * cell) / radius > pixelM * 2.5;
   const offsets: [number, number][] = spread ? [[0, 0], [-cell / 2, 0], [cell / 2, 0], [0, -cell / 2], [0, cell / 2]] : [[0, 0]];
   let n = 0, missing = 0;
+  // The height of each cell by its place in the lattice, for finding the summits afterwards.
+  const lattice = new Float32Array(cols * rows).fill(NaN), cellOf = new Int32Array(cols * rows).fill(-1);
   for (let j = 0; j < rows; j++) {
     const y = -radius + j * cell;
     for (let i = 0; i < cols; i++) {
@@ -88,10 +92,54 @@ export function sampleGrid(own: LatLon, headingTrue: number, rangeNm: number, sa
       lat[n] = centre.lat; lon[n] = centre.lon;
       ft[n] = unknown ? NaN : best * FT;
       if (unknown) missing++;
+      lattice[j * cols + i] = ft[n]; cellOf[j * cols + i] = n;
       n++;
     }
   }
-  return { lat, lon, ft, count: n, complete: missing === 0, known: n ? 1 - missing / n : 0 };
+  return { lat, lon, ft, count: n, complete: missing === 0, known: n ? 1 - missing / n : 0, peaks: summits(lattice, cellOf, cols, rows, cell, lat, lon) };
+}
+
+/**
+ * The summits of a lattice of heights: a cell no lower than any within 24 screen pixels, standing at least 800 ft above the
+ * lowest ground 48 pixels off in each of eight directions (so a flat plateau or a slope is not a summit), at least 1000 ft
+ * high. The highest come first, no two within 50 pixels, at most four.
+ */
+export function summits(lattice: Float32Array, cellOf: Int32Array, cols: number, rows: number, cell: number, lat: Float64Array, lon: Float64Array) {
+  const near = Math.max(1, Math.round(24 / cell)), far = Math.max(near + 1, Math.round(48 / cell));
+  const found: { i: number; j: number; ft: number }[] = [];
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= cols || j >= rows ? NaN : lattice[j * cols + i]);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const ft = lattice[j * cols + i];
+      if (!(ft > 1000)) continue;
+      let top = true;
+      for (let dj = -near; dj <= near && top; dj++) for (let di = -near; di <= near; di++) {
+        const other = at(i + di, j + dj);
+        // Ties go to the cell first in reading order, so that a flat top has one summit.
+        if (other > ft || (other === ft && (dj < 0 || (dj === 0 && di < 0)))) { top = false; break; }
+      }
+      if (!top) continue;
+      let low = Infinity;
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4, v = at(i + Math.round(Math.cos(a) * far), j + Math.round(Math.sin(a) * far));
+        if (v === v && v < low) low = v;
+      }
+      // Off the edge of the lattice on every side: only a tall summit counts. Otherwise it must stand clear of the ground round it.
+      if (low === Infinity ? ft < 3000 : ft - low < 800) continue;
+      found.push({ i, j, ft });
+    }
+  }
+  found.sort((a, b) => b.ft - a.ft);
+  const kept: typeof found = [];
+  for (const f of found) {
+    if (kept.length >= 4) break;
+    if (kept.some(k => Math.hypot((k.i - f.i) * cell, (k.j - f.j) * cell) < 50)) continue;
+    kept.push(f);
+  }
+  return kept.flatMap(({ i, j, ft }) => {
+    const n = cellOf[j * cols + i];
+    return n < 0 ? [] : [{ lat: lat[n], lon: lon[n], ft }];
+  });
 }
 
 /** The highest ground of a grid, in feet, ignoring cells that are still unknown. */

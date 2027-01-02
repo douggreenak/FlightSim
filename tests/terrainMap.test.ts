@@ -65,6 +65,36 @@ describe('the terrain grid', () => {
   });
 });
 
+describe('summits', () => {
+  const own = { lat: 64.8, lon: -147.8 };
+  // Two cones 20 and 35 NM ahead (3000 m and 2000 m) on a plain at 300 m, and a broad plateau to the west at 1800 m.
+  const cone = (p: { lat: number; lon: number }, nm: number, top: number) => Math.max(0, top - Math.hypot(p.lat - (own.lat + nm / 60), (p.lon - own.lon) * Math.cos((own.lat * Math.PI) / 180)) * 60 * 160);
+  const land = (p: { lat: number; lon: number }) => Math.max(300, cone(p, 20, 3000), cone(p, 35, 2000));
+
+  it('finds each cone once, the highest first, and names nothing on the plain', () => {
+    const grid = sampleGrid(own, 0, 40, land);
+    const peaks = grid.peaks ?? [];
+    expect(peaks.length).toBe(2);
+    expect(peaks[0].ft).toBeGreaterThan(peaks[1].ft);
+    expect(peaks[0].ft).toBeGreaterThan(2500 * 3.28084);
+    expect(Math.abs(peaks[0].lat - (own.lat + 20 / 60))).toBeLessThan(2 / 60);
+    expect(Math.abs(peaks[1].lat - (own.lat + 35 / 60))).toBeLessThan(2 / 60);
+  });
+
+  it('does not take a flat table-land or a gentle slope for a summit, and gives a flat top one summit', () => {
+    expect(sampleGrid(own, 0, 40, () => 2500).peaks).toEqual([]);
+    expect(sampleGrid(own, 0, 40, p => 500 + (p.lat - own.lat) * 60 * 20).peaks).toEqual([]);
+    const mesa = (p: { lat: number; lon: number }) => (Math.hypot(p.lat - (own.lat + 20 / 60), p.lon - own.lon) < 3 / 60 ? 2500 : 300);
+    expect(sampleGrid(own, 0, 40, mesa).peaks?.length).toBe(1);
+  });
+
+  it('keeps at most four, and none where the heights are unknown', () => {
+    const many = (p: { lat: number; lon: number }) => 300 + 1500 * Math.max(0, Math.cos((p.lat - own.lat) * 60 * 0.9) * Math.cos((p.lon - own.lon) * 60 * 0.9));
+    expect((sampleGrid(own, 0, 40, many).peaks ?? []).length).toBeLessThanOrEqual(4);
+    expect(sampleGrid(own, 0, 40, () => null).peaks).toEqual([]);
+  });
+});
+
 describe('the terrain overlay', () => {
   it('reuses its grid, and makes another for a new range or a big turn', () => {
     let calls = 0;

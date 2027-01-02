@@ -80,6 +80,8 @@ export function readLink(search: string) {
     allRadios: q.get('radios') === 'all',
     /** How the controls show: ui=show keeps them up, ui=idle fades them as after a few quiet seconds, ui=hide removes them (bare=1 too). Otherwise they fade by themselves. */
     ui: q.get('ui'),
+    /** The 737's flight and navigation displays filling the view: look=displays. The navigation display's range in nautical miles: ndrange=80. Its terrain switch off: terr=0 */
+    look: q.get('look'), ndRange: num('ndrange'), terr: q.get('terr') !== '0',
     yaw: num('yaw'), pitch: num('pitch'), quality: q.get('quality'), paint: q.get('paint'),
     /** For close looks outside: how far off the camera is (1 is usual), how long its lens is (under 1 is longer), and the part aimed at, aim=right,up,aft in metres. */
     zoom: num('zoom'), lens: num('lens'),

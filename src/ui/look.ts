@@ -28,6 +28,11 @@ export function facing(eye: [number, number, number], at: [number, number, numbe
   return { yaw: -Math.atan2(dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) + down, lens };
 }
 
+/** The glance that puts the middle of two points of the cockpit (two displays side by side) in the middle of the view. */
+export function facingBoth(eye: [number, number, number], a: [number, number, number], b: [number, number, number], down: number, lens: number): Pose {
+  return facing(eye, [0, 1, 2].map(k => (a[k] + b[k]) / 2) as [number, number, number], down, lens);
+}
+
 /** Looks at a display, or, if it is already the one in view, goes back to how things were. */
 export function focusOn(look: Look, key: string, pose: Pose) {
   if (look.focus === key && look.back) {

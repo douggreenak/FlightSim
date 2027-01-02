@@ -207,10 +207,10 @@ function modes(g: G, d: Panel737Data) {
   g.fillStyle = '#14161a'; g.fillRect(96, 4, 252, 22);
   line(g, 180, 4, 180, 26, GREY); line(g, 264, 4, 264, 26, GREY);
   const fma = flightModes(d);
-  text(g, fma.at, 138, 15, 13, GREEN);
-  text(g, fma.roll, 222, 15, 13, GREEN);
-  text(g, fma.pitch, 306, 15, 13, GREEN);
-  if (fma.ap) text(g, fma.ap, 222, 38, 14, GREEN);
+  text(g, fma.at, 138, 15, 15, GREEN);
+  text(g, fma.roll, 222, 15, 15, GREEN);
+  text(g, fma.pitch, 306, 15, 15, GREEN);
+  if (fma.ap) text(g, fma.ap, 222, 38, 16, GREEN);
 }
 
 const ADI = { x: 222, y: 148, w: 92, h: 90 };
@@ -229,7 +229,7 @@ function attitude(g: G, d: Panel737Data) {
     if (!p || Math.abs(p - s.pitch) > 19) continue;
     const major = p % 10 === 0, half = major ? 32 : p % 5 === 0 ? 17 : 8;
     line(g, -half, -p * ppd, half, -p * ppd, INK, 1.2);
-    if (major) for (const side of [-1, 1]) text(g, String(Math.abs(p)), side * (half + 11), -p * ppd, 11);
+    if (major) for (const side of [-1, 1]) text(g, String(Math.abs(p)), side * (half + 12), -p * ppd, 13);
   }
   g.restore();
 
@@ -280,7 +280,7 @@ function tapes(g: G, d: Panel737Data) {
     if (v < 40) continue;
     const y = mid - (v - ias) * 2;
     line(g, 100, y, 110, y);
-    if (v % 20 === 0) text(g, String(v), 82, y, 15);
+    if (v % 20 === 0) text(g, String(v), 82, y, 18);
   }
   // Stall warning and maximum speed barber poles, from the weight, the bank, the flaps and the height.
   // The red stops at the stick shaker, a little above the stall; amber marks the speed to keep for manoeuvring.
@@ -305,7 +305,7 @@ function tapes(g: G, d: Panel737Data) {
   for (const [at, name] of marks) {
     const y = mid - (at - ias) * 2;
     line(g, 104, y, 112, y, GREEN, 2);
-    text(g, name, 114, y, 11, GREEN, 'left');
+    text(g, name, 114, y, 13, GREEN, 'left');
   }
   // Where the speed will be ten seconds from now.
   const now = performance.now(), dt = (now - trend.at) / 1000;
@@ -329,13 +329,13 @@ function tapes(g: G, d: Panel737Data) {
   roll(g, ias, 1, 85, mid, 1, 19);
   if (d.spdBug !== null) text(g, String(Math.round(d.spdBug)), 84, top - 11, 17, MAGENTA);
   // Ground speed belongs to the navigation display beside this one.
-  if (s.mach > 0.4) text(g, `.${Math.round(s.mach * 1000)}`, 82, bottom + 13, 14);
+  if (s.mach > 0.4) text(g, `.${Math.round(s.mach * 1000)}`, 82, bottom + 13, 16);
 
   tape(334, 64);
   for (let v = Math.floor(d.altFt / 100 - 6) * 100; v <= d.altFt + 600; v += 100) {
     const y = mid - (v - d.altFt) * 0.2;
     line(g, 334, y, 342, y);
-    if (v % 200 === 0) text(g, String(v), 372, y, 13);
+    if (v % 200 === 0) text(g, String(v), 372, y, 16);
   }
   // The ground comes up from the bottom of the tape.
   if (s.aglFt < 700) {
@@ -359,7 +359,7 @@ function tapes(g: G, d: Panel737Data) {
   text(g, String(Math.floor((alt % 1000) / 100)), 378, mid, 15);
   roll(g, alt, 20, 393, mid, 2, 14);
   if (d.altBug !== null) text(g, String(Math.round(d.altBug)), 366, top - 11, 17, MAGENTA);
-  text(g, d.setting === 29.92 ? 'STD' : `${d.setting.toFixed(2)} IN`, 366, bottom + 13, 14, GREEN);
+  text(g, d.setting === 29.92 ? 'STD' : `${d.setting.toFixed(2)} IN`, 366, bottom + 13, 16, GREEN);
 
   // Vertical speed, to the right.
   shape(g, [[412, 66], [428, 66], [440, 108], [440, 188], [428, 230], [412, 230]], '#2c2f34');
@@ -369,12 +369,12 @@ function tapes(g: G, d: Panel737Data) {
   };
   for (const v of [-6, -2, -1, 0, 1, 2, 6]) {
     line(g, 414, rise(v * 1000), 420, rise(v * 1000));
-    if (v) text(g, String(Math.abs(v)), 425, rise(v * 1000), 9);
+    if (v) text(g, String(Math.abs(v)), 425, rise(v * 1000), 11);
   }
   g.save(); g.beginPath(); g.rect(412, 66, 28, 164); g.clip();
   line(g, 470, mid, 416, rise(s.vsFpm), INK, 2);
   g.restore();
-  if (Math.abs(s.vsFpm) > 400) text(g, String(Math.round(Math.abs(s.vsFpm) / 50) * 50), 426, s.vsFpm > 0 ? 56 : 240, 12);
+  if (Math.abs(s.vsFpm) > 400) text(g, String(Math.round(Math.abs(s.vsFpm) / 50) * 50), 426, s.vsFpm > 0 ? 56 : 240, 14);
 }
 
 /** The arc of the compass along the bottom of the flight display. */
@@ -386,7 +386,7 @@ function headingArc(g: G, d: Panel737Data) {
   for (let a = 0; a < 360; a += 5) {
     g.save(); g.rotate(angleDiff(a, d.headingMag) * RAD);
     line(g, 0, -r, 0, -r + (a % 10 ? 5 : 9));
-    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 19, 13);
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 20, 16);
     g.restore();
   }
   if (d.bug !== null) {
@@ -404,8 +404,8 @@ function headingArc(g: G, d: Panel737Data) {
   g.restore();
   shape(g, [[cx, cy - r], [cx - 7, cy - r - 11], [cx + 7, cy - r - 11]], null, INK);
   // Beside the rose, clear of its figures.
-  text(g, `${three(d.headingMag)}H`, cx - 134, 332, 14, GREEN);
-  text(g, 'MAG', cx + 134, 332, 12, GREEN);
+  text(g, `${three(d.headingMag)}H`, cx - 134, 332, 17, GREEN);
+  text(g, 'MAG', cx + 134, 332, 14, GREEN);
 }
 
 export function drawPfd(g: G, d: Panel737Data) {
@@ -421,13 +421,13 @@ export function drawPfd(g: G, d: Panel737Data) {
   }
   // The decision height set on the radio altimeter, and its alert on reaching it.
   if (d.minimums != null) {
-    text(g, 'RADIO', MINS_AT.x, MINS_AT.y - 8, 11, CYAN);
-    text(g, String(d.minimums), MINS_AT.x, MINS_AT.y + 9, 16, GREEN);
+    text(g, 'RADIO', MINS_AT.x, MINS_AT.y - 8, 13, CYAN);
+    text(g, String(d.minimums), MINS_AT.x, MINS_AT.y + 9, 19, GREEN);
     if (low && ra > 1) {
       g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(ADI.x - 40, ADI.y + ADI.h - 44, 80, 19);
       text(g, 'MINIMUMS', ADI.x, ADI.y + ADI.h - 34, 14, AMBER);
     }
-  } else text(g, 'MINS', MINS_AT.x, MINS_AT.y, 11, GREY);
+  } else text(g, 'MINS', MINS_AT.x, MINS_AT.y, 13, GREY);
   if (reading.flag === 'LOC') {
     // Localizer below the attitude display, glide slope to its right.
     for (const k of [-2, -1, 1, 2]) { g.strokeStyle = INK; g.lineWidth = 1.2; g.beginPath(); g.arc(ADI.x + k * 28, 249, 3.5, 0, 7); g.stroke(); }
@@ -440,8 +440,8 @@ export function drawPfd(g: G, d: Panel737Data) {
       line(g, 316, ADI.y, 330, ADI.y);
       shape(g, [[323, y - 8], [328, y], [323, y + 8], [318, y]], MAGENTA);
     }
-    text(g, `${d.nav[0].id}/${three(d.nav[0].obs)}°`, 118, 40, 12, INK, 'left');
-      if (d.nav[0].dme != null) text(g, `DME ${d.nav[0].dme.toFixed(1)}`, 118, 54, 12, INK, 'left');
+    text(g, `${d.nav[0].id}/${three(d.nav[0].obs)}°`, 118, 40, 14, INK, 'left');
+      if (d.nav[0].dme != null) text(g, `DME ${d.nav[0].dme.toFixed(1)}`, 118, 56, 14, INK, 'left');
   }
   if (d.marker) {
     // Named above the attitude display's right shoulder, flashing with the tone.
@@ -458,11 +458,11 @@ function windBox(g: G, d: Panel737Data, x: number, y: number) {
   const wind = d.map?.wind;
   if (!d.map) return;
   if (!wind || wind[1] < 1) {
-    text(g, wind ? 'WIND CALM' : 'WIND ---', x, y, 13, INK, 'left');
+    text(g, wind ? 'WIND CALM' : 'WIND ---', x, y, 15, INK, 'left');
     return;
   }
   const from = wrap360(wind[0] - d.map.variation);
-  text(g, `${three(from)}°/${Math.round(wind[1])}`, x, y, 14, INK, 'left');
+  text(g, `${three(from)}°/${Math.round(wind[1])}`, x, y, 16, INK, 'left');
   // Points the way the air is going, relative to the nose.
   g.save(); g.translate(x + 14, y + 26); g.rotate(angleDiff(wind[0] + 180, d.s.headingTrue) * RAD);
   line(g, 0, 13, 0, -12, INK, 2);
@@ -491,21 +491,21 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   const shown: [number, number][] = [];
   /** Writes a name beside a symbol, unless another name is already there. */
   const name = (word: string, x: number, y: number, colour: string) => {
-    if (shown.some(([u, v]) => Math.abs(u - x) < 30 && Math.abs(v - y) < 12)) return;
+    if (shown.some(([u, v]) => Math.abs(u - x) < 34 && Math.abs(v - y) < 14)) return;
     shown.push([x, y]);
-    text(g, word, x + 8, y - 8, 12, colour, 'left');
+    text(g, word, x + 8, y - 8, 14, colour, 'left');
   };
   g.save(); g.translate(cx, cy);
   g.beginPath(); g.arc(0, 0, r, Math.PI, 0); g.lineTo(r, 60); g.lineTo(-r, 60); g.closePath(); g.clip();
 
   // The ground, as dots coloured by how it stands against the aircraft's altitude.
-  if (nd.terr && m.terrain) drawTerrain(g, d, m.terrain, at, scale);
+  if (nd.terr && m.terrain) { drawRelief(g, d, m.terrain, at, scale); drawTerrain(g, d, m.terrain, at, scale); drawPeaks(g, d, m.terrain, at, scale, r); }
 
   // Half range, as a dashed ring.
   g.setLineDash([3, 7]); g.strokeStyle = '#8a8d92'; g.lineWidth = 1.2;
   g.beginPath(); g.arc(0, 0, r / 2, Math.PI, 0); g.stroke(); g.setLineDash([]);
-  text(g, String(range / 2), -r / 2 - 14, -4, 11, '#8a8d92');
-  text(g, String(range / 2), r / 2 + 14, -4, 11, '#8a8d92');
+  text(g, String(range / 2), -r / 2 - 14, -4, 13, '#a0a4aa');
+  text(g, String(range / 2), r / 2 + 14, -4, 13, '#a0a4aa');
 
   // The course set on the first receiver, through its station.
   if (m.course) {
@@ -595,8 +595,8 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
     if (Math.abs(off) > 38) continue;
     g.save(); g.rotate(off * RAD);
     line(g, 0, -r, 0, -r + (a % 10 ? 5 : 10));
-    if (a % 10 === 0 && a % 30) text(g, String(a / 10), 0, -r + 19, 12);
-    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 20, 15);
+    if (a % 10 === 0 && a % 30) text(g, String(a / 10), 0, -r + 19, 14);
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 21, 18);
     g.restore();
   }
   if (d.bug !== null && Math.abs(angleDiff(d.bug, d.headingMag)) < 40) {
@@ -612,33 +612,33 @@ function drawMap(g: G, d: Panel737Data, m: NdMap) {
   text(g, three(d.headingMag), cx, 28, 19);
   text(g, 'HDG', cx - 48, 28, 13, GREEN);
   text(g, 'MAG', cx + 48, 28, 13, GREEN);
-  text(g, `GS ${Math.round(s.groundKts)}`, 8, 14, 14, INK, 'left');
+  text(g, `GS ${Math.round(s.groundKts)}`, 8, 14, 16, INK, 'left');
   windBox(g, d, 8, 34);
-  text(g, 'MAP', 8, 90, 14, GREEN, 'left');
-  text(g, `${range} NM`, 8, 106, 13, CYAN, 'left');
+  text(g, 'MAP', 8, 90, 15, GREEN, 'left');
+  text(g, `${range} NM`, 8, 107, 15, CYAN, 'left');
   if (nd.terr) {
     const ok = !!m.terrain && m.terrain.known > 0.5;
-    text(g, 'TERR', 8, 124, 13, ok ? GREEN : AMBER, 'left');
-    text(g, ok ? String(Math.round(peak(m.terrain!) / 100) * 100) : 'NO DATA', 8, 140, 12, ok ? CYAN : AMBER, 'left');
+    text(g, 'TERR', 8, 125, 15, ok ? GREEN : AMBER, 'left');
+    text(g, ok ? String(Math.round(peak(m.terrain!) / 100) * 100) : 'NO DATA', 8, 142, 14, ok ? CYAN : AMBER, 'left');
   }
   if (m.leg) {
-    text(g, m.leg.to, 440, 108, 14, MAGENTA, 'right');
-    text(g, `${m.leg.nm.toFixed(1)} NM`, 440, 124, 13, MAGENTA, 'right');
-    if (s.groundKts > 40) text(g, `${Math.round((m.leg.nm / s.groundKts) * 60)} MIN`, 440, 140, 13, MAGENTA, 'right');
+    text(g, m.leg.to, 440, 108, 16, MAGENTA, 'right');
+    text(g, `${m.leg.nm.toFixed(1)} NM`, 440, 125, 15, MAGENTA, 'right');
+    if (s.groundKts > 40) text(g, `${Math.round((m.leg.nm / s.groundKts) * 60)} MIN`, 440, 142, 15, MAGENTA, 'right');
   }
   // The display switches along the foot of the glass.
   g.fillStyle = 'rgba(5,6,7,0.75)'; g.fillRect(Math.min(...ND_SWITCH_X) - 32, ND_SWITCH_Y - 10, Math.max(...ND_SWITCH_X) - Math.min(...ND_SWITCH_X) + 62, 20);
   for (const [i, [key, label]] of ND_SWITCHES.entries()) {
     const x = ND_SWITCH_X[i], on = nd[key];
     g.strokeStyle = on ? GREEN : GREY; g.lineWidth = 1.2; g.strokeRect(x - ND_SWITCH_W / 2, ND_SWITCH_Y - 8, ND_SWITCH_W - 4, 16);
-    text(g, label, x - 2, ND_SWITCH_Y, 11, on ? GREEN : '#80848a');
+    text(g, label, x - 2, ND_SWITCH_Y, 12, on ? GREEN : '#9a9ea4');
   }
   const course = one.reading.flag === 'LOC' ? 'ILS' : 'VOR 1';
-  text(g, course, 440, 14, 14, GREEN, 'right');
-  text(g, one.id, 440, 32, 14, INK, 'right');
-  text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');
-  text(g, one.reading.flag, 440, 68, 14, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
-  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 14, INK, 'right');
+  text(g, course, 440, 14, 16, GREEN, 'right');
+  text(g, one.id, 440, 32, 16, INK, 'right');
+  text(g, `CRS ${three(one.obs)}`, 440, 50, 16, INK, 'right');
+  text(g, one.reading.flag, 440, 68, 16, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
+  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 16, INK, 'right');
   text(g, 'VOR 1', 8, 312, 14, GREEN, 'left');
   text(g, one.id || '-----', 8, 329, 14, GREEN, 'left');
   text(g, 'VOR 2', 440, 312, 14, CYAN, 'right');
@@ -698,6 +698,44 @@ export function drawTerrain(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: La
   g.restore();
 }
 
+/**
+ * The ground more than 2000 ft below the aircraft, which the proximity colours leave out: a very faint stipple, every other cell,
+ * darker for the valleys and paler for the high country, so that the ridges of a range can be seen from well above them.
+ * It never uses the warning colours, and the route and the track are drawn over it.
+ */
+export function drawRelief(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number) {
+  const gear = d.s.gearPos > 0.5, altFt = d.s.altFt, here = { lat: 0, lon: 0 };
+  const tones = ['#2a5a44', '#3f7a52', '#6f9a6a', '#a8b890'], lists: number[][] = [[], [], [], []];
+  for (let i = 0; i < grid.count; i += 1) {
+    const ft = grid.ft[i];
+    if (ft !== ft || i & 1 || terrainClass(ft, altFt, gear) || !(ft > 1)) continue;
+    here.lat = grid.lat[i]; here.lon = grid.lon[i];
+    const [x, y] = at(here, scale);
+    lists[ft < 1500 ? 0 : ft < 3500 ? 1 : ft < 6000 ? 2 : 3].push(x, y);
+  }
+  g.save();
+  g.globalAlpha = 0.5;
+  lists.forEach((list, tone) => {
+    g.fillStyle = tones[tone];
+    for (let k = 0; k < list.length; k += 2) g.fillRect(list[k] - 0.9, list[k + 1] - 0.9, 1.8, 1.8);
+  });
+  g.restore();
+}
+
+/** The summits found in the grid, each a small triangle with its height in feet, coloured by how it stands against the aircraft. */
+export function drawPeaks(g: G, d: Panel737Data, grid: TerrainGrid, at: (p: LatLon, scale: number) => [number, number], scale: number, radius: number) {
+  const gear = d.s.gearPos > 0.5;
+  for (const p of grid.peaks ?? []) {
+    const [x, y] = at(p, scale);
+    if (Math.hypot(x, y) > radius - 16 || y > 0) continue;
+    const cls = terrainClass(p.ft, d.s.altFt, gear);
+    const colour = cls === 4 ? RED : cls === 3 ? AMBER : cls ? '#7fe890' : '#9fdcea';
+    g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(x - 17, y + 2, 34, 15);
+    shape(g, [[x, y - 6], [x + 5, y + 2], [x - 5, y + 2]], colour, '#000000', 1);
+    text(g, String(Math.round(p.ft / 100) * 100), x, y + 10, 12, colour);
+  }
+}
+
 /** The centred VOR mode: the full rose with the course through it. */
 function drawRose(g: G, d: Panel737Data) {
   const [one, two] = d.nav, cx = 224, cy = 190, r = 132;
@@ -705,7 +743,7 @@ function drawRose(g: G, d: Panel737Data) {
   for (let a = 0; a < 360; a += 5) {
     g.save(); g.rotate(angleDiff(a, d.headingMag) * RAD);
     line(g, 0, -r, 0, -r + (a % 10 ? 5 : 10));
-    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 20, 15);
+    if (a % 30 === 0) text(g, String(a / 10), 0, -r + 21, 18);
     g.restore();
   }
   for (let a = 45; a < 360; a += 45) {
@@ -747,16 +785,16 @@ function drawRose(g: G, d: Panel737Data) {
   text(g, three(d.headingMag), cx, 28, 19);
   text(g, 'HDG', cx - 48, 28, 13, GREEN);
   text(g, 'MAG', cx + 48, 28, 13, GREEN);
-  text(g, `GS ${Math.round(d.s.groundKts)}`, 8, 14, 14, INK, 'left');
+  text(g, `GS ${Math.round(d.s.groundKts)}`, 8, 14, 16, INK, 'left');
   windBox(g, d, 8, 34);
   if (d.map) { text(g, 'VOR', 8, 90, 14, GREEN, 'left'); }
 
   const course = one.reading.flag === 'LOC' ? (one.reading.back ? 'LOC BC' : 'ILS') : 'VOR 1';
-  text(g, course, 440, 14, 14, GREEN, 'right');
-  text(g, one.id, 440, 32, 14, INK, 'right');
-  text(g, `CRS ${three(one.obs)}`, 440, 50, 14, INK, 'right');
-  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 14, INK, 'right');
-  text(g, one.reading.flag, 440, 68, 14, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
+  text(g, course, 440, 14, 16, GREEN, 'right');
+  text(g, one.id, 440, 32, 16, INK, 'right');
+  text(g, `CRS ${three(one.obs)}`, 440, 50, 16, INK, 'right');
+  if (one.dme != null) text(g, `DME ${one.dme.toFixed(1)}`, 440, 86, 16, INK, 'right');
+  text(g, one.reading.flag, 440, 68, 16, one.reading.flag === 'OFF' ? AMBER : GREEN, 'right');
   const station = (x: number, align: CanvasTextAlign, colour: string, name: string, n: typeof one) => {
     text(g, name, x, 312, 14, colour, align);
     text(g, n.id || '-----', x, 329, 14, colour, align);

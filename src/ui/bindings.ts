@@ -37,6 +37,7 @@ export const BINDINGS: Binding[] = [
   { group: 'Aircraft', keys: ['9', '0'], text: 'Mixture leaner / richer', only: 'piston', codes: ['Digit9', 'Digit0'] },
   { group: 'Aircraft', keys: ['Enter'], text: 'Restart, after a crash', codes: ['Enter'] },
   { group: 'Camera', keys: ['V'], text: 'Change view: cockpit, panel, outside, fly-by', codes: ['KeyV'] },
+  { group: 'Camera', keys: ['Q'], text: 'Look at the flight and navigation displays, and back', only: 'jet', codes: ['KeyQ'] },
   { group: 'Camera', keys: ['Drag'], text: 'Look around' },
   { group: 'Camera', keys: ['Wheel'], text: 'Zoom' },
   { group: 'Camera', keys: ['C', 'Double-click'], text: 'Look straight ahead', codes: ['KeyC'] },

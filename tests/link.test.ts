@@ -7,6 +7,10 @@ describe('links to a place', () => {
     expect(l.start).toEqual({ lat: 64.8, lon: -147.8, headingTrue: 90, groundElevFt: 439, altFt: 2000 });
     expect(l).toMatchObject({ month: 1, hour: null, view: 'outside', paused: true });
   });
+  it('reads the 737 display options: look=displays, the navigation display range, the terrain switch', () => {
+    expect(readLink('?look=displays&ndrange=80&terr=0')).toMatchObject({ look: 'displays', ndRange: 80, terr: false });
+    expect(readLink('')).toMatchObject({ look: null, ndRange: null, terr: true });
+  });
   it('reads a field of view', () => {
     expect(readLink('?fov=75').fov).toBe(75);
     expect(readLink('').fov).toBeNull();

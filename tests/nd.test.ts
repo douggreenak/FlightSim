@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawTerrain, terrainAlertNm, atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
+import { drawPeaks, drawRelief, drawTerrain, terrainAlertNm, atMinimums, createAltAlert, cycleMinimums, chartPoint, flightModes, nd, ND_RANGES, ndRange, ndStep, ndSwitch, pfd, radioAltitude, stepMinimums, toggleMinimums } from '../src/ui/panel737';
 import { trackOf } from '../src/sim/instruments';
 import type { VorReading } from '../src/nav/vor';
 
@@ -210,5 +210,45 @@ describe('terrain overlay (TERR)', () => {
     const { g, dots } = recorder();
     drawTerrain(g, data(10000), grid([0, 5000, NaN]), at, 1);
     expect(dots).toEqual({});
+  });
+});
+
+describe('terrain relief and summits', () => {
+  const recorder = () => {
+    const dots: Record<string, number> = {}, words: string[] = [];
+    let colour = '';
+    const g = {
+      save() {}, restore() {}, globalAlpha: 1, set fillStyle(c: string) { colour = c; }, get fillStyle() { return colour; }, fillRect() { dots[colour] = (dots[colour] ?? 0) + 1; },
+      fillText(t: string) { words.push(`${t}:${colour}`); }, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}, set strokeStyle(_c: string) {}, set lineWidth(_w: number) {}, set font(_f: string) {}, set textAlign(_a: string) {}, set textBaseline(_b: string) {},
+    };
+    return { g: g as unknown as CanvasRenderingContext2D, dots, words };
+  };
+  const data = (altFt: number) => ({ s: { altFt, gearPos: 0, groundKts: 250 } }) as unknown as Parameters<typeof drawTerrain>[1];
+  const at = () => [0, 0] as [number, number];
+  const grid = (heights: number[], peaks?: { lat: number; lon: number; ft: number }[]) => ({
+    lat: Float64Array.from(heights.map((_, i) => 64 + i * 0.01)), lon: new Float64Array(heights.length).fill(-147),
+    ft: Float32Array.from(heights), count: heights.length, complete: true, known: 1, peaks,
+  });
+
+  it('marks ground more than 2000 ft below the aircraft with faint dots, every other cell, and nothing else', () => {
+    const { g, dots } = recorder();
+    // 13000 ft up: 5000 and 7100 are far below (every other cell); 12000 is in the warning colours; 0 is sea; NaN is unknown.
+    drawRelief(g, data(13000), grid([5000, 5000, 7100, 7100, 12000, 0, NaN, 2000]), at, 1);
+    expect(Object.values(dots).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(dots['#3f7a52'] ?? dots['#6f9a6a']).toBeGreaterThan(0);
+  });
+
+  it('never uses a warning colour for the relief', () => {
+    const { g, dots } = recorder();
+    drawRelief(g, data(13000), grid(Array(40).fill(4000)), at, 1);
+    for (const c of Object.keys(dots)) expect(['#ff3b2f', '#ffd21a']).not.toContain(c);
+  });
+
+  it('names a summit with its height to the nearest hundred, red when it is well above the aircraft, and skips those off the glass', () => {
+    const { g, words } = recorder();
+    const peaks = [{ lat: 64, lon: -147, ft: 16040 }, { lat: 64.01, lon: -147, ft: 7100 }];
+    let n = 0;
+    drawPeaks(g, data(13000), grid([0, 0], peaks), () => (n++ ? [0, -500] : [10, -100]) as [number, number], 1, 212);
+    expect(words).toEqual(['16000:#ff2a1a']);
   });
 });

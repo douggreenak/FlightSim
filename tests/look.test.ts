@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centred, facing, focusOn, glide, release, zoomed, type Look } from '../src/ui/look';
+import { centred, facing, facingBoth, focusOn, glide, release, zoomed, type Look } from '../src/ui/look';
 
 describe('zoom', () => {
   it('moves the chase camera outside and narrows the eye inside, within limits', () => {
@@ -25,6 +25,20 @@ describe('looking closely at a display', () => {
     expect(facing([0, 0, 0], [0, -1, -1], 0, 1).pitch).toBeCloseTo(-Math.PI / 4);
     // The eye already looks down by `down`, which is added back to the glance.
     expect(facing([0, 0, 0], [0, -1, -1], 0.2, 1).pitch).toBeCloseTo(-Math.PI / 4 + 0.2);
+  });
+
+  it('faces the middle of two displays side by side, and a second press goes back', () => {
+    const pair = facingBoth([0, 0, 0], [-1, 0, -2], [1, 0, -2], 0, 0.5);
+    expect(pair.yaw).toBeCloseTo(0);
+    expect(pair.lens).toBe(0.5);
+    const left = facing([0, 0, 0], [-1, 0, -2], 0, 1), right = facing([0, 0, 0], [1, 0, -2], 0, 1);
+    expect(pair.yaw).toBeLessThan(left.yaw);
+    expect(pair.yaw).toBeGreaterThan(right.yaw);
+    const look = home();
+    focusOn(look, 'Flight displays', pair);
+    expect(look.focus).toBe('Flight displays');
+    focusOn(look, 'Flight displays', pair);
+    expect(look.glide).toMatchObject({ yaw: 0.1, pitch: -0.05, lens: 1 });
   });
 
   it('eases in on the display, and a second click goes back to the view it left', () => {
