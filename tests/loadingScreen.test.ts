@@ -2,7 +2,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  DRIFT_S, FADE_S, HOLD_S, MAX_SLIDES, MIN_SHOW_MS, READY_HOLD_MS, STAGES, TIPS, TIP_S, atFraction, createProgress, drift, fadeDelay, frugal, hiddenBy, nextSlide, parseManifest, slidesFor, tipAt,
+  DRIFT_S, FADE_S, HOLD_S, MAX_SLIDES, MIN_SHOW_MS, READY_HOLD_MS, STAGES, TIPS, TIP_S, atFraction, createProgress, drift, fadeDelay, frugal, hiddenBy, isStalled, nextSlide, parseManifest, percentText, slidesFor, STALL_MS, tipAt,
+  COVERED_FRAME_MS, FRAME_WINDOW, RECOVER_WINDOW, SETTLE_MS, SLOW_FRAME_MS, SMOOTH_FRAME_MS, createFrameWatch,
 } from '../src/ui/loadingPlan';
 
 describe('the loading screen manifest', () => {
@@ -205,5 +206,114 @@ describe('the tips', () => {
     expect(tipAt(TIP_S + 0.1)).toBe(TIPS[1]);
     expect(tipAt(TIP_S * TIPS.length)).toBe(TIPS[0]);
     expect(tipAt(-5)).toBe(TIPS[0]);
+  });
+});
+
+describe('the indicator', () => {
+  it('writes a whole percent, and only says 100 when everything is in', () => {
+    expect(percentText(0, false)).toBe('0%');
+    expect(percentText(0.304, false)).toBe('30%');
+    expect(percentText(0.6, false)).toBe('60%');
+    expect(percentText(0.996, false)).toBe('99%');
+    expect(percentText(1, false)).toBe('99%');
+    expect(percentText(1, true)).toBe('100%');
+    expect(percentText(-3, false)).toBe('0%');
+    expect(percentText(Number.NaN, false)).toBe('0%');
+  });
+  it('shows the stage names of the page, the one being worked on, and the ones before it as done', () => {
+    const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+    for (const s of STAGES) expect(html).toContain(`data-stage="${s.id}"`);
+    for (const p of [0, 0.3, 0.6, 0.9, 1]) {
+      const v = atFraction(p);
+      const status = v.stages.map(s => s.status);
+      expect(status.filter(x => x === 'active').length).toBeLessThanOrEqual(1);
+      expect(status.indexOf('done')).toBeLessThanOrEqual(status.lastIndexOf('done'));
+      // no stage is done after one that is not
+      expect(status.join()).not.toMatch(/(wait|active),done/);
+    }
+    expect(atFraction(0.3).stages.map(s => s.status)).toEqual(['done', 'active', 'wait', 'wait']);
+    expect(atFraction(0.6).stages.map(s => s.status)).toEqual(['done', 'done', 'active', 'wait']);
+    expect(atFraction(0.9).stages.map(s => s.status)).toEqual(['done', 'done', 'done', 'active']);
+  });
+  it('starts to breathe when the bar has stood still for a few seconds, never once ready or failed', () => {
+    const base = { now: 10_000, lastMove: 10_000, done: false };
+    expect(isStalled(base)).toBe(false);
+    expect(isStalled({ ...base, now: 10_000 + STALL_MS - 1 })).toBe(false);
+    expect(isStalled({ ...base, now: 10_000 + STALL_MS })).toBe(true);
+    expect(isStalled({ ...base, now: 99_000, done: true })).toBe(false);
+    expect(isStalled({ ...base, now: 99_000, failed: true })).toBe(false);
+    expect(STALL_MS).toBeGreaterThanOrEqual(3000);
+    expect(STALL_MS).toBeLessThanOrEqual(6000);
+  });
+  it('has no spinner or wheel, and no title', () => {
+    const css = readFileSync(join(__dirname, '..', 'src', 'style.css'), 'utf8').split('\n').filter(l => l.includes('#loading')).join('\n');
+    expect(css).not.toMatch(/rotate\(|spin/i);
+    expect(readFileSync(join(__dirname, '..', 'index.html'), 'utf8')).not.toMatch(/<h1|Interior Alaska/);
+  });
+});
+
+describe('the slideshow safety net', () => {
+  const feed = (w: ReturnType<typeof createFrameWatch>, ms: number, n: number, t0: number) => {
+    let t = t0, last: 'simple' | 'full' | null = null;
+    for (let i = 0; i < n; i++) { t += ms; const r = w.push(ms, t); if (r) last = r; }
+    return { t, last };
+  };
+  it('keeps the full show on a smooth machine', () => {
+    const w = createFrameWatch();
+    expect(feed(w, 16.7, 600, 0).last).toBeNull();
+    expect(w.simple).toBe(false);
+  });
+  it('drops to crossfade only when the median interval over a window is bad, not for a few hitches', () => {
+    const hitchy = createFrameWatch();
+    let t = 0, changed = false;
+    for (let i = 0; i < 600; i++) { const ms = i % 10 === 0 ? 120 : 16.7; t += ms; changed ||= hitchy.push(ms, t) !== null; }
+    expect(changed).toBe(false);
+    const slow = createFrameWatch();
+    const r = feed(slow, SLOW_FRAME_MS + 10, FRAME_WINDOW + 1, 0);
+    expect(r.last).toBe('simple');
+    expect(slow.simple).toBe(true);
+  });
+  it('needs a full window before it judges, and ignores stalls over a second (a hidden tab)', () => {
+    const w = createFrameWatch();
+    expect(feed(w, 60, FRAME_WINDOW - 1, 0).last).toBeNull();
+    const h = createFrameWatch();
+    for (let i = 0; i < 200; i++) expect(h.push(5000, i * 5000)).toBeNull();
+  });
+  it('comes back once it is smooth for a while, and not at once', () => {
+    const w = createFrameWatch();
+    let r = feed(w, 40, FRAME_WINDOW + 1, 0);
+    expect(w.simple).toBe(true);
+    // smooth right away: still waiting out the settle time
+    r = feed(w, 10, Math.floor(SETTLE_MS / 10) - 20, r.t);
+    expect(w.simple).toBe(true);
+    r = feed(w, SMOOTH_FRAME_MS - 5, RECOVER_WINDOW + 20, r.t);
+    expect(r.last).toBe('full');
+    expect(w.simple).toBe(false);
+  });
+  it('stays simple for good after a second drop (no flip-flopping on a borderline machine)', () => {
+    const w = createFrameWatch();
+    let r = feed(w, 40, FRAME_WINDOW + 1, 0);
+    r = feed(w, 10, 1000, r.t);
+    expect(w.simple).toBe(false);
+    r = feed(w, 40, 1000, r.t);
+    expect(w.simple).toBe(true);
+    r = feed(w, 10, 2000, r.t);
+    expect(w.simple).toBe(true);
+  });
+  it('has thresholds that leave room between slow and smooth', () => {
+    expect(SMOOTH_FRAME_MS).toBeLessThan(SLOW_FRAME_MS);
+    expect(SLOW_FRAME_MS).toBeGreaterThan(16.7);
+  });
+  it('draws the simulator behind the screen only about twelve times a second', () => {
+    expect(COVERED_FRAME_MS).toBeGreaterThanOrEqual(60);
+    expect(COVERED_FRAME_MS).toBeLessThanOrEqual(120);
+  });
+  it('keeps the slideshow and the indicator on the compositor: no filter or blend mode, no size or paint property animated', () => {
+    const css = readFileSync(join(__dirname, '..', 'src', 'style.css'), 'utf8');
+    const rules = css.split('\n').filter(l => l.includes('#loading')).join('\n');
+    expect(rules).not.toMatch(/mix-blend-mode/);
+    expect(rules).not.toMatch(/(^|[;{\s])filter:/m);
+    expect(rules).not.toMatch(/background-position:\s*-?\d+%[^;}]*;\s*}\s*@keyframes|animation:[^;]*drift/);
+    for (const m of css.matchAll(/@keyframes (sweep|breathe)\s*{([^]*?}\s*)}/g)) expect(m[2]).not.toMatch(/width|height|left|right|top|box-shadow|background/);
   });
 });

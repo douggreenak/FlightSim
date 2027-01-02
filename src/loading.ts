@@ -5,9 +5,10 @@
  * at a time and at low priority; if the manifest or a picture fails, the screen just stays as it is.
  * If public/loading/loop.webm or loop.mp4 exists, it plays instead of the stills (muted, looping).
  * The logic is in src/ui/loadingPlan.ts (tested). Link aids: ?loading=hold keeps the screen up until a key is pressed,
- * ?loadingdemo=0.4 shows the bar 40 percent of the way and keeps it there (for screenshots).
+ * ?loadingdemo=0.4 shows the bar 40 percent of the way and keeps it there (for screenshots); add &loadingstall to see the
+ * breathing pulse of a stalled bar at once.
  */
-import { DRIFT_S, FADE_S, HOLD_S, atFraction, createProgress, drift, fadeDelay, frugal, nextSlide, parseManifest, slidesFor, tipAt, type LoadState, type ProgressView } from './ui/loadingPlan';
+import { DRIFT_S, FADE_S, HOLD_S, atFraction, createFrameWatch, createProgress, drift, fadeDelay, frugal, isStalled, nextSlide, parseManifest, percentText, slidesFor, tipAt, type LoadState, type ProgressView } from './ui/loadingPlan';
 
 const root = document.getElementById('loading');
 const params = new URLSearchParams(location.search);
@@ -17,6 +18,8 @@ const holding = params.get('loading') === 'hold' || demo !== null;
 const fast = !holding && (params.has('bare') || params.has('paused') || params.has('fastload'));
 const progress = createProgress();
 const shownAt = performance.now();
+const stallDemo = demo !== null && params.has('loadingstall');
+let lastTotal = -1, lastMove = performance.now();
 let finished = false, gone = false, readyAt = 0, skipped = false, fadeTimer = 0, slideTimer = 0, stopped = false;
 const $ = <T extends Element>(sel: string) => root?.querySelector<T>(sel) ?? null;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -25,7 +28,12 @@ const connection = (navigator as unknown as { connection?: { saveData?: boolean;
 function render(view: ProgressView) {
   if (!root || root.classList.contains('failed')) return;
   const fill = $<HTMLElement>('.bar i');
-  if (fill) fill.style.width = `${(view.total * 100).toFixed(1)}%`;
+  // The line is as wide as the bar and slid in from the left: moving it is a compositor job, with no layout or paint per frame.
+  if (fill) fill.style.transform = `translateX(${(view.total * 100 - 100).toFixed(1)}%)`;
+  const pct = $<HTMLElement>('#loadingPct');
+  const words = view.done ? 'Ready' : percentText(view.total, false);
+  if (pct && pct.textContent !== words) pct.textContent = words;
+  if (view.total !== lastTotal) { lastTotal = view.total; lastMove = performance.now(); root.classList.remove('stalled'); }
   for (const s of view.stages) {
     const li = $<HTMLElement>(`[data-stage="${s.id}"]`);
     if (li) li.className = s.status;
@@ -33,6 +41,37 @@ function render(view: ProgressView) {
   const note = $<HTMLElement>('#loadingNote');
   if (note) note.textContent = view.note === 'Ready' ? 'Ready.' : view.note;
   root.classList.toggle('ready', view.done);
+}
+
+/**
+ * The safety net of the slideshow: while the screen is up the time between frames is watched, and if the median is bad (a machine
+ * busy with the simulator's own start, or a weak graphics card) the show drops to a crossfade with no pan or zoom (`.simple`), and
+ * returns to the full one when it is smooth again (createFrameWatch, tested). Costs one cheap callback a frame.
+ */
+const watch = createFrameWatch();
+function watchFrames() {
+  let last = 0;
+  const step = (t: number) => {
+    if (!root || gone) return;
+    if (last) {
+      const mode = watch.push(t - last, t);
+      if (mode) {
+        root.classList.toggle('simple', mode === 'simple');
+        if (mode === 'simple') for (const img of root.querySelectorAll('.slide img')) for (const a of img.getAnimations()) a.cancel();
+      }
+    }
+    last = t;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** Twice a second: a bar that has not moved for a few seconds breathes (CSS; nothing here when motion is reduced). */
+function watchStall() {
+  const timer = setInterval(() => {
+    if (!root || gone) return clearInterval(timer);
+    root.classList.toggle('stalled', stallDemo || isStalled({ now: performance.now(), lastMove, done: finished || root.classList.contains('ready'), failed: root.classList.contains('failed') }));
+  }, 500);
 }
 
 /** What the simulator knows of its start, as often as it likes; the screen only ever moves forward. */
@@ -103,6 +142,7 @@ async function slides() {
   const loaded = list.map(() => false);
   const holders: HTMLElement[] = [];
   let current = -1, busyLoading = false;
+  const drifts = new Map<HTMLElement, Animation>();
   const caption = $<HTMLElement>('#loadingCaption');
 
   /** Fetches and decodes the next picture that has not arrived, one at a time, behind the simulator's own files. */
@@ -140,13 +180,19 @@ async function slides() {
     const old = holders[current];
     if (old) {
       old.classList.remove('on');
-      setTimeout(() => old.classList.remove('live'), (FADE_S + 0.3) * 1000);
+      setTimeout(() => { if (holders[current] !== old) { old.classList.remove('live'); drifts.get(old)?.cancel(); } }, (FADE_S + 0.3) * 1000);
     }
     const next = holders[i];
-    // Restarting the drift of a picture that comes round again.
-    next.classList.remove('live');
-    void next.offsetWidth;
+    // Restarting the drift of a picture that comes round again. The pan and zoom is a Web Animation with literal values, which the
+    // compositor runs on its own, off the main thread, so that a busy page cannot make it stutter.
+    drifts.get(next)?.cancel();
     next.classList.add('live', 'on');
+    const img = next.firstElementChild as HTMLElement | null;
+    if (img && !reducedMotion && !watch.simple && typeof img.animate === 'function') {
+      const d = drift(i);
+      const at = (p: { s: number; x: number; y: number }) => `translate(${p.x}%, ${p.y}%) scale(${p.s})`;
+      drifts.set(next, img.animate([{ transform: at(d.from) }, { transform: at(d.to) }], { duration: DRIFT_S * 1000, easing: 'cubic-bezier(0.35, 0, 0.65, 1)', fill: 'forwards' }));
+    }
     current = i;
     void loadMore();
     if (caption) {
@@ -225,6 +271,8 @@ if (root) {
   if (demo !== null) render(atFraction(demo));
   else render(progress.view());
   tips();
+  watchStall();
+  watchFrames();
   // The typeface of the cockpit displays for the words; the system's own until it arrives.
   try {
     const face = new FontFace('B612', `url(${import.meta.env.BASE_URL}fonts/B612-Regular.woff2) format("woff2")`, { weight: '400' });
@@ -233,4 +281,7 @@ if (root) {
   void slides();
 }
 
-export const loading = { report, finish, fail };
+/** Whether the screen is still up and hiding the simulator (from the moment it is ready until it starts to fade, it is). */
+const covering = () => !!root && !gone;
+
+export const loading = { report, finish, fail, covering };

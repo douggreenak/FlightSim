@@ -468,6 +468,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       const sunVisible = Math.max(0, Math.min(1, 1 - air.dull.value * 1.2)) * Math.max(0, Math.min(1, (air.sunDir.value.y + 0.03) / 0.1));
       model.windscreen({ ...glass, ...glassHeld, sun: air.sunDir.value, glare: sunVisible, light: Math.max(0.05, Math.min(1, daylight * 1.1)), kts: p.groundKts });
     }
+    // Behind the loading screen nothing is drawn (main.ts): the scene is updated, which is what asks for its parts, but the first
+    // draw waits until the programs are built in the background, so that it does not stall the page on each of them.
+    if (!drawing) return;
     const began = performance.now();
     if (post.enabled) {
       // Lens glare when the sun is in the picture (High only).
@@ -485,6 +488,17 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     submit += (performance.now() - began - submit) * 0.05;
   }
 
+  let drawing = true, warming: Promise<void> | null = null;
+  /** Turns the drawing of frames off (the scene is still updated) or on. */
+  const setDrawing = (on: boolean) => { drawing = on; };
+  /**
+   * Builds the shader programs of everything in the scene without waiting for them on the main thread (three's compileAsync polls
+   * KHR_parallel_shader_compile), so that the first draw finds them ready. The link of dozens of programs used to stop the page for
+   * many seconds at the first frame and again as each new kind of scenery came in (measured: most of the main thread's time at the start).
+   */
+  const warm = (): Promise<void> => (warming ??= (async () => {
+    try { await renderer.compileAsync(scene, camera); } catch { /* they are built when first drawn instead */ }
+  })());
   const glareAt = new THREE.Vector3(), glareTint = new THREE.Color(), white = new THREE.Color(1, 1, 1);
   const hemisphere = new THREE.HemisphereLight('#ffffff', '#5c5e5e', 2.6);
   scene.add(hemisphere);
@@ -1050,7 +1064,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const setFov = (deg: number | null) => { fovSetting = deg; sized = ''; };
   /** The cockpit's usual vertical field of view at this moment, degrees: what a lens of 1 shows. */
   const cockpitFov = () => viewFov('cockpit', camera.aspect);
-  return { project, cost, setDeckLights, setCabinLamps, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
+  return { setDrawing, warm, project, cost, setDeckLights, setCabinLamps, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
   }, loadFai: (list: FaiBuilding[]) => {

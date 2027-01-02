@@ -203,3 +203,64 @@ export function atFraction(p: number, stages: readonly Stage[] = STAGES): Progre
   if (open >= 0 && views[open].status === 'wait') views[open].status = 'active';
   return { stages: views, total: Math.min(1, Math.max(0, p)), note: open < 0 ? 'Ready' : stages[open].note, done: open < 0 };
 }
+
+/** The number beside the line: a whole percent, never 100 before everything is in (a bar that says 100 and waits looks frozen). */
+export function percentText(total: number, done: boolean): string {
+  if (done) return '100%';
+  const p = Number.isFinite(total) ? Math.round(Math.min(1, Math.max(0, total)) * 100) : 0;
+  return `${Math.min(99, p)}%`;
+}
+
+/** No movement of the bar for this long and the line starts to breathe, so that it never looks frozen. */
+export const STALL_MS = 4000;
+
+/** Whether progress has stood still long enough to show the breathing pulse: not once ready, not after an error. */
+export function isStalled(o: { now: number; lastMove: number; done: boolean; failed?: boolean }): boolean {
+  return !o.done && !o.failed && o.now - o.lastMove >= STALL_MS;
+}
+
+/** A median frame interval above this (ms) while the screen is up, over the last FRAME_WINDOW frames, means the slideshow should be simpler. */
+export const SLOW_FRAME_MS = 24;
+/** And under this over the last RECOVER_WINDOW frames means it can have its pan and zoom back. */
+export const SMOOTH_FRAME_MS = 19;
+export const FRAME_WINDOW = 60;
+export const RECOVER_WINDOW = 120;
+/** After a change the verdict waits this long, so that a borderline machine does not flip back and forth; a second drop stays for good. */
+export const SETTLE_MS = 6000;
+
+const median = (v: readonly number[]): number => {
+  const s = [...v].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : 0;
+};
+
+/**
+ * The slideshow's safety net: watches the time between frames and says when to go to a simpler show (crossfade only, no pan
+ * or zoom) and when it is smooth enough for the full one again. An interval over a second is a hidden tab or a stall, not a
+ * verdict, and is left out.
+ */
+export function createFrameWatch() {
+  const recent: number[] = [];
+  let simple = false, since = -Infinity, drops = 0;
+  return {
+    get simple() { return simple; },
+    /** One frame: the interval since the last one and the time now (both ms). Returns the new mode when it changes, else null. */
+    push(interval: number, now: number): 'simple' | 'full' | null {
+      if (!(interval > 0) || interval > 1000) return null;
+      recent.push(interval);
+      if (recent.length > RECOVER_WINDOW) recent.shift();
+      if (now - since < SETTLE_MS) return null;
+      if (!simple && recent.length >= FRAME_WINDOW && median(recent.slice(-FRAME_WINDOW)) > SLOW_FRAME_MS) {
+        simple = true; since = now; drops++; recent.length = 0;
+        return 'simple';
+      }
+      if (simple && drops < 2 && recent.length >= RECOVER_WINDOW && median(recent) < SMOOTH_FRAME_MS) {
+        simple = false; since = now; recent.length = 0;
+        return 'full';
+      }
+      return null;
+    },
+  };
+}
+
+/** While the loading screen hides the simulator the scene is updated (and drawn) at most this often (ms): about twelve times a second. */
+export const COVERED_FRAME_MS = 80;

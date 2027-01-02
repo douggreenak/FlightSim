@@ -221,7 +221,7 @@ function lettering(text: string) {
   // Soften the razor edge a touch, as rubber and weather do to real paint.
   const soft = document.createElement('canvas');
   soft.width = soft.height = size;
-  const s = soft.getContext('2d')!;
+  const s = soft.getContext('2d', { willReadFrequently: true })!;
   s.filter = 'blur(1.2px)';
   s.drawImage(c, 0, 0);
   const image = s.getImageData(0, 0, size, size);

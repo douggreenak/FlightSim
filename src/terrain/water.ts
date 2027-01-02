@@ -348,7 +348,8 @@ export function createWater() {
       // Roads need finer lines than water and towns do, and the main roads of the closest tiles finer still.
       const main = tile.z >= 15 && [...through].some(r => r.rank <= 3);
       const fine = (through.size || parking.size) && tile.z >= 14 ? (main ? 4 : 2) : 1;
-      const canvas = new OffscreenCanvas(SIZE * fine, SIZE * fine), g = canvas.getContext('2d')!;
+      // Read back later (the shore, the wet mask, the trees): drawn in software, so that reading it does not wait for the graphics card.
+      const canvas = new OffscreenCanvas(SIZE * fine, SIZE * fine), g = canvas.getContext('2d', { willReadFrequently: true })!;
       g.scale(fine, fine);
       g.fillStyle = '#000';
       g.fillRect(0, 0, SIZE, SIZE);
@@ -425,7 +426,7 @@ export function createWater() {
         }
         // Islands are cut out of this body alone, not out of the water of its neighbours.
         if (!scratch) scratch = new OffscreenCanvas(SIZE * fine, SIZE * fine);
-        const s = scratch.getContext('2d')!;
+        const s = scratch.getContext('2d', { willReadFrequently: true })!;
         s.setTransform(fine, 0, 0, fine, 0, 0);
         s.globalCompositeOperation = 'source-over';
         s.clearRect(0, 0, SIZE, SIZE);

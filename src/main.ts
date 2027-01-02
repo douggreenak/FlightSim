@@ -74,6 +74,7 @@ import { add as addCost, install as installMeter } from './work/meter';
 import { configureWorkers, setFinishFloor } from './work/shared';
 import { assistFor } from './assist';
 installMeter();
+import { COVERED_FRAME_MS } from './ui/loadingPlan';
 
 /** The date of the navigation data as a flight management computer writes it: 24DEC26. */
 const cycleText = (iso: string) => {
@@ -1395,6 +1396,10 @@ async function main() {
   createDials($('view'), $('tip'), () => (view !== 'cockpit' ? [] : aircraft.jet ? [...jetDials, ...screens(), ...cduDials(), ...pedestalRadios(), ...switchDials()] : cessnaDials), scene.project);
 
   let probeTick = 0;
+  // Behind the loading screen nothing can be seen: the scene is still updated, because that is what asks for the terrain, the scenery and
+  // the aircraft, but only about twelve times a second. Drawing it every frame under a full-screen picture took the main thread and the
+  // graphics card from the screen's own slideshow and made it crawl (measured, HANDOFF.md).
+  let coveredDrawn = -Infinity, warmth: 'none' | 'building' | 'built' = 'none';
   function frame(now: number) {
     const began = performance.now();
     try { frameBody(now); } finally { addCost('frame:js', performance.now() - began); }
@@ -1404,6 +1409,13 @@ async function main() {
       requestAnimationFrame(frame);
       return;
     }
+    if (!cine && loadScreen.covering() && now - coveredDrawn < COVERED_FRAME_MS) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    coveredDrawn = now;
+    // Nothing is drawn while the screen hides a simulator that is still arriving; once its programs are built, frames are drawn (slowly) behind it.
+    scene.setDrawing(!(loadScreen.covering() && covered && warmth !== 'built'));
     const gap = now - last, dt = Math.min(0.1, gap / 1000);
     last = now;
     glide(look, dt);
@@ -1735,7 +1747,14 @@ async function main() {
       lat: s.lat, lon: s.lon, alt: s.altFt, hdg: headingMag, ias: s.ias, gs: s.groundKts, steerDeg: s.steerDeg, yawRate: s.yawRate, pitch: s.pitch, roll: s.roll, wreck, crashes, notice: !crashNotice.hidden, afterCrash: afterCrash.value, crash: wreckInfo?.numbers ?? null, gyroError, radius, look, replay });
     if (covered) {
       loadScreen.report(scene.loadState());
-      if (scene.busy() === 0) uncover();
+      if (scene.busy() === 0) {
+        // Everything is in. The shader programs are built in the background first (no stall of the page), then the screen says Ready and
+        // the first frames are drawn behind it.
+        if (warmth === 'none') {
+          warmth = 'building';
+          void scene.warm().then(() => { warmth = 'built'; });
+        } else if (warmth === 'built') uncover();
+      }
     }
     // In a replay the map follows the aircraft being watched.
     const watched = replay ? recorder.at(replay.at)?.p ?? s : s;

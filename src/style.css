@@ -51,43 +51,68 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
 #loading { position: fixed; inset: 0; z-index: 10; overflow: hidden; color: #f3f6f9; font-family: "B612", system-ui, "Segoe UI", sans-serif; background: linear-gradient(#0b1522, #16324a 70%, #1d2a22); transition: opacity 1.1s ease; }
 #loading.gone { opacity: 0; pointer-events: none; }
 #loading .reel, #loading .slide, #loading .grade, #loading video { position: absolute; inset: 0; width: 100%; height: 100%; }
-#loading .slide { opacity: 0; transition: opacity var(--fade, 1.4s) ease-in-out; overflow: hidden; }
+/* The slideshow is kept cheap for the compositor: the reel is its own isolated layer, the only things that move are opacity (the
+   crossfade) and transform (the pan and zoom, a Web Animation with literal values, src/loading.ts), and there is no filter and no
+   blend mode on anything that moves: the grade is in the pictures themselves (tools/loading-images.mjs). */
+#loading .reel { contain: strict; isolation: isolate; }
+#loading .slide { opacity: 0; transition: opacity var(--fade, 1.4s) ease-in-out; overflow: hidden; contain: strict; }
 #loading .slide.on { opacity: 1; }
-#loading .slide img { display: block; width: 100%; height: 100%; object-fit: cover; transform: translate(var(--x0), var(--y0)) scale(var(--s0)); filter: saturate(1.1) contrast(1.07) brightness(0.93); }
-#loading .slide.live img { will-change: transform; animation: drift var(--drift, 7s) cubic-bezier(0.35, 0, 0.65, 1) forwards; }
-@keyframes drift { to { transform: translate(var(--x1), var(--y1)) scale(var(--s1)); } }
-#loading video { object-fit: cover; opacity: 0; transition: opacity 1.2s ease; filter: saturate(1.1) contrast(1.07) brightness(0.93); }
+#loading .slide img { display: block; width: 100%; height: 100%; object-fit: cover; transform: translate(var(--x0), var(--y0)) scale(var(--s0)); }
+#loading .slide.live img { will-change: transform; }
+#loading video { object-fit: cover; opacity: 0; transition: opacity 1.2s ease; }
 #loading.video video { opacity: 1; }
 #loading.video .slide, #loading.video #loadingCaption, #loading.video #loadingCaption.in { opacity: 0; }
-/* The grade: a cool shadow and a warm light laid over the stills, a vignette, and a dark foot for the words. */
+/* When the screen measures itself as slow (src/loading.ts), the pictures only crossfade: no pan, no zoom, no grain. */
+#loading.simple .slide img { transform: none; will-change: auto; }
+#loading.simple .grade::after { display: none; }
+/* The grade (it used to be a CSS filter on every moving picture, which the compositor has to redo each frame; now one flat dark layer in place of
+   brightness(0.93) and nothing else on the moving layers): a cool shadow and a warm light laid over the stills, a vignette, and a dark foot for the words. */
 #loading .grade { pointer-events: none; background:
+  linear-gradient(#00000012, #00000012),
   linear-gradient(180deg, #050b1666 0%, transparent 22%, transparent 48%, #030810d9 100%),
   radial-gradient(ellipse 120% 100% at 50% 42%, transparent 52%, #000000a6 100%),
   linear-gradient(115deg, #ff9a4a1c, transparent 55%, #3a6bb026); }
-#loading .grade::after { content: ""; position: absolute; inset: 0; opacity: 0.07; mix-blend-mode: overlay;
+#loading .grade::after { content: ""; position: absolute; inset: 0; opacity: 0.035;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
 #loading .mark { position: absolute; top: clamp(20px, 4vh, 44px); left: clamp(24px, 5vw, 96px); font-size: 13px; letter-spacing: 0.32em; text-transform: uppercase; opacity: 0.75; text-shadow: 0 1px 8px #0008; }
-#loading .lower { position: absolute; left: clamp(24px, 5vw, 96px); right: clamp(24px, 5vw, 96px); bottom: calc(clamp(24px, 5vh, 56px) + 54px); display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; }
+#loading .lower { position: absolute; left: clamp(24px, 5vw, 96px); right: clamp(24px, 5vw, 96px); bottom: calc(clamp(14px, 2.4vh, 28px) + 56px); display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; }
 #loading h1 { margin: 0; font-weight: 300; font-size: clamp(36px, 4.6vw, 96px); line-height: 1.02; letter-spacing: 0.05em; text-shadow: 0 2px 24px #0009; }
 #loading p { margin: 0; text-shadow: 0 1px 10px #000a; }
-#loading #loadingNote { margin-top: 12px; font-size: clamp(14px, 1.15vw, 22px); opacity: 0.85; letter-spacing: 0.04em; max-width: 620px; }
+#loading #loadingNote { font-size: clamp(13px, 1vw, 19px); opacity: 0.8; letter-spacing: 0.04em; max-width: 620px; }
 #loading .side { text-align: right; max-width: 40vw; }
 #loading #loadingCaption { font-size: clamp(16px, 1.5vw, 28px); font-weight: 400; letter-spacing: 0.03em; opacity: 0; transform: translateY(6px); transition: opacity 0.7s ease, transform 0.9s ease; min-height: 1.3em; }
 #loading #loadingCaption.in { opacity: 0.95; transform: none; }
 #loading #loadingTip { margin-top: 10px; font-size: clamp(12px, 0.95vw, 17px); opacity: 0.6; min-height: 1.3em; }
 #loading #loadingSkip { margin-top: 8px; font-size: clamp(12px, 0.95vw, 17px); letter-spacing: 0.06em; min-height: 1.3em; opacity: 0; transition: opacity 0.6s ease; }
 #loading.ready #loadingSkip { opacity: 0.95; }
-#loading .foot { position: absolute; left: clamp(24px, 5vw, 96px); right: clamp(24px, 5vw, 96px); bottom: clamp(24px, 5vh, 56px); }
-#loading .stages { display: flex; margin: 0 0 10px; padding: 0; list-style: none; font-size: clamp(10px, 0.8vw, 14px); letter-spacing: 0.2em; text-transform: uppercase; }
+/* The indicator: a hairline along the bottom edge with a soft glow, a moving highlight and a bright head, the stage names in small
+   capitals with a dot each, and the percentage in tabular figures. Low contrast, a faint dark gradient behind the words only, nothing
+   that covers the picture, no box, no spinner. Over a picture or a film it is smaller and dimmer, but it stays until ready. */
+#loading .foot { position: absolute; left: 0; right: 0; bottom: 0; isolation: isolate; pointer-events: none; padding: 0 clamp(24px, 5vw, 96px) clamp(14px, 2.4vh, 28px); transition: opacity 1s ease; }
+#loading .foot::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; bottom: 0; height: calc(100% + 26px); background: linear-gradient(transparent, #02060c8c); }
+#loading .row { display: flex; align-items: baseline; gap: 24px; font-size: clamp(10px, 0.8vw, 14px); transition: font-size 0.8s ease; }
+#loading.pictures:not(.ready) .foot, #loading.video:not(.ready) .foot { opacity: 0.6; }
+#loading.pictures:not(.ready) .row, #loading.video:not(.ready) .row { font-size: clamp(9px, 0.7vw, 12px); }
+#loading .stages { display: flex; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; letter-spacing: 0.2em; text-transform: uppercase; font-variant-caps: all-small-caps; text-shadow: 0 1px 6px #0009; }
 #loading .stages li { flex-basis: 0; min-width: 0; white-space: nowrap; opacity: 0.38; transition: opacity 0.6s ease; }
-#loading .stages li::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 9px; border-radius: 50%; border: 1px solid currentColor; vertical-align: 1px; transition: background 0.6s ease; }
-#loading .stages li.active { opacity: 0.95; }
-#loading .stages li.done { opacity: 0.8; }
+#loading .stages li::before { content: ""; display: inline-block; width: 4px; height: 4px; margin-right: 9px; border-radius: 50%; border: 1px solid currentColor; vertical-align: 2px; transition: background 0.6s ease, box-shadow 0.6s ease; }
+#loading .stages li.active { opacity: 0.9; }
+#loading .stages li.active::before { background: #ffffff66; box-shadow: 0 0 6px #9fd2ff; }
+#loading .stages li.done { opacity: 0.7; }
 #loading .stages li.done::before { background: currentColor; }
-#loading .bar { position: relative; height: 2px; background: #ffffff2e; overflow: hidden; }
-#loading .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8fc6ff, #ffffff); box-shadow: 0 0 14px #9fd2ffaa; transition: width 0.9s cubic-bezier(0.3, 0.6, 0.3, 1); }
-#loading:not(.ready):not(.failed) .bar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 35%, #ffffff66 50%, transparent 65%); background-size: 40% 100%; background-repeat: no-repeat; animation: sweep 2.2s ease-in-out infinite; }
-@keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+#loading #loadingPct { flex: none; min-width: 5ch; text-align: right; letter-spacing: 0.14em; font-variant-numeric: tabular-nums; opacity: 0.8; text-shadow: 0 1px 6px #0009; }
+#loading.ready #loadingPct { text-transform: uppercase; opacity: 0.95; }
+/* The line is as wide as the bar and slid in from the left (translateX, set by src/loading.ts), so that growing it, the moving highlight and the
+   breathing are all transform and opacity: the compositor does them, and a busy page cannot make them stutter. The clip only trims the sides. */
+#loading .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #ffffff1c; clip-path: inset(-16px 0 0 0); }
+#loading .bar i { position: absolute; inset: 0; display: block; background: linear-gradient(90deg, #8fc6ff99, #9fd2ffdd calc(100% - 200px), #ffffff); box-shadow: 0 0 14px #9fd2ffbb, 0 0 2px #ffffffcc; transform: translateX(-100%); transition: transform 0.9s cubic-bezier(0.3, 0.6, 0.3, 1); will-change: transform; }
+#loading .bar i::before { content: ""; position: absolute; right: -2px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 2px #b4dcffcc; }
+#loading .bar i::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 22%; min-width: 120px; background: linear-gradient(90deg, transparent, #ffffffcc 55%, transparent); animation: sweep 2.4s ease-in-out infinite; }
+#loading.ready .bar i::after, #loading.failed .bar i::after { display: none; }
+@keyframes sweep { from { transform: translateX(-100vw); } to { transform: translateX(0); } }
+/* Progress has stood still for a few seconds: the line breathes (opacity only), so it never looks frozen. */
+#loading.stalled:not(.ready) .bar { animation: breathe 2.6s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
 /* If the simulator cannot start, the reason takes the place of the stages, on a plate that reads over any picture. */
 #loading.failed .stages, #loading.failed .side, #loading.failed .foot { display: none; }
 #loading.failed .lower { bottom: 50%; transform: translateY(50%); justify-content: center; }
@@ -99,9 +124,11 @@ dialog { background: #1b1e22; color: inherit; border: 1px solid #555; border-rad
   #loading .stages li::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #loading .slide.live img { animation: none; transform: none; }
+  #loading .slide.live img { transform: none; }
   #loading .slide img { transform: none; }
-  #loading .bar::after { animation: none; display: none; }
+  #loading .bar i::after { animation: none; display: none; }
+  #loading.stalled .bar { animation: none; }
+  #loading .row { transition: none; }
   #loading #loadingCaption { transform: none; transition: opacity 0.7s ease; }
 }
 #tip { position: fixed; z-index: 5; pointer-events: none; padding: 3px 8px; border-radius: 4px; background: #000c; color: #fff; font-size: 12px; white-space: nowrap; }

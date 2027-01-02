@@ -21,9 +21,23 @@ export interface FaiBuilding {
   pads?: [number, number][][];
 }
 
-/** Whether a place lies within one of the outlines. */
+/** The box around each outline (south, north, west, east): most places are nowhere near most outlines, and this settles that at once. */
+const around = new WeakMap<[number, number][], [number, number, number, number]>();
+const boxOf = (ring: [number, number][]) => {
+  let b = around.get(ring);
+  if (!b) {
+    b = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const [la, lo] of ring) { if (la < b[0]) b[0] = la; if (la > b[1]) b[1] = la; if (lo < b[2]) b[2] = lo; if (lo > b[3]) b[3] = lo; }
+    around.set(ring, b);
+  }
+  return b;
+};
+
+/** Whether a place lies within one of the outlines. (A place outside an outline's box is outside it: the answer is the same, found sooner; this once took seconds of the start-up.) */
 export function withinAny(buildings: FaiBuilding[], lat: number, lon: number) {
   return buildings.some(({ ring }) => {
+    const box = boxOf(ring);
+    if (lat < box[0] || lat > box[1] || lon < box[2] || lon > box[3]) return false;
     let odd = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const [a, b] = [ring[i], ring[j]];

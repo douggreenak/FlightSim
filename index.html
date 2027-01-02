@@ -19,12 +19,15 @@
       <div class="side"><p id="loadingCaption"></p><p id="loadingTip"></p><p id="loadingSkip"></p></div>
     </div>
     <div class="foot">
-      <ol class="stages">
-        <li data-stage="model" class="active" style="flex:20">Flight model</li>
-        <li data-stage="terrain" class="wait" style="flex:30">Terrain</li>
-        <li data-stage="aircraft" class="wait" style="flex:20">Aircraft</li>
-        <li data-stage="scenery" class="wait" style="flex:30">Scenery</li>
-      </ol>
+      <div class="row">
+        <ol class="stages">
+          <li data-stage="model" class="active" style="flex:20">Flight model</li>
+          <li data-stage="terrain" class="wait" style="flex:30">Terrain</li>
+          <li data-stage="aircraft" class="wait" style="flex:20">Aircraft</li>
+          <li data-stage="scenery" class="wait" style="flex:30">Scenery</li>
+        </ol>
+        <span id="loadingPct" aria-hidden="true">0%</span>
+      </div>
       <div class="bar"><i></i></div>
     </div>
   </div>
