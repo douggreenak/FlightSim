@@ -145,6 +145,26 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
         normal.setXYZ(i, plane.x * sign, plane.y * sign, plane.z * sign);
       }
     }
+    // A level face wound the wrong way (its front looks down) is drawn from behind by a double-sided material, which turns its level normal over:
+    // the thin triangles of a floor's fan that are wound so showed as black dashes across the carpet. Turn the winding over instead.
+    if (look.level && plane.y < 0) {
+      const swapIn = (array: { length: number; [i: number]: number }, size: number) => {
+        for (let k = 0; k < size; k++) {
+          const x = array[(t * 3 + 1) * size + k];
+          array[(t * 3 + 1) * size + k] = array[(t * 3 + 2) * size + k];
+          array[(t * 3 + 2) * size + k] = x;
+        }
+      };
+      for (let k = 0; k < 3; k++) {
+        const x = at.getComponent(t * 3 + 1, k);
+        at.setComponent(t * 3 + 1, k, at.getComponent(t * 3 + 2, k));
+        at.setComponent(t * 3 + 2, k, x);
+      }
+      swapIn(colour, 3);
+      swapIn(uv, 2);
+      swapIn(kindOf, 1);
+      swapIn(across, 1);
+    }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colour, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));

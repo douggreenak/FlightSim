@@ -218,3 +218,24 @@ describe('screw heads in the Cessna cabin', () => {
     expect(hardwareLook(facet(88, [-0.1, -0.2, -0.38], [-0.095, -0.185, -0.365]), 'anim13')?.colour).toBe('#b02424');
   });
 });
+
+describe('level floor faces', () => {
+  it('turns a floor triangle wound face-down over, so that a double-sided material does not draw it from behind', () => {
+    const g = new THREE.BufferGeometry();
+    // Two floor triangles: (0,0,0) (1,0,0) (0,0,1) faces down by its winding ((1,0,0)x(0,0,1) = (0,-1,0)); the second is wound up.
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(6).fill([0, 1, 0]).flat(), 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1], 3));
+    const out = dress(g, () => ({ colour: '#ffffff', level: true, flat: 1, kind: 'carpet' }), 0.2);
+    const at = out.getAttribute('position');
+    const facing = (t: number) => {
+      const p = (k: number) => new THREE.Vector3().fromBufferAttribute(at, t * 3 + k);
+      return p(1).sub(p(0)).cross(p(2).sub(p(0))).y;
+    };
+    expect(facing(0)).toBeGreaterThan(0);
+    expect(facing(1)).toBeGreaterThan(0);
+    // The corners' other attributes went with them: the second corner of the first triangle is now the one that was third.
+    expect(at.getZ(1)).toBeCloseTo(1);
+    expect(out.getAttribute('uv').getX(1)).toBeCloseTo(0 / 0.2);
+  });
+});
