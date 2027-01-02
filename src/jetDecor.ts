@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { shadeCabin } from './cabinShade';
+import { neutralLit, shadeCabin } from './cabinShade';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { ribbon } from './cessnaCabin';
 
 /**
  * Things a 737's flight deck has on its walls and ceiling that the model leaves out: oxygen mask
@@ -49,10 +51,10 @@ export function oxygenBox() {
 }
 
 /** A panel of circuit breakers: rows of white caps in groups, with a label strip above each group. */
-export function breakerPanel() {
+export function breakerPanel(lit = false) {
   return canvasTexture(256, 384, g => {
-    g.fillStyle = '#26282a'; g.fillRect(0, 0, 256, 384);
-    g.fillStyle = '#1a1b1d'; g.fillRect(6, 6, 244, 372);
+    g.fillStyle = lit ? '#000' : '#26282a'; g.fillRect(0, 0, 256, 384);
+    if (!lit) { g.fillStyle = '#1a1b1d'; g.fillRect(6, 6, 244, 372); }
     const names = ['AUTO FLT', 'FUEL', 'HYD', 'ELEC', 'ENG 1', 'ENG 2', 'FIRE', 'AIR', 'COMM', 'NAV', 'ANTI-ICE', 'LIGHTS'];
     let seed = 5;
     const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -60,12 +62,13 @@ export function breakerPanel() {
       const y = 12 + row * 62;
       for (let half = 0; half < 2; half++) {
         const x0 = 10 + half * 122;
-        g.fillStyle = '#d8d4c4'; g.font = `bold 10px ${WEIGHT}`; g.textAlign = 'left';
+        g.fillStyle = lit ? '#9fb4d8' : '#d8d4c4'; g.font = `bold 10px ${WEIGHT}`; g.textAlign = 'left';
         g.fillText(names[row * 2 + half], x0, y + 9);
-        g.fillStyle = '#64676a'; g.fillRect(x0, y + 13, 112, 1.5);
+        g.fillStyle = lit ? '#5f7296' : '#64676a'; g.fillRect(x0, y + 13, 112, 1.5);
         for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) {
           const x = x0 + 2 + c * 18.5, yy = y + 20 + r * 13;
           const pulled = random() < 0.02;
+          if (lit) continue;
           g.fillStyle = '#0a0a0b'; g.beginPath(); g.arc(x + 7, yy + 5, 6.4, 0, Math.PI * 2); g.fill();
           g.fillStyle = pulled ? '#f3f3ee' : random() < 0.12 ? '#d6b21a' : '#cfd0cc';
           g.beginPath(); g.arc(x + 7, yy + 5, pulled ? 5.4 : 4.4, 0, Math.PI * 2); g.fill();
@@ -180,12 +183,13 @@ export function windowShades(panes: readonly THREE.BufferGeometry[], drop = 0.14
   return mesh;
 }
 
-export function buildDecor(cast: Cast) {
+/** `cheap`: the Low tier, which has no seat belts and no lamp pools (every extra mesh is a draw call in a fill-bound scene). */
+export function buildDecor(cast: Cast, cheap = false) {
   const group = new THREE.Group();
   const lights: THREE.MeshStandardMaterial[] = [];
   /** Every fitting's own material: pale panels darken with the light (the flood lamps would show them as pale slabs), the lit lamps stay. */
   const plates: THREE.MeshStandardMaterial[] = [];
-  const o2 = oxygenBox(), breakers = breakerPanel(), ceiling = ceilingPanel(false), ceilingGlow = ceilingPanel(true), grille = speakerGrille(), stowage = stowagePanel();
+  const o2 = oxygenBox(), breakers = breakerPanel(), breakersGlow = breakerPanel(true), ceiling = ceilingPanel(false), ceilingGlow = ceilingPanel(true), grille = speakerGrille(), stowage = stowagePanel();
   const items: Item[] = [
     // Behind and beside each pilot: the oxygen mask boxes on the side walls, a circuit breaker panel on the back wall.
     { cast: [0.4, 0.0, 0.66], dir: [1, 0, 0], size: [0.15, 0.19], depth: 0.04, texture: o2, mirror: true },
@@ -193,7 +197,7 @@ export function buildDecor(cast: Cast) {
     // Speakers above the mask boxes, and the stowage for the axe and extinguisher on the back wall beside the alcove.
     { cast: [0.4, 0.3, 0.66], dir: [1, 0, 0], size: [0.1, 0.1], depth: 0.012, texture: grille, mirror: true },
     { cast: [0.42, -0.05, 0.6], dir: [0, 0, 1], size: [0.14, 0.18], depth: 0.02, texture: stowage, mirror: false },
-    { cast: [0.11, 0.25, 0.8], dir: [0, 0, 1], size: [0.18, 0.26], depth: 0.012, texture: breakers, mirror: false },
+    { cast: [0.11, 0.25, 0.8], dir: [0, 0, 1], size: [0.18, 0.26], depth: 0.012, texture: breakers, mirror: false, glow: breakersGlow },
     { cast: [0.5, 0.3, 0.0], dir: [0, 1, 0], size: [0.36, 0.31], depth: 0.012, texture: ceiling, mirror: false, glow: ceilingGlow },
   ];
   const up = new THREE.Vector3(0, 1, 0);
@@ -220,8 +224,64 @@ export function buildDecor(cast: Cast) {
     group.add(box);
   };
   for (const side of [-1, 1]) for (const item of items) place(item, side);
-  return { group, lights, night(dark: number) {
+  // Each pilot's seat belts: a lap belt from either side of the cushion and two shoulder straps down the back, to a steel buckle. The captain's are kept apart (`own`), to go with his seat when the view is from it.
+  const own: THREE.Object3D[] = [];
+  const webbing = new THREE.MeshStandardMaterial({ color: '#30343c', roughness: 0.92, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.15 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#a9adb4', roughness: 0.4, metalness: 0.7, envMapIntensity: 0.5 });
+  const button = new THREE.MeshStandardMaterial({ color: '#8f231d', roughness: 0.5, metalness: 0 });
+  const belt = [webbing, steel, button].map(m => { shadeCabin(m, false); return { m, base: m.color.clone() }; });
+  const backAt = (x: number, y: number) => {
+    const hit = cast(new THREE.Vector3(x, y, -0.1), new THREE.Vector3(0, 0, 1));
+    return hit && hit.point.clone().add(new THREE.Vector3(0, 0, -1).multiplyScalar(0.01));
+  };
+  const seatAt = (x: number, z: number) => {
+    const hit = cast(new THREE.Vector3(x, 0, z), new THREE.Vector3(0, -1, 0));
+    return hit && hit.point.clone().add(new THREE.Vector3(0, 0.008, 0));
+  };
+  for (const [cx, mine] of cheap ? [] : [[-0.475, true], [0.47, false]] as const) {
+    const belts = new THREE.Group();
+    const strap = (points: (THREE.Vector3 | undefined)[], face: THREE.Vector3) => {
+      if (points.some(p => !p)) return;
+      const curve = new THREE.CatmullRomCurve3(points as THREE.Vector3[], false, 'centripetal');
+      belts.add(new THREE.Mesh(ribbon(curve, face, 0.05, 30, 0.06, 0.004), webbing));
+    };
+    const buckle = seatAt(cx, 0.08);
+    if (!buckle) continue;
+    for (const s of [-1, 1]) {
+      strap([seatAt(cx + s * 0.22, 0.2), seatAt(cx + s * 0.14, 0.13), seatAt(cx + s * 0.07, 0.09), buckle.clone().add(new THREE.Vector3(s * 0.025, 0, 0))], new THREE.Vector3(0, 1, 0));
+      strap([backAt(cx + s * 0.11, 0.3), backAt(cx + s * 0.1, 0.1), backAt(cx + s * 0.09, -0.15), backAt(cx + s * 0.07, -0.38), seatAt(cx + s * 0.04, 0.2), buckle.clone().add(new THREE.Vector3(s * 0.02, 0.004, -0.01))], new THREE.Vector3(0, 0.6, -1));
+    }
+    const body = new THREE.Mesh(new RoundedBoxGeometry(0.046, 0.016, 0.07, 3, 0.006), steel);
+    body.position.copy(buckle).add(new THREE.Vector3(0, 0.008, -0.01));
+    const push = new THREE.Mesh(new RoundedBoxGeometry(0.02, 0.006, 0.02, 2, 0.003), button);
+    push.position.copy(body.position).add(new THREE.Vector3(0, 0.01, -0.005));
+    belts.add(body, push);
+    group.add(belts);
+    if (mine) own.push(belts);
+  }
+  // After dark: a faint cool pool of a map light on each side wall behind the pilots, and the breaker panel's lettering lit (above).
+  const pool = canvasTexture(128, 128, g => {
+    const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(255,255,255,0.9)'); r.addColorStop(0.45, 'rgba(255,255,255,0.32)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  });
+  pool.colorSpace = THREE.NoColorSpace;
+  const poolMaterial = new THREE.MeshBasicMaterial({ map: pool, color: '#9cb8ea', blending: THREE.AdditiveBlending, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  for (const side of cheap ? [] : [-1, 1]) {
+    const hit = cast(new THREE.Vector3(side * 0.3, 0.05, 0.4), new THREE.Vector3(side, 0, 0));
+    if (!hit) continue;
+    const n = hit.normal.clone().normalize();
+    if (n.x * side > 0) n.negate();
+    const disc = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), poolMaterial);
+    disc.position.copy(hit.point).addScaledVector(n, 0.004);
+    disc.lookAt(disc.position.clone().add(n));
+    disc.renderOrder = 3;
+    group.add(disc);
+  }
+  return { group, lights, own, night(dark: number) {
     for (const m of lights) m.emissiveIntensity = 0.22 * dark;
     for (const m of plates) m.color.setScalar(1 - 0.6 * dark);
+    for (const { m, base } of belt) m.color.copy(base).multiplyScalar(1 - 0.35 * dark);
+    poolMaterial.opacity = 0.16 * dark;
   } };
 }

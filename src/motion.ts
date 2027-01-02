@@ -26,6 +26,8 @@ export interface Motion {
   n1s?: readonly number[];
   /** Fuel aboard in pounds, and the local time of day in hours, for the Cessna's small gauges. */
   fuelLbs: number; clock: number;
+  /** The parking brake is set (its lever shows red). */
+  parked?: boolean;
   /** The master caution light, which lights with a caution on the engine display. */
   master?: boolean;
   /** The 737's panels have power (they are lit from behind after dark only then); undefined means yes. */

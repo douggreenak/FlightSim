@@ -1614,7 +1614,7 @@ async function main() {
       aileron: controls.aileron, elevator: controls.elevator, rudder: controls.rudder, steer: s.steerDeg, flaps: s.flapsNorm,
       speedbrake: s.speedbrakePos, groundSpoilers: s.groundSpoilerPos, speedbrakeLever: s.groundSpoilerPos > 0 ? 1 : controls.speedbrake,
       flapLever: controls.flaps, throttle: controls.throttle, mixture: controls.mixture, trim: controls.trim, reverser: s.reverserPos,
-      flex: wingFlex(s.load, s.onGround, s.ias),
+      flex: wingFlex(s.load, s.onGround, s.ias), parked: s.parked,
       fuelLbs: s.fuelLbs, clock: (filmHour ?? +$<HTMLSelectElement>('hour').value) + 0.17,
       gearLever: controls.gear, gear: s.gearPos, rpm: aircraft.jet ? s.n1 : s.rpm, n1s: aircraft.jet ? s.engines.map(e => e.n1) : undefined,
       master: aircraft.jet && !wreck && !!sys?.power.lamps && masterCaution(allMessages(s, sysMessages)),

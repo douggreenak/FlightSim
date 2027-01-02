@@ -70,9 +70,58 @@ export function stipple(): THREE.DataTexture {
   return grain;
 }
 
+/** What a lining material is dressed as by `shadeCabin`: a flight deck's wall liner (panel seams, a soft sheen gradient) or a leather seat (quilted channels, stitching). */
+export type Finish = '' | 'liner' | 'seat';
+
+/**
+ * Wall liner: the model's walls are one flat colour with no texture coordinates, so the look is made from the part's own
+ * coordinates: moulded panel joints (grooves) every 0.36 m across the face the part mostly shows, a finer vertical rib, and a
+ * slow darkening toward the window reveals (the higher the part, the lighter; lower on the wall is scuffed and darker).
+ * The grooves fade where their width falls under a pixel, or they would sparkle.
+ */
+const LINER = `{
+          vec3 an = abs(normalize(vPartN));
+          vec2 lp = an.x >= an.z && an.x >= an.y ? vPart.zy : an.z >= an.y ? vPart.xy : vPart.xz;
+          vec2 cell = vec2(0.36, 0.3);
+          vec2 cd = abs(fract(lp / cell + 0.5) - 0.5) * cell;
+          float lw = max(fwidth(lp.x), fwidth(lp.y));
+          float fade = 1.0 - smoothstep(0.004, 0.02, lw);
+          float groove = (1.0 - smoothstep(0.003, 0.0085 + lw, min(cd.x, cd.y))) * fade;
+          // Each panel a shade of its own.
+          vec2 pid = floor(lp / cell + 0.5);
+          float tone = 0.94 + 0.1 * fract(sin(dot(pid, vec2(12.9898, 78.233))) * 43758.5453);
+          float rib = (0.5 + 0.5 * sin(lp.x * 140.0)) * (1.0 - smoothstep(0.004, 0.02, lw)) ;
+          diffuseColor.rgb *= (1.0 - 0.42 * groove - 0.05 * rib) * tone;
+          diffuseColor.rgb *= 0.86 + 0.14 * smoothstep(-0.5, 0.6, vPart.y);
+        }`;
+
+/**
+ * Leather seat: vertical quilted channels and a horizontal break across the part's main face, each a soft dark groove with a row
+ * of pale stitches beside it, like a 737 flight deck seat's panels. Each fades out where it is finer than a pixel.
+ */
+const SEAT = `{
+          vec3 an = abs(normalize(vPartN));
+          vec2 sp = an.z >= an.x && an.z >= an.y ? vPart.xy : an.x >= an.y ? vPart.zy : vPart.xz;
+          float pitch = 0.105;
+          float sw = max(fwidth(sp.x), fwidth(sp.y));
+          float quiet = 1.0 - smoothstep(0.003, 0.014, sw);
+          float d1 = abs(fract(sp.x / pitch + 0.5) - 0.5) * pitch;
+          float d2 = abs(fract(sp.y / 0.16 + 0.5) - 0.5) * 0.16;
+          float seam = min(d1, d2);
+          float grooveS = (1.0 - smoothstep(0.003, 0.008 + sw, seam)) * quiet;
+          // Stitches: short dashes either side of the seam, 5 mm out.
+          float along = d1 < d2 ? sp.y : sp.x;
+          float dash = step(0.5, fract(along / 0.009));
+          float stitchLine = (1.0 - smoothstep(0.0004, 0.0012 + sw, abs(seam - 0.0055))) * dash * quiet;
+          diffuseColor.rgb *= 1.0 - 0.5 * grooveS;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.54), 0.55 * stitchLine);
+          // Leather: a soft cushioning, each channel a little lighter in the middle.
+          diffuseColor.rgb *= 0.94 - 0.06 * cos(d1 / pitch * 6.2832);
+        }`;
+
 /** Adds the cabin light, and the detail where asked, to a lit material. Safe to call once per material. */
 /** `roofed`: the part sits under the roof, out of the sun's shadow picture, so that the direct light on it is scaled down (`cabinLight.roof`) instead. */
-export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean, roofed = false, albedo = 1, shade = false) {
+export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean, roofed = false, albedo = 1, shade = false, finish: Finish = '', ceiling = 0) {
   const prior = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     prior?.call(material, shader, renderer);
@@ -130,6 +179,13 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
           #endif
         }` : ''}
         ${albedo !== 1 ? `diffuseColor.rgb *= ${albedo.toFixed(3)};` : ''}
+        ${ceiling > 0 ? `{
+          // A plate's paint is capped at a mid grey, so that pale plates stay under the lettering on them in full sun (the lettering is a decal, drawn lit as it is).
+          float plateTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+          diffuseColor.rgb *= min(1.0, ${ceiling.toFixed(3)} / max(plateTop, 0.001));
+        }` : ''}
+        ${finish === 'liner' ? LINER : ''}
+        ${finish === 'seat' ? SEAT : ''}
         ${detail ? `vec3 grainW = pow(abs(normalize(vPartN)), vec3(6.0));
         grainW /= grainW.x + grainW.y + grainW.z;
         vec3 broad = grainAt(vPart, grainW, 1.3);
@@ -158,7 +214,7 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
         }
         #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}${shade ? 'S' : ''}${albedo.toFixed(3)}`;
+  material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}${shade ? 'S' : ''}${albedo.toFixed(3)}${finish}${ceiling.toFixed(2)}`;
 }
 
 /**
@@ -205,3 +261,25 @@ export const GLOW_GATE = `#include <emissivemap_fragment>
         #ifdef USE_EMISSIVEMAP
         totalEmissiveRadiance *= mix(0.04, 1.0, smoothstep(0.16, 0.5, dot(emissiveColor.rgb, vec3(0.3, 0.59, 0.11))));
         #endif`;
+
+/**
+ * A part that stays the same dark grey whatever colour the lamps are (the yoke, its column, the armrests and the thrust levers: black
+ * plastic in a real flight deck, which a warm dome lamp turned brown at night while a cold, dark deck left it navy). The light that
+ * leaves the surface keeps its brightness and loses its hue (a faint cool tint remains). Call before `shadeCabin` sets its own cache key,
+ * or after, since the key is extended either way.
+ */
+export function neutralLit(material: THREE.MeshStandardMaterial, cool = 0.03) {
+  const prior = material.onBeforeCompile, key = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    prior?.call(material, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      {
+        float luma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+        outgoingLight = vec3(luma) * vec3(${(1 - cool).toFixed(3)}, 1.0, ${(1 + cool).toFixed(3)});
+      }
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => `${key ? key.call(material) : ''}neutral`;
+  material.needsUpdate = true;
+  return material;
+}

@@ -25,6 +25,8 @@ export function strength(sunUp: number, dull: number, aglFt: number): number {
  */
 const BLUR: [number, number][] = [[0, 0]];
 export const PER_COPY = 0.4;
+/** How much stronger the sun's silhouette is drawn when seen from the cockpit than from outside. */
+export const COCKPIT_GAIN = 1.25;
 /**
  * Contact shadow: the skylight that the aircraft shuts out from the ground just under it. Each part is
  * carried straight down, darkest where it nearly touches (a nacelle, the belly, a gear door) and gone
@@ -212,8 +214,9 @@ export function createAircraftShadow(air: Atmosphere) {
       blob.visible = false;
       if (!root.visible) return;
       ground.value = height;
-      // Seen from the cockpit, one copy at a time is enough.
-      materials.forEach((m) => (m.opacity = PER_COPY * power * (soft ? 1 : 2.4)));
+      // Seen from the cockpit, one copy at a time is enough, and only a little darker than from outside: at 2.4 times it was nearly black, and the wing's
+      // shadow seen past the window sill read as a black shard hanging in the air over a lake or a ditch (the silhouette lies on the flat ground under the aircraft).
+      materials.forEach((m) => (m.opacity = PER_COPY * power * (soft ? 1 : COCKPIT_GAIN)));
       contact.forEach(m => (m.opacity = CONTACT_PER_COPY * ambient));
       copies.forEach((c, i) => (c.visible = i < materials.length ? power > 0.01 && (soft || i === 0) : shaded));
       for (const [from, to] of pairs) {
