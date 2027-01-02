@@ -93,7 +93,7 @@ export function tuftBytes(size = TUFT_SIZE, blades = 34): Uint8Array {
     const spread = (hash(b, 1, 40) - 0.5) * 2;
     // The foot: near the middle, a little apart; the lean takes the tip out sideways; the height is the blade's own.
     const x0 = 0.5 + spread * 0.16, lean = spread * (0.14 + 0.32 * hash(b, 2, 40)) + (hash(b, 3, 40) - 0.5) * 0.16;
-    const tall = 0.35 + 0.65 * hash(b, 4, 40) ** 0.8, curl = (hash(b, 5, 40) - 0.5) * 0.4 + lean * 0.7, wide = (0.009 + 0.008 * hash(b, 6, 40)) * size;
+    const tall = 0.35 + 0.65 * hash(b, 4, 40) ** 0.8, curl = (hash(b, 5, 40) - 0.5) * 0.4 + lean * 0.7, wide = (0.013 + 0.009 * hash(b, 6, 40)) * size;
     const tone = 0.8 + 0.3 * hash(b, 7, 40);
     const steps = Math.ceil(size * tall * 2.2);
     for (let s = 0; s <= steps; s++) {

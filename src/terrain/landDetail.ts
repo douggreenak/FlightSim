@@ -35,8 +35,9 @@ export function grassField(size = LAND_SIZE): Float32Array {
     const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
     for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) out[wrap(yi + j, size) * size + wrap(xi + i, size)] += v * (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
   };
-  for (let n = 0; n < size * size / 14; n++) {
-    const x0 = random() * size, y0 = random() * size, a = random() * Math.PI * 2, len = 6 + random() * 11, bend = (random() - 0.5) * 0.05;
+  for (let n = 0; n < size * size / 6; n++) {
+    // Short strokes (a few pixels): longer ones, seen from a few metres up, read as brush strokes and swirls, not as grass.
+    const x0 = random() * size, y0 = random() * size, a = random() * Math.PI * 2, len = 2.5 + random() * 5, bend = (random() - 0.5) * 0.06;
     const tone = random() < 0.5 ? -1 : 1, bright = (0.55 + random() * 0.45) * tone;
     for (let t = 0; t <= len; t += 0.5) {
       // A blade is widest near the foot and thin at the tip.
