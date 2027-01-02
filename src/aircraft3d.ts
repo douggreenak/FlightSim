@@ -1429,7 +1429,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     down: 0.19, fov: 90, displays: [], cdus: [],
     wheels: [[0, -1.37, -1.09], [-1.11, -1.33, 0.52], [1.11, -1.33, 0.52]],
     // The dome light over the middle of the cabin and the map light over the pilot's shoulder: dim, warm, and the player's to switch.
-    lamps: [{ at: [0, 0.5, 0.5], power: 0.3, colour: DOME_COLOUR, switched: true }, { at: [-0.3, 0.42, 0.12], power: 0.16, colour: MAP_COLOUR, switched: true }], ready: false,
+    lamps: [{ at: [0, 0.5, 0.5], power: 0.2, colour: DOME_COLOUR, switched: true }, { at: [-0.3, 0.42, 0.12], power: 0.1, colour: MAP_COLOUR, switched: true }], ready: false,
     cabinLamps(on) {
       lampsOn = on;
       lampLens();
