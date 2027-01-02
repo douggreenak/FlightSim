@@ -387,13 +387,13 @@
   {
    "name": "t-b737-night-final",
    "duration": 2.8,
-   "link": "aircraft=b738max&view=outside&bare=1&lat=64.798243&lon=-147.893939&alt=650&hdg=38&month=10&hour=22&clouds=1&wet=1&approach=1",
+   "link": "aircraft=b738max&view=outside&bare=1&lat=64.801971&lon=-147.887098&alt=650&hdg=38&month=10&hour=22&clouds=1&wet=1&approach=1",
    "aircraft": [
     {
      "t": 0,
-     "lat": 64.798243,
-     "lon": -147.893939,
-     "agl": 157,
+     "lat": 64.801971,
+     "lon": -147.887098,
+     "agl": 66,
      "hdg": 38,
      "pitch": 2.5,
      "roll": 0,
@@ -404,9 +404,9 @@
     },
     {
      "t": 0.5,
-     "lat": 64.798489,
-     "lon": -147.893487,
-     "agl": 151,
+     "lat": 64.802216,
+     "lon": -147.886647,
+     "agl": 60,
      "hdg": 38,
      "pitch": 2.5,
      "roll": 0,
@@ -417,9 +417,9 @@
     },
     {
      "t": 1,
-     "lat": 64.798735,
-     "lon": -147.893036,
-     "agl": 145,
+     "lat": 64.802462,
+     "lon": -147.886196,
+     "agl": 54,
      "hdg": 38,
      "pitch": 2.5,
      "roll": 0,
@@ -430,9 +430,9 @@
     },
     {
      "t": 1.5,
-     "lat": 64.798981,
-     "lon": -147.892585,
-     "agl": 139,
+     "lat": 64.802708,
+     "lon": -147.885745,
+     "agl": 47,
      "hdg": 38,
      "pitch": 2.5,
      "roll": 0,
@@ -443,9 +443,9 @@
     },
     {
      "t": 2,
-     "lat": 64.799227,
-     "lon": -147.892134,
-     "agl": 133,
+     "lat": 64.802954,
+     "lon": -147.885294,
+     "agl": 39,
      "hdg": 38,
      "pitch": 2.5,
      "roll": 0,
@@ -461,7 +461,7 @@
     "moves": [
      {
       "move": "flyby",
-      "at": 1.3454,
+      "at": 1.345,
       "side": 62,
       "up": 3,
       "ahead": 0,

@@ -141,9 +141,19 @@ Measured on the shared development computer, with a busy graphics card and up to
 
 * **Screenshot, draft** (1280x720, Normal tier): 14 s to 60 s each, about 35 s on average, of which 3 to 7 s is starting the page, the warm-up pictures 3 to 15 s and the rest waiting for tiles, trees and buildings (the Anchorage city shots are the slowest). The whole list of 28 takes about 15 minutes.
 * **Screenshot, final** (2560x1440, High tier): about 70 s each (measured: 68 s for Denali). With `--dsf 2` (a 1280x720 window drawn at twice the detail) it took 170 s. Plan on half an hour for the 28.
-* **Film frame**: about 2 to 3.5 s per frame at 960x540 on that computer (every frame waits for the tiles, takes a PNG and writes it; the first frame of each segment adds 15 to 50 s for starting a fresh browser, loading the link and the warm-up). The 3 s test clips took 2.0 s and 3.2 s per frame. So a 60 s film at 60 fps (3600 frames) is hours there: expect roughly 2 to 3 hours at 1080p on a free card, 6 hours or more on a congested one. `--fps 30` halves it; `--limit`, `--segment` and `--quality draft` check a change first. An interrupted film carries on where it stopped when the same command is run again.
-* **Encoding** takes a few seconds for the drafts; final H.264 at CRF 15, preset slow takes a few minutes for 60 s of 1080p.
-* **Disk**: frames in `media/tmp/NAME/` are PNG at roughly 2 to 4 MB each at 1080p (10 GB or more for the 60 s film at 60 fps; use `--pipe` to keep none) and are deleted after the encode. The finished final film is about 100 to 300 MB. The 28 masters are about 100 MB (2.6 to 4.3 MB each), the web copies about 0.7 to 1 MB each.
+* **Film picture (draft, 960x540, Normal tier)**, measured on 1 January 2027 while about ten other agents were rendering on the same card and memory (the guard stopped two runs for lack of memory and they carried on): the first picture of a segment took 134 to 171 s (starting a fresh browser on a new map-tile cache, loading the link, 12 warm-up pictures and waiting for the tiles), and the pictures after it about 6 to 12 s each (segment averages of 19 s, 22 s and 24 s a picture with the first one included; without it 6.3 s, 8.6 s and 12.1 s). On a quiet machine the earlier measurement stands: 2 to 3.5 s a picture. Every picture waits for the tiles, takes a PNG and writes it.
+* **Film picture (final size, 2560x1440, High tier)**: NOT measured in this session. The development computer was too busy and every attempt to get a browser slot for a full-size test waited for more than half an hour behind the other renders, so the figures below are extrapolations, not measurements: the window has 7.1 times the pixels of the draft (2.25 times more again at 4K), so count on 2 to 3 times the draft time a picture on a quiet machine, 4 to 10 s at 1440p and 8 to 20 s at 4K. Replace them with measured numbers from the first real run (`media/out/trailers/*.timings.json` holds `secondsPerFrame` and the time of each segment).
+* **Estimated render time of each film** = (pictures x seconds a picture) + (segments x about 4 minutes for the browser start, the warm-up and the first tiles). A film frame is `--blur` pictures (2 in final), so the showreel is 2646 frames = 5292 pictures:
+
+| Film | Frames at 30 fps | Pictures (blur 2) | 1440p, 4 to 10 s a picture | 4K, 8 to 20 s a picture | Encoding |
+| --- | --- | --- | --- | --- | --- |
+| showreel (88 s, 16 segments) | 2646 | 5292 | about 7.5 to 16 hours | about 13 to 30 hours | minutes |
+| aircraft (44 s, 10 segments) | 1311 | 2622 | about 3.5 to 8 hours | about 6.5 to 15 hours | minutes |
+| teaser (15 s, 6 segments) | 453 | 906 | about 1.5 to 3 hours | about 2.5 to 5.5 hours | minutes |
+
+The machine is slow and shared, so these are a planning range, not a promise. `--blur 1` halves them, `--fps 24` cuts a fifth, a free card is faster, and nothing is lost if it is stopped: run the same command again and it carries on at the first segment that is not finished (the guard may stop a run when other work takes the memory; that is what it is for). The teaser draws the same shots as the showreel again (it is a separate film, not a cut of the showreel's file) so that it is also 16:9 at full quality.
+* **Encoding** takes a few seconds for the drafts; final H.264 at CRF 15, preset slow, takes a few minutes for 90 s of 1440p (more for 4K and H.265).
+* **Disk**: the pictures of ONE segment are kept in `media/tmp/NAME/` (PNG, about 3 to 6 MB each at 1440p, so a 9 s segment at blur 2 is 540 pictures, 2 to 3 GB; 4K is 2.25 times that) and are deleted when the segment has been encoded into its near-lossless clip (about 100 to 200 MB a segment at 1440p); the clips of a film (up to 2 GB in all for the showreel) are deleted when the film is made. The finished final film is about 150 to 400 MB at 1440p, and H.265 at 4K about the same. The 28 masters are about 100 MB (2.6 to 4.3 MB each), the web copies about 0.7 to 1 MB each.
 
 Exact numbers of the last run are in `media/out/timings.json` (screenshots) and `media/out/trailers/*.timings.json` (films).
 
@@ -164,4 +174,15 @@ It needs the GitHub command line tool (`gh auth login`). A few small web images 
 
 ## Files
 
-`run.mjs` (command), `args.mjs` (options), `lib.mjs` (presets, shot checks, browser session), `capture.mjs` (screenshots, contact sheet), `trailer.mjs` (film renderer and ffmpeg), `path.mjs` (keyframes), `font.mjs` (WOFF2 to TrueType for ffmpeg), `shots.json`, `trailers/`, `publish.sh`, and in the simulator `src/cine.ts` with small guarded changes in `src/main.ts` and `src/scene.ts` (`look.free`, a free camera used only by films).
+`run.mjs` (command, listing, progress summary), `args.mjs` (options), `lib.mjs` (presets, shot checks, browser session), `capture.mjs` (screenshots, contact sheet), `trailer.mjs` (film renderer: pictures, sub-frame blend, clips, the ffmpeg command), `moves.mjs` (camera-move library), `path.mjs` (keyframes, speed ramps, handheld, timeline and transitions, film checks), `look.mjs` (the film look, the ffmpeg graph, codecs, the ambient bed), `title.mjs` (the end-card tagline), `font.mjs` (WOFF2 to TrueType for ffmpeg), `shots.json`, `trailers/`, `publish.sh`, and in the simulator `src/cine.ts` with small guarded changes in `src/main.ts` and `src/scene.ts` (`look.free`, a free camera used only by films, with an optional `ground` allowance).
+
+## What has to be rendered at the end
+
+Nothing has been rendered in full yet: the films are rendered once, at the very end, after all other work. Then, on a machine with a free card and a built copy (`npm run build`):
+
+```bash
+npm run media                                              # 28 screenshots and the three films at 2560x1440, 30 fps, blur 2
+npm run media -- --only trailer --res 4k --codec h265 --bits 10   # the 4K masters (H.265, 10-bit; much longer)
+```
+
+Then look at `media/out/index.html`, listen to nothing (no sound unless `--ambient` or `--music`), and check the first frame of each segment for loading pop-in (the log says how many pictures were taken before the scenery had settled).
