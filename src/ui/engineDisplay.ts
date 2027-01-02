@@ -7,7 +7,7 @@ export interface Message {
   level: 'warning' | 'caution' | 'advisory';
 }
 
-type Inputs = Pick<FlightState, 'fuelLbs' | 'onGround' | 'aglFt' | 'gearPos' | 'flapsNorm' | 'ias' | 'alphaDeg' | 'engines' | 'parked' | 'speedbrakePos' | 'groundSpoilerPos'> & Partial<Pick<FlightState, 'autobrake' | 'autobrakeOn' | 'brakeTempC'>>;
+type Inputs = Pick<FlightState, 'fuelLbs' | 'onGround' | 'aglFt' | 'gearPos' | 'flapsNorm' | 'ias' | 'alphaDeg' | 'engines' | 'parked' | 'speedbrakePos' | 'groundSpoilerPos'> & Partial<Pick<FlightState, 'autobrake' | 'autobrakeOn' | 'brakeTempC'>> & { mach?: number };
 
 /** Total fuel below which the low fuel caution comes on, in pounds. */
 export const LOW_FUEL_LBS = 2000;
@@ -17,7 +17,8 @@ export function messages(s: Inputs): Message[] {
   const out: Message[] = [];
   const airborne = !s.onGround && s.aglFt > 5;
   if (airborne && s.ias > 25 && s.alphaDeg > 12) out.push({ text: 'STALL', level: 'warning' });
-  if (s.ias > 340) out.push({ text: 'OVERSPEED', level: 'warning' });
+  // Vmo is 340 knots and Mmo 0.82: whichever is reached first.
+  if (s.ias > 340 || (s.mach ?? 0) > 0.82) out.push({ text: 'OVERSPEED', level: 'warning' });
   // The landing configuration warning: low, with flaps for landing and the wheels still up.
   if (airborne && s.aglFt < 1000 && s.flapsNorm > 0.55 && s.gearPos < 0.99) out.push({ text: 'CONFIG GEAR NOT DOWN', level: 'warning' });
   s.engines.forEach((e, i) => {

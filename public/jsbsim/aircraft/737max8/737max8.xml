@@ -132,6 +132,21 @@
             <brake_group> RIGHT </brake_group>
             <retractable>1</retractable>
         </contact>
+        <!-- The tail skid under the rear fuselage: about 11 degrees of nose-up pitch with the struts extended touches it down
+             (a 737-800 strikes its tail at 11 degrees, a little less with the struts compressed), so a pull past that on the runway
+             drags the tail and holds the pitch there instead of rotating freely about the main wheels. -->
+        <contact type="STRUCTURE" name="Tail Skid">
+            <location unit="IN">
+                <x> 1300 </x>
+                <y>    0 </y>
+                <z>   43 </z>
+            </location>
+            <static_friction>  0.30 </static_friction>
+            <dynamic_friction> 0.30 </dynamic_friction>
+            <rolling_friction> 0.30 </rolling_friction>
+            <spring_coeff unit="LBS/FT"> 400000 </spring_coeff>
+            <damping_coeff unit="LBS/FT/SEC"> 40000 </damping_coeff>
+        </contact>
     </ground_reactions>
     <propulsion>
         <engine file="LEAP1B">
@@ -301,6 +316,24 @@
                 </clipto>
             </summer>
 
+            <!-- The rudder ratio changer: the pedals move the rudder less and less as speed rises, as on the real 737
+                 (the hydraulic pressure to the rudder is cut back), so that a stab at the pedals at 250 knots does not
+                 yaw and roll the aeroplane as it would at 140. -->
+            <scheduled_gain name="Rudder Ratio">
+                <input>fcs/rudder-command-sum</input>
+                <table>
+                  <independentVar>velocities/vc-kts</independentVar>
+                    <tableData>
+                        0.0	1.00
+                        140.0	1.00
+                        200.0	0.60
+                        300.0	0.35
+                        400.0	0.25
+                    </tableData>
+                </table>
+                <output>fcs/rudder-ratio-cmd</output>
+            </scheduled_gain>
+
             <scheduled_gain name="Yaw Damper">
                 <input>velocities/r-aero-rad_sec</input>
                 <table>
@@ -326,7 +359,7 @@
             </scheduled_gain>
 
             <summer name="Rudder Sum">
-                <input>fcs/rudder-command-sum</input>
+                <input>fcs/rudder-ratio-cmd</input>
                 <input>fcs/yaw-damper-final</input>
                 <clipto>
                     <min>-1</min>
@@ -566,8 +599,13 @@
                           <tableData>
                               0.00	0.0000
                               0.79	0.0000
-                              1.10	0.0230
-                              1.80	0.0150
+                              0.82	0.0035
+                              0.85	0.0160
+                              0.88	0.0350
+                              0.92	0.0550
+                              1.00	0.0750
+                              1.10	0.0750
+                              1.80	0.0200
                           </tableData>
                       </table>
                 </product>
@@ -749,8 +787,8 @@
                       <table>
                           <independentVar>velocities/mach</independentVar>
                           <tableData>
-                              0.0	0.100
-                              2.0	0.033
+                              0.0	0.072
+                              2.0	0.024
                           </tableData>
                       </table>
                 </product>

@@ -26,6 +26,8 @@ export interface Start {
 /** Positive means: nose down (elevator and trim alike), roll right, yaw right, more throttle or flap, as in JSBSim. */
 export interface Controls {
   elevator: number; aileron: number; rudder: number; throttle: number; trim: number; brake: number;
+  /** The toe brakes on their own (pedals that have them): each side takes the larger of this and `brake`. Unset when not used. */
+  brakeLeft?: number; brakeRight?: number;
   /** 0 is up, 1 is fully down. */
   flaps: number;
   /** 1 is down. */
@@ -190,14 +192,18 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (c.brake > 0.5) tapped = true;
     else if (tapped || c.throttle > 0.12) parked = false;
     if (!parked) tapped = false;
+    const left = parked ? 1 : Math.max(c.brake, c.brakeLeft ?? 0), right = parked ? 1 : Math.max(c.brake, c.brakeRight ?? 0), most = Math.max(left, right);
     const mains = get('gear/unit[1]/WOW') > 0 || get('gear/unit[2]/WOW') > 0;
     const out = brakes.update({
       dt: STEP, onGround: onGround(), mainsDown: mains, groundFps: get('velocities/vg-fps'), weightLbs: get('inertia/weight-lbs'),
-      pedal: parked ? 1 : c.brake, parking: parked, throttle: c.throttle, autobrake: aircraft.jet ? c.autobrake ?? 0 : 0, surface, ambientC, jet: aircraft.jet,
+      pedal: most, parking: parked, throttle: c.throttle, autobrake: aircraft.jet ? c.autobrake ?? 0 : 0, surface, ambientC, jet: aircraft.jet,
     });
     set('ground/static-friction-factor', out.staticFactor);
-    set('fcs/left-brake-cmd-norm', out.position);
-    set('fcs/right-brake-cmd-norm', out.position);
+    // Toe brakes: each wheel takes the larger of its own toe brake and the common brake. The brake model works out one
+    // position for the harder of the two (antiskid, heat, autobrake); the lighter side gets its share of it.
+    const share = (p: number) => (parked || most < 1e-3 ? 1 : p / most);
+    set('fcs/left-brake-cmd-norm', out.position * share(left));
+    set('fcs/right-brake-cmd-norm', out.position * share(right));
   }
 
   const WIND_RATE_FPS = 5; // Per second: a sudden gust would throw the aircraft about.

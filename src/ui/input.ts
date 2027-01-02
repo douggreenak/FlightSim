@@ -19,18 +19,28 @@ export function createInput() {
 
   /** `also` are keys held down by a controller's buttons. */
   return function update(c: Controls, dt: number, also: Set<string> = new Set()) {
-    const down = (code: string) => held.has(code) || also.has(code);
-    const dir = (neg: string, pos: string) => (down(pos) ? 1 : 0) - (down(neg) ? 1 : 0);
-    // Keys deflect while held and centre on release. JSBSim: negative elevator pitches up.
-    const spring = (v: number, d: number, rate: number) =>
-      d ? clamp(v + d * rate * dt) : Math.sign(v) * Math.max(0, Math.abs(v) - 2 * dt);
-    c.aileron = spring(c.aileron, dir('ArrowLeft', 'ArrowRight'), 1.2);
-    c.elevator = spring(c.elevator, dir('ArrowDown', 'ArrowUp'), 1);
-    c.rudder = spring(c.rudder, dir('KeyZ', 'KeyX'), 1.5);
-    c.throttle = clamp(c.throttle + dir('PageDown', 'PageUp') * 0.5 * dt, 0, 1);
-    c.throttle = clamp(c.throttle + dir('KeyF', 'KeyR') * 0.5 * dt, 0, 1);
-    c.trim = clamp(c.trim + dir('End', 'Home') * 0.15 * dt + dir('KeyK', 'KeyI') * 0.15 * dt);
-    c.brake = down('Space') || down('KeyB') ? 1 : 0;
-    c.mixture = clamp(c.mixture + dir('Digit9', 'Digit0') * 0.4 * dt, 0, 1);
+    keyControls(c, dt, code => held.has(code) || also.has(code));
   };
+}
+
+/**
+ * What the flying keys do to the controls in `dt` seconds. JSBSim's signs are used throughout: a positive
+ * elevator or trim is nose down, so the Down arrow (pull) and End (trim nose up) take them negative, as
+ * pulling back on a yoke does; a positive aileron or rudder is right.
+ */
+export function keyControls(c: Controls, dt: number, down: (code: string) => boolean) {
+  const dir = (neg: string, pos: string) => (down(pos) ? 1 : 0) - (down(neg) ? 1 : 0);
+  // Keys deflect while held and centre on release. JSBSim: negative elevator pitches up.
+  const spring = (v: number, d: number, rate: number) =>
+    d ? clamp(v + d * rate * dt) : Math.sign(v) * Math.max(0, Math.abs(v) - 2 * dt);
+  c.aileron = spring(c.aileron, dir('ArrowLeft', 'ArrowRight'), 1.2);
+  c.elevator = spring(c.elevator, dir('ArrowDown', 'ArrowUp'), 1);
+  c.rudder = spring(c.rudder, dir('KeyZ', 'KeyX'), 1.5);
+  c.throttle = clamp(c.throttle + dir('PageDown', 'PageUp') * 0.5 * dt, 0, 1);
+  c.throttle = clamp(c.throttle + dir('KeyF', 'KeyR') * 0.5 * dt, 0, 1);
+  c.trim = clamp(c.trim + dir('End', 'Home') * 0.15 * dt + dir('KeyK', 'KeyI') * 0.15 * dt);
+  c.brake = down('Space') || down('KeyB') ? 1 : 0;
+  // The toe brakes are read again from the pedals, if there are any, after this.
+  c.brakeLeft = c.brakeRight = undefined;
+  c.mixture = clamp(c.mixture + dir('Digit9', 'Digit0') * 0.4 * dt, 0, 1);
 }

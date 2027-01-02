@@ -946,6 +946,23 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']]) {
     check('button: look left', await press('Look left (hold)', x => x.look.yaw > 0.2));
     check('button: look ahead', await press('Look ahead', x => x.look.yaw === 0));
     await run("localStorage.removeItem('controller')");
+
+    // Toe brakes on pedals: each works its own wheel (the left one alone turns the aircraft left on the ground). They rest at -1 and press to +1.
+    await run("localStorage.setItem('controller', JSON.stringify({ axes: { brakeLeft: { pad: null, axis: 4, invert: false }, brakeRight: { pad: null, axis: 5, invert: false } }, buttons: {}, deadZone: 0.04, curve: 1 }))");
+    await open(`aircraft=${id}&${AIR}`);
+    await run("window.pad = { id: 'test pad', axes: [0, 0, 0, 0, -1, -1], buttons: Array.from({ length: 48 }, () => ({ pressed: false })) }");
+    await sleep(800);
+    await axis(5, 1);
+    let toe = await until(x => x.brakeRight > 0.9, 4000);
+    check('the right toe brake brakes the right wheel only', toe.brakeRight > 0.9 && !toe.brakeLeft && !toe.brake, [toe.brakeLeft, toe.brakeRight, toe.brake]);
+    await axis(5, -1);
+    await axis(4, 1);
+    toe = await until(x => x.brakeLeft > 0.9, 4000);
+    check('the left toe brake brakes the left wheel only', toe.brakeLeft > 0.9 && !toe.brakeRight && !toe.brake, [toe.brakeLeft, toe.brakeRight, toe.brake]);
+    await axis(4, -1);
+    toe = await until(x => !x.brakeLeft && !x.brakeRight, 4000);
+    check('and both let go', !toe.brakeLeft && !toe.brakeRight, [toe.brakeLeft, toe.brakeRight]);
+    await run("localStorage.removeItem('controller')");
   };
 }
 

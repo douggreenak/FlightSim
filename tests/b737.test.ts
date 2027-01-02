@@ -39,7 +39,8 @@ describe('737 handling', () => {
     let c = await fdm.reset(air);
     expect(fly(2, { ...c, aileron: 0.5 }).roll).toBeGreaterThan(5);
     c = await fdm.reset(air);
-    expect(fly(2, { ...c, rudder: 0.5 }).yawRate).toBeGreaterThan(1);
+    // The rudder ratio changer cuts the rudder back at 250 knots, so the yaw is gentle.
+    expect(fly(2, { ...c, rudder: 0.5 }).yawRate).toBeGreaterThan(0.3);
     c = await fdm.reset(air);
     const pitch = fdm.state().pitch;
     expect(fly(2, { ...c, elevator: -0.4 }).pitch).toBeGreaterThan(pitch + 2);

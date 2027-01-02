@@ -84,7 +84,8 @@ export function jetValues(m: Motion): Values {
     'surface-positions/flap-pos-norm': m.flaps,
     'systems/hydraulic/elevator-manual': m.elevator,
     'systems/hydraulic/aileron-manual': m.aileron,
-    'controls/flight/rudder': -m.rudder,
+    // The model's pedals slide aft for a positive value on the left pedal and forward on the right: right rudder is positive.
+    'controls/flight/rudder': m.rudder,
     'controls/flight/elevator-trim': m.trim * 0.1,
     'controls/flight/flaps': m.flapLever,
     'controls/flight/speedbrake-norm': m.speedbrakeLever,

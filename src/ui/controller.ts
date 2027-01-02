@@ -12,11 +12,15 @@ export const AXES = {
   rudder: { name: 'Rudder', prompt: 'push the RIGHT pedal, or twist or push right', want: 1, lever: false },
   throttle: { name: 'Throttle', prompt: 'move the throttle toward FULL POWER', want: 1, lever: true },
   brake: { name: 'Brake pedal or trigger', prompt: 'press the brake fully', want: 1, lever: true },
+  brakeLeft: { name: 'Left toe brake', prompt: 'press the LEFT toe brake (the top of the left pedal) fully', want: 1, lever: true },
+  brakeRight: { name: 'Right toe brake', prompt: 'press the RIGHT toe brake (the top of the right pedal) fully', want: 1, lever: true },
   mixture: { name: 'Mixture lever', prompt: 'move the mixture lever toward RICH', want: 1, lever: true },
   flaps: { name: 'Flap lever', prompt: 'move the flap lever toward FLAPS DOWN', want: 1, lever: true },
   speedbrake: { name: 'Speedbrake lever', prompt: 'move the speedbrake lever toward OUT', want: 1, lever: true },
 } as const;
 export type AxisName = keyof typeof AXES;
+/** Pedals that rest anywhere and press down to brake: the single brake and the two toe brakes. */
+export const isBrake = (name: AxisName) => name === 'brake' || name === 'brakeLeft' || name === 'brakeRight';
 
 export const ACTIONS = {
   brake: 'Brakes (hold)', trimDown: 'Trim nose down (hold)', trimUp: 'Trim nose up (hold)',
@@ -85,7 +89,7 @@ export function readAxis(name: AxisName, config: Config, pads: readonly Pad[]): 
   if (bound.button !== undefined) return pad.buttons[bound.button]?.value ?? null;
   const raw = pad.axes[bound.axis!];
   if (raw === undefined) return null;
-  if (name === 'brake') {
+  if (isBrake(name)) {
     const full = bound.invert ? -1 : 1, rest = bound.rest ?? -full;
     return clamp((raw - rest) / (full - rest || 1), 0, 1);
   }
@@ -105,6 +109,9 @@ export function createAxisReader(config: Config) {
       if (v === null) continue;
       if (name === 'brake') {
         if (v > 0.05) c.brake = Math.max(c.brake, v);
+      } else if (name === 'brakeLeft' || name === 'brakeRight') {
+        // Each toe brake works its own wheel: pressing one alone turns the aircraft that way.
+        if (v > 0.05) c[name] = Math.max(c[name] ?? 0, v);
       } else if (AXES[name].lever) {
         // A lever takes over only once it moves, so that keys and clicks still work.
         const before = last[name];
@@ -153,7 +160,7 @@ export function movedAxis(name: AxisName, base: readonly Pad[], pads: readonly P
       const delta = v - was.axes[axis];
       if (Math.abs(delta) <= most) return;
       most = Math.abs(delta);
-      best = { pad: pad.id, axis, invert: Math.sign(delta) !== AXES[name].want, ...(name === 'brake' && { rest: was.axes[axis] }) };
+      best = { pad: pad.id, axis, invert: Math.sign(delta) !== AXES[name].want, ...(isBrake(name) && { rest: was.axes[axis] }) };
     });
     // Triggers, for the things that only go one way.
     if (AXES[name].lever) pad.buttons.forEach((b, button) => {
@@ -268,7 +275,7 @@ export function createControllerSettings(box: HTMLDialogElement, config: Config,
     for (const [name, bound] of Object.entries(config.axes) as [AxisName, AxisBinding][]) {
       const pad = find(pads, bound.pad), seen = bound.axis === undefined ? undefined : calibrating.get(`${pad?.id} ${bound.axis}`);
       // Only what was moved; a lever has no centre of its own.
-      if (pad && seen && seen.max - seen.min > 0.5 && name !== 'brake') {
+      if (pad && seen && seen.max - seen.min > 0.5 && !isBrake(name)) {
         bound.calibration = { ...seen, centre: AXES[name].lever ? (seen.min + seen.max) / 2 : pad.axes[bound.axis!] };
       }
     }
