@@ -81,6 +81,8 @@ def rings(wkt):
 
 
 def default_height(area):
+    # Stock values on purpose: buildings with no measured height (mostly Microsoft footprints) are recognised by them in the
+    # browser, which replaces each with a varied height guessed from its footprint (`guessHeight` in src/terrain/buildings.ts).
     return 4 if area < 200 else 6 if area < 2000 else 9
 
 

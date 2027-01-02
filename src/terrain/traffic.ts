@@ -30,6 +30,21 @@ export function laneOf(oneWay: boolean, width: number, roll: number): { directio
 
 export { oneWay };
 
+/**
+ * How much to make cars stand out at this height above the ground (metres): 0 below 60 m, rising smoothly to 1 at 450 m.
+ * A car of 4.5 m seen from 300 m is a dozen dark pixels, so higher up they are drawn longer and wider, brighter, with bigger lamps.
+ */
+export function emphasis(aglM: number): number {
+  const t = Math.max(0, Math.min(1, (aglM - 60) / 390));
+  return t * t * (3 - 2 * t);
+}
+
+/** The scale of a car's box (across, up, along) for an emphasis from 0 to 1: up to 1.7 times as wide and 2.4 times as long. */
+export const carScale = (e: number): [number, number, number] => [1 + 0.7 * e, 1 + 0.35 * e, 1 + 1.4 * e];
+
+/** Cars to the kilometre as a multiple of the base: up to 1.8 times as many by 450 m up, in steps (so that the road is filled again only now and then). */
+export const thickness = (e: number) => 1 + 0.2 * Math.round(e * 4);
+
 export interface Path { points: THREE.Vector3[]; at: number[]; length: number }
 
 /** A road as a line that can be travelled, with the distance to each of its corners. */
@@ -113,7 +128,8 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   const tint = new Float32Array(MOST * 2 * 3);
   for (let i = 0; i < MOST; i++) tint.set([1, 0.95, 0.8, 0.9, 0.08, 0.05], i * 6);
   lamps.setAttribute('color', new THREE.BufferAttribute(tint, 3));
-  const lights = new THREE.Points(lamps, new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true }));
+  const lamp = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true });
+  const lights = new THREE.Points(lamps, lamp);
   lights.frustumCulled = false;
   // Each car throws a shadow like the buildings and trees do.
   const shade = shadows?.of(cars);
@@ -134,8 +150,10 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   group.add(cars, lights, parked);
 
   /** How many cars to the kilometre, against the base figures: 1 on Low, more elsewhere. */
-  let density = DENSER;
-  const most = () => Math.round(MOST_LOW * density);
+  let density = DENSER, lite = false;
+  /** More cars with height, as many as the buffers hold; never on Low. */
+  let rise = 1;
+  const most = () => Math.min(MOST, Math.round(MOST_LOW * density * rise));
   let roads: Road[] = [];
   let lots: Lot[] = [];
   let parkedAround: LatLon | null = null, parkedAt = 0, incomplete = false;
@@ -166,14 +184,14 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         points.push(local(p).setY(h + 0.15));
       }
       const line = path(points);
-      expected += (line.length / 1000) * PER_KM[road.rank] * density * (road.unpaved ? 0.5 : 1);
+      expected += (line.length / 1000) * PER_KM[road.rank] * density * rise * (road.unpaved ? 0.5 : 1);
       lines.push({ road, line });
     }
     const one = oneWay(lines.map(({ road, line }) => ({ rank: road.rank, xz: line.points.map(p => [p.x, p.z] as [number, number]) })));
     let heavies = 0;
     lines.forEach(({ road, line }, n) => {
       if (driving.length >= most()) return;
-      const wanted = (line.length / 1000) * PER_KM[road.rank] * density * (road.unpaved ? 0.5 : 1);
+      const wanted = (line.length / 1000) * PER_KM[road.rank] * density * rise * (road.unpaved ? 0.5 : 1);
       for (let k = Math.floor(wanted + random()); k > 0 && driving.length < most(); k--) {
         const { direction, lane } = laneOf(one[n], roadWidth(road.rank, road.unpaved), random());
         // A few buses and box trucks on the main streets (never on gravel).
@@ -211,7 +229,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         position.set(slot.x, sum / weights + 0.15, slot.z);
         heading.set(Math.cos(slot.angle), 0, Math.sin(slot.angle));
         turn.setFromUnitVectors(forward, heading);
-        parked.setMatrixAt(n++, matrix.compose(position, turn, one));
+        parked.setMatrixAt(n++, matrix.compose(position, turn, unit));
       }
     }
     parked.count = n;
@@ -220,7 +238,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   }
 
   const position = new THREE.Vector3(), heading = new THREE.Vector3(), turn = new THREE.Quaternion(), matrix = new THREE.Matrix4();
-  const one = new THREE.Vector3(1, 1, 1), tilted = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
+  const unit = new THREE.Vector3(1, 1, 1), one = new THREE.Vector3(1, 1, 1), tilted = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
 
   return {
     group,
@@ -229,8 +247,9 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       around = null;
     },
     /** Thinner traffic on the Low tier. */
-    setLite(lite: boolean) {
-      density = lite ? 1 : DENSER;
+    setLite(low: boolean) {
+      lite = low;
+      density = low ? 1 : DENSER;
       around = null;
     },
     loadLots(data: Lot[]) {
@@ -249,11 +268,22 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       lamps.setDrawRange(0, 0);
     },
     /** Call every frame. */
-    update(at: LatLon, dark: boolean, show: boolean) {
+    update(at: LatLon, dark: boolean, show: boolean, aglM = 0) {
       group.visible = show;
       const now = performance.now(), dt = Math.min(0.2, (now - last) / 1000);
       last = now;
       if (!show) return;
+      const e = emphasis(aglM), more = lite ? 1 : thickness(e);
+      if (more !== rise) {
+        rise = more;
+        around = null;
+      }
+      // Cars are drawn bigger and brighter the higher the camera, with larger lamps at night.
+      const [sx, sy, sz] = carScale(e);
+      one.set(sx, sy, sz);
+      paint.color.setScalar(1 + 0.5 * e);
+      paint.emissive.setScalar(0.07 * e);
+      lamp.size = 3 + 3 * e;
       if (!around || distanceNm(around, at) > RENEW_NM) {
         around = { lat: at.lat, lon: at.lon };
         populate(at);
@@ -262,7 +292,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         parkedAround = { lat: at.lat, lon: at.lon };
         park(at);
       }
-      const spot = lamps.getAttribute('position') as THREE.BufferAttribute;
+      const spot = lamps.getAttribute('position') as THREE.BufferAttribute, sz0 = sz;
       const counts = [0, 0, 0];
       driving.forEach((car, i) => {
         car.s = (car.s + car.direction * car.speed * dt + car.path.length) % car.path.length;
@@ -272,7 +302,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         const kind = car.kind;
         if (kind === 0) cars.setMatrixAt(counts[0]++, matrix.compose(position, turn, one));
         else if (counts[kind] < MOST_HEAVY) heavy[kind - 1].mesh.setMatrixAt(counts[kind]++, matrix.compose(position, turn, one));
-        const half = HALF[kind];
+        const half = HALF[kind] * sz0;
         spot.setXYZ(i * 2, position.x + heading.x * half, position.y + 0.8, position.z + heading.z * half);
         spot.setXYZ(i * 2 + 1, position.x - heading.x * half, position.y + 0.9, position.z - heading.z * half);
       });

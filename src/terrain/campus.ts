@@ -3,7 +3,11 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 
 /** A university building with its real outline from OpenStreetMap: [lat, lon, lat, lon, ...]. */
-export interface CampusBuilding { name: string; kind: string; levels: number; ring: number[] }
+export interface CampusBuilding {
+  name: string; kind: string; levels: number; ring: number[];
+  /** Wall and roof colour as mapped in OpenStreetMap (`building:colour`, `roof:colour`: a colour name or #rrggbb), and `roof:shape`; only where tagged. */
+  colour?: string; roofColour?: string; roofShape?: string;
+}
 
 const SHOW_NM = 3.5, WALL_M = 12.8;
 
@@ -46,8 +50,80 @@ export function roofLandmark(name: string): [number, number, number, number, num
   ];
 }
 
+/** A colour from an OpenStreetMap tag (a name or #rrggbb), or null when it is missing or not one. */
+export function tagColour(value: string | undefined): string | null {
+  if (!value) return null;
+  const v = value.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/.test(v)) return '#' + [...v.slice(1)].map(c => c + c).join('');
+  // The names OpenStreetMap asks for, as a painter would mix them.
+  const names: Record<string, string> = {
+    white: '#e8e6e0', grey: '#9a9c9e', gray: '#9a9c9e', silver: '#b4b8bb', black: '#3a3c3e', beige: '#d2c6a8', cream: '#e3dcc2', tan: '#b69f7c',
+    brown: '#7a5a46', red: '#9a4438', maroon: '#743a3a', orange: '#c9803e', yellow: '#d4be62', green: '#5f7a5a', blue: '#587995', teal: '#4f7c80',
+    darkgrey: '#6b6e71', darkgray: '#6b6e71', lightgrey: '#c0c2c4', lightgray: '#c0c2c4', brick: '#94604f', sand: '#cdbd98',
+  };
+  return names[v] ?? null;
+}
+
+/** The four faces a wall can wear: punched windows, ribbon glazing in bands, curtain wall, and brick with tall slits. */
+export const FACADES = ['punched', 'ribbon', 'curtain', 'slits'] as const;
+export type Facade = (typeof FACADES)[number];
+
+const sumOf = (text: string) => {
+  let sum = 0;
+  for (const c of text) sum = (sum * 31 + c.charCodeAt(0)) >>> 0;
+  return sum;
+};
+
+/** Which face a campus building wears: science and office blocks glass, halls and dormitories brick and punched windows, the rest by name. */
+export function facadeOf(b: Pick<CampusBuilding, 'name' | 'kind'>): Facade {
+  const n = b.name;
+  if (/museum of the north/i.test(n)) return 'ribbon';
+  if (/elvey|geophysical|akasofu|irving|reichardt|duckering|arctic health|engineering|science|research|institute|center for|usibelli|murie|o'neill/i.test(n)) return ['curtain', 'ribbon', 'curtain'][sumOf(n) % 3] as Facade;
+  if (b.kind === 'dormitory' || /hall$|residence|bunnell|eielson|constitution|signer|wickersham|stuart|walsh|skarland|west ridge/i.test(n)) return ['slits', 'punched', 'slits'][sumOf(n) % 3] as Facade;
+  if (/library|patty|recreation|arena|gym|commons|student|fine arts|regents/i.test(n)) return 'ribbon';
+  return FACADES[sumOf(n) % FACADES.length];
+}
+
+/** Whether a point (metres east, south) lies inside an outline. */
+export function insideOutline(points: readonly (readonly [number, number])[], x: number, z: number) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, zi] = points[i], [xj, zj] = points[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * What stands on a campus building's roof besides the landmarks': a lift and stair head, air handlers and a vent stack or two,
+ * a few each, by the size and height of the building, each box inside the outline and away from its edge. In metres from the
+ * outline's origin and roof level: [x, y (up), z, width, height, depth, colour, turn (radians)].
+ */
+export function roofLifts(b: Pick<CampusBuilding, 'name' | 'levels'>, points: readonly (readonly [number, number])[], seed = sumOf(b.name)): [number, number, number, number, number, number, string, number][] {
+  const area = areaOf(points);
+  if (points.length < 3 || area < 220) return [];
+  const f = frameOf(points), c = Math.cos(f.angle), s = Math.sin(f.angle), length = f.u1 - f.u0, span = f.v1 - f.v0;
+  const out: [number, number, number, number, number, number, string, number][] = [];
+  let state = seed || 1;
+  const rnd = () => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) / 4294967296;
+  const n = Math.min(5, 1 + Math.floor(area / 900) + (b.levels >= 3 ? 1 : 0));
+  const greys = ['#b8bcbf', '#9ea3a7', '#c9ccce', '#7f8488', '#a9a090'];
+  for (let k = 0; k < n * 6 && out.length < n; k++) {
+    const w = 2.5 + 3.5 * rnd(), d = 2 + 3 * rnd(), h = k === 0 ? 2.6 + 0.8 * rnd() : 1.1 + 1.6 * rnd();
+    const u = f.u0 + length * (0.15 + 0.7 * rnd()), v = f.v0 + span * (0.2 + 0.6 * rnd());
+    // The box and its corners are all on the roof.
+    const ok = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([sx, sz]) => insideOutline(points, (u + sx * (w / 2 + 1)) * c - (v + sz * (d / 2 + 1)) * s, (u + sx * (w / 2 + 1)) * s + (v + sz * (d / 2 + 1)) * c));
+    if (!ok) continue;
+    out.push([u * c - v * s, h / 2, u * s + v * c, w, h, d, greys[Math.floor(rnd() * greys.length)], f.angle]);
+  }
+  return out;
+}
+
 /** Brick for the older halls, pale concrete for the rest, a few of them tinted. */
 export function paintOf(b: CampusBuilding) {
+  const mapped = tagColour(b.colour);
+  if (mapped) return mapped;
   if (/museum of the north/i.test(b.name)) return '#d4dade';
   if (/eielson|bunnell building|duckering|constitution|signer|wickersham|stuart|walsh/i.test(b.name)) return '#94604f';
   const palette = ['#b9b4a8', '#a9aeb1', '#c4b8a0', '#d6d3ca', '#8d9aa3', '#b09a86'];
@@ -207,36 +283,12 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
   const buildings: { b: CampusBuilding; centre: LatLon; mesh?: THREE.Object3D[] }[] = [];
   const night = { value: 0 };
 
-  // A sheet of windows: four by four panes, some lit after dark.
-  let sheet: { lit: THREE.CanvasTexture; day: THREE.CanvasTexture } | undefined;
-  function windows() {
-    if (sheet) return sheet;
-    const size = 512, cell = size / 4, day = document.createElement('canvas'), lit = document.createElement('canvas');
-    day.width = day.height = lit.width = lit.height = size;
-    const d = day.getContext('2d')!, l = lit.getContext('2d')!;
-    d.fillStyle = '#fff';
-    d.fillRect(0, 0, size, size);
-    l.fillStyle = '#000';
-    l.fillRect(0, 0, size, size);
-    let seed = 7;
-    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 4; i++) {
-      for (let j = 0; j < 4; j++) {
-        // Three windows to a cell, as on a floor of offices, a little different from each other.
-        for (let k = 0; k < 3; k++) {
-          const x = i * cell + cell * (0.07 + k * 0.31), y = j * cell + cell * 0.27, w = cell * 0.22, h = cell * 0.46;
-          d.fillStyle = '#e8e8e8';
-          d.fillRect(x - 3, y - 3, w + 6, h + 6);
-          const sky = random();
-          d.fillStyle = `rgb(${24 + sky * 40},${36 + sky * 50},${56 + sky * 60})`;
-          d.fillRect(x, y, w, h);
-          if (random() < 0.4) {
-            l.fillStyle = `rgb(255,${170 + random() * 40},${90 + random() * 50})`;
-            l.fillRect(x, y, w, h);
-          }
-        }
-      }
-    }
+  // The facade atlas: one tiling sheet of 12.8 m square (four floors) for each face a wall can wear, with its lit windows for the night.
+  // Each face is its own material of the same mesh, so there is no extra draw and no seam between cells of one picture.
+  let sheets: Record<Facade, { lit: THREE.CanvasTexture; day: THREE.CanvasTexture }> | undefined;
+  function facadeSheets() {
+    if (sheets) return sheets;
+    const size = 512, floor = size / 4;
     const make = (c: HTMLCanvasElement) => {
       const t = new THREE.CanvasTexture(c);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -244,11 +296,97 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       t.anisotropy = 4;
       return t;
     };
-    return (sheet = { day: make(day), lit: make(lit) });
+    const build = (facade: Facade, seed0: number) => {
+      const day = document.createElement('canvas'), lit = document.createElement('canvas');
+      day.width = day.height = lit.width = lit.height = size;
+      const d = day.getContext('2d')!, l = lit.getContext('2d')!;
+      // The wall is white here: the building's own colour multiplies it.
+      d.fillStyle = '#fff';
+      d.fillRect(0, 0, size, size);
+      l.fillStyle = '#000';
+      l.fillRect(0, 0, size, size);
+      let seed = seed0;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const glass = (x: number, y: number, w: number, h: number, tint: [number, number, number], litChance: number, frame: string | null, pad = 3) => {
+        if (frame) { d.fillStyle = frame; d.fillRect(x - pad, y - pad, w + pad * 2, h + pad * 2); }
+        const sky = random();
+        d.fillStyle = `rgb(${tint[0] + sky * 40},${tint[1] + sky * 50},${tint[2] + sky * 60})`;
+        d.fillRect(x, y, w, h);
+        // A paler streak on some panes, as the sky shows in glass.
+        if (random() < 0.3) { d.fillStyle = 'rgba(190,210,230,0.22)'; d.fillRect(x, y, w, h * 0.35); }
+        if (random() < litChance) {
+          l.fillStyle = `rgb(255,${170 + random() * 40},${90 + random() * 50})`;
+          l.fillRect(x, y, w, h);
+        }
+      };
+      for (let fl = 0; fl < 4; fl++) {
+        const y0 = fl * floor;
+        if (facade === 'punched') {
+          for (let i = 0; i < 4; i++) {
+            const cell = size / 4;
+            for (let k = 0; k < 3; k++) glass(i * cell + cell * (0.07 + k * 0.31), y0 + floor * 0.27, cell * 0.22, floor * 0.46, [24, 36, 56], 0.4, '#e8e8e8');
+          }
+        } else if (facade === 'ribbon') {
+          // A grey spandrel panel, then a band of glass cut by mullions every 2 m.
+          d.fillStyle = '#cfcfcf';
+          d.fillRect(0, y0, size, floor * 0.3);
+          d.fillStyle = '#f2f2f2';
+          d.fillRect(0, y0 + floor * 0.3, size, 3);
+          for (let i = 0; i < 8; i++) glass(i * 64 + 2, y0 + floor * 0.34, 60, floor * 0.6, [26, 40, 60], 0.45, null, 0);
+        } else if (facade === 'curtain') {
+          // Tall panes of tinted glass, a dark spandrel at each floor line and thin pale mullions.
+          for (let i = 0; i < 8; i++) glass(i * 64 + 2, y0 + 4, 60, floor * 0.68, [22, 48, 62], 0.35, null, 0);
+          d.fillStyle = '#9aa3a8';
+          d.fillRect(0, y0 + floor * 0.72 + 4, size, floor * 0.28 - 4);
+          d.fillStyle = '#d5dade';
+          for (let i = 0; i < 8; i++) d.fillRect(i * 64 - 1, y0, 3, floor);
+        } else {
+          // Brick with a tall narrow slit window to each bay, a lintel and a sill, and a band course at the floor line.
+          d.fillStyle = '#dcdcdc';
+          d.fillRect(0, y0, size, 4);
+          for (let i = 0; i < 8; i++) {
+            const x = i * 64 + 22;
+            d.fillStyle = '#ececec';
+            d.fillRect(x - 3, y0 + floor * 0.16 - 3, 26, 6);
+            glass(x, y0 + floor * 0.2, 20, floor * 0.62, [28, 36, 52], 0.4, '#e8e8e8', 2);
+          }
+        }
+      }
+      return { day: make(day), lit: make(lit) };
+    };
+    return (sheets = { punched: build('punched', 7), ribbon: build('ribbon', 11), curtain: build('curtain', 13), slits: build('slits', 17) });
   }
 
-  const walls = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 0 });
+  /** A wall material per face; all share the night glow and are given their pictures on first use. */
+  const walls: Record<Facade, THREE.MeshLambertMaterial> = Object.fromEntries(
+    FACADES.map(f => [f, new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#ffffff', emissiveIntensity: 0 })]),
+  ) as Record<Facade, THREE.MeshLambertMaterial>;
   const roofs = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // A flat roof is not one grey: patches of newer and older membrane, seams and a fine gravel grain, worked out from the place on the roof.
+  roofs.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 vRoofAt;\nvarying float vUpFace;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vRoofAt = vec3(position.xz, fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291));
+      vUpFace = normal.y;
+    `);
+    shader.fragmentShader = `
+      varying vec3 vRoofAt;
+      varying float vUpFace;
+      float chanceR(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      if (vUpFace > 0.9) {
+        vec2 q = vRoofAt.xy;
+        float lot = vRoofAt.z;
+        vec2 cell = q / (6.0 + 5.0 * lot) + lot * 40.0;
+        float tone = chanceR(floor(cell) + 0.5);
+        diffuseColor.rgb *= 1.0 + (tone - 0.5) * 0.5 * step(0.3, chanceR(floor(cell) + 9.7));
+        float lap = 1.9 + lot;
+        diffuseColor.rgb *= 1.0 - 0.1 * smoothstep(0.42, 0.48, abs(fract((lot > 0.5 ? q.x : q.y) / lap) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, fwidth(q.x / lap)));
+        diffuseColor.rgb *= 1.0 + (chanceR(floor(q * 2.5)) - 0.5) * 0.14 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
+      }
+    `);
+  };
   /** The Museum's white peaks: lit like the roofs, but pale all year and not tinted by snow cover. */
   const crowns = new THREE.MeshLambertMaterial({ vertexColors: true, color: '#e8ecef' });
   const trim = new THREE.MeshLambertMaterial();
@@ -285,7 +423,7 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(shape.normal, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(shape.uv, 2));
     const colour = new THREE.Color(paintOf(b)), tint: number[] = [];
-    const roofColour = new THREE.Color('#ffffff');
+    const roofColour = new THREE.Color(tagColour(b.roofColour) ?? '#ffffff');
     const vertices = shape.position.length / 3, wallVertices = vertices - outline.length - raised.position.length / 3;
     for (let v = 0; v < vertices; v++) tint.push(...(v < wallVertices ? colour : roofColour).toArray());
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
@@ -298,18 +436,21 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       geometry.addGroup(shape.walls, shape.index.length - shape.walls, 1);
     }
     geometry.computeBoundingSphere();
-    const mesh = new THREE.InstancedMesh(geometry, [walls, roofs, crowns], 1);
+    const mesh = new THREE.InstancedMesh(geometry, [walls[facadeOf(b)], roofs, crowns], 1);
     mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(origin.x, origin.y, origin.z));
     mesh.frustumCulled = true;
     const shade = shadows.of(mesh);
     shade.frustumCulled = false;
-    const extras = roofLandmark(b.name);
+    // The landmarks' own roof structures (the mast), and on every other sizeable roof a lift head and air handlers.
+    const extras: [number, number, number, number, number, number, string, number][] = roofLandmark(b.name).map(e => [...e, 0] as [number, number, number, number, number, number, string, number]);
+    if (!extras.length && plan.kind === 'flat') extras.push(...roofLifts(b, outline).map(e => [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]] as typeof extras[number]));
     const landmark: THREE.Object3D[] = [];
     if (extras.length) {
       const box = new THREE.BoxGeometry(1, 1, 1);
       const top = new THREE.InstancedMesh(box, trim, extras.length);
-      extras.forEach(([x, y, z, w, h, d, c], k) => {
-        top.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(origin.x + x, origin.y + roofY + y, origin.z + z), new THREE.Quaternion(), new THREE.Vector3(w, h, d)));
+      const up = new THREE.Vector3(0, 1, 0);
+      extras.forEach(([x, y, z, w, h, d, c, turn], k) => {
+        top.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(origin.x + x, origin.y + roofY + y, origin.z + z), new THREE.Quaternion().setFromAxisAngle(up, -turn), new THREE.Vector3(w, h, d)));
         top.setColorAt(k, new THREE.Color(c));
       });
       top.frustumCulled = false;
@@ -344,7 +485,7 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     /** Lights the windows as it gets dark; snow covers the roofs. */
     setConditions(daylight: number, snow: number) {
       night.value = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
-      walls.emissiveIntensity = night.value * 0.9;
+      for (const f of FACADES) walls[f].emissiveIntensity = night.value * 0.9;
       roofs.color.copy(bare).lerp(snowy, snow * 0.95);
       // Snow is lit by the whole sky, so it stays white under a low orange sun.
       roofs.emissive.setRGB(0.24, 0.26, 0.28).multiplyScalar(snow * (1 - night.value));
@@ -354,12 +495,14 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     update(at: LatLon, show: boolean) {
       group.visible = show;
       if (!show || !buildings.length) return;
-      if (!walls.map) {
-        const { day, lit } = windows();
-        walls.map = day;
-        walls.emissiveMap = lit;
-        walls.emissive.set('#ffffff');
-        walls.needsUpdate = true;
+      if (!walls.punched.map) {
+        const all = facadeSheets();
+        for (const f of FACADES) {
+          walls[f].map = all[f].day;
+          walls[f].emissiveMap = all[f].lit;
+          walls[f].emissive.set('#ffffff');
+          walls[f].needsUpdate = true;
+        }
       }
       let built = false;
       waiting = 0;

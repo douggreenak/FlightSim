@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CAR_COLOURS, along, laneOf, oneWay, path } from '../src/terrain/traffic';
+import { CAR_COLOURS, along, carScale, emphasis, laneOf, oneWay, path, thickness } from '../src/terrain/traffic';
 
 describe('traffic', () => {
   // North 100 m (negative z), then east 100 m.
@@ -79,5 +79,27 @@ describe('car colours', () => {
     expect(CAR_COLOURS.filter(c => chroma(c) < 0.08).length / CAR_COLOURS.length).toBeGreaterThan(0.6);
     // None is a saturated primary.
     for (const c of CAR_COLOURS) expect(chroma(c)).toBeLessThan(0.3);
+  });
+});
+
+describe('cars at height', () => {
+  it('leaves cars alone on the ground and below 60 m, and grows them smoothly to full size by 450 m', () => {
+    expect(emphasis(0)).toBe(0);
+    expect(emphasis(60)).toBe(0);
+    expect(emphasis(450)).toBe(1);
+    expect(emphasis(3000)).toBe(1);
+    let last = 0;
+    for (let h = 60; h <= 450; h += 10) { expect(emphasis(h)).toBeGreaterThanOrEqual(last); last = emphasis(h); }
+    expect(emphasis(300)).toBeGreaterThan(0.6);
+  });
+  it('draws them longer and wider, and thickens traffic in steps', () => {
+    expect(carScale(0)).toEqual([1, 1, 1]);
+    const [w, h, l] = carScale(1);
+    expect(l).toBeGreaterThan(w);
+    expect(w).toBeGreaterThan(1);
+    expect(h).toBeGreaterThan(1);
+    expect(thickness(0)).toBe(1);
+    expect(thickness(1)).toBeCloseTo(1.8);
+    expect(new Set([0, 0.1, 0.2, 0.3, 0.5, 0.9].map(thickness)).size).toBeLessThan(6);
   });
 });

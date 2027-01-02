@@ -18,7 +18,7 @@ import { asphalt, createAirports, lampRange } from './terrain/airport';
 import { snowlineAt } from './terrain/snowline';
 import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
 import { type Moon, earthShadowBand, murkBrightness, murkPockets, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
-import { createBuildings, type Building } from './terrain/buildings';
+import { createBuildings, withGuessedHeights, type Building } from './terrain/buildings';
 import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
 import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
 import { createGates, type GatesFile } from './terrain/gates';
@@ -440,7 +440,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
     setLampGlare(dark);
-    traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000);
+    traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000, p.aglFt * M_PER_FT);
     pattern.update(p, scenery && p.aglFt < 6000);
     landmarks.update(p, towns && p.aglFt < 6000);
     bridges.update(p, towns);
@@ -926,7 +926,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
 
   /** Every list of buildings so far: the town mask and the trees' keep-out are made from all of them. */
   const town: Building[] = [];
-  const loadBuildings = (list: Building[]) => {
+  const loadBuildings = (measured: Building[]) => {
+    const list = withGuessedHeights(measured);
     buildings.load(list.filter(b => !withinAny(faiList, b[0], b[1]) && !withinAny(fieldList, b[0], b[1]) && !largelyWithin(gateList, b) && !nearCampus(campusList, b[0], b[1])));
     for (const b of list) town.push(b);
     terrain.setTown(town);

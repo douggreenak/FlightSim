@@ -403,16 +403,27 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec2 inLot = fract(inCell);
         float stalls = 1.0 - smoothstep(0.0, 0.06, min(fract(wob.x / 2.7), 1.0 - fract(wob.x / 2.7)));
         stalls *= step(0.2, inLot.y) * step(inLot.y, 0.8) * (1.0 - smoothstep(0.3, 0.9, fwidth(wob.x / 2.7))) * (1.0 - smoothstep(30.0, 250.0, length(vAt - cameraPosition)));
-        vec3 lot = vec3(0.15, 0.155, 0.16) * (0.8 + 0.45 * grain(vAt.xz / 2.3)) * scale;
+        // Every lot has its own tone: new black asphalt, grey old asphalt, or a patched mix with a lighter or darker repair.
+        float age = speck(lotAt + 23.0);
+        vec3 lot = mix(vec3(0.12, 0.125, 0.135), vec3(0.27, 0.265, 0.26), age) * (0.8 + 0.45 * grain(vAt.xz / 2.3)) * scale;
+        lot *= 1.0 + (step(0.6, grain(vAt.xz / 7.0 + lotAt)) - 0.4) * 0.3 * age * (1.0 - smoothstep(200.0, 900.0, length(vAt - cameraPosition)));
         lot = mix(lot, vec3(0.55, 0.55, 0.52), stalls * 0.5);
+        // Light concrete aprons and plazas, in slabs a few metres across.
+        vec2 slab = wob / 4.2;
+        float joints = (1.0 - smoothstep(0.02, 0.06, min(min(fract(slab.x), 1.0 - fract(slab.x)), min(fract(slab.y), 1.0 - fract(slab.y))))) * (1.0 - smoothstep(0.3, 0.9, fwidth(slab.x)));
+        vec3 slabs = vec3(0.4, 0.39, 0.37) * (0.85 + 0.3 * speck(floor(slab) + lotAt)) * (0.8 + 0.3 * grain(vAt.xz / 3.0)) * (1.0 - 0.25 * joints);
         // Lawns, cut in stripes and speckled with clover and dry blades; some yards are dry grass or bare gravel.
         float mow = (fract(dot(wob, vec2(0.7, 0.45)) / 4.5) < 0.5 ? 1.0 : -1.0) * (1.0 - smoothstep(0.1, 0.4, fwidth(dot(wob, vec2(0.7, 0.45)) / 4.5)));
-        vec3 lawn = vec3(0.145, 0.17, 0.085) * (0.7 + 0.5 * grain(vAt.xz / 5.0) + 0.25 * grain(vAt.xz / 1.3)) * scale * (1.0 + 0.07 * mow);
+        // Lawns run from emerald to olive to parched, a lot at a time.
+        vec3 greens = mix(mix(vec3(0.1, 0.18, 0.07), vec3(0.17, 0.2, 0.09), speck(lotAt + 29.0) * 2.0), vec3(0.24, 0.21, 0.1), smoothstep(0.5, 1.0, speck(lotAt + 31.0)) * 0.7);
+        vec3 lawn = greens * (0.7 + 0.5 * grain(vAt.xz / 5.0) + 0.25 * grain(vAt.xz / 1.3)) * scale * (1.0 + 0.07 * mow);
         vec3 yard = mix(vec3(0.27, 0.25, 0.19), vec3(0.31, 0.3, 0.27), step(0.5, speck(lotAt + 11.0))) * (0.75 + 0.4 * grain(vAt.xz / 1.7) + 0.3 * grain(vAt.xz / 6.0)) * (0.7 + 0.8 * min(avg, 0.4));
-        vec3 made = kind < 0.28 ? lot : kind < 0.62 ? lawn : yard;
+        vec3 made = kind < 0.24 ? lot : kind < 0.3 ? slabs : kind < 0.62 ? lawn : yard;
+        // Each lot is a little lighter or darker than its neighbours, so that no block reads as one wash.
+        made *= 0.78 + 0.44 * speck(lotAt + 17.0);
         // Less saturated and not further from the photo's brightness than a lot's own paving or grass would be.
         float madeLight = dot(made, vec3(0.299, 0.587, 0.114));
-        made = mix(vec3(madeLight), made, 0.7);
+        made = mix(vec3(madeLight), made, 0.88);
         made *= mix(1.0, clamp(avg / max(madeLight, 0.02), 0.6, 1.7), 0.35);
         // Fences and kerbs between the lots: a thin darker line, left out where it is too fine for the screen.
         vec2 toEdge = min(inLot, 1.0 - inLot) * cell;
@@ -420,7 +431,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         made *= 1.0 - fence;
         float chosen = step(kind, 0.84);
         // Half of the photo's own colour is kept: it holds the real shapes of the lots and lawns, only smeared.
-        ground.rgb = mix(ground.rgb, made, townMask * chosen * keep * 0.5);
+        ground.rgb = mix(ground.rgb, made, townMask * chosen * keep * 0.62);
         light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       }
 #endif
@@ -607,6 +618,16 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float hayLook = evenness * calmWide * smoothstep(0.25, 0.35, light) * (1.0 - smoothstep(0.62, 0.74, light))
         * (1.0 - smoothstep(0.012, 0.03, ground.r - ground.g)) * (1.0 - smoothstep(0.03, 0.06, ground.b - ground.g))
         * smoothstep(0.97, 0.99, normalize(vSlope).y);
+      // Real hayfields have the mower's stripes in the picture, which the fine test above reads as rough ground and throws out
+      // (the pale fields round Delta Junction). Over a wider blur they are plain: bright, greenish grey, calm at 40 to 150 m, flat, low.
+      // (The distant pictures go through the same colour match as the ground above, or their light is in other units.)
+      vec3 mid3 = mix(texture2D(map, vMapUv, 3.0).rgb, toUsgs(texture2D(map, vMapUv, 3.0).rgb), coarse), mid5 = mix(texture2D(map, vMapUv, 5.0).rgb, toUsgs(texture2D(map, vMapUv, 5.0).rgb), coarse);
+      float calmMid = 1.0 - smoothstep(0.012, 0.035, abs(dot(mid3, vec3(0.299, 0.587, 0.114)) - dot(mid5, vec3(0.299, 0.587, 0.114))));
+      float midLight = dot(mid3, vec3(0.299, 0.587, 0.114));
+      float hayBroad = calmMid * smoothstep(0.24, 0.32, midLight) * (1.0 - smoothstep(0.66, 0.76, midLight))
+        * smoothstep(-0.012, 0.008, mid3.g - mid3.r) * (1.0 - smoothstep(0.09, 0.14, mid3.g - mid3.r))
+        * (1.0 - smoothstep(0.05, 0.09, mid3.b - mid3.g)) * smoothstep(0.985, 0.995, normalize(vSlope).y) * (1.0 - smoothstep(380.0, 520.0, vAt.y));
+      hayLook = max(hayLook, hayBroad * 0.9);
       // Where the data says forest (or grass or brush, at low height) but the picture shows bright, smooth, flat open ground (a canopy is dark and rough in the
       // pictures, 0.1 to 0.2 in brightness), the data is out of date or wrong (the Delta Junction farms): the picture decides.
       // (Grassland and brush the data names at low height are the same: hay is often mapped as grass. They need the brighter look, since fen and tundra are smooth too.)
@@ -639,19 +660,28 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Rows run across or along the field, a little off square.
         float lean = (speck(fid + 61.0) - 0.5) * 0.12;
         vec2 along = across > 0.5 ? vec2(1.0, lean) : vec2(lean, 1.0);
-        // Rows follow the edges' wander only a little: they are drilled straight, a little off square.
-        float rows = dot(vAt.xz + (farmAt - vAt.xz) * 0.07, normalize(along)) / spacing;
-        float rowed = (abs(fract(rows) - 0.5) * 4.0 - 1.0) * (1.0 - smoothstep(0.25, 0.7, fwidth(rows)));
+        // Rows are drilled dead straight (the edges wander, the rows do not: a bent row steps where the noise under it is a
+        // grid of texels), a little off square, and drawn as smooth waves that fade before they reach a pixel's width, so
+        // that nothing steps or crawls.
+        float rows = dot(vAt.xz, normalize(along)) / spacing + speck(fid + 13.0) * 40.0;
+        float rowPx = fwidth(rows);
+        float rowed = cos(6.2832 * rows) * (1.0 - smoothstep(0.18, 0.5, rowPx));
         // Tramlines: the sprayer's wheel tracks, a dark line every six rows, only in green crops.
-        float tram = smoothstep(0.9, 0.98, fract(rows / 6.0)) * (1.0 - smoothstep(0.15, 0.4, fwidth(rows / 6.0))) * step(kind2, 0.42);
+        float tramD = abs(fract(rows / 6.0) - 0.5);
+        float tram = smoothstep(0.4, 0.47, tramD) * (1.0 - smoothstep(0.1, 0.3, rowPx / 6.0)) * step(kind2, 0.42);
         // Mown fields show broad light and dark stripes, as the mower went up and down.
-        float mowed = (fract(rows / 3.0) < 0.5 ? 1.0 : -1.0) * step(0.42, kind2) * step(kind2, 0.72) * (1.0 - smoothstep(0.1, 0.35, fwidth(rows / 3.0)));
+        float mowed = sin(6.2832 * rows / 3.0) * step(0.42, kind2) * step(kind2, 0.72) * (1.0 - smoothstep(0.08, 0.3, rowPx / 3.0));
         // Row by row the drill passes are too fine to see from a few hundred feet up, but the machine's swaths (about 12 rows
         // wide, some of them a shade different where it overlapped or skipped) still are, to a few kilometres.
         float swathAt = rows / 12.0;
         float swaths = (speck(vec2(floor(swathAt), fid.x * 7.0 + fid.y)) - 0.5) * (1.0 - smoothstep(0.15, 0.6, fwidth(swathAt)));
         float far0 = 1.0 - smoothstep(3000.0, 9000.0, far);
-        float lum = 1.0 + (speck(fid + 7.0) - 0.5) * 0.5 + (grain(farmAt / 70.0) - 0.5) * 0.3 * far0 + (grain(farmAt / 18.0) - 0.5) * 0.12 * far0;
+        // Pale, hazy fields (where the picture is washed out) had one flat tone: each gets its own patches of thicker and thinner
+        // crop, wetter and drier ground, broad and a few metres across, and a drift from green toward straw.
+        float paleField = smoothstep(0.38, 0.62, light);
+        float patchTone = (grain(farmAt / 41.0 + fid * 3.7) - 0.5) * 0.34 + (grain(farmAt / 9.5 + fid * 1.3) - 0.5) * 0.16 * (1.0 - smoothstep(60.0, 260.0, far));
+        float lum = 1.0 + (speck(fid + 7.0) - 0.5) * 0.5 + (grain(farmAt / 70.0) - 0.5) * 0.3 * far0 + (grain(farmAt / 18.0) - 0.5) * 0.12 * far0 + patchTone * paleField * far0;
+        tint *= mix(vec3(1.0), mix(vec3(0.93, 1.04, 0.86), vec3(1.08, 1.0, 0.85), grain(farmAt / 88.0 + fid)), 0.6 * paleField * far0);
         // The strip of grass and a track round each field, and on some sides a hedge or a fence line of shrubs.
         vec2 edgeM = min(fin, 1.0 - fin) * vec2(430.0, 310.0);
         float edgeD = min(edgeM.x, edgeM.y);
@@ -669,8 +699,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float rowGain = 0.3 + 0.24 * washed;
         // The picture's own blotches (cream and green patches of a real hayfield, a few metres across) are flattened toward its blur,
         // so that the rows and swaths are what shows.
-        vec3 flatter = clamp(BLUR3 / max(ground.rgb, vec3(0.03)), 0.65, 1.6);
-        vec3 base = mix(rich, bareRich, 0.7 * smoothstep(0.3, 0.8, crop)) * mix(vec3(1.0), flatter, 0.85 * smoothstep(0.3, 0.8, crop));
+        // The picture's tillage lines (bent and kinked, and a few metres wide) would show through the drawn rows as terraces:
+        // they are flattened toward a wider blur (about 75 m), so that the drawn rows are the only rows.
+        vec3 flatter = clamp(texture2D(map, vMapUv, 4.0).rgb / max(ground.rgb, vec3(0.03)), 0.5, 2.0);
+        vec3 base = mix(rich, bareRich, 0.7 * smoothstep(0.3, 0.8, crop)) * mix(vec3(1.0), flatter, 0.97 * smoothstep(0.3, 0.8, crop));
         vec3 field = base * tint * lum * (1.0 + rowed * rowGain + mowed * 0.22 + swaths * 0.6 - tram * 0.16 - headland * 0.07) * (1.0 - 0.4 * washed);
         field = mix(field, vec3(dot(field, vec3(0.299, 0.587, 0.114))) + (field - vec3(dot(field, vec3(0.299, 0.587, 0.114)))) * 1.5, washed * 0.6);
         field = mix(field, base * vec3(0.92, 1.05, 0.78), strip);

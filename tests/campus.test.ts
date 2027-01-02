@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import campus from '../public/data/campus.json';
-import { areaOf, extrude, frameOf, heightOf, nearCampus, roofFaces, roofLandmark, roofPlan, type CampusBuilding } from '../src/terrain/campus';
+import { areaOf, extrude, facadeOf, frameOf, heightOf, insideOutline, nearCampus, paintOf, roofFaces, roofLandmark, roofLifts, roofPlan, tagColour, type CampusBuilding } from '../src/terrain/campus';
 
 const hall = (levels = 0, name = 'Hall', kind = 'university'): CampusBuilding => ({ name, kind, levels, ring: [64.85, -147.85, 64.85, -147.849, 64.851, -147.849, 64.851, -147.85] });
 
@@ -95,5 +95,40 @@ describe('campus landmarks', () => {
   it('knows the Institute as seven floors in the data', () => {
     const elvey = (campus as { name: string; levels: number }[]).find(b => b.name === 'Elvey Building')!;
     expect(elvey.levels).toBe(7);
+  });
+});
+
+describe('campus facades, colours and roof lifts', () => {
+  const rect = (w: number, d: number): [number, number][] => [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]];
+  it('reads mapped colours, names and short hex', () => {
+    expect(tagColour('#AABBCC')).toBe('#aabbcc');
+    expect(tagColour('#abc')).toBe('#aabbcc');
+    expect(tagColour('Brick')).toBe('#94604f');
+    expect(tagColour('no such')).toBeNull();
+    expect(tagColour(undefined)).toBeNull();
+    expect(paintOf({ name: 'X Hall', kind: 'university', levels: 0, ring: [], colour: '#112233' })).toBe('#112233');
+  });
+  it('gives science blocks glass and dormitories brick, and the same building the same face', () => {
+    expect(['curtain', 'ribbon']).toContain(facadeOf({ name: 'Elvey Building', kind: 'university' }));
+    expect(['slits', 'punched']).toContain(facadeOf({ name: 'Moore Hall', kind: 'dormitory' }));
+    expect(facadeOf({ name: 'Bunnell Building', kind: 'university' })).toBe(facadeOf({ name: 'Bunnell Building', kind: 'university' }));
+    const seen = new Set(['A', 'Bb', 'Ccc', 'Dddd', 'Eeeee', 'Ffffff', 'G1', 'H22'].map(name => facadeOf({ name, kind: 'yes' })));
+    expect(seen.size).toBeGreaterThan(1);
+  });
+  it('puts lift heads and plant on big roofs, inside the outline, and none on small ones', () => {
+    expect(roofLifts({ name: 'Shed', levels: 1 }, rect(10, 10))).toEqual([]);
+    const points = rect(60, 35);
+    const lifts = roofLifts({ name: 'Rasmuson Library', levels: 4 }, points);
+    expect(lifts.length).toBeGreaterThanOrEqual(2);
+    for (const [x, , z, w, h, d] of lifts) {
+      expect(Math.abs(x) + w / 2).toBeLessThan(31);
+      expect(Math.abs(z) + d / 2).toBeLessThan(18.5);
+      expect(h).toBeGreaterThan(1);
+    }
+    expect(roofLifts({ name: 'Rasmuson Library', levels: 4 }, points)).toEqual(lifts);
+  });
+  it('tests a point against an outline', () => {
+    expect(insideOutline(rect(10, 10), 1, 1)).toBe(true);
+    expect(insideOutline(rect(10, 10), 6, 0)).toBe(false);
   });
 });

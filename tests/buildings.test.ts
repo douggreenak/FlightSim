@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canopyOf, chimneyOf, FAR_KEEP_NM, FAR_NM, farMassing, luck, roofKind, towerTier, type Building } from '../src/terrain/buildings';
+import { canopyOf, chimneyOf, FAR_KEEP_NM, FAR_NM, farMassing, guessHeight, luck, roofKind, towerTier, withGuessedHeights, type Building } from '../src/terrain/buildings';
 
 const at = (width: number, depth: number, angle: number, height: number): Building => [64.8, -147.8, width, depth, angle, height];
 
@@ -86,5 +86,31 @@ describe('far massing', () => {
   });
   it('draws no further out than it keeps, so a building is never dropped and rebuilt at the same distance', () => {
     expect(FAR_KEEP_NM).toBeGreaterThan(FAR_NM);
+  });
+});
+
+describe('guessed heights', () => {
+  const sample = (n: number, make: (i: number) => Building) => Array.from({ length: n }, (_, i) => make(i));
+  it('keeps a measured height', () => {
+    expect(guessHeight(at(30, 20, 5, 17))).toBe(17);
+    expect(guessHeight(at(90, 60, 5, 31))).toBe(31);
+    expect(guessHeight(at(30, 20, 5, 6.5))).toBe(6.5);
+  });
+  it('spreads the stock heights of the data over a range that grows with the footprint', () => {
+    const houses = sample(200, i => [61.2 + i * 1e-4, -149.9, 10, 9, i, 4]).map(guessHeight);
+    const halls = sample(200, i => [61.2 + i * 1e-4, -149.9, 40, 30, i, 6]).map(guessHeight);
+    const big = sample(200, i => [61.2 + i * 1e-4, -149.9, 120, 80, i, 9]).map(guessHeight);
+    const spread = (h: number[]) => new Set(h).size;
+    for (const list of [houses, halls, big]) expect(spread(list)).toBeGreaterThanOrEqual(5);
+    for (const h of houses) { expect(h).toBeGreaterThanOrEqual(4.5); expect(h).toBeLessThanOrEqual(7); }
+    const mean = (h: number[]) => h.reduce((a, b) => a + b, 0) / h.length;
+    expect(mean(halls)).toBeGreaterThan(mean(houses) + 1.5);
+    expect(mean(big)).toBeGreaterThan(mean(halls));
+    for (const h of [...halls, ...big]) { expect(h).toBeGreaterThanOrEqual(5.5); expect(h).toBeLessThanOrEqual(20); }
+  });
+  it('is the same every time and leaves the list length alone', () => {
+    const list = sample(30, i => [61.2 + i * 1e-4, -149.9, 30, 20, i, 6] as Building);
+    expect(withGuessedHeights(list)).toEqual(withGuessedHeights(list));
+    expect(withGuessedHeights(list).length).toBe(30);
   });
 });

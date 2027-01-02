@@ -3,7 +3,7 @@
 (or are famous) out of an Overpass download, keeping their real outlines.
 Data (c) OpenStreetMap contributors, ODbL.
 
-Query (once; keep the answer in .cache/uaf.json):
+Query (once; keep the answer in .cache/uaf.json; curl --data-urlencode 'data=...' https://overpass-api.de/api/interpreter):
   [out:json][timeout:60];way["building"](64.850,-147.870,64.870,-147.815);out tags geom;
 
   python3 tools/import_campus.py .cache/uaf.json
@@ -62,7 +62,13 @@ for way in elements(sys.argv[1:]):
         levels = float(tags["building:levels"])
     except (KeyError, ValueError):
         levels = 0
-    out.append({"name": tags["name"], "kind": tags["building"], "levels": levels, "ring": ring})
+    entry = {"name": tags["name"], "kind": tags["building"], "levels": levels, "ring": ring}
+    # What the mappers say of the look: wall and roof colour (a colour name or #rrggbb) and roof shape. Kept only when
+    # tagged (few buildings are: at the last import none on the campus), and read by src/terrain/campus.ts.
+    for tag, key in (("building:colour", "colour"), ("building:color", "colour"), ("roof:colour", "roofColour"), ("roof:color", "roofColour"), ("roof:shape", "roofShape")):
+        if tag in tags and key not in entry:
+            entry[key] = tags[tag].strip().lower()
+    out.append(entry)
 out.sort(key=lambda b: b["name"])
 json.dump(out, open("public/data/campus.json", "w"), separators=(",", ":"))
 print(len(out), "campus buildings")

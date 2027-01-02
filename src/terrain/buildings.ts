@@ -16,6 +16,34 @@ export function farMassing(list: Building[], most = FAR_MOST): Building[] {
   return list.filter(b => b[2] * b[3] >= 140 || b[5] >= 10).sort((a, b) => b[2] * b[3] * (1 + b[5] / 20) - a[2] * a[3] * (1 + a[5] / 20)).slice(0, most);
 }
 
+/**
+ * The data gives a building with no measured height one of three stock values by footprint (4 m under 200 square metres,
+ * 6 m under 2000, else 9 m), which made whole neighbourhoods the same height. This guesses a height from the footprint
+ * instead (small sheds and garages low, houses 4.5 to 7 m, shops and halls a floor or three, big footprints taller and
+ * varied), with a little of each building's own luck so that no two neighbours match. Only buildings that sit at a stock
+ * value of their footprint's size are changed; a measured height is kept.
+ */
+export function guessHeight(b: Building): number {
+  const [, , width, depth, , height] = b, area = width * depth;
+  const stock = (height === 4 && area < 230) || (height === 6 && area > 170 && area < 2300) || (height === 9 && area > 1700);
+  if (!stock) return height;
+  const r = luck(b, 40), r2 = luck(b, 41);
+  let h: number;
+  if (area < 60) h = 3 + 1.5 * r;
+  else if (area < 200) h = 4.5 + 2.4 * r * r + 0.1 * r2; // stays at or under 7 m: a house keeps its pitched roof
+  else if (area < 2000) h = 5.5 + 3 * Math.min(1, (area - 200) / 1800) + 3.5 * r * r2 + 1.5 * r;
+  else h = 7.5 + 4.5 * Math.min(1, (area - 2000) / 10000) + 3 * r * r2 + (r2 > 0.93 ? 6 : 0);
+  return Math.round(h * 2) / 2;
+}
+
+/** The list with each building's height guessed where the data has none (a copy; the buildings that keep their height are shared). */
+export function withGuessedHeights(list: Building[]): Building[] {
+  return list.map(b => {
+    const h = guessHeight(b);
+    return h === b[5] ? b : [b[0], b[1], b[2], b[3], b[4], h];
+  });
+}
+
 /** Answers whether a place is on a building, or close enough for a tree there to grow into it. */
 export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
   const size = 0.002, cells = new Map<string, ArrayLike<number>[]>();
@@ -138,7 +166,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float wall = step(abs(vSide.y), 0.5);
         float area = vSize.x * vSize.z;
         // What a building is, guessed from its size: houses, shops and flats, towers, sheds. Each has its own windows.
-        float kHouse = 0.0, kTower = 0.0, kShop = 0.0, wide = 0.0;
+        float kHouse = 0.0, kTower = 0.0, kShop = 0.0, wide = 0.0, ribbon = 0.0, curtain = 0.0;
         float shed = step(900.0, area) * step(vSize.y, 9.5);
         float bayW = 3.2, floorH = 3.0;
         #ifndef LITE
@@ -148,6 +176,12 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         // Some of the rest are shops with glass along the pavement; some have strips of glass instead of single windows.
         kShop = rest * step(0.55, fract(vLot * 3.7)) * step(vSize.y, 13.0);
         wide = max(kTower, rest * step(0.62, fract(vLot * 5.3)));
+        // Offices come in three faces: punched windows, ribbon glazing in bands (spandrels between the floors), and curtain wall.
+        float office = rest * step(9.0, vSize.y) * (1.0 - kShop) + kTower;
+        float style = floor(fract(vLot * 41.0) * 3.0);
+        ribbon = min(office, 1.0) * step(0.5, style) * step(style, 1.5);
+        curtain = min(office, 1.0) * step(1.5, style);
+        wide = max(wide, max(ribbon, curtain));
         bayW = mix(mix(3.2 + 1.4 * fract(vLot * 7.0), 2.4 + 1.0 * fract(vLot * 7.0), kHouse), 1.9 + 0.5 * fract(vLot * 7.0), kTower);
         floorH = mix(mix(3.0 + 0.6 * fract(vLot * 11.0), 2.8, kHouse), 3.9, kTower);
         #endif
@@ -157,6 +191,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float fine = 1.0 - smoothstep(0.25, 0.8, max(fwidth(cell.x), fwidth(cell.y)));
         vec2 lo = mix(vec2(0.3, 0.32), vec2(0.05, mix(0.3, 0.16, kTower)), wide);
         vec2 hi = mix(vec2(0.72, 0.78), vec2(0.95, mix(0.72, 0.84, kTower)), wide);
+        lo = mix(lo, vec2(0.0, 0.3), ribbon); hi = mix(hi, vec2(1.0, 0.8), ribbon);
+        lo = mix(lo, vec2(0.03, 0.08), curtain); hi = mix(hi, vec2(0.97, 0.96), curtain);
         float pane = wall * step(lo.x, f.x) * step(f.x, hi.x) * step(lo.y, f.y) * step(f.y, hi.y) * step(0.0, cell.y);
         float front = 0.0;
         #ifndef LITE
@@ -194,6 +230,11 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float frame = pane * (1.0 - mix(inner, 1.0, front));
         vec3 skyGlass = mix(vec3(0.2, 0.3, 0.42), vec3(0.3, 0.44, 0.6), kTower);
         vec3 glass = mix(vec3(0.035, 0.05, 0.075), skyGlass, chance(floor(cell) + vLot * 40.0) * f.y);
+        // Curtain wall is tinted blue or green glass, brighter by panes; a ribbon's band is one long strip of the same.
+        glass = mix(glass, glass * vec3(0.7, 1.1, 1.0) + vec3(0.02, 0.05, 0.05), curtain);
+        glass *= 1.0 - 0.35 * curtain * step(f.y, 0.3);
+        // Curtain wall has a dark slate spandrel between floors instead of a painted wall.
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, vec3(0.3, 0.35, 0.4), 0.6), curtain * wall);
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(glass, diffuseColor.rgb * 1.3, frame), pane * fine);
         diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - fine) * wall;
         // Shade gathers where walls meet the ground.
@@ -216,10 +257,26 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         // Fine gravel, and broad stains where water has stood.
         roof *= 1.0 + (speckle(q * 2.5) - 0.5) * 0.2 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
         roof *= 0.82 + 0.36 * speckle(q / 6.0 + vLot * 40.0);
+        #ifndef LITE
+        // Roofs of tall buildings are seen from far off and above, so what stands out has to be large: patches of new membrane
+        // and old, seams, and wide stains, none of which fade with the gravel.
+        float tallRoof = smoothstep(12.0, 18.0, vSize.y);
+        float big = (1.0 + 0.5 * tallRoof) * (0.7 + 0.6 * fract(vLot * 3.3));
+        vec2 patchAt = q / (5.0 * big) + vLot * 50.0;
+        float patchD = chance(floor(patchAt) + 0.5);
+        roof *= 1.0 + (patchD - 0.5) * 0.6 * step(0.3, chance(floor(patchAt) + 9.7)) * (0.6 + 0.4 * tallRoof);
+        // A few patches are a different membrane altogether (lighter, greener or darker), not only a shade.
+        float repair = step(0.8, chance(floor(patchAt) + 23.1));
+        roof = mix(roof, mix(roof * vec3(0.7, 0.85, 0.8), vec3(0.62, 0.63, 0.6), step(0.5, chance(floor(patchAt) + 4.4))), repair * 0.7);
+        float lapW = 1.83 * (1.0 + 0.5 * fract(vLot * 5.0));
+        float seam = step(0.5, fract(vLot * 13.0)) * smoothstep(0.42, 0.48, abs(fract((vLot > 0.5 ? q.x : q.y) / lapW) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, fwidth(q.x / lapW)));
+        roof *= 1.0 - 0.1 * seam;
+        roof *= 0.9 + 0.2 * (speckle(q / 14.0 + vLot * 23.0) - 0.5) * 2.0 * (0.5 + tallRoof);
+        #endif
         float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
         #ifndef LITE
         // Rooftop plant: each building has its own spacing and share of boxes (one in five has none), and each box its own size, place, kind and shade.
-        float spacing = 6.0 + 6.0 * fract(vLot * 13.0), dense = 0.55 + 0.35 * fract(vLot * 29.0);
+        float spacing = (6.0 + 6.0 * fract(vLot * 13.0)) * (1.0 + 0.4 * tallRoof), dense = 0.55 + 0.35 * fract(vLot * 29.0);
         vec2 plot = floor(q / spacing), in_ = fract(q / spacing) * spacing;
         vec2 lot = plot + floor(vLot * 64.0 + 0.5) * 0.7;
         vec4 dice = vec4(chance(lot * 1.37 + 3.1), chance(lot * 2.11 + 7.7), chance(lot * 0.73 + 1.9), chance(lot * 1.91 + 5.3));
@@ -227,7 +284,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float strip = step(0.82, dice.z);
         vec2 from = (0.08 + 0.3 * dice.xy) * spacing, wideBox = (0.2 + 0.3 * dice.zw) * spacing;
         wideBox = mix(wideBox, vec2(spacing * 0.6, spacing * 0.12 + 0.5), strip);
-        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(300.0, vSize.x * vSize.z) * step(2.0, edge) * step(0.2, fract(vLot * 19.0));
+        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(mix(300.0, 90.0, tallRoof), vSize.x * vSize.z) * step(2.0, edge) * step(0.2, fract(vLot * 19.0));
         vec2 inside = step(from, in_) * step(in_, from + wideBox);
         float unit = there * inside.x * inside.y;
         vec2 umbra = step(from + 0.5, in_) * step(in_, from + wideBox + 1.2);
@@ -341,9 +398,20 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
   massing.onBeforeCompile = shader => {
     shader.uniforms.snowed = snowed;
     shader.uniforms.night = massNight;
-    shader.fragmentShader = 'uniform float snowed, night;\n' + shader.fragmentShader
+    shader.vertexShader = 'varying float vMass, vTop, vUp;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vMass = fract(instanceMatrix[3].x * 0.137 + instanceMatrix[3].z * 0.291);
+      vTop = position.y;
+      vUp = normal.y;
+    `);
+    shader.fragmentShader = 'uniform float snowed, night;\nvarying float vMass, vTop, vUp;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
+        // No two far buildings alike: walls darker toward the ground and a little lighter or darker each, flat roofs of tar, gravel
+        // and membrane in greys that vary, so that a far town is not one tone of paint.
+        diffuseColor.rgb *= (0.84 + 0.3 * vMass) * mix(0.82, 1.04, vTop);
+        vec3 roofGrey = vec3(0.05 + 0.3 * fract(vMass * 7.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, roofGrey * vec3(1.0, 1.0, 0.97), 0.7 * step(0.5, vUp));
         // Snow lies on the roofs, which is most of what is seen from far off and above.
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.9), snowed * 0.55);
       `)
