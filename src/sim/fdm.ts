@@ -7,6 +7,7 @@ import { windmillRpm } from './engineSpeed';
 import { trackOf } from './instruments';
 import { nosewheelCommand, slew, STEER_RATE } from './steering';
 import { createGusts, type Roughness } from './air';
+import { createBrakes, KT_TO_FPS, type Autobrake } from './brakes';
 
 export const STEP = 1 / 120;
 
@@ -16,6 +17,8 @@ export interface Start {
   altFt?: number;
   /** Start configured for landing. */
   approach?: boolean;
+  /** Air start at this indicated speed (knots) rather than the aircraft's cruise or approach speed. */
+  kts?: number;
   /** Jet on the ground: leave the engines shut down (cold and dark). */
   cold?: boolean;
 }
@@ -32,6 +35,8 @@ export interface Controls {
   reverse: number;
   /** 1 is full rich. Piston engines only. */
   mixture: number;
+  /** 737 only: the autobrake selector, 0 OFF, 1, 2, 3, 4 MAX, 5 RTO (see brakes.ts). Left out means OFF. */
+  autobrake?: Autobrake;
 }
 
 export interface Assets {
@@ -56,6 +61,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   let sdk = await build();
   let used = false;
 
+  const brakes = createBrakes(aircraft.brakes);
+  /** How much of the dry friction the runway keeps (brakes.ts: `surfaceFactor`). */
+  let surface = 1, ambientC = 15;
   const get = (p: string) => sdk.getPropertyValue(p);
   const set = (p: string, v: number) => sdk.setPropertyValue(p, v);
 
@@ -67,6 +75,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     wingBias = 0;
     lifting = false;
     reverser = 0;
+    brakes.reset(ambientC);
     wind.north = wind.east = 0;
     // A plain JSBSim reset keeps history from the last flight, which can throw the
     // aircraft into a spin, so each new flight gets a fresh instance.
@@ -85,7 +94,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     set('ic/theta-deg', 0);
     set('ic/phi-deg', 0);
     const trimmed = start.approach ? aircraft.approach : aircraft.air;
-    set('ic/vc-kts', air ? trimmed.kts : 0);
+    set('ic/vc-kts', air ? start.kts ?? trimmed.kts : 0);
     if (air) set('ic/h-sl-ft', start.altFt!);
     else set('ic/h-agl-ft', aircraft.groundHeightFt);
     const c: Controls = {
@@ -161,7 +170,8 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
       const want = c.reverse && onGround() && speed > 30 ? 1 : 0;
       reverser += clamp(want - reverser, STEP / 2);
       for (let i = 0; i < 2; i++) set(`propulsion/engine[${i}]/reverser-angle-rad`, reverser * 2.6);
-      if (want && reverser > 0.9) throttle = Math.max(throttle, 0.6);
+      // Full reverse thrust down to about 70 knots, then brought back to idle by 40 (the engines would swallow what the wheels throw up).
+      if (want && reverser > 0.9) throttle = Math.max(throttle, 0.6 * Math.max(0, Math.min(1, (speed - 40) / 30)) + 0.05);
     }
     for (let i = 0; i < aircraft.engines; i++) set(`fcs/throttle-cmd-norm[${i}]`, throttle);
     if (aircraft.retractableGear) set('gear/gear-cmd-norm', c.gear);
@@ -180,9 +190,14 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     if (c.brake > 0.5) tapped = true;
     else if (tapped || c.throttle > 0.12) parked = false;
     if (!parked) tapped = false;
-    const brake = parked ? 1 : c.brake;
-    set('fcs/left-brake-cmd-norm', brake);
-    set('fcs/right-brake-cmd-norm', brake);
+    const mains = get('gear/unit[1]/WOW') > 0 || get('gear/unit[2]/WOW') > 0;
+    const out = brakes.update({
+      dt: STEP, onGround: onGround(), mainsDown: mains, groundFps: get('velocities/vg-fps'), weightLbs: get('inertia/weight-lbs'),
+      pedal: parked ? 1 : c.brake, parking: parked, throttle: c.throttle, autobrake: aircraft.jet ? c.autobrake ?? 0 : 0, surface, ambientC, jet: aircraft.jet,
+    });
+    set('ground/static-friction-factor', out.staticFactor);
+    set('fcs/left-brake-cmd-norm', out.position);
+    set('fcs/right-brake-cmd-norm', out.position);
   }
 
   const WIND_RATE_FPS = 5; // Per second: a sudden gust would throw the aircraft about.
@@ -202,7 +217,9 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
   let warmth = 0;
   const setRoughness = (value: Roughness) => { rough = value; };
   /** The temperature at the field, which sets how thick the air is. */
-  const setAir = (tempC: number) => { warmth = (tempC - (15 - 0.0019812 * 439)) * 1.8; };
+  const setAir = (tempC: number) => { warmth = (tempC - (15 - 0.0019812 * 439)) * 1.8; ambientC = tempC; };
+  /** What the runway is like: the share of the dry friction it keeps, 1 dry down to about 0.1 on ice (see `surfaceFactor`). */
+  const setSurface = (factor: number) => { surface = Math.max(0.05, Math.min(1, factor)); };
 
   function step() {
     wind.north = ease(wind.north, wind.toNorth);
@@ -355,6 +372,13 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     steerDeg: get('fcs/steer-pos-deg'),
     parked,
     reverserPos: reverser,
+    /** The brakes: the friction they give now, their temperature, and where the autobrake stands (0 when disarmed). */
+    brakeMu: brakes.mu,
+    brakeTempC: brakes.tempC,
+    autobrake: brakes.autobrake as Autobrake,
+    autobrakeOn: brakes.active,
+    autobrakeDisarmed: brakes.disarmed,
+    surface,
     /** Load factor: 1 in level flight. */
     load: get('accelerations/Nz'),
     gearPos: aircraft.retractableGear ? get('gear/gear-pos-norm') : 1,
@@ -365,7 +389,7 @@ export async function createFdm({ moduleUrl, wasmUrl, readFile }: Assets, aircra
     alphaDeg: get('aero/alpha-deg'),
   });
 
-  return { step, apply, reset, engine, burn, setWind, setAir, setRoughness, setGround, recover, state, assist, crash, impact, get, set };
+  return { step, apply, reset, engine, burn, setWind, setAir, setSurface, setRoughness, setGround, recover, state, assist, crash, impact, get, set };
 }
 
 export type FlightState = ReturnType<Awaited<ReturnType<typeof createFdm>>['state']>;

@@ -33,6 +33,7 @@ export const BINDINGS: Binding[] = [
   { group: 'Aircraft', keys: ['G'], text: 'Landing gear', only: 'jet', codes: ['KeyG'] },
   { group: 'Aircraft', keys: ['N'], text: 'Speedbrake (the spoilers rise by themselves on landing)', only: 'jet', codes: ['KeyN'] },
   { group: 'Aircraft', keys: ['J'], text: 'Reverse thrust, after touchdown', only: 'jet', codes: ['KeyJ'] },
+  { group: 'Aircraft', keys: ['U'], text: 'Autobrake selector: off, 1, 2, 3, max, RTO (pressing the brakes or advancing the thrust levers switches it off)', only: 'jet', codes: ['KeyU'] },
   { group: 'Aircraft', keys: ['9', '0'], text: 'Mixture leaner / richer', only: 'piston', codes: ['Digit9', 'Digit0'] },
   { group: 'Aircraft', keys: ['Enter'], text: 'Restart, after a crash', codes: ['Enter'] },
   { group: 'Camera', keys: ['V'], text: 'Change view: cockpit, panel, outside, fly-by', codes: ['KeyV'] },

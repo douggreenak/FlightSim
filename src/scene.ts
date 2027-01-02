@@ -849,6 +849,8 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** A link can hold the windscreen's weather as it is, to look at it. */
   const holdWindscreen = (state: Partial<Windscreen>) => { glassHeld = state; };
   /** A link can hold the pavement wet (0 to 1) or icy, to look at it. */
+  /** The pavement as the brakes meet it: the film of water, puddles and ice showing now, and the snow lying (see sim/brakes.ts). */
+  const surface = () => { const w = wetness.effective; return { film: w.film, puddle: w.puddle, ice: w.ice, snow: snowLying }; };
   const holdWetness = (film: number | null, ice = 0) => wetness.hold(film === null && !ice ? null : { film: film ?? 1, puddle: film ?? 1, ice });
 
   /** Trades sharpness for speed on slower computers. */
@@ -1048,7 +1050,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
     fieldList = data.fields.flatMap(f => f.buildings);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
-  }, setWindscreenAir, holdWindscreen, holdWetness, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
+  }, setWindscreenAir, holdWindscreen, holdWetness, surface, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);
     plumes.setWind(from, kts);
     pattern.setWind(from, kts);

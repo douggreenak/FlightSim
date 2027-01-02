@@ -7,7 +7,7 @@ export interface Message {
   level: 'warning' | 'caution' | 'advisory';
 }
 
-type Inputs = Pick<FlightState, 'fuelLbs' | 'onGround' | 'aglFt' | 'gearPos' | 'flapsNorm' | 'ias' | 'alphaDeg' | 'engines' | 'parked' | 'speedbrakePos' | 'groundSpoilerPos'>;
+type Inputs = Pick<FlightState, 'fuelLbs' | 'onGround' | 'aglFt' | 'gearPos' | 'flapsNorm' | 'ias' | 'alphaDeg' | 'engines' | 'parked' | 'speedbrakePos' | 'groundSpoilerPos'> & Partial<Pick<FlightState, 'autobrake' | 'autobrakeOn' | 'brakeTempC'>>;
 
 /** Total fuel below which the low fuel caution comes on, in pounds. */
 export const LOW_FUEL_LBS = 2000;
@@ -25,6 +25,8 @@ export function messages(s: Inputs): Message[] {
   });
   if (s.fuelLbs < LOW_FUEL_LBS) out.push({ text: 'LOW FUEL', level: 'caution' });
   if (s.speedbrakePos > 0.01 || s.groundSpoilerPos > 0.01) out.push({ text: 'SPEEDBRAKES EXTENDED', level: 'advisory' });
+  if (s.brakeTempC !== undefined && s.brakeTempC > 750) out.push({ text: 'BRAKE TEMP', level: 'caution' });
+  if (s.autobrake && s.onGround) out.push({ text: s.autobrakeOn ? 'AUTO BRAKE ON' : 'AUTO BRAKE ARMED', level: 'advisory' });
   if (s.parked && s.onGround) out.push({ text: 'PARKING BRAKE SET', level: 'advisory' });
   return out;
 }

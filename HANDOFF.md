@@ -29,7 +29,7 @@ Questions waiting on the owner: the name of the simulator (#232).
 | `src/scene.ts` | three.js scene; owns the terrain and scenery layers |
 | `src/atmos.ts`, `skyLut.ts`, `aerial.ts`, `skyBake.ts` | Physical sky: air presets and CPU physics; Hillaire lookup tables baked on the GPU; the rewritten three.js fog chunks (aerial perspective) and the Material.onBeforeCompile hook that feeds them (import `aerial.ts` first); the high-cloud picture redrawn now and then (the northern lights are drawn by the sky dome itself) |
 | `src/aircraft3d.ts` | Aircraft models, moving surfaces, cockpits, parked jets |
-| `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes |
+| `src/sim/` | JSBSim flight model, autopilot, instruments, spoilers, crashes; `brakes.ts` is the wheel brakes, antiskid, the 737's autobrake, brake heat and runway friction |
 | `src/nav/` | VOR, ILS, DME, ADF, GPS, airways, signal blocking; `fmc.ts` is the 737 flight management computer's route model |
 | `src/terrain/` | Tiles, airports, buildings (`fai.ts` for Fairbanks and the other fields' hangars from `fields.json`), trees, water, roads |
 | `src/ui/` | `panel.ts` (Cessna), `panel737.ts`, radios, map, controller setup, touch; `cdu.ts` (pages), `cduKeys.ts`, `cduDraw.ts`, `cduPanel.ts` (the 737 CDU: pages, keys, screen, pop-up keypad) |
@@ -38,6 +38,38 @@ Questions waiting on the owner: the name of the simulator (#232).
 | `tools/controls-list.mjs` | The browser tests; `controls.mjs` runs them |
 | `tools/media/`, `src/cine.ts` | Hero screenshots and trailers: `npm run media` (see `tools/media/README.md`) |
 | `tools/deploy.py`, `.github/workflows/ci.yml` | Test and publish |
+
+## Landing roll, braking and energy (w10-737-stopping)
+
+The 737 used to stop in about half the real distance: with the pedals down from a 143 kt touchdown at 148,000 lb it rolled 478 m (1,567 ft, 0.61 g); real manual braking on a dry runway gives about 0.4 g. Three causes, all fixed:
+
+1. **Brake friction.** JSBSim turns a brake position into `rolling + (static - rolling) * position`, and the gear's static friction (0.8, the tyre's side grip) was the whole brake. `src/sim/brakes.ts` now asks for a braking coefficient of at most 0.42 (an antiskid can use 0.85 of what the surface has; heat fades it above 500 C), and only then turns that into the position JSBSim wants (and sets `ground/static-friction-factor` to the runway's friction, which also lowers side grip on a wet or icy runway). The pedal builds over about 0.6 s.
+2. **Lift dump.** `kCLsp` in `737max8.xml` was a table over 0 to 0.1 of a 0 to 1 position, so a fully raised spoiler dumped 40 percent of the lift and the wheels carried little of the weight (brakes work on what is on the wheels). It is now 75 percent; the ground spoilers' drag is 0.06 (was 0.04) and `kCLsb` (flight spoilers) 0.85 at full, the same as before.
+3. **Idle thrust while rolling.** The LEAP-1B idle table had more thrust at Mach 0.2 (0.050 of 28,000 lb each, 1,400 lb) than standing still, which held the jet rolling; now 0.015. With that, and the bypass engine's thrust lapse with speed (0.8 of the static figure at 130 kt and at Mach 0.4, was 0.93 and 0.92), the take-off roll grew about 25 percent (3,533 to 3,950 ft at 148,000 lb; 4,591 ft at 170,600 lb to 5,538 ft at MTOW 181,200 lb), the climb at 250 kt fell from about 4,600 to 3,900 ft/min, and the air-start and approach throttles in `aircraft.ts` were re-trimmed (approach 0.597 to 0.656, cruise start 0.505 to 0.545).
+
+Also new: **autobrake** (key `U`, cycles OFF, 1, 2, 3, MAX, RTO; `controls.autobrake`), the 737's selector with 4.0, 5.0 and 7.2 ft/s2 (0.124, 0.155, 0.224 g: the 737NG FCOM rates as quoted by line pilots; the brief's 3.2/4/5 did not match the aircraft) for 1, 2 and 3 of the whole aircraft's deceleration (spoilers, drag and reversers count, so the brakes make up the rest), MAX and RTO ask for all the brakes have. RTO acts above 88 kt with the thrust levers at idle; 1, 2, 3 and MAX after touchdown with the levers at idle. Thrust levers forward or the pedals pressed disarm it (`state.autobrakeDisarmed`, and `main.ts` clears the selector). The status line shows `AUTOBRAKE 2 ON`, the engine display `AUTO BRAKE ARMED/ON` and `BRAKE TEMP` (over 750 C). **Runway friction** comes from the pavement state the scene already keeps (`scene.surface()`: film, puddles, ice, snow lying; `surfaceFactor` in `brakes.ts`: dry 1, wet 0.5, standing water 0.37, packed snow 0.38, ice 0.12) and is shown as `RUNWAY WET/SNOW/ICE` on the ground. Reverse thrust is taken down to idle between 70 and 40 kt (it was full until 30). `Start.kts` lets an air start begin at any speed (used by the tests).
+
+Measured (dry, sea level, touchdown 143 kt at 148,300 lb = 67 t unless stated; `tests/landingRoll.test.ts` prints this table when `TABLE=<file>` is set, and holds the ranges as assertions):
+
+| | Before | Now | Real |
+|---|---|---|---|
+| Max manual braking from touchdown | 478 m, 1,567 ft (0.61 g) | 797 m, 2,616 ft (0.36 g mean, 0.41 peak) | about 0.4 g; 2,000-2,600 ft |
+| With reversers | 445 m | 721 m, 2,366 ft | a little shorter |
+| Light (55 t, Vref 132), max manual + reversers | | 606 m, 1,990 ft | 2,000-2,500 ft |
+| 50 ft over the runway to a stop, max manual + reversers | | 1,118 m (3,670 ft) | Boeing advisory 1,100-1,300 m |
+| Autobrake 1 / 2 / 3 / MAX | none | 2,367 / 1,938 / 1,412 / 745 m | 2 at 60-65 t: 1,500-1,800 m; 3: 1,000-1,500 m |
+| Idle, no brakes, spoilers (to 60 kt) | about 3,300 m (tail ran 4.5 km to a stop) | 3,652 m; 5,692 m without spoilers | idle thrust about equals rolling resistance, so it coasts |
+| No brakes, reversers (to 60 kt) | | 1,428 m | |
+| Wet / standing water / packed snow / ice (max manual) | same as dry | 1.14 / 1.42 / 1.38 / 1.9x dry | 1.15-1.9x |
+| 20 kt headwind, max manual | | 584 m | |
+| Take-off roll, 148,000 lb / MTOW 181,200 lb, flaps 5 | 3,533 / about 4,800 ft | 3,952 / 5,538 ft (1,205 / 1,688 m) | MTOW 1,800-2,300 m at full thrust (derates lengthen it) |
+| Rejected take-off, V1 140 kt, MTOW (RTO autobrake) | | 1,224 m to V1 + 757 m = 1,981 m; brakes 718 C | accelerate-stop 2,000-2,800 m |
+| Idle glide clean, 250 / 280 kt | 14.7 / 16.1:1 | 14.6 / 14.3:1 (3.9 deg) | 3-4 deg |
+| Speedbrake out / gear down / flaps 25 / 30 + gear / 40 + gear | 9.5 / 10.6 / | 9.1 / 10.4 / 12.2 / 7.5 / 7.4:1 | steeper at each step |
+| Idle deceleration, level, clean | | 1.28 kt/s (1.53 gear, 1.43 flaps 5) | about 1 kt/s |
+| Cessna 172P, gross, max braking, flaps up | 851 ft in the same test with flaps left down | 646 ft; 1,065 ft from 50 ft | handbook 500-600 ft roll, 1,250-1,335 ft over 50 ft |
+
+What is not done or is approximate: the surface friction does not add slush drag to a take-off (JSBSim's rolling factor did nothing here); brake temperature is the whole brake's, not per wheel, and has no display beyond the caution; the tail of an idle roll (below about 20 kt) is long because ground idle thrust nearly equals rolling resistance, as on a real 737; the autobrake has no tyre-spin or anti-skid model of its own beyond the friction limit; reversers have full effect from the first moment the sleeves open plus engine spool time; takeoff roll at MTOW is still about 10-15 percent shorter than a full-thrust real one; the wet/snow factors apply to any pavement (off the runway they are not looked up separately); there is no joystick button for the autobrake. Control directions and effects (trim, throttle, aileron bank and turn rate g tan(bank)/V, flaps, brakes, nose wheel, reversers) are checked in `tests/controlEffects.test.ts`.
 
 ## Traps already met
 

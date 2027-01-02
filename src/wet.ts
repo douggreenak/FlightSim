@@ -101,6 +101,8 @@ export function createWetness(air: Atmosphere) {
       tier = name;
       write();
     },
+    /** What is showing: a link's held state, or the weather's. */
+    get effective(): Wetness { return held ?? state; },
     /** Whether any wet look is showing at all, so that the cost can be left out when dry. */
     get showing() { return air.wetFilm.value + air.wetIce.value > 0.01; },
   };

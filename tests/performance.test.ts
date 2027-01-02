@@ -51,8 +51,8 @@ describe('the 737 MAX 8 loaded to 148,000 lb', { timeout: 60000 }, () => {
   it('stalls near 115 knots with flaps 30', async () => {
     near((await stall(f, asLoaded, 0.875, 1)).kts, 113, 8);
   });
-  it('climbs about 4500 ft a minute low down at full thrust', async () => {
-    near((await climb(f, asLoaded, 2000, 250, { gear: 0 })).fpm, 4500, 700);
+  it('climbs about 4000 ft a minute low down at full thrust', async () => {
+    near((await climb(f, asLoaded, 2000, 250, { gear: 0 })).fpm, 4000, 600);
   });
   it('burns about 5300 lb of fuel an hour at flight level 350', async () => {
     const cruising = await level(f, asLoaded, 35000, 265, { gear: 0 });
@@ -65,8 +65,8 @@ describe('the 737 MAX 8 loaded to 148,000 lb', { timeout: 60000 }, () => {
   it('glides about 15 to 1 clean', async () => {
     near(await glide(f, asLoaded, 250, { gear: 0 }), 15, 1.5);
   });
-  it('takes off in about 3500 ft at full thrust', async () => {
+  it('takes off in about 4000 ft at full thrust', async () => {
     const run = await takeoff(f, asLoaded, 145, 13, 0.375, 0);
-    near(run.feet!, 3700, 600);
+    near(run.feet!, 3950, 600);
   });
 });

@@ -14,6 +14,7 @@ import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
 import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, startGround, type CrashReport } from './sim/crash';
 import { createFlightGuard } from './sim/flightGuard';
+import { AUTOBRAKE_LABEL, nextAutobrake, surfaceFactor, surfaceName } from './sim/brakes';
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
@@ -1065,6 +1066,8 @@ async function main() {
     if (e.code === 'KeyG') act('gear');
     if (e.code === 'KeyN') act('speedbrake');
     if (e.code === 'KeyJ') act('reverse');
+    // The autobrake selector turns one place each press: OFF, 1, 2, 3, MAX, RTO.
+    if (e.code === 'KeyU' && aircraft.jet) controls.autobrake = nextAutobrake(controls.autobrake ?? 0);
   });
 
   // Esc hands the keyboard back to flying, from a list or slider that was left focused.
@@ -1414,8 +1417,11 @@ async function main() {
         && !onRunway({ ...before, sinkFpm: before.vsFpm }, airports);
       guard.frame(ground === null ? null : ground / 0.3048, dt, wet);
       const variation = magnetic.point([before.lat, before.lon]).decl;
+      fdm.setSurface(surfaceFactor(scene.surface()));
       for (behind += dt; behind >= STEP; behind -= STEP) {
         const state = fdm.state(), one = radios.tuned()[0];
+        // It lets go of itself when the thrust levers or the pedals say so.
+        if (state.autobrakeDisarmed && controls.autobrake) controls.autobrake = 0;
         const here = { ...state, blocked: blocked(state) };
         const route = gpsBox.following ? gpsBox.gps.update(state) : null;
         const nav1 = { reading: readVor(one.station, here, one.obs), course: one.station?.ils ? wrap360(one.station.ils.course - variation) : one.obs };
@@ -1665,7 +1671,7 @@ async function main() {
       // Not in a challenge, where it would give the answers away.
       teaching(training.checked, challengeSelect.value, $<HTMLInputElement>('explain').checked).overlay && !challengeSelect.value, magnetic.point([watched.lat, watched.lon]).decl, mapBase);
     indicate(controls, aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))], aircraft.jet);
-    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}`;
+    $('engine').textContent = `Throttle ${Math.round(controls.throttle * 100)}% · Flaps ${aircraft.flaps[Math.round(controls.flaps * (aircraft.flaps.length - 1))]}° · Trim ${controls.trim.toFixed(2)}${aircraft.jet ? '' : ` · Mixture ${Math.round(controls.mixture * 100)}%`}${s.reverserPos > 0 ? ' · REVERSE' : ''}${s.groundSpoilerPos > 0 ? ' · SPOILERS UP' : controls.speedbrake ? ' · SPEEDBRAKE' : ''}${s.parked ? ' · PARKING BRAKE' : controls.brake ? ' · BRAKE' : ''}${aircraft.jet && controls.autobrake ? ` · AUTOBRAKE ${AUTOBRAKE_LABEL[controls.autobrake]}${s.autobrakeOn ? ' ON' : ''}` : ''}${s.onGround && surfaceName(scene.surface()) !== 'dry' ? ` · RUNWAY ${surfaceName(scene.surface()).toUpperCase()}` : ''}${beacon ? ` · ${{ OM: 'OUTER', MM: 'MIDDLE', IM: 'INNER' }[beacon]} MARKER` : ''}${paused ? ' · PAUSED' : ''} · ${fps} frames/s · ${picture()}`;
     showSlow(slowAdvice(watching, choice) !== '');
     $('status').textContent = wreck ? `${wreck} Press Restart or Enter.${wreckInfo ? (showCrash ? ` [${crashLine(wreckInfo.numbers)}]` : ' (T: details)') : ''}` : now < landed.until ? landed.words : '';
     hintSince ||= now;

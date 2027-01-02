@@ -17,9 +17,11 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const seaLevel: Start = { lat: 64.8, lon: -147.9, headingTrue: 0, groundElevFt: 0 };
 
 /** Flies the model with no help from easy handling, holding what it is told to. */
-function hands(fdm: Fdm, c: Controls) {
-  let trim = c.trim, theta: number | null = null;
+export function hands(fdm: Fdm, c: Controls) {
+  let trim = c.trim, theta: number | null = null, bank = 0;
   return {
+    /** The bank in degrees held (0 wings level). */
+    set bank(deg: number) { bank = deg; },
     /** Holds a pitch attitude in degrees, wings level. */
     get trim() { return trim; },
     /** The elevator being held, which with the trim makes the trim that would do it alone. */
@@ -28,7 +30,7 @@ function hands(fdm: Fdm, c: Controls) {
       const s = fdm.state();
       const error = target - s.pitch;
       trim = clamp(trim - 0.02 * error * STEP, -1, 1);
-      fdm.apply({ ...c, trim, elevator: clamp(-0.06 * error + 0.05 * s.pitchRate, -1, 1), aileron: clamp(-0.03 * s.roll - 0.02 * s.rollRate, -0.5, 0.5) });
+      fdm.apply({ ...c, trim, elevator: clamp(-0.06 * error + 0.05 * s.pitchRate, -1, 1), aileron: clamp(0.03 * (bank - s.roll) - 0.02 * s.rollRate, -0.5, 0.5) });
       fdm.step();
     },
     /** Holds an airspeed with the nose. */
@@ -52,10 +54,10 @@ export interface Load { pounds: Record<string, number> }
 function weigh(fdm: Fdm, load: Load) {
   for (const [property, lbs] of Object.entries(load.pounds)) fdm.set(property, lbs);
 }
-const run = (seconds: number, f: (t: number) => void) => { for (let t = 0; t < seconds; t += STEP) f(t); };
+export const run = (seconds: number, f: (t: number) => void) => { for (let t = 0; t < seconds; t += STEP) f(t); };
 
-async function airStart(fdm: Fdm, load: Load, altFt: number, set: Partial<Controls>) {
-  const c = await fdm.reset({ ...seaLevel, altFt });
+export async function airStart(fdm: Fdm, load: Load, altFt: number, set: Partial<Controls>, kts?: number) {
+  const c = await fdm.reset({ ...seaLevel, altFt, kts });
   weigh(fdm, load);
   return hands(fdm, { ...c, ...set });
 }
@@ -113,9 +115,9 @@ export async function level(fdm: Fdm, load: Load, altFt: number, kts: number, se
 }
 
 /** Power-off glide: feet forward for each foot down. */
-export async function glide(fdm: Fdm, load: Load, kts: number, set: Partial<Controls> = {}) {
-  const pilot = await airStart(fdm, load, 6000, { throttle: 0, ...set });
-  run(40, () => pilot.speed(kts));
+export async function glide(fdm: Fdm, load: Load, kts: number, set: Partial<Controls> = {}, settle = 40) {
+  const pilot = await airStart(fdm, load, 6000, { throttle: 0, ...set }, kts);
+  run(settle, () => pilot.speed(kts));
   const from = fdm.state().altFt;
   let gone = 0;
   run(30, () => { pilot.speed(kts); gone += fdm.get('velocities/vg-fps') * STEP; });
