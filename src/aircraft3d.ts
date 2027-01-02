@@ -17,7 +17,6 @@ import { cloth, dress, dropInside, dropSlivers, splitByKind, type Facet, type Lo
 import { cabinFittings, floorShade, fuelFillers, fuelSelector, lettering as labelSheet, pedalFittings, seatBelts, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit, type Label } from './cessnaCabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
 import { backlightAt, cabinLight, deck, dialExposure, GLOW_GATE, neutralLit, postLight, postLit, roomSeenFromOutside, shadeCabin, type Finish } from './cabinShade';
@@ -2135,8 +2134,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   /** The panels' backlighting follows the electrics: dark with no power. */
   let powered = true;
   let decor: ReturnType<typeof buildDecor> | undefined;
-  /** The thrust reversers' levers on the two thrust levers, and the parking brake lever's picture. */
-  const reverseLevers: THREE.Object3D[] = [];
+  /** The parking brake lever's colour state. */
   let parked: boolean | undefined;
   /** The flight deck is drawn through the windows from outside. */
   let deckSeen = false;
@@ -2342,7 +2340,6 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         inside?.backlit(glowLevel(), 1 - darkness);
       }
       overhead.show(m.lamps ?? [], 1, !!m.lampsAll);
-      for (const lever of reverseLevers) lever.rotation.x = -0.62 * Math.max(0, Math.min(1, m.reverser));
       if (!!m.parked !== parked && inside) {
         // The parking brake lever, when set, is red.
         parked = !!m.parked;
@@ -2443,23 +2440,6 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     for (const seat of b.ownSeat) seat.visible = deckSeen;
     lenses = warningLenses(b.materials[7], base() + 'tex/max-Models-Cockpit-MCWS.webp');
     lenses.show(master);
-    // The thrust reversers' levers: a paddle hinged on the front of each thrust lever's handle, lifted by the reverser's travel.
-    const paddleMaterial = new THREE.MeshStandardMaterial({ color: '#3c3d42', roughness: 0.5, metalness: 0.15, envMap: probe, envMapIntensity: 0.3 });
-    shadeCabin(paddleMaterial, false);
-    neutralLit(paddleMaterial);
-    for (const [i, name] of (lowDetail ? [] : ['anim4', 'anim5']).entries()) {
-      const lever = b.group.children.find(n => n.name === name);
-      if (!lever) continue;
-      const hinge = new THREE.Group();
-      hinge.position.set(i === 0 ? -0.04 : 0.02, -0.17, -0.3);
-      const blade = new THREE.Mesh(new RoundedBoxGeometry(0.026, 0.005, 0.06, 2, 0.002), paddleMaterial);
-      blade.position.set(0, 0.004, 0.032);
-      const lip = new THREE.Mesh(new RoundedBoxGeometry(0.026, 0.011, 0.006, 2, 0.0025), paddleMaterial);
-      lip.position.set(0, 0.006, 0.003);
-      hinge.add(blade, lip);
-      lever.add(hinge);
-      reverseLevers.push(hinge);
-    }
     // The aileron is carried by every bending section, so it shows how the tip moves.
     bends = ['float[7]', 'float[8]'].map(name => {
       const aileron = a.group.children.find(n => (n.userData.anim as Step[] | undefined)?.some(s => s.v.endsWith(name)));

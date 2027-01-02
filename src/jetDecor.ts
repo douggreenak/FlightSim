@@ -278,10 +278,21 @@ export function buildDecor(cast: Cast, cheap = false) {
     disc.renderOrder = 3;
     group.add(disc);
   }
+  // And a wider one on the rear bulkhead, over the breaker panels, where a crew member's map light would fall.
+  if (!cheap) {
+    const hit = cast(new THREE.Vector3(0.05, 0.1, 0.3), new THREE.Vector3(0, 0, 1));
+    if (hit) {
+      const disc = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.8), poolMaterial);
+      disc.position.copy(hit.point).add(new THREE.Vector3(0, 0, -0.006));
+      disc.rotation.y = Math.PI;
+      disc.renderOrder = 3;
+      group.add(disc);
+    }
+  }
   return { group, lights, own, night(dark: number) {
     for (const m of lights) m.emissiveIntensity = 0.22 * dark;
     for (const m of plates) m.color.setScalar(1 - 0.6 * dark);
     for (const { m, base } of belt) m.color.copy(base).multiplyScalar(1 - 0.35 * dark);
-    poolMaterial.opacity = 0.16 * dark;
+    poolMaterial.opacity = 0.22 * dark;
   } };
 }
