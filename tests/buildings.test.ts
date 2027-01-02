@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canopyOf, chimneyOf, FAR_KEEP_NM, FAR_NM, farMassing, guessHeight, luck, roofKind, towerTier, withGuessedHeights, type Building } from '../src/terrain/buildings';
+import { canopyOf, chimneyOf, FAR_KEEP_NM, FAR_NM, farMassing, guessHeight, luck, roofKind, roofRise, towerTier, withGuessedHeights, type Building } from '../src/terrain/buildings';
 
 const at = (width: number, depth: number, angle: number, height: number): Building => [64.8, -147.8, width, depth, angle, height];
 
@@ -15,16 +15,24 @@ describe('building roofs', () => {
     expect(roofKind(at(120, 80, 0, 8))).toBe('flat'); // a warehouse beyond 4500 square metres
     expect(roofKind(at(7, 50, 0, 6))).toBe('flat'); // too narrow for a hall
   });
-  it('gives about a third of the low halls a shallow gable, and the rest a flat roof', () => {
-    let shallow = 0, flat = 0;
-    for (let angle = 0; angle < 180; angle++) {
+  it('gives mid-sized commercial buildings gables and hips, and leaves the rest flat with a parapet', () => {
+    const count: Record<string, number> = { shallow: 0, lowhip: 0, flat: 0 };
+    for (let angle = 0; angle < 360; angle++) {
       const kind = roofKind(at(30, 20, angle, 7));
-      if (kind === 'shallow') shallow++;
-      else if (kind === 'flat') flat++;
-      else throw new Error(`a hall got a ${kind} roof`);
+      if (!(kind in count)) throw new Error(`a hall got a ${kind} roof`);
+      count[kind]++;
     }
-    expect(shallow).toBe(60);
-    expect(flat).toBe(120);
+    expect(count.shallow).toBeGreaterThan(50);
+    expect(count.shallow).toBeLessThan(130);
+    expect(count.lowhip).toBeGreaterThan(30);
+    expect(count.lowhip).toBeLessThan(90);
+    expect(count.flat).toBeGreaterThan(count.shallow);
+  });
+  it('rises gently on a commercial building and steeply on a house, and never more than 4 m on a wide hall', () => {
+    expect(roofRise('shallow', 20)).toBeCloseTo(2.8);
+    expect(roofRise('lowhip', 60)).toBe(4);
+    expect(roofRise('gable', 8)).toBeCloseTo(2.8);
+    expect(roofRise('flat', 30)).toBe(0);
   });
   it('always answers the same for the same building', () => {
     expect(roofKind(at(30, 20, 17, 7))).toBe(roofKind(at(30, 20, 17, 7)));

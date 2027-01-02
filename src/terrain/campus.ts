@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
+import { MEMBRANE_GLSL } from './roofGlsl';
+import { ribbonTriangles } from './ribbon';
 
 /** A university building with its real outline from OpenStreetMap: [lat, lon, lat, lon, ...]. */
 export interface CampusBuilding {
@@ -218,6 +220,8 @@ export function roofPlan(b: Pick<CampusBuilding, 'name' | 'kind'>, points: reado
   const fill = areaOf(points) / Math.max(1, length * span);
   if (Math.min(length, span) < 8) return { kind: 'flat' };
   if (/museum of the north/i.test(b.name)) return fill > 0.55 ? { kind: 'peaks', rise: 6 } : { kind: 'flat' };
+  // The Patty Center's gymnasium and pool hall sit under a low gable, though its outline is not a tidy rectangle.
+  if (/patty center/i.test(b.name)) return fill > 0.7 ? { kind: 'gable', rise: Math.min(span * 0.1, 4.5) } : { kind: 'flat' };
   if (fill < 0.8) return { kind: 'flat' };
   if (b.kind === 'dormitory') return { kind: 'hip', rise: Math.min(span * 0.2, 3.2) };
   if (/ice arena|recreation center|high school|hutchison/i.test(b.name)) return { kind: 'gable', rise: Math.min(span * 0.12, 4) };
@@ -277,11 +281,83 @@ export function roofFaces(plan: RoofPlan, points: readonly (readonly [number, nu
   return { position, normal, index };
 }
 
+/** A park with its outline and the footpaths across it, from `public/data/campus-park.json`: [lat, lon, lat, lon, ...]. */
+export interface CampusPark {
+  name: string; ring: number[];
+  paths: { paved: boolean; w: number; line: number[] }[];
+}
+
+/** How far a point is from an outline (metres), the nearest of its edges. */
+export function edgeDistance(points: readonly (readonly [number, number])[], x: number, z: number) {
+  let best = Infinity;
+  points.forEach(([ax, az], i) => {
+    const [bx, bz] = points[(i + 1) % points.length];
+    const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
+    best = Math.min(best, Math.hypot(x - (ax + t * dx), z - (az + t * dz)));
+  });
+  return best;
+}
+
+/**
+ * A lawn over an outline as a grid of `step` metres: the corners of the cells that touch it, each with an opacity that is 0 on and
+ * outside the edge and rises to 1 by `fade` metres inside, so that a rough grid has no hard edge. `x` and `z` are metres in the
+ * outline's own frame; `index` are triangles. Nothing for an outline of fewer than three corners.
+ */
+export function lawnGrid(points: readonly (readonly [number, number])[], step = 6, fade = 10) {
+  const out = { x: [] as number[], z: [] as number[], alpha: [] as number[], index: [] as number[] };
+  if (points.length < 3) return out;
+  const xs = points.map(p => p[0]), zs = points.map(p => p[1]);
+  const x0 = Math.floor(Math.min(...xs) / step) * step, z0 = Math.floor(Math.min(...zs) / step) * step;
+  const nx = Math.ceil((Math.max(...xs) - x0) / step), nz = Math.ceil((Math.max(...zs) - z0) / step);
+  const at = (i: number, j: number) => {
+    const x = x0 + i * step, z = z0 + j * step;
+    return insideOutline(points, x, z) ? Math.min(1, edgeDistance(points, x, z) / fade) : 0;
+  };
+  const grid: number[][] = [];
+  for (let j = 0; j <= nz; j++) { grid.push([]); for (let i = 0; i <= nx; i++) grid[j].push(at(i, j)); }
+  const id = new Map<number, number>();
+  const vertex = (i: number, j: number) => {
+    const key = j * (nx + 1) + i;
+    let v = id.get(key);
+    if (v === undefined) {
+      v = out.x.length;
+      id.set(key, v);
+      out.x.push(x0 + i * step); out.z.push(z0 + j * step); out.alpha.push(grid[j][i]);
+    }
+    return v;
+  };
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      if (!(grid[j][i] + grid[j][i + 1] + grid[j + 1][i] + grid[j + 1][i + 1] > 0)) continue;
+      const a = vertex(i, j), b = vertex(i + 1, j), c = vertex(i + 1, j + 1), d = vertex(i, j + 1);
+      // Up is the front (x east, z south: a, d, c runs counter-clockwise seen from above).
+      out.index.push(a, d, c, a, c, b);
+    }
+  }
+  return out;
+}
+
+/** A path as points no further apart than `every` metres (so that each rides the ground), from [x, z] corners. */
+export function densify(line: readonly (readonly [number, number])[], every = 5): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [ax, az] = line[i], [bx, bz] = line[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / every));
+    for (let k = 0; k < n; k++) out.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+  }
+  if (line.length) out.push([line[line.length - 1][0], line[line.length - 1][1]]);
+  return out;
+}
+
+/** The colour of a lawn of mown grass, and of paved walks and dirt tracks. */
+const LAWN = '#4a6330', WALK = '#b8b4aa', TRACK = '#8a7a62';
+
 /** Draws the bigger campus buildings of the University of Alaska Fairbanks to their real outlines, a few at a time. */
 export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null, shadows: Shadows) {
   const group = new THREE.Group();
   const buildings: { b: CampusBuilding; centre: LatLon; mesh?: THREE.Object3D[] }[] = [];
   const night = { value: 0 };
+  const parks: { park: CampusPark; centre: LatLon; mesh?: THREE.Object3D[] }[] = [];
 
   // The facade atlas: one tiling sheet of 12.8 m square (four floors) for each face a wall can wear, with its lit windows for the night.
   // Each face is its own material of the same mesh, so there is no extra draw and no seam between cells of one picture.
@@ -372,19 +448,9 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     shader.fragmentShader = `
       varying vec3 vRoofAt;
       varying float vUpFace;
-      float chanceR(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+    ` + MEMBRANE_GLSL + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      if (vUpFace > 0.9) {
-        vec2 q = vRoofAt.xy;
-        float lot = vRoofAt.z;
-        vec2 cell = q / (6.0 + 5.0 * lot) + lot * 40.0;
-        float tone = chanceR(floor(cell) + 0.5);
-        diffuseColor.rgb *= 1.0 + (tone - 0.5) * 0.5 * step(0.3, chanceR(floor(cell) + 9.7));
-        float lap = 1.9 + lot;
-        diffuseColor.rgb *= 1.0 - 0.1 * smoothstep(0.42, 0.48, abs(fract((lot > 0.5 ? q.x : q.y) / lap) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, fwidth(q.x / lap)));
-        diffuseColor.rgb *= 1.0 + (chanceR(floor(q * 2.5)) - 0.5) * 0.14 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
-      }
+      if (vUpFace > 0.9) diffuseColor.rgb = membrane(vRoofAt.xy, vRoofAt.z, 1800.0, diffuseColor.rgb);
     `);
   };
   /** The Museum's white peaks: lit like the roofs, but pale all year and not tinted by snow cover. */
@@ -459,7 +525,78 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     return [mesh, shade, ...landmark] as THREE.Object3D[];
   }
 
+  /** Troth Yeddha' Park and the like: a mown lawn fading out at its edge and the footpaths across it, laid on the ground. */
+  const lawnMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const walkMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  function makePark(i: number) {
+    const { park } = parks[i];
+    // The park's own flat frame: metres east (x) and south (z) of its middle. Each point is put on the map again to be placed and stood on the ground.
+    const n = park.ring.length / 2;
+    let lat0 = 0, lon0 = 0;
+    for (let k = 0; k < park.ring.length; k += 2) { lat0 += park.ring[k] / n; lon0 += park.ring[k + 1] / n; }
+    const kLon = 111320 * Math.cos((lat0 * Math.PI) / 180);
+    const frame = (lat: number, lon: number): [number, number] => [(lon - lon0) * kLon, -(lat - lat0) * 111320];
+    const back = (x: number, z: number): LatLon => ({ lat: lat0 - z / 111320, lon: lon0 + x / kLon });
+    const outline: [number, number][] = [];
+    for (let k = 0; k < park.ring.length; k += 2) outline.push(frame(park.ring[k], park.ring[k + 1]));
+    const grid = lawnGrid(outline);
+    const position: number[] = [], colour: number[] = [];
+    const green = new THREE.Color(LAWN);
+    for (let k = 0; k < grid.x.length; k++) {
+      const place = back(grid.x[k], grid.z[k]), h = heightAt(place);
+      if (h === null) return undefined;
+      const v = local(place);
+      position.push(v.x, h + 0.2, v.z);
+      colour.push(green.r, green.g, green.b, grid.alpha[k] * 0.7);
+    }
+    const lawn = new THREE.BufferGeometry();
+    lawn.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    lawn.setAttribute('color', new THREE.Float32BufferAttribute(colour, 4));
+    lawn.setIndex(grid.index);
+    lawn.computeVertexNormals();
+    // Footpaths: one ribbon each, its points riding the ground.
+    const pos: number[] = [], col: number[] = [], idx: number[] = [];
+    for (const path of park.paths) {
+      const line: [number, number][] = [];
+      for (let k = 0; k < path.line.length; k += 2) line.push(frame(path.line[k], path.line[k + 1]));
+      const points: THREE.Vector3[] = [];
+      for (const [x, z] of densify(line)) {
+        const place = back(x, z), h = heightAt(place);
+        if (h === null) return undefined;
+        points.push(local(place).setY(h));
+      }
+      if (points.length < 2) continue;
+      const c = new THREE.Color(path.paved ? WALK : TRACK);
+      ribbonTriangles(points, points.map(() => path.w / 2), 0.25, v => {
+        pos.push(v.x, v.y, v.z);
+        col.push(c.r, c.g, c.b);
+        return pos.length / 3 - 1;
+      }, idx);
+    }
+    const parts: THREE.Object3D[] = [];
+    const lawnMesh = new THREE.Mesh(lawn, lawnMaterial);
+    lawnMesh.renderOrder = 1;
+    lawnMesh.frustumCulled = false;
+    parts.push(lawnMesh);
+    if (idx.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const walks = new THREE.Mesh(g, walkMaterial);
+      walks.renderOrder = 2;
+      walks.frustumCulled = false;
+      parts.push(walks);
+    }
+    return parts;
+  }
+
   function clear() {
+    for (const entry of parks) {
+      if (entry.mesh) for (const part of entry.mesh) (part as THREE.Mesh).geometry?.dispose();
+      entry.mesh = undefined;
+    }
     for (const entry of buildings) {
       if (entry.mesh) for (const part of entry.mesh) (part as THREE.InstancedMesh).geometry?.dispose();
       entry.mesh = undefined;
@@ -480,6 +617,17 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
         buildings.push({ b, centre: { lat: lat / (b.ring.length / 2), lon: lon / (b.ring.length / 2) } });
       }
     },
+    /** Parks (Troth Yeddha' Park): an outline and the footpaths across it. */
+    loadParks(list: CampusPark[]) {
+      for (const entry of parks) if (entry.mesh) for (const part of entry.mesh) (part as THREE.Mesh).geometry?.dispose();
+      group.remove(...parks.flatMap(e => e.mesh ?? []));
+      parks.length = 0;
+      for (const park of list) {
+        let lat = 0, lon = 0;
+        for (let k = 0; k < park.ring.length; k += 2) { lat += park.ring[k]; lon += park.ring[k + 1]; }
+        parks.push({ park, centre: { lat: lat / (park.ring.length / 2), lon: lon / (park.ring.length / 2) } });
+      }
+    },
     /** Call when the origin of the world moves. */
     clear,
     /** Lights the windows as it gets dark; snow covers the roofs. */
@@ -490,11 +638,23 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
       // Snow is lit by the whole sky, so it stays white under a low orange sun.
       roofs.emissive.setRGB(0.24, 0.26, 0.28).multiplyScalar(snow * (1 - night.value));
       crowns.emissive.setRGB(0.12, 0.13, 0.14).multiplyScalar(1 - night.value);
+      // Under snow the lawn is gone and the walks are white; at night they are dark.
+      lawnMaterial.opacity = 1 - 0.95 * snow;
+      walkMaterial.color.setScalar(1 - 0.25 * night.value).lerp(snowy, snow * 0.9);
     },
     /** Call every frame. Builds at most one building each time. */
     update(at: LatLon, show: boolean) {
       group.visible = show;
-      if (!show || !buildings.length) return;
+      if (!show) return;
+      for (const entry of parks) {
+        const near = Math.abs(entry.centre.lat - at.lat) < 0.1 && distanceNm(entry.centre, at) < SHOW_NM;
+        if (near && !entry.mesh) {
+          entry.mesh = makePark(parks.indexOf(entry));
+          if (entry.mesh) group.add(...entry.mesh);
+        }
+        entry.mesh?.forEach(m => (m.visible = near));
+      }
+      if (!buildings.length) return;
       if (!walls.punched.map) {
         const all = facadeSheets();
         for (const f of FACADES) {

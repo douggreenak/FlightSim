@@ -288,6 +288,7 @@ async function main() {
   json('data/fai.json').then(scene.loadFai).catch(e => console.warn('No airport model', e))
     .then(() => json('data/fields.json')).then(scene.loadFields).catch(e => console.warn('No models of the other fields', e))
     .then(() => json('data/campus.json')).then(scene.loadCampus).catch(e => console.warn('No campus model', e))
+    .then(() => json('data/campus-park.json')).then(file => scene.loadCampusParks(file.parks)).catch(e => console.warn('No campus parks', e))
     .then(() => json('data/buildings.json')).then(scene.loadBuildings).catch(e => console.warn('No buildings', e));
   const regionsLoaded = new Set<string>();
   json('data/aeroway.json').then(scene.loadAeroway).catch(e => console.warn('No taxiways', e));

@@ -8,7 +8,7 @@ import type { Shadows } from './shadows';
 /** Cars per kilometre by road rank: none on a track, and fewer on gravel. */
 const PER_KM = [9, 8, 7, 6, 4, 2, 1.5, 0, 1];
 /** The most cars the buffers hold, and the most drawn on the Low tier (which keeps the old, thinner traffic); the other tiers draw `DENSER` times as many, as many more to the kilometre. */
-const MOST = 1100, MOST_LOW = 700, DENSER = 1.5, MOST_HEAVY = 48, REACH_NM = 2.5, RENEW_NM = 0.6;
+const MOST = 1400, MOST_LOW = 700, DENSER = 1.5, MOST_HEAVY = 48, REACH_NM = 2.5, RENEW_NM = 0.6;
 /** Mostly white, silver, grey and black, as on the road, with a few muted colours. */
 export const CAR_COLOURS = ['#dcdfe1', '#e6e7e6', '#c4c8cb', '#aeb3b8', '#8d9298', '#6f747a', '#1f2327', '#2a2d31', '#d9dbdc', '#4b5a69', '#6d3a37', '#52604f', '#a69c86', '#b8bcc0'].map(c => new THREE.Color(c));
 const BUS_COLOURS = ['#d8a31a', '#dadcdd', '#456785'].map(c => new THREE.Color(c));
@@ -31,25 +31,31 @@ export function laneOf(oneWay: boolean, width: number, roll: number): { directio
 export { oneWay };
 
 /**
- * How much to make cars stand out at this height above the ground (metres): 0 below 60 m, rising smoothly to 1 at 450 m.
+ * How much to make cars stand out at this height above the ground (metres): 0 below 60 m, rising smoothly to 1 at 350 m (1150 ft), so that a car is still a readable few pixels at 1000 ft.
  * A car of 4.5 m seen from 300 m is a dozen dark pixels, so higher up they are drawn longer and wider, brighter, with bigger lamps.
  */
 export function emphasis(aglM: number): number {
-  const t = Math.max(0, Math.min(1, (aglM - 60) / 390));
+  const t = Math.max(0, Math.min(1, (aglM - 60) / 290));
   return t * t * (3 - 2 * t);
 }
 
-/** The scale of a car's box (across, up, along) for an emphasis from 0 to 1: up to 1.7 times as wide and 2.4 times as long. */
 /** How much of the vehicle lamps to show at this height above the ground (metres): all of them below 250 m, none above 700 m. */
 export function vehicleLampShow(aglM: number): number {
   const t = Math.max(0, Math.min(1, (aglM - 250) / 450));
   return 1 - t * t * (3 - 2 * t);
 }
 
-export const carScale = (e: number): [number, number, number] => [1 + 0.7 * e, 1 + 0.35 * e, 1 + 1.4 * e];
+/** The scale of a car's box (across, up, along) for an emphasis from 0 to 1: up to 1.9 times as wide and 2.6 times as long. */
+export const carScale = (e: number): [number, number, number] => [1 + 0.9 * e, 1 + 0.4 * e, 1 + 1.6 * e];
 
-/** Cars to the kilometre as a multiple of the base: up to 1.8 times as many by 450 m up, in steps (so that the road is filled again only now and then). */
-export const thickness = (e: number) => 1 + 0.2 * Math.round(e * 4);
+/**
+ * The scale of a parked car for an emphasis from 0 to 1. A parked car has its bay, so it grows less than a driven one: up to 1.5 times
+ * as wide (a bay is 2.95 m across and a car 1.8 m) and 1.8 times as long (a row of bays is 12 m from the next).
+ */
+export const parkedScale = (e: number): [number, number, number] => [1 + 0.5 * e, 1 + 0.3 * e, 1 + 0.8 * e];
+
+/** Cars to the kilometre as a multiple of the base: up to 2.2 times as many by 350 m up, in steps (so that the road is filled again only now and then). */
+export const thickness = (e: number) => 1 + 0.3 * Math.round(e * 4);
 
 export interface Path { points: THREE.Vector3[]; at: number[]; length: number }
 
@@ -177,7 +183,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   const most = () => Math.min(MOST, Math.round(MOST_LOW * density * rise));
   let roads: Road[] = [];
   let lots: Lot[] = [];
-  let parkedAround: LatLon | null = null, parkedAt = 0, incomplete = false;
+  let parkedAround: LatLon | null = null, parkedAt = 0, incomplete = false, parkedStep = 0;
   let driving: { path: Path; s: number; direction: number; lane: number; speed: number; kind: number }[] = [];
   let around: LatLon | null = null;
   let last = 0;
@@ -250,7 +256,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
         position.set(slot.x, sum / weights + 0.15, slot.z);
         heading.set(Math.cos(slot.angle), 0, Math.sin(slot.angle));
         turn.setFromUnitVectors(forward, heading);
-        parked.setMatrixAt(n++, matrix.compose(position, turn, unit));
+        parked.setMatrixAt(n++, matrix.compose(position, turn, parkedSize));
       }
     }
     parked.count = n;
@@ -259,7 +265,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   }
 
   const position = new THREE.Vector3(), heading = new THREE.Vector3(), turn = new THREE.Quaternion(), matrix = new THREE.Matrix4();
-  const unit = new THREE.Vector3(1, 1, 1), one = new THREE.Vector3(1, 1, 1), tilted = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
+  const parkedSize = new THREE.Vector3(1, 1, 1), one = new THREE.Vector3(1, 1, 1), tilted = new THREE.Vector3(), forward = new THREE.Vector3(0, 0, -1);
 
   return {
     group,
@@ -298,6 +304,13 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       if (more !== rise) {
         rise = more;
         around = null;
+      }
+      // Parked cars too grow with height, in steps (the lots are laid out again at each).
+      const step = Math.round(e * 4);
+      if (step !== parkedStep) {
+        parkedStep = step;
+        parkedSize.set(...parkedScale(step / 4));
+        parkedAround = null;
       }
       // Cars are drawn bigger and brighter the higher the camera, with larger lamps at night.
       const [sx, sy, sz] = carScale(e);

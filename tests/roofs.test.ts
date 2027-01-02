@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roofColour, wallTint } from '../src/terrain/roofs';
+import { BIG_ROOF_M2, roofColour, wallTint } from '../src/terrain/roofs';
 
 /** A 64 x 64 picture of one colour, 2 m to a pixel, with a patch painted over part of it. */
 function picture(base: [number, number, number], patch?: { x0: number; y0: number; x1: number; y1: number; rgb: [number, number, number] }) {
@@ -55,6 +55,16 @@ describe('roof colour from the aerial picture', () => {
     }
     const { data, size } = picture([170, 80, 70]);
     expect(sat(roofColour(data, size, 2, 0.5, 0.5, 14, 14, 0)!)).toBeGreaterThan(0.3);
+  });
+  it('reads a big roof at its own tone, not only its lighter half, and stretches it about grey', () => {
+    // A warehouse roof of dark tar with a quarter of it bright (a skylight strip): a small roof's lighter half would call it pale.
+    const { data, size } = picture([90, 90, 92], { x0: 0, y0: 0, x1: 64, y1: 14, rgb: [230, 230, 230] });
+    const side = Math.ceil(Math.sqrt(BIG_ROOF_M2)) + 20;
+    const big = roofColour(data, size, 1, 0.5, 0.5, side, side, 0)!;
+    const small = roofColour(data, size, 1, 0.5, 0.5, 12, 12, 0)!;
+    expect(big).not.toBeNull();
+    expect(big[0]).toBeGreaterThan(40);
+    expect(big[0]).toBeLessThan(small[0] + 1);
   });
   it('tints a wall only a little toward its roof', () => {
     const wall: [number, number, number] = [200, 190, 170];

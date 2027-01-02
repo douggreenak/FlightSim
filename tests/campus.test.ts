@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import campus from '../public/data/campus.json';
-import { areaOf, extrude, facadeOf, frameOf, heightOf, insideOutline, nearCampus, paintOf, roofFaces, roofLandmark, roofLifts, roofPlan, tagColour, type CampusBuilding } from '../src/terrain/campus';
+import park from '../public/data/campus-park.json';
+import { areaOf, densify, edgeDistance, extrude, lawnGrid, facadeOf, frameOf, heightOf, insideOutline, nearCampus, paintOf, roofFaces, roofLandmark, roofLifts, roofPlan, tagColour, type CampusBuilding } from '../src/terrain/campus';
 
 const hall = (levels = 0, name = 'Hall', kind = 'university'): CampusBuilding => ({ name, kind, levels, ring: [64.85, -147.85, 64.85, -147.849, 64.851, -147.849, 64.851, -147.85] });
 
@@ -130,5 +131,50 @@ describe('campus facades, colours and roof lifts', () => {
   it('tests a point against an outline', () => {
     expect(insideOutline(rect(10, 10), 1, 1)).toBe(true);
     expect(insideOutline(rect(10, 10), 6, 0)).toBe(false);
+  });
+});
+
+describe('campus landmarks: the Patty Center and Troth Yeddha\' Park', () => {
+  const at = (name: string) => campus.find(b => b.name === name)! as CampusBuilding;
+  const outlineOf = (b: CampusBuilding) => {
+    const lat0 = b.ring[0], lon0 = b.ring[1], k = 111320 * Math.cos((lat0 * Math.PI) / 180);
+    return Array.from({ length: b.ring.length / 2 }, (_, i) => [(b.ring[i * 2 + 1] - lon0) * k, -(b.ring[i * 2] - lat0) * 111320] as [number, number]);
+  };
+  it('roofs the Patty Center with a low gable, and the Museum still has its peaks', () => {
+    const patty = roofPlan(at('Patty Center'), outlineOf(at('Patty Center')));
+    expect(patty.kind).toBe('gable');
+    if (patty.kind !== 'flat') { expect(patty.rise).toBeGreaterThan(2); expect(patty.rise).toBeLessThanOrEqual(4.5); }
+    expect(roofPlan(at('University of Alaska Museum of the North'), outlineOf(at('University of Alaska Museum of the North'))).kind).toBe('peaks');
+  });
+  it('ships the park: one small outline and paths that lie near it', () => {
+    expect(park.parks.length).toBe(1);
+    const p = park.parks[0];
+    expect(p.name).toContain('Troth Yeddha');
+    expect(p.ring.length).toBeGreaterThanOrEqual(12);
+    expect(p.paths.length).toBeGreaterThan(5);
+    expect(JSON.stringify(park).length).toBeLessThan(8000);
+    for (const path of p.paths) { expect(path.line.length % 2).toBe(0); expect(path.w).toBeGreaterThan(0.5); }
+  });
+  it('lays a lawn that is 0 on the edge and 1 well inside, with every triangle facing up', () => {
+    const square: [number, number][] = [[0, 0], [60, 0], [60, 60], [0, 60]];
+    const g = lawnGrid(square, 6, 10);
+    expect(Math.max(...g.alpha)).toBe(1);
+    expect(g.alpha.every((a, i) => (g.x[i] > 0 && g.x[i] < 60 && g.z[i] > 0 && g.z[i] < 60) || a === 0)).toBe(true);
+    for (let t = 0; t < g.index.length; t += 3) {
+      const [a, b, c] = [g.index[t], g.index[t + 1], g.index[t + 2]];
+      // The y of the triangle's normal, (b - a) x (c - a), is positive when it faces up.
+      const cross = (g.z[b] - g.z[a]) * (g.x[c] - g.x[a]) - (g.x[b] - g.x[a]) * (g.z[c] - g.z[a]);
+      expect(cross).toBeGreaterThan(0);
+    }
+    expect(lawnGrid([[0, 0], [1, 1]]).index.length).toBe(0);
+  });
+  it('measures the distance to an outline and spaces a path no wider than asked', () => {
+    const square: [number, number][] = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    expect(edgeDistance(square, 5, 5)).toBeCloseTo(5);
+    expect(edgeDistance(square, 13, 5)).toBeCloseTo(3);
+    const d = densify([[0, 0], [23, 0], [23, 7]], 5);
+    expect(d[0]).toEqual([0, 0]);
+    expect(d[d.length - 1]).toEqual([23, 7]);
+    for (let i = 1; i < d.length; i++) expect(Math.hypot(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1])).toBeLessThanOrEqual(5.0001);
   });
 });

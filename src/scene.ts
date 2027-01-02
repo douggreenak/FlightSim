@@ -21,7 +21,7 @@ import { snowlineAt } from './terrain/snowline';
 import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
 import { type Moon, earthShadowBand, murkBrightness, murkPockets, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, withGuessedHeights, type Building } from './terrain/buildings';
-import { createCampus, nearCampus, type CampusBuilding } from './terrain/campus';
+import { createCampus, nearCampus, type CampusBuilding, type CampusPark } from './terrain/campus';
 import { createFai, largelyWithin, withinAny, type FaiBuilding } from './terrain/fai';
 import { createGates, type GatesFile } from './terrain/gates';
 import { barePad, gatePad, infillPads } from './terrain/gatePose';
@@ -1089,7 +1089,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   return { setDrawing, warm, project, cost, setDeckLights, setCabinLamps, setFov, loadState, cockpitFov, aircraftFov: () => model.fov, traffic: () => pattern.traffic, instruments, busy, loadBuildings, expect, loadCampus: (list: CampusBuilding[]) => {
     campusList = list;
     campus.load(list);
-  }, loadFai: (list: FaiBuilding[]) => {
+  }, loadCampusParks: (list: CampusPark[]) => campus.loadParks(list), loadFai: (list: FaiBuilding[]) => {
     faiList = list;
     fieldFai.load(list);
   }, loadGates: (file: GatesFile) => {

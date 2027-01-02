@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { distanceNm, type LatLon } from '../nav/geo';
 import type { Shadows } from './shadows';
 import { wallTint, type Rgb } from './roofs';
+import { MEMBRANE_GLSL } from './roofGlsl';
 
 /** [lat, lon, width m, depth m, angle anticlockwise from east, height m] from Overture Maps (OpenStreetMap, Microsoft, Esri, 3DEP). */
 export type Building = [number, number, number, number, number, number];
@@ -74,13 +75,27 @@ export function builtOn(buildings: ArrayLike<number>[], margin = 5) {
 const pitched = ([, , width, depth, , height]: Building) => width * depth < 260 && height <= 7;
 /** About one house in four has its roof sloping at the ends too. */
 const hipped = ([, , width, depth, angle]: Building) => (Math.floor(width * 3 + depth * 7 + angle)) % 4 === 0;
-/** A third of the mid-sized low buildings (workshops, shops, halls) have a gentle gable roof of corrugated metal. */
-const shallow = (b: Building) => !pitched(b) && b[2] * b[3] >= 300 && b[2] * b[3] < 4500 && b[5] <= 10 && Math.min(b[2], b[3]) >= 8 && (Math.floor(b[2] * 5 + b[3] * 3 + b[4]) % 3) === 0;
-const roofed = (b: Building) => pitched(b) || shallow(b);
+/** A mid-sized commercial building: a shop, office, workshop or hall of 250 to 4500 square metres, up to 12 m, at least 8 m across. */
+const commercial = (b: Building) => !pitched(b) && b[2] * b[3] >= 250 && b[2] * b[3] < 4500 && b[5] <= 12 && Math.min(b[2], b[3]) >= 8;
+/** A number from 0 to 1 for the building, from its own size, turn and place (so that equal boxes in different places differ). */
+const pick = (b: Building) => fract(Math.sin(b[2] * 12.9898 + b[3] * 78.233 + b[4] * 37.719 + b[0] * 1289.898 + b[1] * 782.33) * 43758.5453);
 
-/** The shape of a building's roof: a steep gable or hip on a house, a shallow gable on a hall, flat on the rest. */
-export function roofKind(b: Building): 'gable' | 'hip' | 'shallow' | 'flat' {
-  return pitched(b) ? (hipped(b) ? 'hip' : 'gable') : shallow(b) ? 'shallow' : 'flat';
+export type RoofKind = 'gable' | 'hip' | 'shallow' | 'lowhip' | 'flat';
+/**
+ * The shape of a building's roof: a steep gable or hip on a house; on a mid-sized commercial building a low gable ('shallow', about a
+ * quarter), a low hip ('lowhip', about one in six) or, for the rest, flat with a parapet; flat on everything else.
+ */
+export function roofKind(b: Building): RoofKind {
+  if (pitched(b)) return hipped(b) ? 'hip' : 'gable';
+  if (!commercial(b)) return 'flat';
+  const r = pick(b);
+  return r < 0.26 ? 'shallow' : r < 0.42 ? 'lowhip' : 'flat';
+}
+/** Which roof mesh a kind uses: 0 none, 1 the gable, 2 the hip. */
+const meshOf = (k: RoofKind) => (k === 'gable' || k === 'shallow' ? 1 : k === 'hip' || k === 'lowhip' ? 2 : 0);
+/** How high a roof of this kind rises over a box of this narrower side (metres): steep on a house, gentle on a commercial building. */
+export function roofRise(kind: RoofKind, span: number): number {
+  return kind === 'gable' || kind === 'hip' ? span * 0.35 : kind === 'flat' ? 0 : Math.min(span * 0.14, 4);
 }
 
 /** A small, stable number from 0 to 1 for a building and a purpose, so that its details are the same every time. */
@@ -158,7 +173,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(chance(i), chance(i + vec2(1, 0)), f.x), mix(chance(i + vec2(0, 1)), chance(i + vec2(1, 1)), f.x), f.y);
       }
-    ` + 'uniform float night, snowed;\nvarying float vShaft;\nvarying vec3 vRoof;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
+    ` + MEMBRANE_GLSL + 'uniform float night, snowed;\nvarying float vShaft;\nvarying vec3 vRoof;\nfloat snowy;\nvarying vec3 vMetres;\nvarying vec3 vSide, vSize;\nvarying float vLot;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `
         #include <color_fragment>
         snowy = 0.0;
@@ -258,25 +273,25 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         roof *= 1.0 + (speckle(q * 2.5) - 0.5) * 0.2 * (1.0 - smoothstep(0.3, 1.0, fwidth(q.x * 2.5)));
         roof *= 0.82 + 0.36 * speckle(q / 6.0 + vLot * 40.0);
         #ifndef LITE
-        // Roofs of tall buildings are seen from far off and above, so what stands out has to be large: patches of new membrane
-        // and old, seams, and wide stains, none of which fade with the gravel.
+        // Roofs of tall buildings are seen from far off and above, so what stands out has to be large. A big flat roof is sheets of
+        // membrane with seams and soft stains (roofGlsl.ts), gentler the bigger it is; the hard-edged patches of new membrane
+        // and old are for the smaller roofs only, so that a warehouse does not show a checker.
         float tallRoof = smoothstep(12.0, 18.0, vSize.y);
+        float bigRoof = smoothstep(700.0, 2500.0, area);
         float big = (1.0 + 0.5 * tallRoof) * (0.7 + 0.6 * fract(vLot * 3.3));
         vec2 patchAt = q / (5.0 * big) + vLot * 50.0;
         float patchD = chance(floor(patchAt) + 0.5);
-        roof *= 1.0 + (patchD - 0.5) * 0.6 * step(0.3, chance(floor(patchAt) + 9.7)) * (0.6 + 0.4 * tallRoof);
+        roof *= 1.0 + (patchD - 0.5) * 0.6 * step(0.3, chance(floor(patchAt) + 9.7)) * (0.6 + 0.4 * tallRoof) * (1.0 - 0.9 * bigRoof);
         // A few patches are a different membrane altogether (lighter, greener or darker), not only a shade.
-        float repair = step(0.8, chance(floor(patchAt) + 23.1));
+        float repair = step(0.8, chance(floor(patchAt) + 23.1)) * (1.0 - bigRoof);
         roof = mix(roof, mix(roof * vec3(0.7, 0.85, 0.8), vec3(0.62, 0.63, 0.6), step(0.5, chance(floor(patchAt) + 4.4))), repair * 0.7);
-        float lapW = 1.83 * (1.0 + 0.5 * fract(vLot * 5.0));
-        float seam = step(0.5, fract(vLot * 13.0)) * smoothstep(0.42, 0.48, abs(fract((vLot > 0.5 ? q.x : q.y) / lapW) - 0.5)) * (1.0 - smoothstep(0.2, 0.6, fwidth(q.x / lapW)));
-        roof *= 1.0 - 0.1 * seam;
-        roof *= 0.9 + 0.2 * (speckle(q / 14.0 + vLot * 23.0) - 0.5) * 2.0 * (0.5 + tallRoof);
+        roof = membrane(q, vLot, area, roof);
+        roof *= 0.94 + 0.12 * (speckle(q / 14.0 + vLot * 23.0) - 0.5) * 2.0 * (0.5 + tallRoof);
         #endif
         float edge = min(vSize.x * 0.5 - abs(q.x), vSize.z * 0.5 - abs(q.y));
         #ifndef LITE
         // Rooftop plant: each building has its own spacing and share of boxes (one in five has none), and each box its own size, place, kind and shade.
-        float spacing = (6.0 + 6.0 * fract(vLot * 13.0)) * (1.0 + 0.4 * tallRoof), dense = 0.55 + 0.35 * fract(vLot * 29.0);
+        float spacing = (6.0 + 6.0 * fract(vLot * 13.0)) * (1.0 + 0.4 * tallRoof + 0.5 * bigRoof), dense = 0.55 + 0.35 * fract(vLot * 29.0);
         vec2 plot = floor(q / spacing), in_ = fract(q / spacing) * spacing;
         vec2 lot = plot + floor(vLot * 64.0 + 0.5) * 0.7;
         vec4 dice = vec4(chance(lot * 1.37 + 3.1), chance(lot * 2.11 + 7.7), chance(lot * 0.73 + 1.9), chance(lot * 1.91 + 5.3));
@@ -284,7 +299,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         float strip = step(0.82, dice.z);
         vec2 from = (0.08 + 0.3 * dice.xy) * spacing, wideBox = (0.2 + 0.3 * dice.zw) * spacing;
         wideBox = mix(wideBox, vec2(spacing * 0.6, spacing * 0.12 + 0.5), strip);
-        float there = step(1.0 - dense * 0.4, chance(lot + 17.0)) * step(mix(300.0, 90.0, tallRoof), vSize.x * vSize.z) * step(2.0, edge) * step(0.2, fract(vLot * 19.0));
+        float there = step(1.0 - dense * 0.4 * (1.0 - 0.5 * bigRoof), chance(lot + 17.0)) * step(mix(300.0, 90.0, tallRoof), vSize.x * vSize.z) * step(2.0, edge) * step(0.2, fract(vLot * 19.0));
         vec2 inside = step(from, in_) * step(in_, from + wideBox);
         float unit = there * inside.x * inside.y;
         vec2 umbra = step(from + 0.5, in_) * step(in_, from + wideBox + 1.2);
@@ -294,7 +309,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
         vec3 plant = mix(vec3(0.24, 0.26, 0.28), vec3(0.66, 0.68, 0.7), dice.x * dice.x);
         plant = mix(plant, vec3(0.5, 0.31, 0.24), step(0.93, dice.w));
         plant = mix(plant, vec3(0.3, 0.42, 0.5), strip * 0.8);
-        roof = mix(roof, plant, unit);
+        roof = mix(roof, plant, unit * (1.0 - 0.25 * bigRoof));
         #endif
         float rim = 1.0 - step(0.45, edge);
         roof = mix(roof, diffuseColor.rgb * 1.15, rim);
@@ -453,7 +468,8 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (h === null) return undefined; // Elevation still loading.
       ground.push(h);
     }
-    const houses = list.filter(b => (pitched(b) && !hipped(b)) || shallow(b)).length, hips = list.filter(b => pitched(b) && hipped(b)).length;
+    const kinds = list.map(roofKind);
+    const houses = kinds.filter(k => meshOf(k) === 1).length, hips = kinds.filter(k => meshOf(k) === 2).length;
     // Each cell has its own copy of the box, which carries the colour of every roof.
     const geometry = box.clone();
     const roofColour = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3).fill(-1), 3);
@@ -495,13 +511,13 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
       }
       // Pitched roofs (houses) and shallow ones (halls): one instanced mesh each, the ridge along the longer side.
       const across = width < depth, span = Math.min(width, depth), run = Math.max(width, depth);
-      const rise = pitched(b) ? span * 0.35 : Math.min(span * 0.1, 3);
-      if (roofed(b)) {
+      const kind = kinds[i], rise = roofRise(kind, span);
+      if (kind !== 'flat') {
         const roofTurn = new THREE.Quaternion().setFromAxisAngle(up, ((angle + (across ? 90 : 0)) * Math.PI) / 180);
         const top = at.clone();
         top.y += height + 0.5;
         matrix.compose(top, roofTurn, size.set(run + 0.6, rise, span + 0.6));
-        if (pitched(b) && hipped(b)) {
+        if (meshOf(kind) === 2) {
           hipTops.setMatrixAt(hipRoof, matrix);
           painting.kind[i] = 2;
           painting.slot[i] = hipRoof++;
@@ -549,7 +565,7 @@ export function createBuildings(local: (p: LatLon) => THREE.Vector3, heightAt: (
           const n = 1 + Math.floor(luck(b, 23) * 3);
           for (let k = 0; k < n; k++) {
             const u = (luck(b, 24 + k) - 0.5) * run * 0.7, v = (luck(b, 28 + k) - 0.5) * span * 0.5;
-            const y = roofed(b) ? rise * (1 - Math.abs(v) / (span / 2)) : 0;
+            const y = kind !== 'flat' ? rise * (1 - Math.abs(v) / (span / 2)) : 0;
             if (luck(b, 32 + k) < 0.5) onRoof(u, v, y + 0.55, 0.8, 1.1, 0.8, '#b9bcbe');
             else {
               onRoof(u, v, y + 0.35, 0.25, 0.7, 0.25, '#7b7f84');

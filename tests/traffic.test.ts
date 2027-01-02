@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CAR_COLOURS, along, carScale, emphasis, laneOf, oneWay, path, thickness } from '../src/terrain/traffic';
+import { CAR_COLOURS, along, carScale, emphasis, laneOf, oneWay, parkedScale, path, thickness } from '../src/terrain/traffic';
 
 describe('traffic', () => {
   // North 100 m (negative z), then east 100 m.
@@ -83,14 +83,15 @@ describe('car colours', () => {
 });
 
 describe('cars at height', () => {
-  it('leaves cars alone on the ground and below 60 m, and grows them smoothly to full size by 450 m', () => {
+  it('leaves cars alone on the ground and below 60 m, and grows them smoothly to full size by 350 m', () => {
     expect(emphasis(0)).toBe(0);
     expect(emphasis(60)).toBe(0);
-    expect(emphasis(450)).toBe(1);
+    expect(emphasis(350)).toBe(1);
     expect(emphasis(3000)).toBe(1);
     let last = 0;
-    for (let h = 60; h <= 450; h += 10) { expect(emphasis(h)).toBeGreaterThanOrEqual(last); last = emphasis(h); }
-    expect(emphasis(300)).toBeGreaterThan(0.6);
+    for (let h = 60; h <= 360; h += 10) { expect(emphasis(h)).toBeGreaterThanOrEqual(last); last = emphasis(h); }
+    expect(emphasis(300)).toBeGreaterThan(0.9);
+    expect(emphasis(1000 * 0.3048)).toBeGreaterThan(0.85); // still grown at 1000 ft
   });
   it('draws them longer and wider, and thickens traffic in steps', () => {
     expect(carScale(0)).toEqual([1, 1, 1]);
@@ -99,7 +100,17 @@ describe('cars at height', () => {
     expect(w).toBeGreaterThan(1);
     expect(h).toBeGreaterThan(1);
     expect(thickness(0)).toBe(1);
-    expect(thickness(1)).toBeCloseTo(1.8);
+    expect(thickness(1)).toBeCloseTo(2.2);
     expect(new Set([0, 0.1, 0.2, 0.3, 0.5, 0.9].map(thickness)).size).toBeLessThan(6);
+  });
+  it('grows parked cars less than driven ones so that each stays in its bay', () => {
+    expect(parkedScale(0)).toEqual([1, 1, 1]);
+    const [w, , l] = parkedScale(1), [dw, , dl] = carScale(1);
+    expect(w).toBeLessThan(dw);
+    expect(l).toBeLessThan(dl);
+    // A car 1.8 m wide in a bay 2.95 m across, 4.5 m long in a row 12 m from the next.
+    expect(1.8 * w).toBeLessThan(2.95);
+    expect(4.5 * l).toBeLessThan(12 * 0.7);
+    expect(l).toBeGreaterThan(w);
   });
 });
