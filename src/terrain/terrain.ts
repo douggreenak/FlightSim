@@ -1564,7 +1564,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         open = mix(open, land * diffuse * 0.92, atEdge * (1.0 - mirror * 0.4) * 0.85);
         // Twilight: the water follows the sky where its line of sight ends (the horizon, at this bearing), in hue and never brighter than it.
         // The mirror alone is cooled and dimmed, but the lit body colour and the warm tint were still paint-pink under a dim purple horizon.
-        float twi = 1.0 - smoothstep(-0.02, 0.12, sunDir.y);
+        // It fades out once the sun is well down: the horizon glow is gone, and the cap would crush the aurora the lake mirrors.
+        float twi = (1.0 - smoothstep(-0.02, 0.12, sunDir.y)) * smoothstep(-0.15, -0.02, sunDir.y);
         if (twi > 0.0) {
           vec3 behind = waterSky(normalize(vec3(-eye.x, 0.03, -eye.z)));
           float behindL = dot(behind, vec3(0.2126, 0.7152, 0.0722)), openL = dot(open, vec3(0.2126, 0.7152, 0.0722));
