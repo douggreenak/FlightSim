@@ -381,7 +381,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #ifdef LITE
       float townMask = 0.0;
 #else
-      float townMask = smoothstep(0.35, 0.65, maskHere.g) * (1.0 - smoothstep(2500.0, 7000.0, length(vAt - cameraPosition)));
+      // The town's edge is a soft shape, not the mask's pixels: read from a blurred level of the mask (a few metres) and noise-broken, so that its outline is not a stepped line.
+      float townEdge = mix(maskHere.g, texture2D(waterMask, vMapUv, 2.6).g, 0.75) + (texture2D(detailMap, vAt.xz / 7.0).r - 0.5) * 0.18;
+      float townMask = smoothstep(0.3, 0.7, townEdge) * (1.0 - smoothstep(2500.0, 7000.0, length(vAt - cameraPosition)));
       if (townMask > 0.0) {
         float avg = dot(texture2D(map, vMapUv, 2.5).rgb, vec3(0.299, 0.587, 0.114));
         vec2 wob = vAt.xz + (vec2(grain(vAt.xz / 31.0), grain(vAt.zx / 29.0)) - 0.5) * 12.0;
