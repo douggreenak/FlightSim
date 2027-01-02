@@ -303,7 +303,23 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The slope of the drawn triangles counts as well as the smoothed one: far tiles are coarse and their faces steeper than their corners.
       float tilt = mix(normalize(vSlope).y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
       vec4 ground = texture2D(map, vMapUv, 2.6 * smoothstep(0.88, 0.5, tilt));
+      // How bright the picture itself is here, before sharpening (which low down is strong and would make every field look rough to the test for one).
+      float rawLight = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       vec4 veg0 = texture2D(vegMap, vMapUv);
+      // Forest seen obliquely from low down: a texel of the picture (about 5 m) is magnified over several pixels, and stretched along the
+      // line of sight by the slant, so its blotches of light and dark become streaks running away from the aircraft, like brush strokes
+      // (#259, the Delta forest); sharpening made them harder. From about 150 m out the forest is taken from a round, softer footprint
+      // instead (applied after the sharpening below) and the crowns painted over it carry the texture.
+      float photoSmooth = 0.0, smoothLod = 1.2;
+#ifndef LITE
+      {
+        float cls = floor(veg0.r * 255.0 + 0.5);
+        float treed = mix(1.0 - smoothstep(0.1, 0.2, dot(ground.rgb, vec3(0.299, 0.587, 0.114))), step(1.5, cls) * step(cls, 8.5), step(0.5, veg0.b));
+        vec2 gx = dFdx(vMapUv) * vec2(textureSize(map, 0)), gy = dFdy(vMapUv) * vec2(textureSize(map, 0));
+        photoSmooth = treed * smoothstep(60.0, 260.0, length(vAt - cameraPosition));
+        smoothLod = clamp(log2(max(max(length(gx), length(gy)), 1.0)) + 1.2, 1.2, 6.0);
+      }
+#endif
       // The map's mask of water, roads and town at this place, read once.
       vec3 maskHere = texture2D(waterMask, vMapUv).rgb;
       // Metres from the mapped shore, inland (water) positive (see shoreField in water.ts): smooth between the mask's pixels, which a blur of the mask is not.
@@ -383,6 +399,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float nearLow = lowDown * (1.0 - smoothstep(250.0, 1800.0, length(vAt - cameraPosition)));
         ground.rgb = max(ground.rgb + clamp((ground.rgb - soft) * (1.1 + 1.1 * nearLow) * closeBy * (1.0 - 0.35 * coarse), -0.12 - 0.07 * nearLow, 0.12 + 0.07 * nearLow), 0.0);
         light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+        if (photoSmooth > 0.0) {
+          vec3 round = textureLod(map, vMapUv, smoothLod).rgb;
+          if (coarse > 0.5) round = toUsgs(round);
+          ground.rgb = mix(ground.rgb, round, 0.8 * photoSmooth);
+          light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+        }
       }
 #endif
       // Airport land (see airZone.ts): red inside pavement, green a shoulder round it, blue the land near it. The aerial pictures show the
@@ -634,15 +656,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Hayfields and crops. Where the land cover says cultivated, or the picture shows smooth, bright green, the ground
       // is fields: each of about 430 by 310 m (the way the farms of the Tanana and Delta valleys are laid out, square to
       // the compass) with its own crop or stubble, its own direction of rows, mown stripes or tillage, and a grass strip round it.
+      float greenOnly = 0.0;
 #ifdef LITE
       float crop = 0.0;
 #else
-      float evenness = 1.0 - smoothstep(0.01, 0.035, abs(light - dot(texture2D(map, vMapUv, 2.0).rgb, vec3(0.299, 0.587, 0.114))));
+      float lum1 = dot(texture2D(map, vMapUv, 1.0).rgb, vec3(0.299, 0.587, 0.114)), lum3 = dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114));
+      // Smooth over a few texels, not pixel by pixel: the noise of the picture's own compression made the test flicker over a field (the speckle that
+      // left Delta hayfields with no rows).
+      float evenness = max(1.0 - smoothstep(0.01, 0.035, abs(rawLight - dot(texture2D(map, vMapUv, 2.0).rgb, vec3(0.299, 0.587, 0.114)))), 0.9 * (1.0 - smoothstep(0.015, 0.05, abs(lum1 - lum3))));
       // Hazy, pale fields in the pictures are bluish grey-green (haze lifts the blue, so green is not above both of the others);
       // they count when greener than red by a margin and the picture is very smooth over a wide blur, which warm or neutral gravel,
       // sand and concrete are not.
       float excess = ground.g - max(ground.r, ground.b);
-      float calmWide = 1.0 - smoothstep(0.014, 0.034, abs(light - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114))));
+      float calmWide = 1.0 - smoothstep(0.014, 0.034, abs(rawLight - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114))));
       float greenish = max(smoothstep(0.004, 0.018, excess), 0.85 * smoothstep(0.02, 0.05, ground.g - ground.r) * calmWide * (1.0 - smoothstep(0.85, 0.95, light)));
       float crop = evenness * greenish * smoothstep(0.12, 0.2, light) * (1.0 - smoothstep(0.78, 0.92, light));
       // Hay and pasture that the picture shows as pale grey-green: smooth, middling bright, not warm (sand, dry gravel) and not blue,
@@ -662,7 +688,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Mown fields on university and institutional land are mapped as developed open space: where the land cover says so and the picture
       // shows smooth, middling ground with no buildings on it, they are fields too.
       float devField = neutralCrop * gDeveloped * vSure * (1.0 - smoothstep(0.02, 0.2, vmap.b));
-      crop = max(max(max(crop * 0.8, neutralCrop * 0.95) * notCrop, gCrop * vSure), devField * 0.95);
+      // The Delta and Tanana farms are mapped as grassland or shrub (their land cover is a few years old, or lumps hay with pasture), and
+      // the bright, smooth sage-green of their fields in the picture is the only sign: a looser test than hayLook's, since the picture
+      // there is blotched, and only on flat lowland the data calls grass or brush (never forest, and a forest clearing is not flat grass).
+      float fieldLum = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      float grassField = min(gTundra + gShrub * 0.6, 1.0) * vSure * (1.0 - smoothstep(0.03, 0.08, abs(rawLight - dot(texture2D(map, vMapUv, 2.0).rgb, vec3(0.299, 0.587, 0.114)))))
+        * (1.0 - smoothstep(0.04, 0.1, abs(rawLight - dot(texture2D(map, vMapUv, 3.0).rgb, vec3(0.299, 0.587, 0.114)))))
+        * smoothstep(0.22, 0.3, fieldLum) * (1.0 - smoothstep(0.7, 0.8, fieldLum)) * smoothstep(0.0, 0.02, ground.g - ground.r) * smoothstep(0.97, 0.99, normalize(vSlope).y)
+        * (1.0 - smoothstep(420.0, 520.0, vAt.y)) * (1.0 - photoSmooth);
+      // (Such a field is only ever green hay or crop: the straw and tilled tints, on flats that are only grass in the data, painted whole
+      // lowlands brown.)
+      grassField *= 1.0 - smoothstep(4000.0, 8000.0, far);
+      float other = max(max(max(crop * 0.8, neutralCrop * 0.95) * notCrop, gCrop * vSure), devField * 0.95);
+      greenOnly = step(other, grassField * 0.6);
+      crop = max(other, grassField * 0.6);
       crop *= (1.0 - mapped.g) * (1.0 - snow) * (1.0 - smoothstep(500.0, 700.0, vAt.y));
 #endif
       if (crop > 0.0) {
@@ -672,10 +711,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           + (vec2(textureLod(detailMap, vAt.xz / 47.0, 3.0).r, textureLod(detailMap, vAt.zx / 53.0 + 0.5, 3.0).r) - 0.5) * 7.0;
         vec2 fieldAt = farmAt / vec2(430.0, 310.0) + 0.37;
         vec2 fid = floor(fieldAt), fin = fract(fieldAt);
-        float kind = speck(fid + 21.0), across = step(0.5, speck(fid + 3.0));
+        float kind = speck(fid + 21.0) * mix(1.0, 0.4, greenOnly), across = step(0.5, speck(fid + 3.0));
         // The far half of some fields has another crop (a second tint), cut off along a wavering line.
         float second = step(0.62, speck(fid + 33.0)) * smoothstep(-0.03, 0.03, (across > 0.5 ? fin.x : fin.y) - (0.35 + 0.3 * speck(fid + 37.0)) + (grain(farmAt / 55.0) - 0.5) * 0.05);
-        float kind2 = mix(kind, speck(fid + 51.0), second);
+        float kind2 = mix(kind, speck(fid + 51.0) * mix(1.0, 0.4, greenOnly), second);
         // Green crop or hay, ripe or cut straw, and tilled earth.
         vec3 tint = kind2 < 0.42 ? vec3(0.9, 1.22, 0.72) : kind2 < 0.72 ? vec3(1.3, 1.14, 0.66) : vec3(1.12, 0.94, 0.78);
         float spacing = (kind2 < 0.42 ? 3.0 : kind2 < 0.72 ? 6.0 : 1.6) + speck(fid + 9.0) * 2.0;
@@ -698,6 +737,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float swathAt = rows / 12.0;
         float swaths = (speck(vec2(floor(swathAt), fid.x * 7.0 + fid.y)) - 0.5) * (1.0 - smoothstep(0.15, 0.6, fwidth(swathAt)));
         float far0 = 1.0 - smoothstep(3000.0, 9000.0, far);
+        // Passes: the bands a mower, baler or drill leaves, 10 to 25 m wide, lighter and darker by a few per cent: the rows that still show
+        // from a few hundred feet up, when the single rows have faded into the pixel (across the rows, at the field's own spacing).
+        float passW = 10.0 + 15.0 * speck(fid + 9.0);
+        float passAt = dot(vAt.xz, vec2(-normalize(along).y, normalize(along).x)) / passW + speck(fid + 19.0) * 40.0;
+        float lightPasses = sin(6.2832 * passAt) * (1.0 - smoothstep(0.15, 0.7, fwidth(passAt)));
         // Pale, hazy fields (where the picture is washed out) had one flat tone: each gets its own patches of thicker and thinner
         // crop, wetter and drier ground, broad and a few metres across, and a drift from green toward straw.
         float paleField = smoothstep(0.38, 0.62, light);
@@ -725,12 +769,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // they are flattened toward a wider blur (about 75 m), so that the drawn rows are the only rows.
         vec3 flatter = clamp(texture2D(map, vMapUv, 4.0).rgb / max(ground.rgb, vec3(0.03)), 0.5, 2.0);
         vec3 base = mix(rich, bareRich, 0.7 * smoothstep(0.3, 0.8, crop)) * mix(vec3(1.0), flatter, 0.97 * smoothstep(0.3, 0.8, crop));
-        vec3 field = base * tint * lum * (1.0 + rowed * rowGain + mowed * 0.22 + swaths * 0.6 - tram * 0.16 - headland * 0.07) * (1.0 - 0.4 * washed);
+        vec3 field = base * tint * lum * (1.0 + rowed * rowGain + mowed * 0.22 + swaths * 0.6 - tram * 0.16 - headland * 0.07 + lightPasses * 0.15) * (1.0 - 0.4 * washed);
         field = mix(field, vec3(dot(field, vec3(0.299, 0.587, 0.114))) + (field - vec3(dot(field, vec3(0.299, 0.587, 0.114)))) * 1.5, washed * 0.6);
         field = mix(field, base * vec3(0.92, 1.05, 0.78), strip);
         field = mix(field, base * vec3(0.5, 0.68, 0.42), hedge * 0.75);
         field = mix(field, field * vec3(0.5, 0.52, 0.42), boundary * 0.7);
-        rich = mix(rich, field, crop * 0.85);
+        // A field is a field or it is not: the half-way values the test gives where a field's picture is blotchy would paint it in patches.
+        rich = mix(rich, field, smoothstep(0.08, 0.5, crop) * 0.85);
       }
       // High in the mountains nothing grows: what is bright or blue there is snow, ice and its shadows,
       // and none of the lowland colour corrections belong on it.
@@ -1311,7 +1356,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
       float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far)) * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
       // (By night the eye resolves no crowns: the forest reads as one dark, soft mass, not swirls of small domes.)
-      rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
+      rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5) * (1.0 + 0.8 * photoSmooth);
       // Under a closed canopy the floor is in shade: where the trees stand, the ground showing between them is darker and browner
       // (needle litter and moss), most under tall dense spruce and least under open brush; the grass detail above lies dim there too.
       {
