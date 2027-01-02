@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heap, heapDensity, puffPixels } from '../src/clouds';
+import { heap, heapDensity, puffPixels, VARIANTS } from '../src/clouds';
 import { alpenglow, cloudDepth, cloudSunlight, earthShadowBand, murkBrightness, parseClouds, shadowSun, sheetShown, underCloud, visibilityInCloud } from '../src/sky';
 
 const cells = Array.from({ length: 400 }, (_, k) => [k % 20, Math.floor(k / 20)] as const);
@@ -16,7 +16,7 @@ describe('cumulus', () => {
   });
   it('makes puffs of every picture and both ways round', () => {
     const all = cells.flatMap(([i, j]) => heap(i, j, 1)!.puffs);
-    expect(new Set(all.map(p => p.kind)).size).toBe(8);
+    expect(new Set(all.map(p => p.kind)).size).toBe(VARIANTS);
     expect(all.some(p => p.stretch < 0) && all.some(p => p.stretch > 0)).toBe(true);
   });
   it('makes flat heaps, ordinary ones and towers, and turns and tones each puff', () => {
@@ -64,8 +64,8 @@ describe('cumulus', () => {
 
 describe('puff pictures', () => {
   const pixels = puffPixels();
-  it('has eight pictures side by side, with shape, lean and thickness', () => {
-    expect(pixels.length).toBe(256 * 8 * 256 * 4);
+  it('has a dozen pictures side by side, with shape, lean and thickness', () => {
+    expect(pixels.length).toBe(256 * VARIANTS * 256 * 4);
     let shape = 0, core = 0;
     for (let i = 0; i < pixels.length; i += 4) {
       if (pixels[i + 3] > 128) shape++;
@@ -74,6 +74,23 @@ describe('puff pictures', () => {
     // A good share of each picture is cloud, and some of that is thick.
     expect(shape / (pixels.length / 4)).toBeGreaterThan(0.1);
     expect(core).toBeGreaterThan(1000);
+  });
+  it('has different silhouettes: round heaps, wide flat spreads and narrow towers', () => {
+    const wide = 256 * VARIANTS, aspect: number[] = [];
+    for (let k = 0; k < VARIANTS; k++) {
+      let x0 = 256, x1 = 0, y0 = 256, y1 = 0;
+      for (let row = 0; row < 256; row++) {
+        for (let col = 0; col < 256; col++) {
+          if (pixels[(row * wide + k * 256 + col) * 4 + 3] < 128) continue;
+          x0 = Math.min(x0, col); x1 = Math.max(x1, col); y0 = Math.min(y0, row); y1 = Math.max(y1, row);
+        }
+      }
+      aspect.push((x1 - x0 + 1) / (y1 - y0 + 1));
+    }
+    // Every third picture is a flat spread (wider than tall) and the others are not.
+    const spreads = aspect.filter((_, k) => k % 3 === 1), towers = aspect.filter((_, k) => k % 3 === 2);
+    expect(Math.min(...spreads)).toBeGreaterThan(Math.max(...towers));
+    expect(new Set(aspect.map(a => a.toFixed(1))).size).toBeGreaterThanOrEqual(6);
   });
   it('is the same picture every time', () => {
     expect(Array.from(puffPixels().subarray(0, 4000))).toEqual(Array.from(pixels.subarray(0, 4000)));
@@ -97,7 +114,7 @@ describe('puff pictures', () => {
   it('leans the left side of a lobe to the left and its upper side up', () => {
     // Average lean over the left and the top third of the opaque part of the first picture.
     let left = 0, right = 0, top = 0, bottom = 0;
-    const wide = 256 * 8;
+    const wide = 256 * VARIANTS;
     for (let row = 0; row < 256; row++) {
       for (let col = 0; col < 256; col++) {
         const o = (row * wide + col) * 4;

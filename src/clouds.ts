@@ -23,7 +23,7 @@ const setAmbient = (u: AmbientUniforms, a: CloudAmbient) => {
 /** How far below the top sheet the hollows of an overcast lie, in metres. */
 const RELIEF = 200;
 /** How many different puff pictures there are. */
-const VARIANTS = 8;
+export const VARIANTS = 12;
 const CELL = 2600, REACH = 9, SPAN = (2 * REACH + 1) * CELL;
 /** A puff's picture fades in as its plane lies from this many metres ahead of the eye to 3.5 times that, and is not drawn nearer. */
 const NEAR_PLANE = 30;
@@ -79,7 +79,14 @@ export function puffPixels(rich = true): Uint8Array {
   };
   for (let k = 0; k < VARIANTS; k++) {
     // A heap of rounded lobes, whose edges noise then breaks up.
-    const lobes = Array.from({ length: 11 }, () => ({ x: (random() - 0.5) * 0.95, y: (random() - 0.5) * 0.8, r: 0.22 + random() * 0.26 })).map(l => ({ ...l, reach: 1 / (l.r * 1.25) ** 2 }));
+    // Three families of silhouette so that the pictures do not all read as the same ball: round heaps, wide flat spreads with a few small
+    // tops, and narrow towers with a cauliflower head (the picture's top is negative y).
+    const family = k % 3, count = 9 + Math.floor(random() * 6);
+    const lobes = Array.from({ length: count }, (_, n) => {
+      if (family === 1) return { x: (random() - 0.5) * 1.1, y: 0.12 + (random() - 0.5) * 0.36 - (n < 3 ? 0.2 : 0), r: 0.17 + random() * 0.2 };
+      if (family === 2) return { x: (random() - 0.5) * 0.5, y: 0.45 - (n / count) * 1.0 + (random() - 0.5) * 0.2, r: 0.16 + random() * 0.17 + (n < 4 ? 0.08 : 0) };
+      return { x: (random() - 0.5) * 0.95, y: (random() - 0.5) * 0.8, r: 0.22 + random() * 0.26 };
+    }).map(l => ({ ...l, reach: 1 / (l.r * 1.25) ** 2 }));
     for (let py = 0; py < side; py++) {
       for (let px = 0; px < side; px++) {
         const x = (px / side) * 2 - 1, y = (py / side) * 2 - 1;
@@ -225,24 +232,32 @@ const LIGHTING = `
     // The deeper into the cloud, the more of the sun is lost on the way in; the rim lets it through.
     float beer = exp(-2.2 * thick * (1.0 - facing));
     float powder = 1.0 - exp(-3.0 * thick);
-    float direct = facing * facing * beer * mix(0.7, 1.0, powder) * mix(0.65, 1.0, high);
+    // A sharp turn from light to shade (not a soft ramp): a lit top and a properly shaded flank.
+    float sharp = smoothstep(0.34, 0.86, toSun * 0.5 + 0.5);
+    float direct = mix(facing * facing, sharp, 0.65) * beer * mix(0.7, 1.0, powder) * mix(0.65, 1.0, high);
     // Thin edges scatter the sun forward: a rim in the sun's own colour (gold, orange or pink when it is low), strongest on the sun's side and
     // looking toward the sun, and a silver lining on the edges within 30 degrees of it.
     float edge = 1.0 - clamp(thick * 1.25, 0.0, 1.0);
     float lining = smoothstep(0.866, 1.0, seen);
     vec3 pale = mix(vec3(dot(cloudRim, vec3(0.333))), cloudRim, 0.45);
-    vec3 rim = cloudRim * edge * edge * (0.3 * facing + 1.5 * pow(max(seen, 0.0), 3.0)) + pale * lining * pow(edge, 1.2) * 1.7;
+    float backlit = smoothstep(0.5, 0.97, seen);
+    vec3 rim = cloudRim * edge * edge * (0.3 * facing + 1.5 * pow(max(seen, 0.0), 3.0)) + pale * lining * pow(edge, 1.2) * 1.7
+      + mix(pale, cloudRim, 0.3) * backlit * pow(edge, 1.6) * 1.3;
     // Shade is the light of the sky the surface faces: blue-grey by day, blue-violet in twilight, moonlight at night; the undersides take the
     // warm glow of the bright horizon under the sun, most on the sunward side, and the glare of a town below.
     float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 sky = mix(horizon * 0.55, mix(horizon, zenith, 0.6) * 0.78, smoothstep(0.1, 0.9, up)) * mix(1.0, 0.8, thick);
+    vec3 sky = mix(horizon * 0.68, mix(horizon, zenith, 0.6) * 0.86, smoothstep(0.1, 0.9, up)) * mix(1.0, 0.82, thick);
     float sunSide = clamp(dot(normalize(n.xz + 1e-4), normalize(sunDir.xz + 1e-4)) * 0.5 + 0.5, 0.0, 1.0);
     vec3 ambient = mix(cloudUnder + cloudWarm * (0.4 + 1.5 * sunSide), cloudTop, smoothstep(0.05, 0.95, up)) * mix(1.0, 0.72, thick);
     vec3 city = townGlare(at) * (0.008 + 0.045 * (1.0 - up));
     // Light scattered many times inside the cloud reaches every side of it, so that even the side turned from the sun is a pale grey and not charcoal.
-    float inner = 0.17 * mix(1.0, 0.65, thick);
+    float inner = 0.21 * mix(1.0, 0.65, thick);
     vec3 innerSun = mix(vec3(dot(cloudSun, vec3(0.333))), cloudSun, 0.55);
-    return sky * max(daylight, 0.07) + ambient + city + cloudSun * (direct * phase * 0.78) + innerSun * inner + rim;
+    // The tops catch the sun whichever way the puff leans: bright domes, whatever the sun's height.
+    vec3 tops = cloudSun * (0.26 * smoothstep(0.35, 1.0, n.y) * mix(0.35, 1.0, high) * (1.0 - 0.6 * thick * (1.0 - facing)));
+    // Seen against the sun the body of a heap is lit from behind: thin parts glow (light comes through them), thick cores stay grey.
+    vec3 through = innerSun * 0.85 * smoothstep(0.1, 0.95, seen) * exp(-1.6 * thick);
+    return sky * max(daylight, 0.07) + ambient + city + cloudSun * (direct * phase * 0.95) + tops + innerSun * inner + through + rim;
   }
 `;
 
@@ -266,11 +281,11 @@ export function heapDensity(heaps: Heap[], at: { x: number; y: number; z: number
 }
 
 /** Fair-weather cumulus on a grid that travels with the aircraft, casting shadows on the ground when asked. */
-export function createCumulus(air: Atmosphere, castsShadow = true) {
+export function createCumulus(air: Atmosphere, castsShadow = true, squat = 1) {
   const uniforms = {
     map: { value: null as THREE.Texture | null }, base: { value: 0 }, eye: { value: new THREE.Vector3() },
     sunDir: air.sunDir, sunColor: air.sunColor, horizon: air.horizon, zenith: air.zenith, daylight: air.daylight,
-    cloudSun: { value: new THREE.Color(1, 1, 1) }, rich: { value: 1 }, ...ambientUniforms(),
+    cloudSun: { value: new THREE.Color(1, 1, 1) }, rich: { value: 1 }, bounce: { value: 0 }, ...ambientUniforms(),
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -302,7 +317,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         vWorld = middle + (right * turned.x * abs(puff.w) + up * turned.y * 0.82) * puff.x;
         vLocal = vec2(mix(1.0 - uv.x, uv.x, step(0.0, puff.w)), uv.y);
         vTurn = vec3(cs, sn, extra.y);
-        vUv = vec2((vLocal.x + puff.y) * ${(1 / VARIANTS).toFixed(4)}, vLocal.y);
+        vUv = vec2((vLocal.x + puff.y) * ${(1 / VARIANTS).toFixed(6)}, vLocal.y);
         vFlip = step(0.0, puff.w) * 2.0 - 1.0;
         // The heap as a whole is a dome: its flanks face outward, its top faces up.
         vBulk = normalize(vec3(side.x, (puff.z - 0.35) * 1.6, side.y) + 0.001);
@@ -319,7 +334,7 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
       }`,
     fragmentShader: `
       uniform sampler2D map;
-      uniform float base, daylight, rich;
+      uniform float base, daylight, rich, bounce;
       uniform vec3 eye, sunColor, horizon, zenith, sunDir;
       varying vec2 vUv;
       varying vec2 vLocal;
@@ -339,13 +354,16 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           // Roughen the rim: another picture, turned and a different size, eats into it where it is thin.
           float k = floor(vUv.x * ${VARIANTS.toFixed(1)}), other = mod(k + 3.0, ${VARIANTS.toFixed(1)});
           vec2 q = vec2(vLocal.y, 1.0 - vLocal.x) * 0.86 + 0.07;
-          float bite = texture2D(map, vec2((other + q.x) * ${(1 / VARIANTS).toFixed(4)}, q.y)).a;
+          float bite = texture2D(map, vec2((other + q.x) * ${(1 / VARIANTS).toFixed(6)}, q.y)).a;
           shape = smoothstep(0.0, 1.0, tex.a + (bite - 0.5) * 0.45 * (1.0 - tex.a * tex.a));
         }
         // Cumulus have flat bottoms, where the rising air starts to condense: the heaps are cut off cleanly at the base.
         // No part of a puff's flat picture lies within reach of the aircraft (its cabin and cockpit), wherever the eye is: a hole
         // with a soft edge round the aircraft, so that no chunk of cloud is seen inside it.
         float clearOfCraft = smoothstep(${CRAFT_CLEAR.toFixed(1)}, ${(CRAFT_CLEAR + CRAFT_FEATHER).toFixed(1)}, distance(vWorld, eye));
+        // Close up the core of a puff is solid: the sun does not shine through the middle of a heap, only the rim is thin.
+        float nearness = 1.0 - smoothstep(1500.0, 7000.0, distance(vWorld, eye));
+        shape = min(1.0, shape * (1.0 + 0.6 * nearness * smoothstep(0.35, 0.8, tex.b * step(0.5, rich) + tex.a * step(rich, 0.5))));
         float alpha = shape * vFade * clearOfCraft * smoothstep(base - 4.0, base + 40.0, vWorld.y);
         if (alpha < 0.01) discard;
         float high = clamp(vPart.x, 0.0, 1.0);
@@ -359,10 +377,14 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
           vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
           vec3 back = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-          vec3 n = normalize(right * lean.x + up * lean.y + back * sqrt(max(0.05, 1.0 - dot(lean, lean))) + vBulk * 0.8);
+          // Seen from above (over a deck, or from a climb past the heap) the tops face the sky as well: lit like tops.
+          float fromAbove = smoothstep(-0.02, 0.3, -view.y);
+          vec3 n = normalize(right * lean.x + up * lean.y + back * sqrt(max(0.05, 1.0 - dot(lean, lean))) + vBulk * 0.8 + vec3(0.0, 0.55 * fromAbove, 0.0));
           // Cumulus bases are shaded: the heap's underside takes no direct light.
           float underside = smoothstep(0.35, 0.0, high);
           vec3 lit = lightCloud(n, tex.b, high, dot(view, sunDir), horizon, zenith, daylight, sunDir, vWorld);
+          // A head standing on a sunlit deck is lit from below too: the deck's light bounces up into its flanks and base.
+          lit += bounce * (cloudSun * 0.34 + vec3(0.05)) * (1.0 - 0.55 * smoothstep(0.0, 0.8, n.y)) * (1.0 - 0.5 * high);
           // The base is flat and dark: a hair above it the cloud is still in its own shade (and at dusk it takes the warm glow of the horizon, see lightCloud).
           float baseShade = smoothstep(base + 150.0, base, vWorld.y);
           colour = lit * (1.0 - 0.2 * underside) * (1.0 - 0.1 * baseShade) * vTurn.z;
@@ -374,13 +396,15 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
           colour = (mix(shadowed, bright, lit) * max(daylight, 0.07) + cloudTop * (1.0 - 0.4 * lit) + cloudRim * 0.45 * lit * lit * (1.0 - tex.a * 0.5) + townGlare(vWorld) * 0.1)
             * mix(0.82, 1.0, clamp((tex.r - 0.55) / 0.45, 0.0, 1.0)) * vTurn.z;
         }
-        colour = min(colour, vec3(1.0));
+        // A soft shoulder instead of a clip: the sunlit tops keep their lobes' shading up to white.
+        vec3 over = max(colour - 0.78, 0.0);
+        colour = min(colour, vec3(0.78)) + 0.22 * (1.0 - exp(-over * 4.5));
         float away = distance(eye, vWorld);
         // Aerial perspective: far heaps lose contrast and take the horizon's colour (shade first, then the lit side), as the land does.
         float haze = smoothstep(2500.0, ${(SPAN * 0.47).toFixed(1)}, away);
         float dim = dot(colour, vec3(0.333));
         colour = mix(colour, horizon * mix(0.85, 1.05, smoothstep(0.35, 0.95, dim)), haze * 0.82);
-        gl_FragColor = vec4(colour, alpha * 0.93);
+        gl_FragColor = vec4(colour, alpha * mix(0.93, 1.0, nearness));
         #include <colorspace_fragment>
       }`,
   });
@@ -416,6 +440,8 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
         }
       }
     }
+    // Heads that stand up through a deck are shorter (and keep their width), so that none reaches far above it.
+    if (squat < 1) for (const h of heaps) for (const p of h.puffs) p.y *= squat;
     list = heaps.flatMap(h => h.puffs);
     mesh?.geometry.dispose();
     group.clear();
@@ -485,6 +511,8 @@ export function createCumulus(air: Atmosphere, castsShadow = true) {
     density(at: THREE.Vector3, baseM: number): number { return cover <= 0 ? 0 : heapDensity(heaps, at, baseM); },
     /** A town's glare on the cloud above it at night: where (scene metres), how wide, how strong (0 by day). */
     setTown(x: number, z: number, reach: number, glare: number) { uniforms.town.value.set(x, z, reach, glare); },
+    /** How much a sunlit deck lights these heaps from below (0 for ordinary heaps, 1 for heads standing up through a deck). */
+    setBounce(value: number) { uniforms.bounce.value = value; },
     /** The sun's light on this cloud, its colour times its strength; and whether to light the puffs fully (not on Low). */
     setLight(colour: THREE.Color, full = true, ambient?: CloudAmbient) {
       uniforms.cloudSun.value.copy(colour);
@@ -553,7 +581,7 @@ export function createOvercast(air: Atmosphere) {
       // Small rounded lumps and rolls a few hundred metres across, a little stretched (the way the wind runs), as a sheet of cumulus tops has them (0 to 1).
       float lumpAt(vec2 p) { return nz(p * vec2(1.0, 1.7) / 640.0 + 0.19) * 0.65 + nz(p.yx / 230.0 + 0.53) * 0.35; }
       // Cloud-top towers, a few standing above the deck (0 to 1): rare, a kilometre or two across, with steep sides.
-      float tower(vec2 p) { return smoothstep(0.6, 0.8, nz(p / 5400.0 + 0.13)) * smoothstep(0.42, 0.66, nz(p.yx / 1900.0 + 0.61)); }
+      float tower(vec2 p) { return smoothstep(0.55, 0.88, nz(p / 5400.0 + 0.13)) * smoothstep(0.34, 0.74, nz(p.yx / 1900.0 + 0.61)); }
       // How high the cloud top billows at a place, 0 to 1; fine (0 to 1) brings in the small cauliflower lumps, which are only worth drawing near.
       float billow(vec2 p, float fine) {
         // A fourth, very broad pattern (the three smaller ones repeat every 21 km and less) so that the deck does not visibly tile toward the horizon.
@@ -569,6 +597,13 @@ export function createOvercast(air: Atmosphere) {
         vec2 bent = p + (vec2(nz(p / 31000.0 + 0.3), nz(p.yx / 27000.0 + 0.8)) - 0.5) * 16000.0;
         return nz(bent / 9300.0 + 0.5) * 0.55 + nz(vec2(bent.x * 0.35 + bent.y, bent.y * 0.35 - bent.x) / 13500.0) * 0.45;
       }
+      // Long rolls of cloud lying across the wind, wavering and broken (0 to 1): the large-scale corrugation of an altocumulus sheet.
+      float rolls(vec2 p) {
+        float s = dot(p, vec2(0.62, -0.78)) / 2100.0 + (nz(p / 7600.0 + 0.3) - 0.5) * 7.0 + (nz(p.yx / 2600.0 + 0.6) - 0.5) * 1.8;
+        return 0.5 + 0.5 * sin(s * 6.2831853);
+      }
+      // A soft shoulder instead of a clip: values past 0.74 ease toward 1 and keep their differences.
+      vec3 shoulder(vec3 c) { vec3 over = max(c - 0.74, 0.0); return min(c, vec3(0.74)) + 0.26 * (1.0 - exp(-over * 3.6)); }
       const float RELIEF = ${RELIEF.toFixed(1)};
       // The heights of the lumps and towers above the deck's own surface, in metres.
       float standing(vec2 p) { return (lumpAt(p) - 0.5) * 95.0 + tower(p) * 330.0; }
@@ -584,6 +619,9 @@ export function createOvercast(air: Atmosphere) {
         if (rich > 0.5) h += (farP - 0.5) * 0.2 * smoothstep(6000.0, 26000.0, away) + tower(p) * 0.2 * (1.0 - smoothstep(16000.0, 50000.0, away));
         float holeAt = 0.0;
         float lit = 1.0, lumpShade = 1.0;
+        // How low the sun is: 1 when it is near the horizon. Shadows lengthen and the lit side turns warm.
+        float lowSun = 1.0 - smoothstep(0.1, 0.62, sunDir.y);
+        vec3 warmTint = vec3(1.0);
         if (cameraPosition.y > vWorld.y) {
           // From above the sheet is the roof of a slab: the tops lie up to RELIEF below it, so that
           // a billow hides what is behind it. Slide each point along the view ray to where it meets the tops.
@@ -598,34 +636,39 @@ export function createOvercast(air: Atmosphere) {
           float step = mix(220.0, 90.0, detail);
           float hx = billow(p + vec2(step, 0.0), detail), hz = billow(p + vec2(0.0, step), detail);
           if (rich > 0.5) { hx += tower(p + vec2(step, 0.0)) * 0.2; hz += tower(p + vec2(0.0, step)) * 0.2; }
-          vec3 n = normalize(vec3((h - hx) * 4200.0, step, (h - hz) * 4200.0));
+          vec3 n = normalize(vec3((h - hx) * 2300.0, step, (h - hz) * 2300.0));
           n = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.35, 1.0, near)));
           // Cloud between a point and the sun puts it in shadow: check a few steps toward the sun.
           float hollow = RELIEF * (swell(p) - 1.0);
+          float reach = mix(350.0, 900.0, lowSun);
           for (int i = 1; i <= 4; i++) {
-            float d = float(i) * 350.0;
+            float d = float(i) * reach;
             float ahead = RELIEF * (swell(p + sunDir.xz * d) - 1.0);
             float ray3 = hollow + sunDir.y * d;
-            lit = min(lit, 1.0 - smoothstep(-8.0, 30.0, ahead - ray3));
+            lit = min(lit, 1.0 - smoothstep(-40.0, 75.0, ahead - ray3));
           }
           lit = mix(1.0, lit, near);
           if (rich > 0.5) {
             // The lumps and towers stand up and throw their own shadows: a few short steps toward the sun over their own heights.
             float nearer = 1.0 - smoothstep(4000.0, 22000.0, away);
             float h0 = standing(p), sy = max(sunDir.y, 0.06), own = 1.0;
-            for (int i = 1; i <= 4; i++) {
-              float d = 22.0 * pow(2.3, float(i - 1));
-              own = min(own, 1.0 - smoothstep(-4.0, 26.0, standing(p + sunDir.xz / max(length(sunDir.xz), 0.2) * d) - (h0 + sy / max(length(sunDir.xz), 0.2) * d)));
+            // Six steps out to a kilometre: with the sun low a lump's shadow is long, and it is soft at its edge, not a cut-out.
+            for (int i = 1; i <= 6; i++) {
+              float d = 22.0 * pow(2.15, float(i - 1));
+              // Each step takes a part of the light, so that the shadow's edge is a gradient.
+              own *= 1.0 - 0.6 * smoothstep(-20.0, 90.0, standing(p + sunDir.xz / max(length(sunDir.xz), 0.2) * d) - (h0 + sy / max(length(sunDir.xz), 0.2) * d));
             }
-            lit *= mix(1.0, own, nearer);
+            lit *= mix(1.0, mix(0.22, 1.0, smoothstep(0.0, 0.9, own)), nearer);
             // Each lump's own slope: bright on the side turned to the sun, dark on the other, so that the tops read as heaps standing up.
             float sA = standing(p), sX = standing(p + vec2(30.0, 0.0)), sZ = standing(p + vec2(0.0, 30.0));
             vec3 ln = normalize(vec3((sA - sX) / 30.0 * 2.4, 1.0, (sA - sZ) / 30.0 * 2.4));
-            lumpShade = mix(1.0, 0.68 + 0.62 * clamp(dot(ln, sunDir) * 1.3 + 0.1, 0.0, 1.0), nearer);
+            lumpShade = mix(1.0, 0.66 + 0.6 * smoothstep(-0.15, 0.85, dot(ln, sunDir) * 1.2 + 0.1), nearer);
             // Gaps in the deck: deep cavities where it is low.
-            holeAt = 1.0 - smoothstep(0.26, 0.38, h);
+            holeAt = 1.0 - smoothstep(0.2, 0.42, h);
           }
-          float sunlit = max(dot(n, sunDir), 0.0) * lit;
+          // Wrapped light: a slope turned a little from the sun is dimmer, not black, so that light runs into shade in a gradient and not in two flat tones.
+          float wrap = clamp(dot(n, sunDir) * 0.55 + 0.45, 0.0, 1.0);
+          float sunlit = wrap * wrap * lit;
           // From above: blue-grey hollows and bright sunward slopes.
           // The sun's own colour: gold, pink or red when it is low, and still on the tops after the ground has lost it.
           // The hollows are the cloud's own shade, a grey with a little blue (not sky showing through), deeper where the surface is lower; the lumps are lit.
@@ -636,8 +679,12 @@ export function createOvercast(air: Atmosphere) {
             colour *= 0.88 + 0.26 * (farP - 0.5) * 2.0 * smoothstep(4000.0, 20000.0, away);
           }
           // Slopes turned from the sun are shaded and those toward it lit, so that the lumps read as billows and not as a printed pattern.
-          colour *= (0.8 + 0.3 * clamp(dot(n, sunDir) * 1.6 + 0.2, 0.0, 1.0) * lit) * lumpShade;
+          colour *= (0.78 + 0.34 * wrap * lit) * lumpShade;
           glow = cloudSun * sunlit * 0.6;
+          // With the sun low the lit sides take its warmth, most toward the sun, and the shade goes cool and blue (a long warm-and-cool cue, not a white blur).
+          float agree = pow(max(dot(normalize(ray.xz + 1e-4), normalize(sunDir.xz + 1e-4)), 0.0), 2.0);
+          warmTint = mix(vec3(1.0), vec3(1.26, 0.93, 0.58), lowSun * clamp(sunlit * 1.4, 0.0, 1.0) * (0.45 + 0.55 * agree));
+          warmTint *= mix(vec3(1.0), vec3(0.9, 0.96, 1.08), lowSun * (1.0 - clamp(sunlit * 2.0, 0.0, 1.0)));
           // Looking toward the sun the thin tops glow (forward scattering), and the hollows keep a blue-white light from within.
           float toward = max(dot(ray, sunDir), 0.0);
           glow += cloudSun * pow(toward, 6.0) * 0.32 * (0.35 + 0.65 * smoothstep(0.35, 0.7, h)) * lit;
@@ -649,7 +696,16 @@ export function createOvercast(air: Atmosphere) {
           } else glow += cloudTop * 0.8;
         } else {
           // From below: a grey ceiling, darkest where the cloud is thickest.
-          colour = vec3(0.62, 0.66, 0.72) - vec3(0.34) * smoothstep(0.32, 0.72, h);
+          // A high sheet is corrugated into long rolls across the wind; they fade into the distance, where the perspective would crowd them.
+          // A high sheet is smooth at small scale (its lumps are too far off to read as specks) and broad at large scale: less fine detail, more roll.
+          float sheer = rich > 0.5 ? smoothstep(1500.0, 2600.0, vWorld.y) : 0.0;
+          if (rich > 0.5) {
+            h = billow(p, detail * (1.0 - 0.85 * sheer));
+            h += (rolls(p) - 0.5) * mix(0.17, 0.34, sheer) * (1.0 - 0.7 * smoothstep(12000.0, 45000.0, away)) * smoothstep(900.0, 2200.0, vWorld.y);
+          }
+          colour = vec3(0.60, 0.64, 0.70) - vec3(0.36) * smoothstep(0.28 - 0.12 * sheer, 0.72 + 0.16 * sheer, h);
+          // A low ceiling is a dark, heavy base (a high sheet keeps its light).
+          if (rich > 0.5) colour *= mix(0.82, 1.0, sheer);
           // With the sun low, the thin places of the ceiling carry its colour.
           glow = cloudSun * 0.16 * (1.0 - smoothstep(0.1, 0.45, sunDir.y)) * (1.0 - smoothstep(0.32, 0.6, h));
           vec3 rayv = (vWorld - cameraPosition) / away;
@@ -657,7 +713,7 @@ export function createOvercast(air: Atmosphere) {
             // A ceiling is not one grey: broad brighter and darker areas (thick and thin cloud above), lumpy domes, and ragged scud hanging under it.
             float broad = nz(p / 15000.0 + 0.2) * 0.6 + nz(p.yx / 5200.0 + 0.7) * 0.4;
             colour *= 0.74 + 0.6 * broad;
-            float near = 1.0 - smoothstep(7000.0, 24000.0, away);
+            float near = (1.0 - smoothstep(7000.0, 24000.0, away)) * (1.0 - 0.8 * sheer);
             float domes = nz(p / 900.0 + 0.31) * 0.55 + nz(p.yx / 330.0 + 0.9) * 0.45;
             colour *= 1.0 + (domes - 0.5) * 0.5 * near;
             // Scud: torn dark wisps in streaks, with brighter gaps of thin cloud between.
@@ -671,12 +727,27 @@ export function createOvercast(air: Atmosphere) {
             glow += cloudSun * pow(toward, 4.0) * 0.26 * (1.0 - smoothstep(0.35, 0.7, h));
             float agree = pow(max(dot(normalize(rayv.xz + 1e-4), normalize(sunDir.xz + 1e-4)), 0.0), 2.0);
             glow += (cloudUnder + cloudWarm * (0.35 + 1.5 * agree)) * (0.6 + 0.4 * (1.0 - smoothstep(0.35, 0.7, h)));
+            // A high sheet at sunset: the thin places and the rims of the rolls on the sun's side glow in the sun's own colour, fading to a cool, darker grey-violet away from it.
+            float lowB = 1.0 - smoothstep(0.02, 0.3, sunDir.y);
+            float rimB = smoothstep(0.55, 0.3, h) * (1.0 - smoothstep(0.2, 0.42, h) * 0.4);
+            glow += cloudRim * lowB * (0.25 + 0.75 * agree) * (0.35 + 0.65 * rimB) * 0.4 * smoothstep(900.0, 2200.0, vWorld.y);
+            colour *= mix(vec3(1.0), vec3(0.86, 0.9, 1.04), lowB * (1.0 - agree) * 0.8);
             glow += cloudTop * 0.35 + vec3(1.0, 0.8, 0.62) * town.w * exp(-dot((vWorld.xz - town.xy) / town.z, (vWorld.xz - town.xy) / town.z)) * 0.04 * (0.6 + 0.4 * (1.0 - smoothstep(0.35, 0.7, h)));
           } else glow += cloudTop * 0.8;
         }
         colour = colour * max(daylight, 0.1) + glow;
         // From above the sunlit tops are brighter than the screen's white: a soft shoulder keeps the shading of the lumps in them instead of clipping them to a flat white.
-        colour = (rich > 0.5 && cameraPosition.y > vWorld.y) ? 1.0 - exp(-colour * 1.9) : min(colour, vec3(1.0));
+        if (rich > 0.5 && cameraPosition.y > vWorld.y) {
+          // Tone mapped by brightness (keeping the hue, so a warm top stays warm), then a shoulder on what is left: no posterised flat white.
+          colour *= warmTint;
+          float L = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+          colour = shoulder(colour * ((1.0 - exp(-L * 1.7)) / max(L, 1e-3)));
+        } else if (rich > 0.5) {
+          // The same from below: by brightness, so that a sheet lit by the low sun stays gold and pink in its brightest parts, not white.
+          float L = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+          colour = shoulder(colour * ((1.0 - exp(-L * 1.35)) / max(L, 1e-3)));
+        }
+        else colour = min(colour, vec3(1.0));
         // Far off the deck brightens toward the haze at the horizon, and more the shallower it is seen: the edge of the flat sheet melts into the sky and does not show as a line.
         float seen = abs((vWorld.y - cameraPosition.y) / away);
         float haze = max(smoothstep(9000.0, 55000.0, away), (1.0 - smoothstep(0.0, 0.16, seen)) * 0.8);
@@ -687,6 +758,11 @@ export function createOvercast(air: Atmosphere) {
         // A full overcast has no holes: what lies below it never shows through.
         float solid = smoothstep(0.96, 1.0, cover);
         float alpha = min(1.0, mix(mix(0.9, 1.0, thin), 1.0, solid) * smoothstep(0.0, 1.0, cover)) * shown;
+        if (rich > 0.5 && cameraPosition.y < vWorld.y) {
+          // A high sheet (altocumulus) has soft edges: where it is thin the sky shows through, and the rims of the rolls fade out instead of ending in a hard blotch.
+          float sheerA = smoothstep(1500.0, 2600.0, vWorld.y);
+          alpha *= mix(1.0, 0.42 + 0.58 * smoothstep(0.26, 0.58, h), sheerA * 0.85);
+        }
         if (rich > 0.5) {
           // The edge of the world: the deck does not end in a straight line. It runs out in a ragged, undulating shore at 35 to 58 km, and breaks into gaps
           // before that, so that the horizon under it is not a ruler-straight edge (the band of clear sky under a high overcast at sunset).
@@ -696,6 +772,9 @@ export function createOvercast(air: Atmosphere) {
           // Where the deck is low the far cavities show as darker, blue shadowed floors.
           colour *= 1.0 - 0.15 * holeAt * detail;
         }
+        // A little triangular noise, so that the slow gradients do not band (and the tone curve's steps do not show as posterised blotches).
+        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + fract(0.7548776662 * gl_FragCoord.x + 0.5698402910 * gl_FragCoord.y) - 1.0;
+        colour += grain * 1.4 / 255.0;
         gl_FragColor = vec4(colour, alpha);
         #include <colorspace_fragment>
       }`,

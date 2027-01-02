@@ -207,6 +207,20 @@ export function createSkyDome(air: Atmosphere) {
           // Inside cloud the sun is a bright smear in the murk, and the ceiling is brighter above than at the horizon (which stays exactly the fog's colour, so that no seam shows).
           float murkUp = smoothstep(0.0, 0.35, d.y);
           colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.2 * pow(near, 2.5) + 0.5 * pow(near, 14.0)) * min(daylight * 1.5, 1.0);
+          // Inside a layer the murk is not one flat grey: broad brighter and darker masses drift past (thicker and thinner cloud), and the light takes
+          // the sun's height, cool and pale with the sun high, amber and dim with it low. It fades out to nothing at the horizon, where the murk is the fog's own colour.
+          float inside = smoothstep(0.02, 0.2, murkGlow) * skyDull;
+          if (inside > 0.0) {
+            float lowSun = 1.0 - smoothstep(0.05, 0.5, sunDir.y);
+            vec2 q = d.xz / (abs(d.y) + 0.4);
+            float mass = layers(q * 1.2 + vec2(time * 0.011, -time * 0.007)) - 0.5;
+            float fine = noise(q * 3.1 + vec2(-time * 0.02, 1.7)) - 0.5;
+            float k = inside * smoothstep(0.015, 0.3, d.y);
+            colour *= 1.0 + k * (mass * 0.5 + fine * 0.12);
+            float sunSide = pow(near, 2.0);
+            colour *= mix(vec3(1.0), mix(vec3(1.09, 0.98, 0.84), vec3(1.14, 1.0, 0.82), sunSide), lowSun * k * 0.7);
+            colour *= mix(vec3(1.0), vec3(0.96, 0.99, 1.04), (1.0 - lowSun) * k);
+          }
           // Ice fog or haze trapped near the ground, seen from inside it or from above.
           float od = aerLayerDepth(cameraPosition.y, cameraPosition.y + d.y * 60000.0, 60000.0);
           if (od > 0.0) colour = mix(aerTint * (1.0 + 0.9 * pow(near, 8.0)), colour, exp(-od));
@@ -269,7 +283,7 @@ export function createSkyDome(air: Atmosphere) {
         if (aurora > 0.0 && d.y > 0.012) colour += auroraLight(d, pixelAngle) * clear;
         // One code of dither (triangular noise, sized to the encoding's step at this brightness): the night sky is a slow dark gradient that 8 bits would show as bands and rings.
         float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + fract(0.7548776662 * gl_FragCoord.x + 0.5698402910 * gl_FragCoord.y) - 1.0;
-        colour += grain * 2.2 * pow(max(colour, vec3(0.0004)), vec3(0.545)) / 255.0;
+        colour += grain * (2.2 + 2.0 * skyDull) * pow(max(colour, vec3(0.0004)), vec3(0.545)) / 255.0;
         gl_FragColor = vec4(colour, 1.0);
         #include <colorspace_fragment>
       }`,

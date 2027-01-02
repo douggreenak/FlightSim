@@ -209,6 +209,11 @@ export function installAerial() {
   chunks.fog_fragment = `
 #ifdef USE_FOG
   gl_FragColor.rgb = aerialApply(gl_FragColor.rgb);
+  {
+    // A little triangular noise (under one step of 8 bits): the fog's slow gradients (the murk inside cloud, far haze) would otherwise show as rings and stripes.
+    float aerGrain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + fract(0.7548776662 * gl_FragCoord.x + 0.5698402910 * gl_FragCoord.y) - 1.0;
+    gl_FragColor.rgb += aerGrain * (aerLinear > 0.5 ? 1.6 * pow(max(gl_FragColor.rgb, vec3(0.0004)), vec3(0.545)) : vec3(1.2)) / 255.0;
+  }
 #endif
 `;
   type Compile = (this: THREE.Material, shader: THREE.WebGLProgramParametersWithUniforms, renderer: THREE.WebGLRenderer) => void;

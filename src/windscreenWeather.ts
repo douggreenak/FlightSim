@@ -40,7 +40,7 @@ export function createWindscreenWeather() {
       const blow = 1 + o.kts / 40;
       const warm = o.tempC > 1, cold = o.tempC < 0.5;
       // Drops: rain, or snow that has melted; a fine mist of them in warm cloud.
-      const wet = (o.falling && (!o.snow || warm) ? 1 : 0) + (o.cloud > 0.3 && !cold ? 0.35 * o.cloud : 0);
+      const wet = (o.falling && (!o.snow || warm) ? 1 : 0) + (o.cloud > 0.3 && !cold ? 0.25 + 0.4 * o.cloud : 0);
       const target = clamp(wet);
       now.rain = clamp(now.rain < target ? now.rain + 0.35 * dt : now.rain - 0.025 * blow * dt);
       // Snow: sticks while it is cold, slides and blows off.

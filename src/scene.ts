@@ -540,6 +540,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   // Further layers, as a report may give them: each its own sheet and its own heaps, none of them casting shadows.
   const above = [0, 1].map(() => ({ deck: createOvercast(air), cumulus: createCumulus(air, false), cloud: null as Cloud | null }));
   for (const layer of above) scene.add(layer.deck, layer.cumulus.group);
+  // On High, a few cumulus heads stand up through an overcast deck seen from above (lit like any heap, no shadows): a deck is not a flat sheet to the horizon.
+  const poke = createCumulus(air, false, 0.6);
+  poke.setBounce(1);
+  scene.add(poke.group);
+  let poking = false;
   let cloud: Cloud | null = null, clearSm = 50, daylight = 1, sunElevation = 45, fullClouds = true;
 
   /** Every layer in the sky, the main one first. */
@@ -562,6 +567,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     townLooked = null;
     set(cloud, deck, cumulus);
     for (const layer of above) set(layer.cloud, layer.deck, layer.cumulus);
+    poke.setLight(light(cloud).sun, true, light(cloud).ambient);
   }
 
   /** The glare of the nearest town on cloud above it: none by day, growing as the sun sinks below about 6 degrees. */
@@ -574,6 +580,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       if (t) { d.setTown(at.x + t.east, at.z - t.north, t.reach, dark * t.strength); c.setTown(at.x + t.east, at.z - t.north, t.reach, dark * t.strength); }
       else { d.setTown(0, 0, 1, 0); c.setTown(0, 0, 1, 0); }
     }
+    poke.setTown(at.x + (t?.east ?? 0), at.z - (t?.north ?? 0), t?.reach ?? 1, t ? dark * t.strength : 0);
   }
 
   function setClouds(value: Cloud | null, more: Cloud[] = []) {
@@ -679,6 +686,10 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     (scene.background as THREE.Color).copy(fog.color);
     cumulus.update(at, (cloud?.baseFt ?? 0) * M_PER_FT);
     above.forEach(l => l.cumulus.update(at, (l.cloud?.baseFt ?? 0) * M_PER_FT));
+    // Heads standing up through the main deck, only while the aircraft is above it (and clear of its top, so that none is flown through).
+    const topM = (cloud?.topFt ?? 0) * M_PER_FT;
+    poke.set(poking && cloud && cloud.cover >= 0.9 && at.y > topM + 150 ? 0.3 : 0);
+    poke.update(at, topM - 90);
     // A sheet lies at the base or the top, whichever faces the aircraft. It melts away as the aircraft comes to it and takes the murk's colour, so that
     // nothing is swapped when the aircraft enters or leaves (and which face it lies at is decided where it is invisible).
     for (const [sheet, c] of [[deck, cloud], ...above.map(l => [l.deck, l.cloud] as const)] as const) {
@@ -884,6 +895,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     model.setEffects(windowLayer);
     lut.setAerial(name !== 'low');
     fullClouds = name !== 'low';
+    poking = name === 'high';
     sunShadow.enabled = name !== 'low' && !software;
     post.enabled = name === 'high' && !software && options.floatTargets !== false;
     // Through post.ts the scene is drawn as linear light and encoded afterwards, so fogged materials must not decode it as sRGB.
