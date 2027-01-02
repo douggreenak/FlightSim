@@ -533,3 +533,13 @@ body.idle.outside:not(.cockpit) footer:not(:hover) #panel { opacity: 0.85; }
 #slowNote b { color: #fff; }
 #slowNote button { padding: 3px 10px; }
 #slowNote .dismiss { margin-left: auto; padding: 1px 7px; }
+
+/* Which graphics card is drawing, and the tip for a second one. */
+#gpuBox { flex-basis: 100%; font-size: 12px; color: var(--dim); }
+#gpuBox button { padding: 1px 8px; font-size: 12px; }
+#gpuTip { margin-top: 6px; padding: 8px 10px; border: 1px solid #6aa7e0aa; border-radius: 10px; background: #14263a; color: #cfe4fa; }
+#gpuTip[hidden] { display: none; }
+#gpuTip p { margin: 0 0 6px; }
+#gpuTip ul { margin: 0 0 6px; padding-left: 18px; }
+#gpuTip li { margin-bottom: 4px; }
+#gpuWhy { color: var(--dim); }

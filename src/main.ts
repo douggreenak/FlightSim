@@ -18,8 +18,10 @@ import { AUTOBRAKE_LABEL, nextAutobrake, surfaceFactor, surfaceName } from './si
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
 import { createTouch } from './ui/touch';
-import { afterWarmup, autoLabel, ceilingFor, CLIMB_SECONDS, describeResolution, explainAuto, fresh, highWorks, interrupted, isChoice, NAMES, rateHardware, recall, recallCap, remembering, slowAdvice, startTier, wantsMsaa, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
+import { afterWarmup, autoLabel, ceilingFor, CLIMB_SECONDS, describeResolution, explainAuto, fresh, highWorks, interrupted, isChoice, NAMES, rateHardware, recall, recallCap, remembering, slowAdvice, startTier, TIERS, wantsMsaa, warmupStep, watch as watchFrames, type Choice, type Tier, type Watch } from './quality';
 import { deviceHints, lowBattery } from './ui/device';
+import { cardInUse } from './gpu';
+import { createGpuPanel } from './ui/gpuPanel';
 import { DETAIL } from './terrain/tiles';
 import { standLatLon } from './terrain/gatePose';
 import { createCallouts } from './sim/callouts';
@@ -115,7 +117,7 @@ async function main() {
   // Graphics: the choice (Auto unless the player picked, or a link did), and the tier it starts on. Multisampling
   // belongs to the canvas, so the tier is settled before the scene is made.
   const hints = { ...deviceHints(), lowBattery: await lowBattery() };
-  const rating = rateHardware(hints);
+  let rating = rateHardware(hints);
   const lookup = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
   const wanted = new URLSearchParams(location.search).get('quality') ?? lookup('quality');
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
@@ -126,6 +128,15 @@ async function main() {
   const msaa = wantsMsaa(hints, choice);
   const canvasTier: Tier = msaa ? 'normal' : tier;
   const scene = createScene($<HTMLCanvasElement>('view'), airports, navaids, { antialias: msaa, tier, floatTargets: hints.floatTargets });
+  // The chip the running context reports is the one drawing, so that is the one the tier is scored on: if the browser
+  // moved to another card after the probe, rate again, and never start above what that card allows.
+  const running = scene.resolution().card, moved = cardInUse(hints.gpu, running);
+  if (moved) {
+    hints.gpu = moved;
+    rating = rateHardware(hints);
+    if (choice === 'auto' && TIERS.indexOf(tier) > TIERS.indexOf(ceilingFor(hints, canvasTier))) tier = ceilingFor(hints, canvasTier);
+  }
+  createGpuPanel(running ?? hints.gpu, hints.cores);
   // The flight deck dimmer (night lighting of the cockpits), remembered.
   const deckLights = $<HTMLInputElement>('deckLights');
   try { const kept = localStorage.getItem('set-deckLights'); if (kept !== null && Number.isFinite(+kept)) deckLights.value = kept; } catch { /* storage disabled */ }

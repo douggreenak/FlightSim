@@ -47,6 +47,7 @@ import { createSunShadow, sunReaches } from './terrain/sunShadow';
 import { createPost, glareStrength } from './post';
 import { aboveGround, CLEARANCE_M, horizontalFov, MAX_VERTICAL_DEG, REFERENCE_ASPECT, scaledHorizontal, SOFT_M, verticalFov } from './camera';
 import { createNavSites, sitesOf, stationGround } from './terrain/navsites';
+import { POWER_PREFERENCE } from './gpu';
 import type { Navaid } from './nav/vor';
 import type { Water } from './terrain/water';
 import type { FreeCamera } from './cine';
@@ -62,7 +63,7 @@ export type View = 'cockpit' | 'panel' | 'outside' | 'flyby';
 
 /** `antialias` is fixed when the canvas is first used, so main.ts decides it from the tier it starts on. */
 export function createScene(canvas: HTMLCanvasElement, airports: Airport[], navaids: Navaid[] = [], options: { antialias?: boolean; /** The tier it starts on, so that the aircraft's pictures are loaded at the right size the first time. */ tier?: keyof typeof DETAIL; /** False when a half-float picture cannot be drawn into (High then has no glow or exposure pass, and says so). */ floatTargets?: boolean | null } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: options.antialias ?? true, logarithmicDepthBuffer: true, stencil: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: options.antialias ?? true, logarithmicDepthBuffer: true, stencil: true, powerPreference: POWER_PREFERENCE });
   // Keeps bright paint and snow from burning out to flat white.
   renderer.toneMapping = THREE.NeutralToneMapping;
   const scene = new THREE.Scene();
@@ -72,12 +73,14 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 320000);
   const post = createPost(renderer, scene, camera);
   // With no graphics card (the browser draws on the processor) the extra passes would only slow it: mountain shadows and glare go without.
-  const software = (() => {
+  /** The chip this context really runs on (what the browser chose after being asked for high-performance), or null when hidden. */
+  const cardName = (() => {
     try {
       const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
-      return !!info && /swiftshader|llvmpipe|softpipe|software/i.test(String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
-    } catch { return false; }
+      return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || null : null;
+    } catch { return null; }
   })();
+  const software = !!cardName && /swiftshader|llvmpipe|softpipe|software/i.test(cardName);
 
   // World axes in metres: x east, y up, z south, relative to the origin.
   let origin: LatLon = { lat: 64.815, lon: -147.856 };
@@ -858,7 +861,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   /** What is drawn: the picture's size in pixels, the pixels per CSS pixel and the share of full resolution shed. */
   const resolution = () => {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    return { width: size.x, height: size.y, ratio: renderer.getPixelRatio(), scale, post: post.enabled, software };
+    return { width: size.x, height: size.y, ratio: renderer.getPixelRatio(), scale, post: post.enabled, software, card: cardName };
   };
   /** Draws at this share of full resolution. */
   function setScale(value: number) {

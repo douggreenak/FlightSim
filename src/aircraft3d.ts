@@ -1953,7 +1953,7 @@ let widest: number | undefined;
 function maxTextureSize(): number {
   if (widest !== undefined) return widest;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2') as WebGL2RenderingContext | null;
+    const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' }) as WebGL2RenderingContext | null;
     widest = gl ? Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) : 0;
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch {

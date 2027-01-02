@@ -1,4 +1,8 @@
 import type { Hints } from '../quality';
+import { POWER_PREFERENCE } from '../gpu';
+
+/** Every throwaway context asks for the strong card too, so that it does not wake the small one (on a Mac a default request starts the integrated chip) and reports the chip the scene will use. */
+const ASK: WebGLContextAttributes = { powerPreference: POWER_PREFERENCE };
 
 /** What this browser says about the device, for the graphics tier to start on. Whatever it will not say is null. */
 export function deviceHints(): Hints {
@@ -24,10 +28,10 @@ function probeGraphics(): Pick<Hints, 'gpu' | 'maxTexture' | 'maxSamples' | 'max
   const none = { gpu: null, maxTexture: null, maxSamples: null, maxAniso: null, floatTargets: null };
   try {
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
+    const gl = canvas.getContext('webgl2', ASK);
     if (!gl) {
       // WebGL 1 only: the sim cannot draw High (no multisampled half-float picture) and the name is all there is to go on.
-      const old = canvas.getContext('webgl') as WebGLRenderingContext | null;
+      const old = canvas.getContext('webgl', ASK) as WebGLRenderingContext | null;
       if (!old) return none;
       const info = old.getExtension('WEBGL_debug_renderer_info');
       const name = info ? String(old.getParameter(info.UNMASKED_RENDERER_WEBGL)) : null;
@@ -79,5 +83,25 @@ export async function lowBattery(): Promise<boolean> {
     return !!b && !b.charging && b.level < 0.25;
   } catch {
     return false;
+  }
+}
+
+/** The longer side of the screen, in CSS pixels. */
+export const screenLong = (): number => Math.max(screen.width || 0, screen.height || 0, innerWidth || 0);
+
+/**
+ * What a WebGPU adapter asked for with high-performance is called (Chrome 121+ `adapter.info`), or null where WebGPU is
+ * missing or slow to answer. Used only to tell a player that a stronger card exists; the sim draws with WebGL.
+ */
+export async function webgpuCard(): Promise<string | null> {
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: object): Promise<{ info?: { vendor?: string; architecture?: string; device?: string; description?: string } } | null> } }).gpu;
+    if (!gpu) return null;
+    const adapter = await Promise.race([gpu.requestAdapter({ powerPreference: POWER_PREFERENCE }), new Promise<null>(done => setTimeout(() => done(null), 1500))]);
+    const i = adapter?.info;
+    if (!i) return null;
+    return (i.description || [i.vendor, i.architecture, i.device].filter(Boolean).join(' ')).trim() || null;
+  } catch {
+    return null;
   }
 }
