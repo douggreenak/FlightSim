@@ -258,7 +258,10 @@ void main() {
   // Clean glass is not invisible: a faint cool tint, the dash and glareshield mirrored low in each pane, and the sky brighter toward the frame.
   float low = 1.0 - smoothstep(0.0, 0.45, vEdge.y);
   float frame = 1.0 - smoothstep(0.0, 0.1, min(min(vEdge.x, 1.0 - vEdge.x), 1.0 - vEdge.y));
-  vec3 sheen = vec3(0.5, 0.49, 0.46) * low * 0.07 + vec3(0.55, 0.68, 0.8) * frame * 0.04;
+  // The dash mirrored in the glass: a soft band low in each pane with a brighter edge where the glareshield's top ends, broken up by a faint, wide pattern (the instrument faces).
+  float dashEdge = exp(-pow((vEdge.y - 0.2) / 0.05, 2.0));
+  float dashBand = low * (0.55 + 0.45 * noise3(vec3(vEdge.x * 7.0, vEdge.y * 3.0, 1.7)));
+  vec3 sheen = vec3(0.5, 0.49, 0.46) * (dashBand * 0.085 + dashEdge * 0.05) + vec3(0.55, 0.68, 0.8) * frame * 0.05;
   colour += (vec3(0.006, 0.014, 0.02) + sheen) * (0.15 + 0.85 * light);
   // Side windows are tinted a little darker and greener than the windscreen.
   colour += vec3(0.0, 0.003, 0.004) * vSide * (0.15 + 0.85 * light);
@@ -270,6 +273,13 @@ void main() {
   float dirty = 0.45 + 1.6 * dirt + 1.2 * clamp(wet + snow + ice, 0.0, 1.0);
   float bloom = (0.045 * pow(c, 5.0) + 0.1 * pow(c, 16.0) + 0.22 * pow(c, 48.0) + 0.7 * pow(c, 400.0)) * dirty * glare;
   colour += vec3(1.0, 0.93, 0.8) * bloom;
+  // A glare streak: the sun's light drawn out along the glass's wipe and scratch marks, a thin diagonal band through the sun's place that shows only with the sun ahead.
+  vec3 away = ray - sunDir, right = normalize(cross(ray, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
+  float dx = dot(away, right), dy = dot(away, cross(right, ray));
+  float along = dx * 0.82 + dy * 0.57, across = -dx * 0.57 + dy * 0.82;
+  float streakLight = exp(-across * across / 0.0007) * exp(-along * along / 0.12) * 0.075 * glare * (0.5 + 0.5 * min(dirty, 1.6));
+  colour += vec3(1.0, 0.94, 0.82) * streakLight;
+  bloom += streakLight;
 
   gl_FragColor = vec4(colour, min(alpha, 1.0));
   if (gl_FragColor.a < 0.002 && bloom < 0.002) discard;

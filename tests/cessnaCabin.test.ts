@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { fuelSelector, ribbon, seatDetails, type CabinKit } from '../src/cessnaCabin';
+import { FLOOR_SHADES, floorShade, fuelSelector, ribbon, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit } from '../src/cessnaCabin';
 
 describe('belt webbing ribbon', () => {
   const line = new THREE.LineCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1));
@@ -81,5 +81,80 @@ describe('seat details', () => {
   it('leaves a seat out if its back cannot be found', () => {
     const none: CabinKit = { ...kit(), cast: () => undefined };
     expect(seatDetails(none).children.length).toBe(0);
+  });
+});
+
+describe('floor contact shadows', () => {
+  /** A floor that falls away aft: y = -0.68 - 0.02 z, found by a ray straight down. */
+  const sloped: CabinKit = { ...kit(), cast: (from, to) => (to.y === -1 ? { point: new THREE.Vector3(from.x, -0.68 - 0.02 * from.z, from.z), normal: new THREE.Vector3(0, 1, 0) } : undefined) };
+  it('lays one flat soft blob for each shade, just over the carpet and along its slope', () => {
+    const g = floorShade({ ...sloped, low: false });
+    expect(g.children.length).toBe(FLOOR_SHADES.length);
+    g.children.forEach((child, i) => {
+      const blob = child as THREE.Mesh, shade = FLOOR_SHADES[i];
+      expect(blob.position.x).toBeCloseTo(shade.x);
+      expect(blob.position.z).toBeCloseTo(shade.z);
+      const floor = -0.68 - 0.02 * shade.z;
+      expect(blob.position.y).toBeGreaterThan(floor);
+      expect(blob.position.y - floor).toBeLessThan(0.05);
+      // The floor falls aft, so the blob's far end is lower: rotated about x, up to the slope (0.02 rise per metre).
+      expect(blob.rotation.x).toBeCloseTo(Math.atan(0.02), 2);
+      expect(((blob.material as THREE.MeshBasicMaterial).opacity)).toBeCloseTo(shade.dark);
+    });
+  });
+  it('keeps only the main shades on Low', () => {
+    const g = floorShade({ ...sloped, low: true });
+    expect(g.children.length).toBe(FLOOR_SHADES.filter(s => !s.minor).length);
+    expect(g.children.length).toBeLessThan(FLOOR_SHADES.length);
+  });
+  it('falls back on the fitted floor plane when no ray finds the floor', () => {
+    const none: CabinKit = { ...kit(), cast: () => undefined };
+    const g = floorShade(none);
+    for (const child of g.children) {
+      expect(child.position.y).toBeLessThan(-0.6);
+      expect(child.position.y).toBeGreaterThan(-0.8);
+    }
+  });
+});
+
+describe('trim wheel', () => {
+  it('adds a tyre, ribs and index marks to the wheel itself, so that they turn with it', () => {
+    const wheel = new THREE.Group();
+    expect(trimWheelIndex({ ...kit(), low: false }, wheel)).toBe(wheel);
+    // Tyre, ribs, stripe, two flanks and five white marks.
+    expect(wheel.children.length).toBe(10);
+    // The stripe shows above the pedestal's top (y -0.43) toward the pilot, behind the panel face (z -0.369).
+    const stripe = wheel.children[2];
+    expect(stripe.position.y).toBeGreaterThan(-0.43);
+    expect(stripe.position.z).toBeGreaterThan(-0.369);
+  });
+  it('leaves the ribs out on Low', () => {
+    const wheel = new THREE.Group();
+    trimWheelIndex({ ...kit(), low: true }, wheel);
+    expect(wheel.children.length).toBe(9);
+  });
+  it('puts a larger pointer tab over the model\'s own, on its scale beside the wheel', () => {
+    const tab = new THREE.Group();
+    trimPointer(kit(), tab);
+    expect(tab.children.length).toBe(2);
+    for (const c of tab.children) {
+      expect(c.position.x).toBeLessThan(-0.0425 + 0.0001);
+      expect(c.position.y).toBeCloseTo(-0.437);
+    }
+  });
+});
+
+describe('windscreen frame', () => {
+  it('stands a header across the top and a pillar each side, inside the cabin', () => {
+    const frame = windscreenFrame({ ...kit(), low: true });
+    const box = new THREE.Box3().setFromObject(frame), size = box.getSize(new THREE.Vector3());
+    // Wide as the windscreen and tall enough for a header that hangs to about fifteen degrees above the eye.
+    expect(size.x).toBeGreaterThan(1);
+    expect(box.min.y).toBeLessThan(0.3);
+    expect(box.max.y).toBeGreaterThan(0.5);
+    // The header hangs low enough to show at the top of a 90-degree lens tilted down 0.19 rad (its top edge is about 18 degrees above the level), seen from the eye (y 0.272, z 0.13).
+    const headerLow = Math.min(...frame.children.filter(c => Math.abs(c.position.x) < 0.3 && c.position.y > 0.37).map(c => c.position.y - 0.05));
+    const rise = Math.atan2(headerLow - 0.272, 0.13 + 0.17);
+    expect(rise * 180 / Math.PI).toBeLessThan(16);
   });
 });

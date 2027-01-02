@@ -160,3 +160,36 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
   };
   material.customProgramCacheKey = () => `cabin${detail ? 'D' : ''}${roofed ? 'R' : ''}${shade ? 'S' : ''}${albedo.toFixed(3)}`;
 }
+
+/**
+ * How bright a dial face (its black ground and the white marks on it) is after dark, as a share of its daylight brightness. At night a
+ * real panel is nearly black with only the markings and needles lit by the post lamps, and how strongly follows the panel-light knob
+ * (`deck.level`): off (0) leaves just a trace, the usual setting (1) a soft warm glow, the top of the knob (1.5) a bright one.
+ * By day (`dark` 0) it is 1.
+ */
+export function dialExposure(dark: number, level: number) {
+  const knob = Math.min(1.5, Math.max(0, level)), d = Math.min(1, Math.max(0, dark));
+  return 1 - d * (1 - (0.15 + 0.45 * knob));
+}
+
+/** A dial's post-lamp fall-off: the lamps sit above the bezel, so the lit markings are brightest at the top of the face and fade toward its foot. `night` is 0 by day, 1 in full dark. */
+export const postLight = { night: { value: 0 } };
+
+/** Lets a plain (unlit) dial face fall off from the top down by night (`postLight`). Its geometry is centred on the dial. */
+export function postLit<T extends THREE.MeshBasicMaterial>(material: T, radius = 0.0415): T {
+  const prior = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    prior?.call(material, shader, renderer);
+    shader.uniforms.postNight = postLight.night;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vDialY;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvDialY = position.y / ${radius.toFixed(4)};`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float postNight;\nvarying float vDialY;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        diffuseColor.rgb *= mix(1.0, 0.42 + 0.58 * smoothstep(-0.9, 0.85, vDialY), postNight);`);
+  };
+  material.customProgramCacheKey = () => 'dialPost';
+  material.needsUpdate = true;
+  return material;
+}

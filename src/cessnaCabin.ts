@@ -123,14 +123,14 @@ function stitchPatch() {
  */
 export function seatBelts(kit: CabinKit) {
   const g = new THREE.Group();
-  const webbing = new THREE.MeshStandardMaterial({ color: '#5d6472', roughness: 0.9, metalness: 0, side: THREE.DoubleSide, envMap: kit.probe, envMapIntensity: 0.15 });
+  const webbing = new THREE.MeshStandardMaterial({ color: '#3a3f4a', roughness: 0.92, metalness: 0, side: THREE.DoubleSide, envMap: kit.probe, envMapIntensity: 0.15 });
   webbing.map = kit.texture('cabin-webbing.webp');
   if (!kit.low) {
     webbing.normalMap = kit.dataTexture('cabin-webbing-normal.webp');
     webbing.normalScale.setScalar(0.8);
   }
   // Steel that reads as steel in a dim cabin: bright and only part metal, since what it could mirror is dark.
-  const metal = new THREE.MeshStandardMaterial({ color: '#cfd2d7', roughness: 0.3, metalness: 0.55, envMap: kit.probe, envMapIntensity: 0.9 });
+  const metal = new THREE.MeshStandardMaterial({ color: '#a9adb4', roughness: 0.38, metalness: 0.8, envMap: kit.probe, envMapIntensity: 0.75 });
   const dark = new THREE.MeshStandardMaterial({ color: '#1b1c20', roughness: 0.5, metalness: 0.3, envMap: kit.probe, envMapIntensity: 0.4 });
   const red = new THREE.MeshStandardMaterial({ color: '#b3231e', roughness: 0.45, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
   const stitching = new THREE.MeshBasicMaterial({ map: stitchPatch(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: '#9a9484' });
@@ -157,18 +157,18 @@ export function seatBelts(kit: CabinKit) {
   const fitting = (kind: 'tongue' | 'buckle', at: THREE.Vector3, direction: THREE.Vector3, up: THREE.Vector3) => {
     const piece = new THREE.Group();
     if (kind === 'tongue') {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.003, 0.068), metal);
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.0035, 0.007), dark);
+      const plate = new THREE.Mesh(new RoundedBoxGeometry(0.044, 0.0032, 0.068, 2, 0.0014), metal);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.0038, 0.007), dark);
       slot.position.z = -0.01;
       const grip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.0045, 0.012), metal);
       grip.position.z = 0.03;
       piece.add(plate, slot, grip);
     } else {
       // A steel buckle: a brushed body with a raised rim, the red release button in its face and the webbing's steel loop behind.
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.058), metal);
+      const body = new THREE.Mesh(new RoundedBoxGeometry(0.036, 0.016, 0.058, 3, 0.004), metal);
       const well = new THREE.Mesh(new THREE.BoxGeometry(0.023, 0.003, 0.025), dark);
       well.position.set(0, 0.0082, -0.008);
-      const button = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.018), red);
+      const button = new THREE.Mesh(new RoundedBoxGeometry(0.018, 0.006, 0.018, 2, 0.0022), red);
       button.position.set(0, 0.0105, -0.006);
       const loop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.008), metal);
       loop.position.set(0, 0.001, 0.034);
@@ -232,26 +232,31 @@ export function seatBelts(kit: CabinKit) {
 export function windscreenFrame(kit: CabinKit) {
   const g = new THREE.Group();
   const trim = trimMaterial(kit, '#b7ab93');
+  // The header's underside faces down, away from the sky's light: a little self-light (dimmed after dark by `userData.lit`) keeps it the headliner's colour, not a black bar.
+  trim.emissive.set('#b7ab93');
+  trim.emissiveMap = trim.map;
+  trim.emissiveIntensity = 0.32;
   const seal = new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.85, metalness: 0 });
   for (const side of [-1, 1]) {
     // The pillar leans back and in a little as it rises; its inner face is toward the pilot.
     const foot = v3(side * 0.505, 0.2, -0.6), head = v3(side * 0.498, 0.53, -0.19);
-    const pillar = beam(foot.clone().add(v3(-side * 0.024, 0, 0.018)), head.clone().add(v3(-side * 0.024, 0, 0.018)), 0.044, 0.03, trim, v3(-side, 0, 0.55));
+    const pillar = beam(foot.clone().add(v3(-side * 0.024, 0, 0.018)), head.clone().add(v3(-side * 0.024, 0, 0.018)), 0.058, 0.03, trim, v3(-side, 0, 0.55));
     // A thin dark rubber seal where the glass meets it.
     const rubber = beam(foot.clone().add(v3(-side * 0.0, 0, 0.002)), head.clone().add(v3(-side * 0.0, 0, 0.002)), 0.012, 0.014, seal, v3(-side, 0, 0.55));
     g.add(pillar, rubber);
   }
   // The header: a shallow arch from pillar top to pillar top, built from short straight lengths.
-  const arch = (x: number) => v3(x, 0.495 + 0.02 * (1 - (x / 0.5) ** 2), -0.19 + 0.012 * (x / 0.5) ** 2);
+  const arch = (x: number) => v3(x, 0.369 + 0.022 * (1 - (x / 0.5) ** 2), -0.19 + 0.012 * (x / 0.5) ** 2);
   const steps = 12;
   for (let i = 0; i < steps; i++) {
     const a = arch(-0.5 + i / steps), b = arch(-0.5 + (i + 1) / steps);
-    const part = beam(a.clone().add(v3(0, -0.0, 0.02)), b.clone().add(v3(0, -0.0, 0.02)), 0.09, 0.034, trim, v3(0, -0.3, 1));
+    const part = beam(a.clone().add(v3(0, -0.0, 0.02)), b.clone().add(v3(0, -0.0, 0.02)), 0.1, 0.034, trim, v3(0, -0.3, 1));
     g.add(part);
   }
-  const top = beam(arch(-0.5).add(v3(0, -0.04, 0.002)), arch(0.5).add(v3(0, -0.04, 0.002)), 0.012, 0.012, seal, v3(0, -0.3, 1));
+  const top = beam(arch(-0.5).add(v3(0, -0.052, 0.004)), arch(0.5).add(v3(0, -0.052, 0.004)), 0.005, 0.006, seal, v3(0, -0.3, 1));
   g.add(top);
   g.userData.noShadow = true;
+  g.userData.lit = trim;
   return g;
 }
 
@@ -538,37 +543,127 @@ export function seatDetails(kit: CabinKit) {
 }
 
 /**
- * The trim wheel's index: a yellow stripe across the rim of the wheel that turns with it (so the wheel shows the trim as it is turned),
- * and a fixed white pointer over the rim on the pedestal. With no trim the stripe is under the pointer, which is the take-off setting
- * (the TAKE-OFF placard beside it). The wheel is the model's `anim15`: 0.0875 m in radius about (x -0.0425, y -0.447, z -0.406), 11 mm wide.
+ * The trim wheel, made to read as a wheel: the model's own is a thin (11 mm) ribbon of rim in a 19 mm slot of the pedestal, so that only
+ * its edge shows from the seat. It gets a thicker rubber tyre with knurled ribs all round (they turn with it), a yellow take-off stripe and
+ * five white marks at 60-degree steps, so that the turning wheel always shows some marks above the pedestal. With no trim the stripe is
+ * on the part of the rim that shows above the pedestal's top (about 72 degrees round from the top toward the pilot), near the model's
+ * trim indicator (see `trimPointer`). The wheel is the model's `anim15`: 0.0878 m in radius about (x -0.0425, y -0.447, z -0.406); the
+ * pedestal's top is at y -0.43 and the panel's face at z -0.369, so the rear arc of the rim shows, from 25 to 80 degrees round.
  */
 export function trimWheelIndex(kit: CabinKit, wheel: THREE.Object3D) {
-  const radius = 0.0878, centre = v3(-0.0425, -0.447, -0.406);
+  const radius = 0.0878, centre = v3(-0.0425, -0.447, -0.406), wide = 0.017;
+  const rubber = new THREE.MeshStandardMaterial({ color: '#2b2b30', roughness: 0.7, metalness: 0, envMap: kit.probe, envMapIntensity: 0.25 });
   const stripe = new THREE.MeshStandardMaterial({ color: '#e0b21c', roughness: 0.55, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
   const pointer = new THREE.MeshStandardMaterial({ color: '#ece9df', roughness: 0.5, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
-  // The index marks: the yellow take-off stripe (a block across the rim with a bar down each flank) and five white marks at 60-degree
-  // steps, so that the turning wheel always shows some of its marks above the pedestal. `around` sets a block on the rim at an angle from the top.
+  // The tyre: a cylinder about the wheel's axis (x) a little wider than the model's rim, and a ring of ribs across it.
+  const tyre = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.001, radius - 0.001, wide, kit.low ? 32 : 64).rotateZ(Math.PI / 2), rubber);
+  tyre.position.copy(centre);
+  wheel.add(tyre);
+  if (!kit.low) {
+    const ribs = [], count = 48;
+    for (let k = 0; k < count; k++) {
+      const angle = (k / count) * Math.PI * 2, rib = new THREE.BoxGeometry(wide, 0.0035, 0.0042);
+      rib.rotateX(angle);
+      rib.translate(0, Math.cos(angle) * (radius + 0.0004), Math.sin(angle) * (radius + 0.0004));
+      ribs.push(rib);
+    }
+    const knurl = new THREE.Mesh(mergeGeometries(ribs)!, rubber);
+    knurl.position.copy(centre);
+    wheel.add(knurl);
+  }
+  // A mark on the rim: `angle` from straight up (0) toward the pilot (+z, a quarter turn), `w` across and `length` round the rim.
   const around = (angle: number, w: number, length: number, material: THREE.Material) => {
-    const block = new THREE.Mesh(new THREE.BoxGeometry(w, 0.0032, length), material);
-    block.position.set(centre.x, centre.y + (radius + 0.0006) * Math.cos(angle), centre.z + (radius + 0.0006) * Math.sin(angle));
+    const block = new THREE.Mesh(new THREE.BoxGeometry(w, 0.0036, length), material);
+    block.position.set(centre.x, centre.y + (radius + 0.0012) * Math.cos(angle), centre.z + (radius + 0.0012) * Math.sin(angle));
     block.rotation.x = angle;
     wheel.add(block);
   };
-  around(0, 0.0125, 0.022, stripe);
-  for (const dx of [-0.0058, 0.0058]) {
-    const flank = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.02, 0.0042), stripe);
-    flank.position.set(centre.x + dx, centre.y + radius - 0.009, centre.z);
+  const neutral = 1.25;
+  around(neutral, wide - 0.003, 0.02, stripe);
+  for (const dx of [-wide / 2 + 0.001, wide / 2 - 0.001]) {
+    const flank = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.0036, 0.02), stripe);
+    flank.position.set(centre.x + dx, centre.y + (radius + 0.0012) * Math.cos(neutral), centre.z + (radius + 0.0012) * Math.sin(neutral));
+    flank.rotation.x = neutral;
     wheel.add(flank);
   }
-  for (let k = 1; k < 6; k++) around((k * Math.PI) / 3, 0.0125, 0.008, pointer);
-  // The pointer: a small white tab fixed above the rim, on the pedestal's top, pointing down at the stripe.
-  const fixed = new THREE.Group();
-  const tab = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.009, 0.016), pointer);
-  tab.position.set(centre.x, centre.y + radius + 0.0105, centre.z);
-  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0042, 0.006, 3).rotateZ(Math.PI), pointer);
-  tip.position.set(centre.x, centre.y + radius + 0.0035, centre.z);
-  fixed.add(tab, tip);
-  fixed.traverse(o => { (o as THREE.Mesh).castShadow = false; });
-  fixed.userData.noShadow = true;
-  return fixed;
+  for (let k = 1; k < 6; k++) around(neutral + (k * Math.PI) / 3, wide - 0.006, 0.008, pointer);
+  wheel.userData.neutral = neutral;
+  return wheel;
+}
+
+/**
+ * The model's own trim indicator is a 8 mm by 4 mm tab on a short scale beside the wheel (x -0.067), turning about the wheel's centre with the
+ * trim, and dark: all but invisible. This puts a larger white tab with an orange tip over it, as a child of the tab's node (`anim12`), so that
+ * it moves with it.
+ */
+export function trimPointer(kit: CabinKit, tab: THREE.Object3D) {
+  const white = new THREE.MeshStandardMaterial({ color: '#f1ecdf', roughness: 0.5, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  const orange = new THREE.MeshStandardMaterial({ color: '#e2661c', roughness: 0.5, metalness: 0, envMap: kit.probe, envMapIntensity: 0.3 });
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.016, 0.0065, 0.0032, 1, 0.0008), white);
+  body.position.set(-0.0668, -0.437, -0.3338);
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.0048, 0.0065, 0.0034), orange);
+  tip.position.set(-0.0668 + 0.0056, -0.437, -0.3338);
+  tab.add(body, tip);
+  return tab;
+}
+
+let blobPicture: THREE.Texture | undefined;
+/** A soft round shadow, black with an alpha that falls smoothly from the middle to nothing at the rim (computed, so it needs no canvas). */
+function blob() {
+  if (blobPicture) return blobPicture;
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const r = Math.hypot((x + 0.5) / n * 2 - 1, (y + 0.5) / n * 2 - 1);
+    // A Gaussian fall-off, taken to exactly nothing at the rim so that no ring shows.
+    const a = Math.max(0, Math.exp(-r * r * 3.2) - Math.exp(-3.2)) / (1 - Math.exp(-3.2));
+    data[(y * n + x) * 4 + 3] = Math.round((r >= 1 ? 0 : a) * 255);
+  }
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  blobPicture = t;
+  return t;
+}
+
+/** Where the contact shadows lie: the middle and size on the floor (metres) and how dark at the middle. */
+export const FLOOR_SHADES: { x: number; z: number; w: number; d: number; dark: number; /** Left out on Low. */ minor?: boolean }[] = [
+  // Under each front seat: the cushion shuts out the light on every side.
+  { x: -0.235, z: 0.3, w: 0.62, d: 0.92, dark: 0.55 },
+  { x: 0.22, z: 0.3, w: 0.62, d: 0.92, dark: 0.55 },
+  // The foot of the pedestal and the fuel selector's well.
+  { x: 0.01, z: -0.27, w: 0.4, d: 0.52, dark: 0.5 },
+  // Between the seats, under the console's aft end.
+  { x: -0.01, z: 0.05, w: 0.22, d: 0.5, dark: 0.35, minor: true },
+  // The footwells under the panel, and along the sills.
+  { x: 0, z: -0.52, w: 1.0, d: 0.3, dark: 0.42 },
+  { x: -0.5, z: 0.2, w: 0.2, d: 1.5, dark: 0.3, minor: true },
+  { x: 0.5, z: 0.2, w: 0.2, d: 1.5, dark: 0.3, minor: true },
+];
+
+/**
+ * Soft contact shadows on the carpet, which the model leaves evenly lit where a real cabin is dark under the seats and at the
+ * foot of the pedestal: a few flat black blobs, each laid along the floor's slope (found by two rays). No lights, one texture.
+ * They are made for the eye inside the cabin (not drawn from outside).
+ */
+export function floorShade(kit: CabinKit) {
+  const g = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ map: blob(), color: '#000000', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false });
+  // The carpet's height at a place: found by a ray down from just above it, else the plane that best fits the model's floor.
+  const floorAt = (x: number, z: number) => kit.cast(v3(x, -0.6, z), v3(0, -1, 0))?.point.y ?? -0.68 - 0.0153 * z + 0.002 * x;
+  for (const shade of FLOOR_SHADES) {
+    if (kit.low && shade.minor) continue;
+    const front = floorAt(shade.x, shade.z - shade.d / 2), back = floorAt(shade.x, shade.z + shade.d / 2), mid = floorAt(shade.x, shade.z);
+    const slope = Math.atan2(back - front, shade.d);
+    const m = material.clone();
+    m.opacity = shade.dark;
+    const blobMesh = new THREE.Mesh(new THREE.PlaneGeometry(shade.w, shade.d).rotateX(-Math.PI / 2), m);
+    blobMesh.rotation.x = -slope;
+    blobMesh.position.set(shade.x, Math.max(front, back, mid) + 0.006, shade.z);
+    blobMesh.renderOrder = 1;
+    g.add(blobMesh);
+  }
+  g.userData.noShadow = true;
+  return g;
 }

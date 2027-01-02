@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitSize, TEXTURE_CAP, textureBytes } from '../src/textureBudget';
+import { capFor, fitSize, INTERIOR_CAP, TEXTURE_CAP, textureBytes } from '../src/textureBudget';
 import { TIERS } from '../src/quality';
 
 describe('the picture size budget', () => {
@@ -26,5 +26,14 @@ describe('the picture size budget', () => {
     expect(textureBytes(4096, 4096) / 2 ** 20).toBeCloseTo(85.3, 1);
     expect(textureBytes(2048, 2048) * 4).toBeCloseTo(textureBytes(4096, 4096), -1);
     expect(textureBytes(1024, 1024, false)).toBe(4 * 1024 * 1024);
+  });
+  it('caps cabin and flight deck pictures at 2048 on every tier, and leaves paint alone', () => {
+    expect(INTERIOR_CAP).toBe(2048);
+    expect(capFor('models/tex/c172p-Models-interior.webp', TEXTURE_CAP.normal)).toBe(2048);
+    expect(capFor('models/tex/max-Models-Cockpit-ECAM.webp', 4096)).toBe(2048);
+    expect(capFor('models/tex/cabin-carpet.webp', 4096)).toBe(2048);
+    expect(capFor('models/tex/c172p-Models-panel.webp', 1024)).toBe(1024);
+    expect(capFor('models/tex/max-Models-Liveries-9-ASA.webp', 4096)).toBe(4096);
+    expect(capFor('models/tex/c172p-Models-Liveries-N6575E-fuselage.webp', 4096)).toBe(4096);
   });
 });

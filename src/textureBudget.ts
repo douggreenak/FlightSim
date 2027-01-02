@@ -19,3 +19,13 @@ export function fitSize(width: number, height: number, cap: number): [number, nu
 
 /** Graphics memory a picture takes as plain 8-bit colour, with the full chain of mipmaps (a third more) unless `mips` is false. */
 export const textureBytes = (width: number, height: number, mips = true) => Math.round(width * height * 4 * (mips ? 4 / 3 : 1));
+
+/** Pictures of a flight deck or cabin are seen from a metre or two away and never need more than this, whatever the tier. */
+export const INTERIOR_CAP = 2048;
+const INTERIOR = /(^|[/-])(Cockpit|Interior|interior|cabin|panel|Panel|yoke|pedal)/;
+
+/** The longest side to draw the picture in file `url` at: the tier's cap, and for a cabin or flight deck picture no more than `INTERIOR_CAP`. */
+export function capFor(url: string, cap: number): number {
+  const name = url.slice(url.lastIndexOf('/') + 1);
+  return INTERIOR.test(name) ? Math.min(cap, INTERIOR_CAP) : cap;
+}
