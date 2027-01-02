@@ -308,8 +308,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The distant pictures come from another satellite and show forest much darker than the near ones.
       ground.rgb = mix(ground.rgb, toUsgs(ground.rgb), coarse);
       light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
-      // Pale, unsaturated, hundreds of metres across and low down in the distant pictures is the satellite's cloud
-      // and haze that the mosaic could not remove; ground there is dark. Put the ground back, keeping the picture's texture.
+      // Pale, unsaturated, hundreds of metres across and low down in the distant (Sentinel) pictures is the satellite's cloud and haze
+      // that the mosaic could not remove; ground there is dark. Put the ground back, keeping the picture's texture.
       if (coarse > 0.5) {
         vec3 wide = toUsgs(BLUR3);
         float wideLight = dot(wide, vec3(0.299, 0.587, 0.114)), mx = max(wide.r, max(wide.g, wide.b));
@@ -540,6 +540,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       gTundra = max(gTundra, treeless);
       gWhite *= 1.0 - treeless; gBlack *= 1.0 - treeless; gBirch *= 1.0 - treeless; gPoplar *= 1.0 - treeless; gMixed *= 1.0 - treeless;
       vh *= 1.0 - treeless * 0.7;
+      // Nothing grows above about 2300 m in the Alaska Range, whatever the land cover's cells say (its forest, shrub and tundra cells on snowfields and
+      // ice are errors that came out as grey-brown patches with hard outlines in the snow, #341, #318).
+      {
+        float noPlants = 1.0 - smoothstep(2000.0, 2600.0, vAt.y);
+        gWhite *= noPlants; gBlack *= noPlants; gBirch *= noPlants; gPoplar *= noPlants; gMixed *= noPlants; gShrub *= noPlants; gTundra *= noPlants; gFen *= noPlants;
+      }
       vec3 vmap = maskHere;
       // Roads and town lots keep the picture's reading; so does ground the data has nothing on.
       float vSure = step(0.5, vraw.b) * (1.0 - max(smoothstep(0.25, 0.6, vmap.b), smoothstep(0.25, 0.6, vmap.g)));
@@ -875,6 +881,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float gully = 0.0;
       vec3 faceLit = face;
       float rocky = smoothstep(1000.0, 2000.0, vAt.y) * (0.12 + 0.88 * smoothstep(0.95, 0.72, face.y));
+      // How much of this high ground is under snow (the seasonal line, winter everywhere): its broad faces keep their snow on steeper slopes and the added ridges lean on them less,
+      // or the ridge noise cuts round grey blotches out of the snow where it happens to steepen the face (#341, #318).
+      float snowed = max(snow, aboveLine) * smoothstep(1500.0, 2500.0, vAt.y);
       // The fall line turns round a mountain, and noise laid along a turning line shears into feathers. So the line
       // is held to one of eight directions, and the two nearest are blended.
       float turn = atan(face.z + 0.0001, face.x) * 1.2732395;
@@ -890,7 +899,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         if (between > 0.01) ridgeSet(d1, meshM, pix, between, slope, slopeBig, gully);
 #endif
         faceLit = normalize(face + vec3(-slope.x, 0.0, -slope.y) * rocky);
-        face = normalize(face + vec3(-slopeBig.x, 0.0, -slopeBig.y) * rocky);
+        face = normalize(face + vec3(-slopeBig.x, 0.0, -slopeBig.y) * rocky * (1.0 - 0.45 * snowed));
         // Gullies come in swarms with smooth face between, not as an even comb.
         gully *= rocky * (0.5 + 0.5 * smoothstep(0.25, 0.7, texture2D(detailMap, vAt.xz / 310.0 + 0.13).r));
       }
@@ -898,6 +907,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float flat0 = mix(face.y, abs(normalize(cross(dFdx(vAt), dFdy(vAt))).y), 0.6);
       // Forest keeps the picture on moderate slopes; bare ground goes over to rock sooner than it did.
       float cliff = smoothstep(0.9, 0.5, flat0) * (1.0 - 0.75 * vForest * vSure * smoothstep(0.6, 0.85, flat0));
+      // Snow-covered high ground keeps its snow: the grey stone that the faceted mesh and the ridge noise would lay over it is
+      // left to the faces steep enough for rock (rockFace, below), so that the snow has no grey blotches with hard outlines (#341, #318).
+      cliff *= 1.0 - 0.9 * max(snow, aboveLine) * smoothstep(700.0, 1300.0, vAt.y) * smoothstep(0.38, 0.58, face.y);
       if (cliff > 0.0) {
         vec3 average = BLUR3;
         float mean = dot(average, vec3(0.299, 0.587, 0.114));
@@ -1031,8 +1043,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       drifts = drifts * 0.55 + smoothstep(0.45, 0.95, flat0) * 0.3 + (grain(vAt.xz / 23.0 + 4.0) - 0.5) * 0.12 + 0.08;
       // Above the seasonal line the snow that is left lies in drifts, thicker the higher; below it nothing is left (below).
       float cover = max(snow, aboveLine);
+      // High up it is névé and firn, not drifts: above about 2000 m the drifts' holes (where the snow would have blown off in patches) close up quickly,
+      // or the big faces of Denali come out leopard-spotted with the picture's grey showing through (#341, #318).
+      cover = mix(cover, 1.0 - pow(1.0 - cover, 3.0), smoothstep(1800.0, 2300.0, vAt.y));
       float lying = mix(smoothstep(0.82 - cover, 1.18 - cover, drifts), 1.0, step(0.99, cover)) * step(0.001, cover);
-      rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
+      // Snow holds on slopes up to about 60 degrees and slides off the steeper ones; the edge of that is wandered by noise, not drawn along one contour.
+      float shedWander = (grain(vAt.xz / 95.0 + 5.0) - 0.5) * 0.14 + (grain(vAt.zx / 27.0) - 0.5) * 0.06;
+      float steepSnow = 1.0 - smoothstep(0.46 - 0.1 * snowed + shedWander, 0.74 - 0.1 * snowed + shedWander, face.y);
+      rich = mix(rich, white, lying * 0.95 * (1.0 - mix(0.7, 0.4, snowed) * steepSnow));
       // Crust in the snow, close to. (The detail picture's alpha holds parallel sand ripples, which on snow were a corrugated stripe pattern (#snow-forest-winter): the soft blotch channel is used instead.)
       rich *= 1.0 + (lcd.b - 0.5) * lying * landFade * (1.0 - steep) * 0.55 * (1.0 - 0.95 * vForest * vSure);
 #ifndef LITE
@@ -1054,7 +1072,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, white, 0.85 * smoothstep(2600.0, 3500.0, vAt.y) * smoothstep(0.14, 0.32, light));
       // Glaciers further down come out brown or teal; anything that bright up there is ice, unless the land cover says it is
       // shrub, tundra, fen or forest (the plateaus of the Alaska Range are tan in summer, and are not ice).
-      float iceLikely = mix(1.0, min(gIce + gBarren * 0.6, 1.0), vSure);
+      float iceLikely = mix(1.0, min(gIce + gBarren * 0.6, 1.0), vSure * (1.0 - smoothstep(1900.0, 2500.0, vAt.y)));
       rich = mix(rich, white * 0.9, 0.75 * smoothstep(1500.0, 2200.0, hy) * smoothstep(0.2, 0.4, light) * iceLikely);
       // The stains on the snow, brown from moraine and teal from meltwater, are the satellite's, stretched over
       // steep faces. Where the ground around is bright and high, they are snow and ice; rock is dark and steep.
@@ -1066,6 +1084,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The land cover says where there is ice: the brown of moraine and the teal of meltwater in the picture are laid over it,
       // and ice is a dirty white that is blue in the cracks.
       float iceHere = gIce * vSure * (1.0 - snow);
+      // Glacier surface that the land cover does not call ice (its edge is a polygon of 100 m cells) and that snow does not cover: the picture's
+      // moraine brown and shadow grey would show through as a flat patch with a hard outline. It is drawn as dirty ice instead, from the
+      // picture's soft blur, with a noise-broken weight, brighter toward the side that the sun reaches.
+      {
+        float showing = glacial * (1.0 - iceHere) * (1.0 - snow) * (1.0 - lying) * (1.0 - belowLine * 0.5) * smoothstep(1100.0, 1500.0, vAt.y);
+        if (showing > 0.0) {
+          float dirtyLum = mix(dot(rich, vec3(0.299, 0.587, 0.114)), halo, 0.65);
+          float sunwardI = dot(normalize(face.xz + vec2(0.0001)), normalize(sunDir.xz + vec2(0.0001))) * smoothstep(0.0, 0.3, sunDir.y);
+          vec3 dirty = vec3(dirtyLum * 1.2 + 0.16 + 0.05 * sunwardI) * vec3(0.95, 0.985, 1.05);
+          float broken = 0.5 + 0.5 * smoothstep(0.3, 0.7, grain(vAt.xz / 180.0 + 3.0) * 0.6 + grain(vAt.zx / 47.0) * 0.4);
+          rich = mix(rich, min(dirty, vec3(0.8, 0.82, 0.86)), showing * 0.8 * broken);
+        }
+      }
       {
         float iceLight = dot(rich, vec3(0.299, 0.587, 0.114));
         vec3 icy = vec3(iceLight * 1.1 + 0.07) * vec3(0.94, 0.985, 1.06);
@@ -1073,11 +1104,20 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // Below the seasonal snow line the mountains are bare: dark rock and moraine where the picture shows pale snow, stains of
       // meltwater on the flats, and the green of the valley bottoms and the forefields of the glaciers. Glacier ice stays.
-      if (belowLine > 0.0) {
+      // Above the line the snow that is left lies in drifts (lying); where it does not, in the band up to about 800 m over the line, the ground
+      // is bare as well, and is drawn with the same moraine and rock, so that the picture's pale snow-stained ground is not left showing
+      // through as flat grey patches with hard outlines (#341).
+      float exposed = (1.0 - snow) * step(200.0, snowLine) * aboveLine * (1.0 - lying) * smoothstep(450.0, 800.0, vAt.y);
+      float bareAmt = max(belowLine, exposed);
+      if (bareAmt > 0.0) {
         float lum = dot(rich, vec3(0.299, 0.587, 0.114));
-        float paleSnow = smoothstep(0.3, 0.5, lum) * (1.0 - smoothstep(0.16, 0.34, (max(rich.r, max(rich.g, rich.b)) - min(rich.r, min(rich.g, rich.b))) / max(lum, 0.001)));
+        // What counts as pale snow is judged partly on the picture's soft blur and with a wandering threshold, so that the edge of the bare
+        // patch is feathered and broken by noise and does not follow the picture's texels.
+        float lumWide = dot(BLUR3, vec3(0.299, 0.587, 0.114));
+        float lumJudged = mix(lum, lumWide, 0.55), edgeWander = (grain(vAt.xz / 55.0 + 2.0) - 0.5) * 0.14 + (grain(vAt.zx / 17.0) - 0.5) * 0.06;
+        float paleSnow = smoothstep(0.26 + edgeWander, 0.52 + edgeWander, lumJudged) * (1.0 - smoothstep(0.16, 0.34, (max(rich.r, max(rich.g, rich.b)) - min(rich.r, min(rich.g, rich.b))) / max(lum, 0.001)));
         float ice = gIce * vSure * (1.0 - 0.5 * (1.0 - smoothstep(-700.0, -200.0, vAt.y - snowLine)));
-        float melt = belowLine * paleSnow * (1.0 - ice * 0.9);
+        float melt = bareAmt * paleSnow * (1.0 - ice * 0.9);
         // Rock and moraine: grey-brown boulders and scree, darker on the faces, blocks by the same side-on noise as the cliffs.
 #ifdef LITE
         float blocksB = 0.5, dirt = 0.5;
@@ -1087,6 +1127,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
         vec3 moraine = mix(vec3(0.27, 0.245, 0.215), vec3(0.2, 0.2, 0.205), smoothstep(0.35, 0.7, dirt)) * (0.75 + 0.5 * blocksB);
         moraine *= mix(1.0, 0.7, steep);
+        // Tinted by aspect: the face the sun reaches is warmer and browner, the shaded one cooler and bluer.
+        float sunwardB = dot(normalize(face.xz + vec2(0.0001)), normalize(sunDir.xz + vec2(0.0001))) * smoothstep(0.0, 0.3, sunDir.y);
+        moraine *= mix(vec3(0.9, 0.96, 1.08), vec3(1.12, 1.04, 0.9), 0.5 + 0.5 * sunwardB);
         rich = mix(rich, moraine + vec3(0.02) * lum, clamp(melt * 0.9, 0.0, 0.92) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain(vAt.xz / 120.0 + 6.0) * 0.6 + grain(vAt.zx / 33.0) * 0.4)));
         // Meltwater: dark green-grey stains and small ponds on the level ground just below the line.
         float levelB = smoothstep(0.86, 0.97, face.y);
@@ -1161,8 +1204,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           float sunward = dot(aspect, toSun) * smoothstep(0.0, 0.3, sunDir.y);
           float wander = textureLod(detailMap, vAt.xz / 520.0 + 0.21, 2.0).r * 0.65 + textureLod(detailMap, vAt.zx / 150.0 + 0.6, 2.5).r * 0.35;
           // cos 60 degrees is 0.5: rock starts near it, sooner on the sunny side and later on the shaded one.
-          float limit = 0.5 + 0.06 * sunward - (wander - 0.5) * 0.28;
-          rockFace = smoothstep(limit + 0.1, limit - 0.08, mix(face.y, faceLit.y, 0.4)) * highRock;
+          float limit = 0.5 - 0.1 * snowed + 0.06 * sunward - (wander - 0.5) * 0.28;
+          // Read mostly off the smoothed slope: the lit normal carries the ribs and bumps, which are light and shade and must not also
+          // choose where the rock is (on a snow dome they cut grey blotches with hard outlines, #341). The edge is wide and noise-broken.
+          float rockY = mix(face.y, faceLit.y, 0.12);
+          rockFace = smoothstep(limit + 0.14 + (wander - 0.5) * 0.1, limit - 0.1, rockY) * highRock;
           // Side-on noise, as on the cliffs: layered, broken ledges and blocks, not a woven or diagonal pattern.
           vec3 sd = pow(abs(face), vec3(4.0));
           sd /= sd.x + sd.y + sd.z + 0.0001;
@@ -1384,7 +1430,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Far snow country (the Alaska Range from the Fairbanks side): above the snowline the coarse picture is grey-brown rock and shade, but from afar the range
       // reads as a bright snow mass. The colour is pulled to a lit snow white above the line (about 1900 m in summer, 500 m under winter snow), and the steepest
       // faces keep some rock so that the peaks keep their shape; the light and shade just below still model it.
-      float snowLineM = mix(1900.0, 500.0, snow);
+      // The line is the season's (snowlineAt): June's is lower than August's, and in April the lower slopes are still white from afar.
+      float snowLineM = mix(clamp(snowLine + 200.0, 600.0, 1900.0), 500.0, snow);
       float farSnow = smoothstep(35000.0, 110000.0, far) * smoothstep(snowLineM, snowLineM + 800.0, vAt.y) * (1.0 - 0.5 * steep);
       float farLuma = dot(rich, vec3(0.299, 0.587, 0.114));
       rich = mix(rich, vec3(0.82, 0.87, 0.95) * (0.85 + 0.45 * farLuma), farSnow * 0.8);
@@ -1399,9 +1446,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Snow and ice must keep their shape: flat snow sits well below white, the lit side no higher than white, and the
       // side turned from the sun goes blue-grey instead of clipping or dropping to the grey of rock.
       float richL = dot(rich, vec3(0.299, 0.587, 0.114));
-      float snowy = max(lying * (1.0 - 0.7 * steep), smoothstep(1300.0, 2200.0, hy) * smoothstep(0.4, 0.6, richL) * (1.0 - 0.8 * steep)) * smoothstep(600.0, 1400.0, vAt.y) * (1.0 - rockFace);
+      float snowy = max(lying * (1.0 - mix(0.7, 0.4, snowed) * steepSnow), smoothstep(1300.0, 2200.0, hy) * smoothstep(0.4, 0.6, richL) * (1.0 - mix(0.8, 0.5, snowed) * steepSnow)) * smoothstep(600.0, 1400.0, vAt.y) * (1.0 - rockFace);
       // Flat snow sits below white; the lit side rises to it, and the shaded side falls away to blue-grey.
-      float snowShade = clamp(0.82 + (mix(facing, facingBroad, 0.35) - level) * relief * 0.7 * (1.0 - dull), 0.34, 0.97);
+      float snowShade = clamp(0.82 + (mix(facing, facingBroad, 0.5) - level) * relief * 0.7 * (1.0 - dull), 0.34, 0.97);
       shade = mix(shade, snowShade, snowy);
       // A far range seen against the sun shows its shaded faces: snow there is still bright (sky light, and the haze's own glow), so the shade is not let fall far.
       shade = mix(shade, max(shade, 0.84), farSnow);
