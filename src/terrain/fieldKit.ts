@@ -80,9 +80,9 @@ export function planKit(id: string, runway: KitRunway): Kit {
   const colours = ['#8a3b2e', '#5f6f63', '#b8b4a4', '#4d5f74', '#7c6a4b'];
   for (let k = 0; k < count; k++) {
     const big = k === 0;
-    const width = big ? 7 + 2 * unit(seed, 4) : 4 + unit(seed, 5), depth = big ? 5 + unit(seed, 6) : 3.2;
+    const width = big ? 9 + 3 * unit(seed, 4) : 5 + unit(seed, 5), depth = big ? 6 + unit(seed, 6) : 4;
     huts.push({
-      u: mid + (k === 0 ? -9 : 11) + (unit(seed, 7 + k) - 0.5) * 4, v: far + (k === 0 ? 0 : 3 * side), width, depth, height: big ? 3 : 2.5,
+      u: mid + (k === 0 ? -9 : 11) + (unit(seed, 7 + k) - 0.5) * 4, v: far + (k === 0 ? 0 : 3 * side), width, depth, height: big ? 3.3 : 2.7,
       lit: k === 0 || unit(seed, 9) < 0.5, colour: colours[Math.floor(unit(seed, 10 + k) * colours.length)],
     });
   }

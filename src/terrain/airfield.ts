@@ -155,7 +155,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       shader.uniforms.rampNight = rampNight;
       shader.vertexShader = 'attribute float lampk;\nvarying float vLampk;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLampk = lampk;');
       shader.fragmentShader = 'varying float vLampk;\nuniform float rampNight;\n' + shader.fragmentShader.replace('#include <color_fragment>',
-        '#include <color_fragment>\n diffuseColor.rgb *= 1.0 + vLampk * rampNight * 2.3 * vec3(1.0, 0.8, 0.55);');
+        '#include <color_fragment>\n diffuseColor.rgb *= 1.0 + vLampk * rampNight * 3.2 * vec3(1.0, 0.82, 0.52);');
     };
     materials.apron.customProgramCacheKey = () => `${key}-lampk`;
   }
@@ -963,7 +963,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       if (material.map === tarmac) material.color.multiply(frosted(snow));
     });
     // The ramps are floodlit after dark, each mast lighting the asphalt round it (`lampk`), and the pavement beyond.
-    rampNight.value = Math.max(0, 1 - brightness * 2) * (1 - snow * 0.4);
+    rampNight.value = Math.max(0, 1 - brightness * 2);
     // The lamps come up with the dusk and are out in the day: a bright sky behind an additive halo shows it as a pale yellow blob,
     // and a lamp at full strength in a winter noon or under dark cloud (brightness a little under 0.6) looked like a floodlight left on.
     const glow = lampGlow(brightness);

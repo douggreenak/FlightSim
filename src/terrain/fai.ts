@@ -78,7 +78,7 @@ export function largelyWithin(buildings: FaiBuilding[], b: ArrayLike<number>, sh
 
 const SHOW_NM = 6;
 /** The tone of a gate pad's concrete: close to the asphalt of the apron round it (it was 1.45, a pale hexagon from the air). */
-const PAD_TONE = 0.78;
+const PAD_TONE = 0.95;
 /** How wide the fade round a pad is, metres. */
 export const SKIRT_M = 4.5;
 /** Alpha of the fade: 1 at the pad's edge (`t` 0) to 0 at its outer side (`t` 1), the line between them broken by noise of the ground's position. */
