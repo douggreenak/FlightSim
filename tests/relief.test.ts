@@ -13,7 +13,7 @@ describe('relief', () => {
     expect(relief(at, 4000)).toBe(relief(at, 4000));
     for (let i = 0; i < 200; i++) {
       const d = relief({ lat: 63 + i * 0.0013, lon: -151 + i * 0.0021 }, 3000);
-      expect(Math.abs(d)).toBeLessThanOrEqual(42);
+      expect(Math.abs(d)).toBeLessThanOrEqual(81);
     }
   });
   it('varies from place to place, and by more where the ground is higher', () => {
@@ -67,6 +67,21 @@ describe('relief', () => {
       expect(spread(run(flat))).toBeLessThan(spread(run(steep)));
     });
 
+    it('steps the ice on a moderate slope (icefalls) and leaves a flat glacier floor level', () => {
+      type P = { lat: number; lon: number };
+      const moderate = (q: P) => 3400 + (q.lat - 63) * 111320 * 0.4;
+      const eroded = (f: (q: P) => number) => Array.from({ length: 300 }, (_, i) => {
+        const q = { lat: 63 + i * 0.0002, lon: -151 };
+        return relief(q, f(q), 17, f);
+      });
+      const spread = (a: number[]) => Math.max(...a) - Math.min(...a);
+      expect(spread(eroded(moderate))).toBeGreaterThan(8);
+      expect(spread(eroded(() => 3400))).toBeLessThan(spread(eroded(moderate)));
+      // Gone on a coarse mesh, which could not hold it.
+      const q = { lat: 63.0031, lon: -151 };
+      expect(relief(q, moderate(q), 3000, moderate)).toBe(relief(q, moderate(q), 3000));
+    });
+
     describe('whatever the mesh spacing', () => {
       type P = { lat: number; lon: number };
       /** A face rising 1 m for each metre north, with a slow swell so that it is not a plane. */
@@ -76,7 +91,7 @@ describe('relief', () => {
       it('is bounded on tiles from 17 m to 3 km a step', () => {
         for (const spacing of [17, 40, 60, 400, 3000]) {
           const r = sweep(spacing);
-          expect(Math.max(...r.map(Math.abs)), `spacing ${spacing}`).toBeLessThanOrEqual(60);
+          expect(Math.max(...r.map(Math.abs)), `spacing ${spacing}`).toBeLessThanOrEqual(75);
         }
         // Coarse tiles keep nothing but a little ridge noise: no sawtooth that grows with the grid.
         for (const spacing of [400, 3000]) expect(Math.max(...sweep(spacing).map(Math.abs))).toBeLessThanOrEqual(30);

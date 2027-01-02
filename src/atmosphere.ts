@@ -15,6 +15,8 @@ export function createAtmosphere() {
     /** 0 under clear sky to 1 when overcast or inside cloud: no sun, no shadows. */
     dull: { value: 0 },
     snow: { value: 0 },
+    /** Height in metres of the seasonal snow line on the high ranges (see terrain/snowline.ts); 0 in winter. */
+    snowLine: { value: 1700 },
     autumn: { value: 0 },
     /** How brightly the northern lights show: only in a properly dark sky. */
     aurora: { value: 0 },

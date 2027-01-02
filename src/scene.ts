@@ -15,6 +15,7 @@ import { cloudAmbient, nearestTown, type CloudAmbient } from './cloudLight';
 import { createAirfields, INFILL, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
 import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange } from './terrain/airport';
+import { snowlineAt } from './terrain/snowline';
 import { lampClock, lampRain, lampReach, lampScale } from './terrain/lamps';
 import { type Moon, earthShadowBand, murkBrightness, murkPockets, sheetShown, underCloud, visibilityInCloud, sunlight, skylight, cloudSunlight, skyMatrix, shadowSun, type Cloud } from './sky';
 import { createBuildings, type Building } from './terrain/buildings';
@@ -753,6 +754,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     kp = newKp;
     northLat = latitude;
     showAurora();
+    air.snowLine.value = snowlineAt(lastWhen, northLat);
   }
 
   /** Sky colour, ground brightness, visibility in statute miles, snow and where the sun is. */
@@ -764,6 +766,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const dusk = Math.max(0, Math.min(1, (0.35 - ground) / 0.27));
     air.starShow.value = dusk * dusk * (3 - 2 * dusk);
     lastWhen = when;
+    air.snowLine.value = snowlineAt(when, northLat);
     turnSky(when);
     lastSun = sunAt.elevation;
     if (sunAt.elevation < 2 || moon.elevation > -2) loadSky();

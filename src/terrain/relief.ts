@@ -8,7 +8,7 @@ import type { LatLon } from '../nav/geo';
  */
 const FROM_M = 1300, FULL_M = 2300;
 /** Wavelength and height in metres of each layer of ridges, coarse to fine. */
-const LAYERS: [number, number][] = [[620, 24], [260, 12], [115, 6]];
+const LAYERS: [number, number][] = [[1400, 20], [900, 14], [620, 20], [400, 10], [260, 11], [115, 6]];
 /** A layer needs this many mesh points a wavelength, or it would alias into spikes. */
 const POINTS = 4;
 
@@ -43,6 +43,8 @@ const LEDGE_MAX_M = 20;
 const FADE_FROM_M = 45, FADE_TO_M = 150;
 /** Rock faces steeper than this (rise over run) are cut into ledges. */
 const LEDGE_SLOPE = 0.75;
+/** Ice on a moderate slope breaks into benches and steps (icefalls, serac bands): one step in this many metres of height, rising at most ICEFALL_M. */
+const ICEFALL_BAND_M = 150, ICEFALL_M = 11;
 
 function smooth(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -63,7 +65,7 @@ export function relief(p: LatLon, heightM: number, spacingM = 0, around?: Height
   if (t <= 0) return 0;
   const reach = t * t * (3 - 2 * t);
   const x = p.lon * 111320 * Math.cos((p.lat * Math.PI) / 180), y = p.lat * 111320;
-  let steep = 1, sharpen = 0, ledges = 0;
+  let steep = 1, sharpen = 0, ledges = 0, icefall = 0;
   const erode = 1 - smooth(FADE_FROM_M, FADE_TO_M, spacingM);
   if (around) {
     const d = AROUND_M;
@@ -73,11 +75,19 @@ export function relief(p: LatLon, heightM: number, spacingM = 0, around?: Height
     const slope = Math.hypot(e - w, n - s) / (2 * d);
     steep = smooth(0.12, 0.6, slope);
     // Crests rise and gullies sink; the more where the face is steep, and never by more than a few tens of metres.
-    if (erode > 0) sharpen = Math.max(-30, Math.min(30, (heightM - (e + w + n + s) / 4) * (0.15 + 0.3 * steep))) * erode;
+    if (erode > 0) sharpen = Math.max(-34, Math.min(34, (heightM - (e + w + n + s) / 4) * (0.18 + 0.34 * steep))) * erode;
     // Strata: the face breaks into benches, the steeper the more.
     if (erode > 0) {
       const u = (heightM + 17 * Math.sin(x / 410 + y / 530)) / BAND_M, f = u - Math.floor(u);
       ledges = Math.max(-LEDGE_MAX_M, Math.min(LEDGE_MAX_M, (smooth(0.6, 0.95, f) - f) * BAND_M * 0.5 * smooth(LEDGE_SLOPE, LEDGE_SLOPE + 0.45, slope))) * erode;
+      // Icefalls: on the moderate slopes between the flat glacier floors and the rock faces (and above the tongues, below the
+      // summit snow) the ground steps down in benches and serac bands, each at its own height, wandered by a slow swell.
+      const ice = smooth(0.2, 0.34, slope) * (1 - smooth(0.55, 0.85, slope)) * smooth(1900, 2700, heightM) * (1 - smooth(5000, 5800, heightM));
+      if (ice > 0) {
+        const u = (heightM + 58 * Math.sin(x / 290 + y / 340) + 26 * Math.sin(x / 113 - y / 97) + 22 * Math.sin(x / 57 + y / 71)) / ICEFALL_BAND_M, f = u - Math.floor(u);
+        icefall = (smooth(0.55, 0.95, f) - f) * ICEFALL_BAND_M * 0.1 * ice * erode;
+        icefall = Math.max(-ICEFALL_M, Math.min(ICEFALL_M, icefall));
+      }
     }
   }
   let sum = 0;
@@ -87,5 +97,5 @@ export function relief(p: LatLon, heightM: number, spacingM = 0, around?: Height
     const ridge = 1 - Math.abs(2 * value(x / wave + i * 31.7, y / wave - i * 17.3) - 1);
     sum += (ridge - 0.5) * 2 * tall * (around ? 0.2 + 0.8 * steep : 1);
   });
-  return (sum + sharpen + ledges) * reach;
+  return (sum + sharpen + ledges + icefall) * reach;
 }
