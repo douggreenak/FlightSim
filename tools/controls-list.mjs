@@ -616,7 +616,9 @@ GROUPS['challenges'] = async t => {
   const names = JSON.parse(await run("JSON.stringify([...document.querySelector('#challenge').options].map(o => o.text))"));
   for (let i = 1; i < names.length; i++) {
     await enter('#challenge', i - 1);
-    await sleep(2500);
+    // A restart takes as long as the runner takes: wait until the box shows this challenge, not a fixed time (a slow runner still showed the last one).
+    for (let waited = 0; waited < 30000 && (await text('#challengeBox b')) !== names[i]; waited += 500) await sleep(500);
+    await sleep(1000);
     const shown = await run("!document.getElementById('challengeBox').hidden");
     check(`"${names[i]}" starts`, shown && !(await state()).wreck && (await text('#challengeBox b')) === names[i], await text('#challengeBox b'));
     // Only the airway challenge may use the map; the others keep it shut until they are done.
