@@ -24,8 +24,13 @@ export const textureBytes = (width: number, height: number, mips = true) => Math
 export const INTERIOR_CAP = 2048;
 const INTERIOR = /(^|[/-])(Cockpit|Interior|interior|cabin|panel|Panel|yoke|pedal)/;
 
+/** The Cessna cabin's baked glow pictures (how the lining and panel light up at night): soft light, nothing sharp in them, and three of them at 1024 take 16 MB. */
+export const GLOW_CAP = 512;
+const GLOW = /^c172p-Models-[\w-]*glow\.webp$/;
+
 /** The longest side to draw the picture in file `url` at: the tier's cap, and for a cabin or flight deck picture no more than `INTERIOR_CAP`. */
 export function capFor(url: string, cap: number): number {
   const name = url.slice(url.lastIndexOf('/') + 1);
+  if (GLOW.test(name)) return Math.min(cap, GLOW_CAP);
   return INTERIOR.test(name) ? Math.min(cap, INTERIOR_CAP) : cap;
 }

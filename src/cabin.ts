@@ -12,6 +12,8 @@ export interface Look {
   level?: boolean;
   /** What the surface is made of (seat cloth, carpet, vinyl): `splitByKind` gives each its own mesh, and so its own material. */
   kind?: string;
+  /** The triangle is given its own face's normal, turned to face this point (the inside of a cabin): a wall whose vertex normals are those of the corners it touches shades as dark ovals and streaks. */
+  faceIn?: [number, number, number];
 }
 
 /** The shade a flattened surface gets, about the average of what the models bake. */
@@ -80,7 +82,7 @@ export function pieces(geometry: THREE.BufferGeometry, grid = 400): { of: Int32A
  * gets `kind` (an index into `userData.kinds`) and `across` (where a corner lies over its piece's
  * width, -1 to 1: seats show their pleats and bolsters by it).
  */
-export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number | Record<string, number> = 0.2): THREE.BufferGeometry {
+export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number | Record<string, number> = 0.2, options: { balance?: boolean } = {}): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   const { of, list } = pieces(source);
   const at = geometry.getAttribute('position');
@@ -88,6 +90,12 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
   const colour = new Float32Array(at.count * 3).fill(1);
   const old = geometry.getAttribute('color');
   if (old) for (let i = 0; i < at.count; i++) for (let k = 0; k < 3; k++) colour[i * 3 + k] = old.getComponent(i, k);
+  // Some models bake their shade with one or two colour channels at zero (a corner of (0.6, 0.6, 0) and the next of (0, 0.6, 0.6)): read as a shade
+  // that is a tint, and the result blotches in yellow, cyan and black. The shade is the strongest channel.
+  if (options.balance) for (let i = 0; i < at.count; i++) {
+    const m = balancedShade(colour[i * 3], colour[i * 3 + 1], colour[i * 3 + 2]);
+    colour[i * 3] = colour[i * 3 + 1] = colour[i * 3 + 2] = m;
+  }
   const normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const uv = new Float32Array(at.count * 2);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -132,6 +140,10 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
         colour[i * 3 + j] = shade * [paint.r, paint.g, paint.b][j];
       }
       if (look.level && normal) normal.setXYZ(i, 0, 1, 0);
+      else if (look.faceIn && normal) {
+        const inward = a.clone().add(b).add(c).divideScalar(3).negate().add(new THREE.Vector3(...look.faceIn)), sign = Math.sign(plane.dot(inward)) || 1;
+        normal.setXYZ(i, plane.x * sign, plane.y * sign, plane.z * sign);
+      }
     }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colour, 3));
@@ -140,6 +152,11 @@ export function dress(source: THREE.BufferGeometry, rule: Rule, texels: number |
   geometry.setAttribute('across', new THREE.BufferAttribute(across, 1));
   geometry.userData.kinds = kinds;
   return geometry;
+}
+
+/** The shade a corner's baked colour stands for: its strongest channel (an even grey stays as it is). */
+export function balancedShade(r: number, g: number, b: number) {
+  return Math.max(r, g, b);
 }
 
 /** The triangles of a dressed geometry, one geometry for each kind of surface it holds (the plain kind is ''). */

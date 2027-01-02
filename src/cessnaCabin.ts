@@ -238,6 +238,62 @@ export function seatBelts(kit: CabinKit) {
   return g;
 }
 
+
+/** A rounded rectangle's outline in (depth, height), `height` tall and `depth` deep, its corners rounded to `radius`: the cross-section of a trim lip, with the outward normal of each point. */
+export function headerProfile(height: number, depth: number, radius: number, cornerSteps = 5) {
+  const points: { u: number; v: number; nu: number; nv: number }[] = [];
+  const hu = depth / 2, hv = height / 2, r = Math.min(radius, hu, hv);
+  // Counter-clockwise from the middle of the top edge; each corner a quarter circle about its own centre.
+  const corners = [[hu - r, hv - r, 0], [-hu + r, hv - r, 1], [-hu + r, -hv + r, 2], [hu - r, -hv + r, 3]] as const;
+  for (const [cu, cv, q] of corners) {
+    for (let i = 0; i <= cornerSteps; i++) {
+      const a = ((q + i / cornerSteps) * Math.PI) / 2;
+      const nu = Math.cos(a), nv = Math.sin(a);
+      points.push({ u: cu + r * nu, v: cv + r * nv, nu, nv });
+    }
+  }
+  return points;
+}
+
+/**
+ * Sweeps an outline (`headerProfile`: u toward the pilot, v up) along an arch running across the cabin from x -0.5 to 0.5, closed at the
+ * ends. `drop` moves the outline's middle down from the arch and `back` toward the pilot. Normals are the outline's own, so it shades
+ * as a moulded lip. Texture coordinates run in metres, 0.24 to a repeat, as on the other trim.
+ */
+export function sweepArch(arch: (x: number) => THREE.Vector3, profile: { u: number; v: number; nu: number; nv: number }[], steps: number, drop: number, back: number): THREE.BufferGeometry {
+  const position: number[] = [], normal: number[] = [], uv: number[] = [], index: number[] = [];
+  const n = profile.length;
+  let run = 0;
+  for (let i = 0; i <= steps; i++) {
+    const x = -0.5 + i / steps, at = arch(x);
+    for (let k = 0; k < n; k++) {
+      const p = profile[k];
+      position.push(at.x, at.y + drop + p.v, at.z + back + p.u);
+      normal.push(0, p.nv, p.nu);
+      uv.push(x / 0.24, (run + k) / 0.24 * 0.02);
+    }
+    if (i < steps) {
+      for (let k = 0; k < n; k++) {
+        const a = i * n + k, b = i * n + ((k + 1) % n), c = a + n, d = b + n;
+        index.push(a, c, b, b, c, d);
+      }
+    }
+  }
+  // Caps at the two ends, fanned from the first point.
+  for (const [i, flip] of [[0, false], [steps, true]] as const) {
+    for (let k = 1; k < n - 1; k++) {
+      const a = i * n, b = i * n + k, c = i * n + k + 1;
+      if (flip) index.push(a, c, b); else index.push(a, b, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+}
+
 /**
  * The windscreen's frame, which the cockpit model lacks: an A-pillar each side leaning back from the glareshield to the roof,
  * and a header across the top, in the cabin's vinyl. Placed to follow the glass of the exterior model (its front pane runs from
@@ -259,18 +315,18 @@ export function windscreenFrame(kit: CabinKit) {
     const rubber = beam(foot.clone().add(v3(-side * 0.0, 0, 0.002)), head.clone().add(v3(-side * 0.0, 0, 0.002)), 0.012, 0.014, seal, v3(-side, 0, 0.55));
     g.add(pillar, rubber);
   }
-  // The header: a shallow arch from pillar top to pillar top, built from short straight lengths.
+  // The header: a curved headliner trim from pillar top to pillar top, with thickness (a rounded lip, not a flat bar) and a lit lower edge.
   const arch = (x: number) => v3(x, 0.369 + 0.022 * (1 - (x / 0.5) ** 2), -0.19 + 0.012 * (x / 0.5) ** 2);
-  const steps = 12;
-  for (let i = 0; i < steps; i++) {
-    const a = arch(-0.5 + i / steps), b = arch(-0.5 + (i + 1) / steps);
-    const part = beam(a.clone().add(v3(0, -0.0, 0.02)), b.clone().add(v3(0, -0.0, 0.02)), 0.1, 0.034, trim, v3(0, -0.3, 1));
-    g.add(part);
-  }
-  const top = beam(arch(-0.5).add(v3(0, -0.052, 0.004)), arch(0.5).add(v3(0, -0.052, 0.004)), 0.005, 0.006, seal, v3(0, -0.3, 1));
-  g.add(top);
+  const lip = headerProfile(0.088, 0.034, 0.013);
+  const trimGeometry = sweepArch(arch, lip, 28, 0, 0.02);
+  g.add(new THREE.Mesh(trimGeometry, trim));
+  // The lower edge: a narrow strip along the bottom of the lip that catches the light from the windscreen by day and the lamp at night.
+  const edge = new THREE.MeshStandardMaterial({ color: '#d9cfb8', emissive: '#ffe6c0', emissiveIntensity: 0.5, roughness: 0.6, metalness: 0, envMap: kit.probe, envMapIntensity: 0.2 });
+  const strip = headerProfile(0.0075, 0.0055, 0.0025);
+  g.add(new THREE.Mesh(sweepArch(arch, strip, 28, -0.0455, 0.02), edge));
   g.userData.noShadow = true;
   g.userData.lit = trim;
+  g.userData.edge = edge;
   return g;
 }
 
@@ -367,7 +423,7 @@ export function cabinFittings(kit: CabinKit) {
  * that they slide with the rudder. `parts` holds the two pedal nodes (`anim31`, `anim32`); each carries two pedals.
  */
 export function pedalFittings(kit: CabinKit, pedals: THREE.Object3D[]) {
-  const rubber = new THREE.MeshStandardMaterial({ color: '#17171a', roughness: 0.9, metalness: 0, envMap: kit.probe, envMapIntensity: 0.15 });
+  const rubber = new THREE.MeshStandardMaterial({ color: '#17171a', roughness: 0.9, metalness: 0, envMapIntensity: 0 });
   const steel = new THREE.MeshStandardMaterial({ color: '#7d8087', roughness: 0.4, metalness: 0.9, envMap: kit.probe, envMapIntensity: 0.6 });
   // Each pedal plate: its middle in x, as read from the model.
   const centres: Record<string, number[]> = { anim31: [-0.328, 0.152], anim32: [-0.153, 0.327] };
@@ -511,7 +567,7 @@ function cushion(w: number, h: number, d: number, radius: number, texel = 0.09) 
 }
 
 /**
- * What the model's front seats lack: a padded headrest on two steel posts above each seat back, and two rolled bolsters up the
+ * What the model's front seats lack: a padded headrest on top of each seat back, and two rolled bolsters up the
  * edges of each back, in the seats' own tweed. They follow the lean of the back, found by casting rays at it, so that they sit on it
  * wherever the model puts it.
  */
@@ -522,7 +578,6 @@ export function seatDetails(kit: CabinKit) {
     cloth.normalMap = kit.dataTexture('cabin-tweed-normal.webp');
     cloth.normalScale.setScalar(1);
   }
-  const steel = new THREE.MeshStandardMaterial({ color: '#8b8e94', roughness: 0.35, metalness: 0.9, envMap: kit.probe, envMapIntensity: 0.6 });
   for (const cx of [-0.235, 0.22]) {
     // The front face of the seat back near its top, and the lean of the back from two heights.
     const high = kit.cast(v3(cx, 0.09, -0.05), v3(0, 0, 1)), low = kit.cast(v3(cx, -0.3, -0.05), v3(0, 0, 1));
@@ -532,17 +587,12 @@ export function seatDetails(kit: CabinKit) {
     // `at(s, t)`: s up the back from the cast point on its face, t out of the face toward the pilot, at x.
     const at = (x: number, s: number, t = 0) => v3(x, high.point.y, high.point.z).addScaledVector(up, s).addScaledVector(toward, t);
     const orient = (o: THREE.Object3D) => o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(v3(1, 0, 0), up, toward.clone().negate()));
-    // The headrest: a padded block with a slightly dished face, and two posts into the back.
+    // The headrest: a padded block with a slightly dished face, sitting on the back's top.
     const pad = new THREE.Mesh(cushion(0.2, 0.19, 0.07, 0.024), cloth);
     orient(pad);
     pad.position.copy(at(cx, 0.135, -0.03));
     g.add(pad);
-    for (const dx of [-0.045, 0.045]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 10), steel);
-      orient(post);
-      post.position.copy(at(cx + dx, 0.0, -0.004));
-      g.add(post);
-    }
+    // (No steel posts: the model's seat back is a thin shell, and posts set into it stood out of its face as grey spikes. The pad sits on the top of the back.)
     // Bolsters: a rolled edge each side of the back, from the seat to the shoulders.
     for (const dx of [-0.145, 0.145]) {
       const roll = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42, 4, 12), cloth);
@@ -677,6 +727,40 @@ export function floorShade(kit: CabinKit) {
     blobMesh.position.set(shade.x, Math.max(front, back, mid) + 0.006, shade.z);
     blobMesh.renderOrder = 1;
     g.add(blobMesh);
+  }
+  g.userData.noShadow = true;
+  return g;
+}
+
+/** Where the fuel fillers are on the wing tops, across the aircraft (x) and fore and aft (z), in the outside model's metres. */
+export const FUEL_FILLERS: [number, number][] = [[-0.8, 0.21], [0.8, 0.21]];
+
+/**
+ * A metal ring and cap at each fuel filler on the wing top, in place of the dark recess the model leaves (it reads as a hole): a
+ * polished steel ring, a slightly dished cap a little lower with its flush lever, sitting at the height of the wing around it.
+ * `surface(x, z)` gives the wing top's height there (or undefined where the wing cannot be found, when that filler is left out).
+ */
+export function fuelFillers(surface: (x: number, z: number) => number | undefined, low = false) {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: '#b4b7bd', roughness: 0.32, metalness: 0.85, envMapIntensity: 0.5 });
+  const cap = new THREE.MeshStandardMaterial({ color: '#8d9097', roughness: 0.5, metalness: 0.7, envMapIntensity: 0.3 });
+  const lever = new THREE.MeshStandardMaterial({ color: '#3a3b3f', roughness: 0.6, metalness: 0.4 });
+  const sides = low ? 16 : 32;
+  for (const [x, z] of FUEL_FILLERS) {
+    // The wing's height round the filler, not at it (the model's recess is there): the mean of four places on the rim.
+    const around = [[0.055, 0], [-0.055, 0], [0, 0.055], [0, -0.055]].map(([dx, dz]) => surface(x + dx, z + dz));
+    if (around.some(y => y === undefined)) continue;
+    const y = (around as number[]).reduce((a, b) => a + b, 0) / 4;
+    const filler = new THREE.Group();
+    filler.position.set(x, y, z);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.039, 0.0045, 8, sides).rotateX(Math.PI / 2), steel);
+    const plug = new THREE.Mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.003, sides), cap);
+    plug.position.y = 0.0005;
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.0016, 0.009), lever);
+    slot.position.y = 0.0032;
+    filler.add(ring, plug, slot);
+    filler.traverse(o => { (o as THREE.Mesh).castShadow = false; });
+    g.add(filler);
   }
   g.userData.noShadow = true;
   return g;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { FLOOR_SHADES, floorShade, fuelSelector, ribbon, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit } from '../src/cessnaCabin';
+import { FLOOR_SHADES, FUEL_FILLERS, floorShade, fuelFillers, fuelSelector, ribbon, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit } from '../src/cessnaCabin';
 
 describe('belt webbing ribbon', () => {
   const line = new THREE.LineCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1));
@@ -83,8 +83,9 @@ describe('seat details', () => {
   it('puts a headrest above each seat back and a bolster each side, leaning with the back', () => {
     const g = seatDetails(kit());
     const meshes = g.children as THREE.Mesh[];
-    // Per seat: one headrest, two posts, two bolsters.
-    expect(meshes.length).toBe(10);
+    // Per seat: one headrest and two bolsters (no posts: they stood out of the thin seat back as grey spikes).
+    expect(meshes.length).toBe(6);
+    expect(meshes.every(m => m.geometry.type !== 'CylinderGeometry')).toBe(true);
     const pad = meshes.filter(m => m.geometry.type === 'RoundedBoxGeometry');
     expect(pad.length).toBe(2);
     for (const m of pad) {
@@ -162,6 +163,35 @@ describe('trim wheel', () => {
   });
 });
 
+describe('header trim', () => {
+  it('is a curved lip with thickness and a lit lower edge, not a flat bar', () => {
+    const frame = windscreenFrame({ ...kit(), low: true });
+    const lit = frame.userData.lit as THREE.MeshStandardMaterial, edge = frame.userData.edge as THREE.MeshStandardMaterial;
+    expect(lit).toBeDefined();
+    expect(edge.emissiveIntensity).toBeGreaterThan(0);
+    const trim = frame.children.find(c => (c as THREE.Mesh).material === lit && new THREE.Box3().setFromObject(c).getSize(new THREE.Vector3()).x > 0.9) as THREE.Mesh;
+    expect(trim).toBeDefined();
+    const box = new THREE.Box3().setFromObject(trim), size = box.getSize(new THREE.Vector3());
+    // A lip with real depth and height (a few centimetres each), arching a little higher in the middle.
+    expect(size.z).toBeGreaterThan(0.025);
+    expect(size.y).toBeGreaterThan(0.08);
+    const at = trim.geometry.getAttribute('position');
+    const topAt = (x: number) => { let y = -Infinity; for (let i = 0; i < at.count; i++) if (Math.abs(at.getX(i) - x) < 0.01) y = Math.max(y, at.getY(i)); return y; };
+    expect(topAt(0)).toBeGreaterThan(topAt(-0.5) + 0.015);
+    // Every normal is unit length and the lower edge faces down.
+    const n = trim.geometry.getAttribute('normal');
+    let down = false;
+    for (let i = 0; i < n.count; i++) {
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 3);
+      if (n.getY(i) < -0.9) down = true;
+    }
+    expect(down).toBe(true);
+    // The edge strip lies along the bottom of the lip.
+    const strip = frame.children.find(c => (c as THREE.Mesh).material === edge) as THREE.Mesh;
+    expect(new THREE.Box3().setFromObject(strip).min.y).toBeLessThanOrEqual(box.min.y + 0.002);
+  });
+});
+
 describe('windscreen frame', () => {
   it('stands a header across the top and a pillar each side, inside the cabin', () => {
     const frame = windscreenFrame({ ...kit(), low: true });
@@ -171,8 +201,32 @@ describe('windscreen frame', () => {
     expect(box.min.y).toBeLessThan(0.3);
     expect(box.max.y).toBeGreaterThan(0.5);
     // The header hangs low enough to show at the top of a 90-degree lens tilted down 0.19 rad (its top edge is about 18 degrees above the level), seen from the eye (y 0.272, z 0.13).
-    const headerLow = Math.min(...frame.children.filter(c => Math.abs(c.position.x) < 0.3 && c.position.y > 0.37).map(c => c.position.y - 0.05));
+    const spans = frame.children.map(c => new THREE.Box3().setFromObject(c)).filter(b => b.max.x - b.min.x > 0.9);
+    expect(spans.length).toBeGreaterThanOrEqual(2);
+    const headerLow = Math.min(...spans.map(b => b.min.y));
     const rise = Math.atan2(headerLow - 0.272, 0.13 + 0.17);
     expect(rise * 180 / Math.PI).toBeLessThan(16);
+  });
+});
+
+describe('fuel fillers', () => {
+  it('puts a steel ring, a cap and a lever at each filler, at the height of the wing round it', () => {
+    const asked: [number, number][] = [];
+    const g = fuelFillers((x, z) => { asked.push([x, z]); return 0.5 + 0.1 * x; });
+    expect(g.children.length).toBe(FUEL_FILLERS.length);
+    for (const [i, [x, z]] of FUEL_FILLERS.entries()) {
+      const f = g.children[i];
+      expect(f.position.x).toBeCloseTo(x);
+      expect(f.position.z).toBeCloseTo(z);
+      // The mean of a rim that is symmetric about the filler.
+      expect(f.position.y).toBeCloseTo(0.5 + 0.1 * x);
+      expect(f.children.length).toBe(3);
+    }
+    // The wing is sampled round the filler, never at it (the model's recess is there).
+    expect(asked.every(([x, z]) => FUEL_FILLERS.every(([fx, fz]) => Math.hypot(x - fx, z - fz) > 0.05))).toBe(true);
+  });
+  it('leaves a filler out where the wing cannot be found', () => {
+    expect(fuelFillers(() => undefined).children.length).toBe(0);
+    expect(fuelFillers(x => (x < 0 ? undefined : 0.5)).children.length).toBe(1);
   });
 });

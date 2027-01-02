@@ -166,3 +166,55 @@ describe('carpet creases', () => {
     expect(Math.abs(uv.getX(1) - uv.getX(0))).toBeGreaterThan(1);
   });
 });
+
+describe('wall shading artefacts', () => {
+  it('reads a corner baked with a channel at zero as the shade of its strongest channel', async () => {
+    const { balancedShade } = await import('../src/cabin');
+    expect(balancedShade(0.58, 0.58, 0)).toBeCloseTo(0.58);
+    expect(balancedShade(0, 0.59, 0.59)).toBeCloseTo(0.59);
+    expect(balancedShade(0.36, 0, 0.33)).toBeCloseTo(0.36);
+    expect(balancedShade(0.7, 0.7, 0.7)).toBeCloseTo(0.7);
+  });
+
+  it('dresses a wall with an even shade and its own face normal turned toward the cabin', () => {
+    // A wall triangle at x = -0.48 whose vertex normals are those of the corners it touches (down, across, forward), with split colours.
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-0.48, 0, 0, -0.48, 0.1, 0, -0.48, 0, 0.1], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([0, -1, 0, 1, 0, 0, 0, 0, -1], 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute([0.6, 0.6, 0, 0, 0.6, 0.6, 0.6, 0.6, 0.6], 3));
+    const out = dress(g, () => ({ colour: '#ffffff', kind: 'vinyl', faceIn: [0, 0, 0.3] }), 0.2, { balance: true });
+    const n = out.getAttribute('normal'), c = out.getAttribute('color');
+    for (let i = 0; i < 3; i++) {
+      expect(n.getX(i)).toBeCloseTo(1);
+      expect(Math.abs(n.getY(i)) + Math.abs(n.getZ(i))).toBeLessThan(1e-6);
+      expect(c.getX(i)).toBeCloseTo(0.6);
+      expect(c.getY(i)).toBeCloseTo(0.6);
+      expect(c.getZ(i)).toBeCloseTo(0.6);
+    }
+    // Without the option the colours and normals are the model's own.
+    const plain = dress(g, () => ({ colour: '#ffffff', kind: 'vinyl' }), 0.2);
+    expect(plain.getAttribute('color').getZ(0)).toBeCloseTo(0);
+    expect(plain.getAttribute('normal').getY(0)).toBeCloseTo(-1);
+  });
+});
+
+describe('screw heads in the Cessna cabin', () => {
+  const facet = (tris: number, min: number[], max: number[]) => {
+    const piece = { tris, min: new THREE.Vector3(...min), max: new THREE.Vector3(...max) };
+    return { centre: piece.min.clone().add(piece.max).multiplyScalar(0.5), normal: new THREE.Vector3(1, 0, 0), plane: new THREE.Vector3(1, 0, 0), piece };
+  };
+  it('are bright steel, not the dark grey that read as black holes in the lining', async () => {
+    const { hardwareLook } = await import('../src/aircraft3d');
+    // The door frame's fasteners: 88 triangles, 5 mm by 15 mm by 15 mm, on the wall (x -0.477).
+    expect(hardwareLook(facet(88, [-0.4795, -0.12, -0.142], [-0.4745, -0.105, -0.127]), 'body')?.kind).toBe('screw');
+    // The panel's screws: 104 triangles, 10 mm by 10 mm by 7 mm.
+    expect(hardwareLook(facet(104, [-0.438, 0.087, -0.358], [-0.428, 0.097, -0.351]), 'body')?.kind).toBe('screw');
+  });
+  it('leaves knobs, switches and levers as they were', async () => {
+    const { hardwareLook } = await import('../src/aircraft3d');
+    // A 384-triangle knob (26 mm by 26 mm by 12 mm) and a small switch of 16 triangles.
+    expect(hardwareLook(facet(384, [-0.459, -0.26, -0.372], [-0.433, -0.234, -0.36]), 'body')?.kind).toBeUndefined();
+    expect(hardwareLook(facet(16, [-0.421, -0.225, -0.382], [-0.406, -0.187, -0.358]), 'body')?.kind).toBeUndefined();
+    expect(hardwareLook(facet(88, [-0.1, -0.2, -0.38], [-0.095, -0.185, -0.365]), 'anim13')?.colour).toBe('#b02424');
+  });
+});

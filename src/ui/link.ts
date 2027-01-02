@@ -95,3 +95,12 @@ export function readLink(search: string) {
     pose: Object.fromEntries((q.get('pose') ?? '').split(',').map(p => p.split(':')).filter(p => Number.isFinite(Number(p[1]))).map(([k, v]) => [k, Number(v)])),
   };
 }
+
+/**
+ * Which paint to wear: the link's own (paint=), else the one last chosen in the list, else the first. A scripted link (one that holds the
+ * pause or names a view) ignores the remembered choice, so that the same link looks the same on every browser profile, as a screenshot
+ * compared with another needs.
+ */
+export function pickPaint(ids: string[], linked: string | null, kept: string | null, scripted: boolean): string | undefined {
+  return [linked, scripted ? null : kept].find(id => id && ids.includes(id)) ?? ids[0];
+}

@@ -169,7 +169,7 @@ export function shadeCabin(material: THREE.MeshStandardMaterial, detail: boolean
  */
 export function dialExposure(dark: number, level: number) {
   const knob = Math.min(1.5, Math.max(0, level)), d = Math.min(1, Math.max(0, dark));
-  return 1 - d * (1 - (0.15 + 0.45 * knob));
+  return 1 - d * (1 - (0.1 + 0.34 * knob));
 }
 
 /** A dial's post-lamp fall-off: the lamps sit above the bezel, so the lit markings are brightest at the top of the face and fade toward its foot. `night` is 0 by day, 1 in full dark. */
@@ -187,9 +187,21 @@ export function postLit<T extends THREE.MeshBasicMaterial>(material: T, radius =
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float postNight;\nvarying float vDialY;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        diffuseColor.rgb *= mix(1.0, 0.42 + 0.58 * smoothstep(-0.9, 0.85, vDialY), postNight);`);
+        diffuseColor.rgb *= mix(1.0, 0.42 + 0.58 * smoothstep(-0.9, 0.85, vDialY), postNight);
+        // Only the markings and needles are lit: a dial's greys (its ground, its shading) sink further than its whites.
+        diffuseColor.rgb = pow(diffuseColor.rgb, vec3(1.0 + 0.7 * postNight));`);
   };
   material.customProgramCacheKey = () => 'dialPost';
   material.needsUpdate = true;
   return material;
 }
+
+/**
+ * After dark a lit panel's glow picture lights its markings, not its plain plastic: the glow of a dark pad (a glareshield, a black
+ * moulding, which the picture paints a dim brown) is held to a fraction, or it turns rust-red under the lamps. Goes into a fragment
+ * shader after the emissive map is read; a glow picture's texel of this luminance or more keeps its whole glow.
+ */
+export const GLOW_GATE = `#include <emissivemap_fragment>
+        #ifdef USE_EMISSIVEMAP
+        totalEmissiveRadiance *= mix(0.04, 1.0, smoothstep(0.16, 0.5, dot(emissiveColor.rgb, vec3(0.3, 0.59, 0.11))));
+        #endif`;

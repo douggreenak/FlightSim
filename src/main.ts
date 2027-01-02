@@ -11,7 +11,7 @@ import { roughness, usualTempC } from './sim/air';
 import { createGpsBox } from './ui/gpsBox';
 import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
-import { readLink } from './ui/link';
+import { pickPaint, readLink } from './ui/link';
 import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, startGround, type CrashReport } from './sim/crash';
 import { createFlightGuard } from './sim/flightGuard';
 import { AUTOBRAKE_LABEL, nextAutobrake, surfaceFactor, surfaceName } from './sim/brakes';
@@ -745,7 +745,7 @@ async function main() {
     paintSelect.replaceChildren(...list.map(p => new Option(p.name, p.id)));
     let kept: string | null = null;
     try { kept = localStorage.getItem(`set-paint-${aircraft.id}`); } catch { /* storage disabled */ }
-    const chosen = [link.paint, kept].find(id => id && list.some(p => p.id === id)) ?? list[0]?.id;
+    const chosen = pickPaint(list.map(p => p.id), link.paint, kept, link.paused || link.view !== null);
     if (chosen) {
       paintSelect.value = chosen;
       model.setPaint(chosen);

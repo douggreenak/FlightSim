@@ -1067,6 +1067,10 @@ GROUPS['Aircraft paint'] = async t => {
   await open('aircraft=c172&paint=N35799');
   for (let i = 0; i < 60 && !(await offered()); i++) await sleep(500);
   check('a link can choose the paint', await run("document.getElementById('livery').value === 'N35799'"));
+  // A scripted link (paused) looks the same on every profile: it ignores the paint remembered above (PT-IAO) and wears the first.
+  await open('aircraft=c172&paused=1');
+  for (let i = 0; i < 60 && !(await offered()); i++) await sleep(500);
+  check('a scripted link ignores the remembered paint', await run("document.getElementById('livery').value === 'N6575E'"));
   await open('aircraft=b738max');
   await sleep(1500);
   check('the 737 has one paint, so no choice is shown', await run("document.getElementById('livery').hidden"));

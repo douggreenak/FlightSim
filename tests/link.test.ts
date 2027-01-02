@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readLink, VISIBILITY_MILES } from '../src/ui/link';
+import { pickPaint, readLink, VISIBILITY_MILES } from '../src/ui/link';
 
 describe('links to a place', () => {
   it('reads a position, time and view', () => {
@@ -27,6 +27,17 @@ describe('links to a place', () => {
     expect(l.glass).toEqual({ rain: 0.8, ice: 0.2 });
     expect(readLink('').paint).toBeNull();
     expect(readLink('').glass).toEqual({});
+  });
+
+  it('picks the paint: the link first, the remembered one only on a link that is not scripted', () => {
+    const ids = ['N6575E', 'OH-CTL', 'PT-IAO'];
+    expect(pickPaint(ids, 'PT-IAO', 'OH-CTL', false)).toBe('PT-IAO');
+    expect(pickPaint(ids, null, 'OH-CTL', false)).toBe('OH-CTL');
+    // A scripted link (paused, or naming a view) looks the same on every profile.
+    expect(pickPaint(ids, null, 'OH-CTL', true)).toBe('N6575E');
+    expect(pickPaint(ids, 'nope', 'OH-CTL', true)).toBe('N6575E');
+    expect(pickPaint(ids, null, 'gone', false)).toBe('N6575E');
+    expect(pickPaint([], null, null, false)).toBeUndefined();
   });
 
   it('reads the northern lights Kp and a look at the sky', () => {

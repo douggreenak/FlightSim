@@ -14,12 +14,12 @@ import { pose, rig, type Step, type Values } from './rig';
 import { addSpoilerWells } from './spoilerWells';
 import { cessnaValues, jetValues, type Motion } from './motion';
 import { cloth, dress, dropInside, dropSlivers, splitByKind, type Facet, type Look } from './cabin';
-import { cabinFittings, floorShade, fuelSelector, lettering as labelSheet, pedalFittings, seatBelts, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit, type Label } from './cessnaCabin';
+import { cabinFittings, floorShade, fuelFillers, fuelSelector, lettering as labelSheet, pedalFittings, seatBelts, seatDetails, trimPointer, trimWheelIndex, windscreenFrame, type CabinKit, type Label } from './cessnaCabin';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fontEpoch, loadCockpitFonts } from './fonts';
 import { createWindscreen, type WindscreenView } from './windscreen';
-import { backlightAt, cabinLight, deck, dialExposure, postLight, postLit, roomSeenFromOutside, shadeCabin } from './cabinShade';
+import { backlightAt, cabinLight, deck, dialExposure, GLOW_GATE, postLight, postLit, roomSeenFromOutside, shadeCabin } from './cabinShade';
 import { buildDecor, windowShades } from './jetDecor';
 import { propAngle, propLook } from './sim/engineSpeed';
 import { createFanBlurs } from './fanBlur';
@@ -311,6 +311,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   trim?: Record<number, string>;
   /** Repaints parts of plain materials, by material number, given the name of the node that holds them. */
   furnish?: Record<number, (facet: Facet, part: string) => Look | undefined>;
+  /** Materials, by number, that are plain matte rubber or plastic in this colour, whatever picture the model gave them. */
+  matte?: Record<number, string>;
   /** Gives plain materials, by number, a cloth or carpet grain. */
   grain?: number[];
   /** How big one repeat of each kind of surface is, in metres, when `furnish` projects its pictures. */
@@ -321,6 +323,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   lined?: number[];
   /** A flight deck's own light and detail (see cabinShade.ts): which materials also get the stipple and mottling. */
   cabin?: { detail: number[] };
+  /** The model bakes its shade with colour channels at zero on some corners: read each corner's shade as its strongest channel (see `dress`). */
+  balanceShade?: boolean;
   /** Materials whose hairline triangles (long edges with no width, which draw as stray dotted lines) are taken out of the model's body. */
   slivers?: number[];
   /** A floor of the same surface laid a few millimetres under a fan of triangles, so that the hairline cracks where the fan's long triangles meet (T-junctions: they showed as black lines across the carpet) show carpet and not the dark behind. `corners` run round the floor, in the model's space. */
@@ -341,6 +345,10 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   lit?: Record<string, string | true>;
   /** The colour of that backlight (a cockpit's red post lighting, or the 737's warm white). */
   glowColour?: string;
+  /** How much of the usual backlight a lit material keeps, by number (a cabin lining's baked glow picture covers the whole lining and would turn it mustard). */
+  glowGain?: Record<number, number>;
+  /** Holds the glow of a glow picture's dark pads to a fraction, so that only its markings are lit (see `GLOW_GATE`). */
+  glowGate?: boolean;
   /** Metalness and roughness for a material, by what it wears or its number: knobs and bezels are metal, glareshields matte. */
   finish?: (info: MaterialInfo, number: number) => [metal: number, rough: number] | undefined;
   /** What matte parts reflect in place of the sky: a cockpit is a dim room with bright windows. */
@@ -509,6 +517,8 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
             ao *= skinContact(q, vec3(1.1, -0.95, 0.62), vec3(0.14, 0.1, 0.26), 0.35) * skinContact(q, vec3(0.5, -0.82, 0.62), vec3(0.18, 0.12, 0.26), 0.3);
             ao *= skinContact(q, vec3(0.0, -1.0, -1.0), vec3(0.14, 0.12, 0.22), 0.3);
             diffuseColor.rgb *= ao;
+            // The wing top's picture carries broad blown-out white blotches (its baked highlight): the brightest whites are pulled in, so that the top reads as one painted white, not a mottle.
+            diffuseColor.rgb *= 1.0 - 0.14 * smoothstep(0.78, 1.0, max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b)) * smoothstep(0.3, 0.7, sn.y);
             // Wear: broad, soft patches of road dust, streaked along the airflow (the long axis of the aircraft); more on the lower
             // surfaces and the leading edges, none on top of the wing; it fades out beyond a few metres and thins to nothing far away.
             float lateral = vSkin.x * 1.3 + vSkin.y * 1.3;
@@ -531,6 +541,14 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     if (trim) {
       m.color.set(trim);
       Object.assign(m, { roughness: 0.92, envMapIntensity: 0.15, metalness: 0 });
+    }
+    // Matte moulded parts (the rudder pedals' rubber): no picture, no sheen and no reflection of the room.
+    const matte = paint.matte?.[number];
+    if (matte) {
+      m.map = null;
+      m.normalMap = null;
+      m.color.set(matte);
+      Object.assign(m, { roughness: 0.9, metalness: 0, envMapIntensity: 0 });
     }
     if (paint.grain?.includes(number)) m.map = clothGrain ??= cloth();
     m.name = String(number);
@@ -585,6 +603,15 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
         later.push(() => { m.emissiveMap = texture(backlight); });
       }
       m.emissiveIntensity = 0;
+      if (paint.glowGain?.[number] !== undefined) m.userData.glowGain = paint.glowGain[number];
+      if (paint.glowGate) {
+        const prior = m.onBeforeCompile, key = m.customProgramCacheKey;
+        m.onBeforeCompile = (shader, renderer) => {
+          prior.call(m, shader, renderer);
+          shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', GLOW_GATE);
+        };
+        m.customProgramCacheKey = () => `${key.call(m)}gate`;
+      }
       lit.push(m);
     }
     return m;
@@ -632,10 +659,14 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
       if (paint.slivers?.includes(number)) o.geometry = dropSlivers(o.geometry, 0.08, 0.0015);
       // The floor's fan of long triangles also has slivers a few millimetres wide, with baked-dark corners: each drew a black line
       // across the carpet. Out they go; the underlay shows through where they were.
-      if (paint.underlay && number === paint.underlay.number) o.geometry = dropSlivers(o.geometry, 0.25, 0.012, c => c.y < -0.6);
+      if (paint.underlay && number === paint.underlay.number) {
+        o.geometry = dropSlivers(o.geometry, 0.25, 0.012, c => c.y < -0.6);
+        // The shorter, wider strips on the floor (the sawtooth beside the pedestal) go too: the underlay shows through.
+        o.geometry = dropSlivers(o.geometry, 0.04, 0.006, c => c.y < -0.6 && Math.abs(c.x) < 0.44 && c.z < 1.05);
+      }
       if (paint.cut?.[number]) o.geometry = dropInside(o.geometry, paint.cut[number]);
       if (rule) {
-        o.geometry = dress(o.geometry, f => rule(f, node.name), paint.texels);
+        o.geometry = dress(o.geometry, f => rule(f, node.name), paint.texels, { balance: paint.balanceShade });
       }
       // Cockpits carry their soft shade in the vertex colours.
       const shaded = !!o.geometry.getAttribute('color');
@@ -748,7 +779,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   /** Backlit panels come up as it gets dark. */
   const backlit = (dark: number) => {
     if (dark > 0.02) lightUp();
-    for (const m of lit) m.emissiveIntensity = 0.6 * dark;
+    for (const m of lit) m.emissiveIntensity = 0.6 * dark * ((m.userData.glowGain as number | undefined) ?? 1);
     rimGlow.value = 0.08 * dark;
   };
   /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
@@ -878,7 +909,7 @@ export function setLampGlare(dark: number) {
   lampDark = dark;
   for (const material of halos) material.opacity = 0.02 + 0.95 * dark;
   // The cockpit's post lamps are a faint red wash over each dial's top edge, not a dot: gone by day, gentle at night.
-  for (const material of postGlows) material.opacity = 0.16 * dark * dark;
+  for (const material of postGlows) material.opacity = 0.1 * dark * dark;
   // By day a lamp is a tinted lens that takes the sun's shading; it glows of itself only as the light goes.
   for (const material of lenses) material.emissiveIntensity = 0.12 + 0.88 * dark;
 }
@@ -1201,12 +1232,15 @@ const GAUGES: [number, number, number, number][] = [
 
 const size = (f: Facet) => f.piece.max.clone().sub(f.piece.min);
 
+/** About the middle of the cabin, which every piece of its lining faces (in the model's metres). */
+const CABIN_CENTRE: [number, number, number] = [0, -0.05, 0.3];
+
 /** The cabin's lining, seats and carpet, which the model leaves one plain grey. Each kind of surface wears its own picture (`CABIN_SURFACES`). */
 export function cabinLook(f: Facet): Look | undefined {
   const { centre: c, normal: n, piece } = f, big = size(f);
   if (piece.tris < 1000) {
     // Door sills and arm rests are long and thin and sit against the side walls: vinyl, darker than the lining.
-    if (Math.min(big.x, big.y, big.z) < 0.1 && Math.abs(c.x) > 0.38 && Math.max(big.x, big.y, big.z) > 0.2) return { colour: '#8f7d65', kind: 'kick' };
+    if (Math.min(big.x, big.y, big.z) < 0.1 && Math.abs(c.x) > 0.38 && Math.max(big.x, big.y, big.z) > 0.2) return { colour: '#8f7d65', kind: 'kick', faceIn: CABIN_CENTRE };
     // Seats are broad; what is left is hardware.
     return Math.max(big.x, big.y, big.z) > 0.3 ? { colour: '#c0aa86', flat: 0.3, kind: 'seat' } : { colour: '#2d2d30', kind: 'hard' };
   }
@@ -1216,8 +1250,8 @@ export function cabinLook(f: Facet): Look | undefined {
   if ((n.y > 0.4 && c.y < -0.45) || (Math.abs(f.plane.y) > 0.95 && c.y < -0.6)) return { colour: '#dccaaa', flat: 1, level: true, kind: 'carpet' };
   if (c.y < -0.6 || (c.z < -0.3 && c.y < -0.3)) return { colour: '#bfa98b', flat: 1, kind: 'carpet' };
   // Below the door sill the lining is a carpeted kick panel; above it, fine-grained vinyl.
-  if (Math.abs(c.x) > 0.38 && c.y < -0.21 && c.z < 1.2) return { colour: '#c4bba8', kind: 'kick' };
-  return { colour: '#c4bba8', kind: 'vinyl' };
+  if (Math.abs(c.x) > 0.38 && c.y < -0.21 && c.z < 1.2) return { colour: '#c4bba8', kind: 'kick', faceIn: CABIN_CENTRE };
+  return { colour: '#c4bba8', kind: 'vinyl', faceIn: CABIN_CENTRE };
 }
 
 /** How big one repeat of each cabin surface's picture is, in metres. */
@@ -1298,7 +1332,7 @@ function wallShader(shader: { vertexShader: string; fragmentShader: string }) {
 
 /**
  * Floor carpet: shaded where the floor is shut in (`CABIN_AO`), and bound at its edge against the side walls with a narrow band of
- * darker vinyl binding, as a fitted carpet is, with a thin light stitch line inside it.
+ * darker vinyl binding, as a fitted carpet is.
  */
 function carpetShader(shader: { vertexShader: string; fragmentShader: string }) {
   shader.vertexShader = cabinVertex(shader.vertexShader);
@@ -1310,9 +1344,8 @@ function carpetShader(shader: { vertexShader: string; fragmentShader: string }) 
       float x = abs(vLocal.x);
       float onFloor = 1.0 - smoothstep(-0.6, -0.52, vLocal.y);
       float band = smoothstep(0.452, 0.458, x) * onFloor;
-      float stitch = (1.0 - smoothstep(0.0, 0.0012, abs(x - 0.447))) * onFloor * step(0.5, fract(vLocal.z * 90.0));
+      // (No stitch line along the binding: a millimetre-wide dashed line aliases into a dotted, jagged streak across the carpet at the low angle it is seen from.)
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.12, 0.085), band * 0.92);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.7, 0.55), stitch * 0.7);
     }`);
 }
 
@@ -1339,6 +1372,8 @@ function cessnaFinish(info: MaterialInfo): [number, number] | undefined {
 /** Knobs, levers and switches in a Cessna's usual colours; large mouldings stay beige. */
 export function hardwareLook(f: Facet, part: string): Look | undefined {
   const { centre: c } = f, big = size(f);
+  // Screw and rivet heads (thin discs of 1 to 3 cm: the door-frame fasteners, the panel's screws) are bright steel; in the dark grey of the other hardware they read as black holes in the lining.
+  if (part === 'body' && f.piece.tris >= 80 && f.piece.tris <= 130 && Math.min(big.x, big.y, big.z) < 0.012 && Math.max(big.x, big.y, big.z) < 0.03) return { colour: '#cfd2d8', kind: 'screw' };
   if (part === 'anim13') return { colour: '#b02424' }; // Mixture: red.
   if (part === 'anim14') return { colour: '#1c1c1e' }; // Throttle: black.
   if (part === 'anim15') return { colour: '#34343a' }; // Trim wheel.
@@ -1395,7 +1430,7 @@ function registrationDecals(scene: THREE.Object3D, list: MaterialInfo[], first: 
 }
 
 /** The Cessna's cabin lights: a dome light (a warm tungsten white) and a map light. */
-const DOME_COLOUR = '#ffd9a8', MAP_COLOUR = '#ffc48c';
+const DOME_COLOUR = '#ffe2c4', MAP_COLOUR = '#ffd4a6';
 
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
@@ -1407,7 +1442,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   /** The blur of the propeller at speed, seen from outside. */
   let blur: ReturnType<typeof createPropBlur> | undefined;
   /** The same blur, seen from the seat through the windscreen (the cockpit model's own disc is a faceted, ringed picture, and is left hidden). */
-  let frameLit: THREE.MeshStandardMaterial | undefined;
+  let frameLit: THREE.MeshStandardMaterial | undefined, edgeLit: THREE.MeshStandardMaterial | undefined, linerLit: THREE.MeshStandardMaterial | undefined;
   let blurSeat: ReturnType<typeof createPropBlur> | undefined;
   let lampsOn = true, darkness = 0, murkiness = 0, lettering: ReturnType<typeof placards> | undefined, domeLight: THREE.MeshStandardMaterial | undefined;
   const lights = lamps(group, [5.62, 0.53, 0.14], [0, 0.975, 6.09], [0, 1.12, 5.5], 0.045);
@@ -1451,6 +1486,15 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const seat: THREE.Object3D[] = [];
   /** The dome light's lens glows with the lamp. */
   const lampLens = () => { if (domeLight) domeLight.emissiveIntensity = lampsOn ? 0.9 * darkness : 0; };
+  /**
+   * The headliner and the windscreen's trim: by day the roof cloth is translucent (the sky lights it through), so it keeps a self-light that
+   * fades as the daylight goes; the header's lit lower edge catches the windscreen's light by day and the cabin lamp at night.
+   */
+  const ceilingLight = () => {
+    if (frameLit) frameLit.emissiveIntensity = 0.32 * (1 - 0.9 * darkness);
+    if (edgeLit) edgeLit.emissiveIntensity = 0.55 * (1 - 0.85 * darkness) + (lampsOn ? 0.3 * darkness : 0);
+    if (linerLit) linerLit.emissiveIntensity = 1 - 0.93 * darkness;
+  };
 
   const panel = new THREE.CanvasTexture(document.createElement('canvas'));
   panel.colorSpace = THREE.SRGBColorSpace;
@@ -1469,7 +1513,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     faces.push(postLit(gauge.material));
     cockpit.add(gauge, glass.over(new THREE.CircleGeometry(0.0415, 32), gauge, 0.0006));
     // A post lamp over each dial: a small red glare, there only after dark (`setLampGlare` brings it up).
-    const post = halo('#c8401c', true);
+    const post = halo('#d8904e', true);
     post.position.set(x, y + 0.05, -0.343);
     cockpit.add(post);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0425, 0.003, 8, 40), bezel);
@@ -1527,6 +1571,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     cabinLamps(on) {
       lampsOn = on;
       lampLens();
+      ceilingLight();
     },
     animate(m, within) {
       spin = propAngle(spin, m.rpm, m.dt);
@@ -1577,7 +1622,7 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       postLight.night.value = dark;
       for (const m of faces) m.color.setRGB(exposure * (1 - 0.22 * dark), exposure * (1 - 0.46 * dark), exposure * (1 - 0.64 * dark));
       darkness = dark;
-      if (frameLit) frameLit.emissiveIntensity = 0.32 * (1 - 0.9 * dark);
+      ceilingLight();
       lampLens();
       lettering?.material.color.setScalar(0.74 * (1 - 0.8 * dark));
       outside?.darken(Math.max(dark, murkiness));
@@ -1608,8 +1653,8 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     load('c172', envMap, { roughness: 0.28, env: 1.0, albedo: 0.9, tinted: 0.5, glass: '#27333d', panes: [9] }),
     // Grey-beige mouldings and dark hardware, where the model is bare white.
     load('c172-cockpit', envMap, {
-      roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, glowColour: '#ff6a3c', trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
-      furnish: { 11: hardwareLook, 12: cabinLook }, texels: CABIN_TEXELS, surfaces: { 12: CABIN_SURFACES, 11: { '': { rough: 0.42, env: 0.5 }, kick: { ...CABIN_SURFACES.kick, shader: undefined } } }, grain: [12], clear: [1, 16], slivers: [0, 3, 11, 12, 14, 33, 36],
+      roughness: 0.75, env: 0.8, probe, finish: cessnaFinish, glowColour: '#ffa868', glowGain: { 3: 0.14 }, glowGate: true, trim: { 2: '#7b766d', 11: '#ffffff', 12: '#ffffff', 15: '#7b766d', 23: '#8d877c' },
+      furnish: { 11: hardwareLook, 12: cabinLook }, texels: CABIN_TEXELS, surfaces: { 12: CABIN_SURFACES, 11: { '': { rough: 0.42, env: 0.5 }, kick: { ...CABIN_SURFACES.kick, shader: undefined }, screw: { rough: 0.3, metal: 0.55, env: 0.6 } } }, grain: [12], clear: [1, 16], slivers: [0, 3, 11, 12, 14, 33, 36], balanceShade: true, matte: { 36: '#1d1d20' },
       // The floor's fan of long triangles has hairline cracks at its T-junctions: a carpet underneath, a few millimetres down, fills them.
       underlay: { number: 12, kind: 'carpet', colour: '#dccaaa', corners: [[-0.44, -0.678, -0.6], [0.44, -0.678, -0.6], [0.44, -0.726, 1.05], [-0.44, -0.726, 1.05]] },
       // The fuel selector's cross-shaped handle, which is replaced by a real lever (`fuelSelector`).
@@ -1629,6 +1674,13 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     const moving = a.group.children.map(n => (n.userData.anim ?? []) as Step[]);
     rudder = moving.find(steps => steps.some(s => s.v === 'surface-positions/rudder-pos-norm')) ?? [];
     group.add(a.group, cabinSeenFromOutside(b));
+    // A metal ring and cap at each fuel filler on the wing top (the model's recess reads as a hole).
+    const skin: THREE.Object3D[] = [];
+    a.group.traverse(o => { if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material as THREE.Material).transparent) skin.push(o); });
+    a.group.add(fuelFillers((x, z) => {
+      const hit = castLocal(a.group, skin, new THREE.Vector3(x, 1.2, z), new THREE.Vector3(0, -1, 0));
+      return hit && hit.point.y > 0.3 ? hit.point.y : undefined;
+    }, lowDetail));
     lettering = placards();
     lettering.material.color.setScalar(0.74 * (1 - 0.8 * darkness));
     // The headliner and the windscreen frame are made for the eye inside the cabin: from outside they would stand proud of the glass.
@@ -1648,6 +1700,9 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     lampLens();
     const frame = windscreenFrame(kit);
     frameLit = frame.userData.lit as THREE.MeshStandardMaterial;
+    edgeLit = frame.userData.edge as THREE.MeshStandardMaterial;
+    linerLit = liner.material as THREE.MeshStandardMaterial;
+    ceilingLight();
     seat.push(frame);
     // The belts and the fittings (roof visors, dome light) are made for the eye inside the cabin: from outside their roof ends
     // would poke up through the wing and roof as dark ovals and straps.
