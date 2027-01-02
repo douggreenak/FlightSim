@@ -85,22 +85,22 @@ export const TUFT_SIZE = 128;
  * narrows to a point, darker at the root and straw-coloured at the tip, fanning out from the foot at its own angle and height;
  * the rest is clear. Where it is clear the colour is the clump's average, so that mip levels and filtering show no dark fringe.
  */
-export function tuftBytes(size = TUFT_SIZE, blades = 16): Uint8Array {
+export function tuftBytes(size = TUFT_SIZE, blades = 34): Uint8Array {
   const rgba = new Float32Array(size * size * 4);
   const mean = [0.72, 0.76, 0.6];
   for (let i = 0; i < size * size; i++) rgba.set([...mean, 0], i * 4);
   for (let b = 0; b < blades; b++) {
     const spread = (hash(b, 1, 40) - 0.5) * 2;
     // The foot: near the middle, a little apart; the lean takes the tip out sideways; the height is the blade's own.
-    const x0 = 0.5 + spread * 0.12, lean = spread * (0.18 + 0.3 * hash(b, 2, 40)) + (hash(b, 3, 40) - 0.5) * 0.12;
-    const tall = 0.5 + 0.5 * hash(b, 4, 40) ** 0.7, curl = (hash(b, 5, 40) - 0.5) * 0.3 + lean * 0.5, wide = (0.022 + 0.02 * hash(b, 6, 40)) * size;
+    const x0 = 0.5 + spread * 0.16, lean = spread * (0.14 + 0.32 * hash(b, 2, 40)) + (hash(b, 3, 40) - 0.5) * 0.16;
+    const tall = 0.35 + 0.65 * hash(b, 4, 40) ** 0.8, curl = (hash(b, 5, 40) - 0.5) * 0.4 + lean * 0.7, wide = (0.009 + 0.008 * hash(b, 6, 40)) * size;
     const tone = 0.8 + 0.3 * hash(b, 7, 40);
     const steps = Math.ceil(size * tall * 2.2);
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       // Rises straight at first, then bends over toward the tip.
       const cx = (x0 + lean * t + curl * t * t) * size, cy = t * tall * (size - 2) + 0.5;
-      const half = Math.max(0.45, wide * (1 - t) ** 0.8);
+      const half = Math.max(0.4, wide * (1 - t) ** 0.7);
       const colour = [tone * (0.5 + 0.55 * t), tone * (0.58 + 0.45 * t), tone * (0.4 + 0.35 * t)];
       for (let px = Math.floor(cx - half - 1); px <= Math.ceil(cx + half + 1); px++) {
         if (px < 0 || px >= size) continue;

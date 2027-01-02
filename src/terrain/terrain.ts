@@ -289,18 +289,6 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The map's mask of water, roads and town at this place, read once.
       vec3 maskHere = texture2D(waterMask, vMapUv).rgb;
       satTint = mix(coarseGain, CLASS_TINT[int(veg0.r * 255.0 + 0.5)] * vec3(${DEFAULT_TINT.join(', ')}), step(0.5, veg0.b));
-      // Airport land (see airZone.ts): red inside pavement, green a shoulder round it, blue the land near it. The aerial pictures show the
-      // grass there as beige, swirled and ragged (the pavement was cut out of them): its brightness is taken from a calmer reading of
-      // the picture over a few metres, and its colour is that of mown grass, unless the picture says it is something pale (gravel, a pad).
-      vec4 airHere = texture2D(airMap, vMapUv);
-      float airLand = max(airHere.b, airHere.r) * (1.0 - smoothstep(1500.0, 4000.0, length(vAt - cameraPosition))) * (1.0 - smoothstep(0.25, 0.6, maskHere.b)) * (1.0 - snow);
-      if (airLand > 0.01) {
-        float photoLum = dot(ground.rgb, vec3(0.299, 0.587, 0.114)), calmLum = dot(textureLod(map, vMapUv, 3.2).rgb, vec3(0.299, 0.587, 0.114));
-        float lum = mix(photoLum, calmLum, 0.85);
-        // Grass is never as bright as the glare the picture makes of dry stalks.
-        lum = min(lum, 0.1 + 0.24 * max(lum - 0.1, 0.0));
-        ground.rgb = mix(ground.rgb, lum * vec3(0.82, 1.14, 0.4), airLand * 0.8 * (1.0 - smoothstep(0.42, 0.62, photoLum)));
-      }
 #ifdef LITE
       vec3 blur3 = texture2D(map, vMapUv, 3.0).rgb;
 #endif
@@ -375,6 +363,19 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
       }
 #endif
+      // Airport land (see airZone.ts): red inside pavement, green a shoulder round it, blue the land near it. The aerial pictures show the
+      // grass there as beige, swirled and ragged (the pavement was cut out of them): its brightness is taken from a calmer reading of
+      // the picture over a few metres (after the sharpening above, which would turn the change of colour into bias), and its colour is that of mown grass, unless the picture says it is something pale (gravel, a pad).
+      vec4 airHere = texture2D(airMap, vMapUv);
+      float airLand = max(airHere.b, airHere.r) * (1.0 - smoothstep(1500.0, 4000.0, length(vAt - cameraPosition))) * (1.0 - smoothstep(0.25, 0.6, maskHere.b)) * (1.0 - snow);
+      if (airLand > 0.01) {
+        float photoLum = dot(ground.rgb, vec3(0.299, 0.587, 0.114)), calmLum = dot(textureLod(map, vMapUv, 3.2).rgb, vec3(0.299, 0.587, 0.114));
+        float lum = mix(photoLum, calmLum, 0.85);
+        // Grass is never as bright as the glare the picture makes of dry stalks.
+        lum = min(lum, 0.1 + 0.24 * max(lum - 0.1, 0.0));
+        ground.rgb = mix(ground.rgb, lum * vec3(0.78, 1.16, 0.5), airLand * 0.8 * (1.0 - smoothstep(0.42, 0.62, photoLum)));
+        light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
+      }
       // Under the buildings the pictures are a smear of roofs, shadows and parked cars. Make lots and lawns of
       // them, a lot at a time, keeping the picture's own brightness; dark woods and bright concrete stay as they are.
 #ifdef LITE
