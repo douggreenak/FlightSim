@@ -196,14 +196,19 @@ void main() {
     // Snow lies on the glass from the bottom edge and the lower corners up: a soft, even drift with a fine grain, never separate lumps.
     float lowM = toEdge.z;
     float side = min(toEdge.x, toEdge.y);
-    float drift = snow * (0.07 + 0.22 * min(span.y, 0.6));
+    // A thin fringe that a side window keeps, not a bank: at most about 9 cm deep, so that a door window is not filled with a white wedge.
+    float drift = snow * (0.025 + 0.11 * min(span.y, 0.6));
     float slow = noise3(vLocal * 7.0 + 3.0) * 0.6 + noise3(vLocal * 15.0) * 0.4;
     // The lower corners hold the most.
     float corner = max(0.0, 0.6 * drift - length(vec2(side, lowM))) * 0.8;
     float depth = drift * (0.55 + 0.9 * slow) - lowM + corner;
-    float soft = max(0.012, 1.6 * fwidth(depth));
+    // The edge is soft over at least two pixels and a centimetre, not a hard cut that shows the noise as spikes.
+    float soft = max(0.02, 2.5 * fwidth(depth));
     float lie = smoothstep(-soft, soft * 2.5, depth);
-    float grain = noise3(vLocal * 420.0) * 0.5 + noise3(vLocal * 150.0 + 5.0) * 0.5;
+    // The grain is finer than a pixel near the eye: each octave fades into its average as it gets smaller than two pixels (it was aliased to hard white dots).
+    float pxM = length(fwidth(vLocal));
+    float grain = mix(0.5, noise3(vLocal * 420.0), 1.0 - smoothstep(0.25, 0.8, pxM * 420.0)) * 0.5
+      + mix(0.5, noise3(vLocal * 150.0 + 5.0), 1.0 - smoothstep(0.25, 0.8, pxM * 150.0)) * 0.5;
     float s = lie * clamp(0.45 + 0.55 * smoothstep(0.0, 0.5, depth / max(drift, 0.01)) + (grain - 0.5) * 0.35, 0.0, 0.92);
     vec3 white = mix(vec3(0.74, 0.78, 0.84), vec3(0.95, 0.96, 0.99), grain) * (0.34 + 0.66 * light);
     colour += white * s;

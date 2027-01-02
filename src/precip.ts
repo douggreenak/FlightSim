@@ -53,7 +53,10 @@ export function createPrecipitation() {
       clock += dt;
       group.position.copy(camera);
       flakeMaterial.color.setScalar(Math.max(0.3, light * 0.93));
-      material.opacity = (snow ? 0.85 : 0.35) * amount;
+      // Falling snow is the round flakes (soft points); its lines are one pixel wide and, with the aircraft at rest, a few millimetres long: hard white specks.
+      // They fade in as the motion turns them into streaks (about 4 to 12 m/s).
+      const speed = moved.length() / dt, streaks = snow ? Math.min(1, Math.max(0, (speed - 4) / 8)) : 1;
+      material.opacity = (snow ? 0.85 : 0.35) * amount * streaks;
       material.color.setScalar(Math.max(0.25, light)).multiply(new THREE.Color(snow ? '#ffffff' : '#b9c6d6'));
       const fall = snow ? 1.3 : 9;
       for (let i = 0; i < FLAKES; i++) {
