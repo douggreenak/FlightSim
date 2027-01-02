@@ -8,6 +8,55 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  # Decides whether this push changes anything but documentation. If every changed file is documentation (*.md, docs/, LICENSE; never
+  # anything under src/ or public/, which are shipped), the browser shards and the deploy are skipped: there is nothing new to try or
+  # to send. The unit tests and the build always run. Whenever this job is not fully sure, it says "code" and everything runs as before:
+  # not a push, a first push, a branch that is new, a before commit that cannot be fetched (forced push), an empty change, and a before
+  # commit whose own CI run did not succeed (so that a docs-only push never hides code that was not tried: on main a newer run replaces
+  # a queued one, which then ends as cancelled).
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          is_doc() {
+            case "$1" in
+              public/*|src/*) return 1 ;;
+              *.md|docs/*|LICENSE) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          docs_only() {
+            [ "$EVENT" = push ] || { echo "not a push"; return 1; }
+            case "$BEFORE" in ''|*[!0-9a-f]*|0000000000000000000000000000000000000000) echo "no usable before commit"; return 1 ;; esac
+            git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null || { echo "before commit cannot be fetched (forced push?)"; return 1; }
+            git cat-file -e "$BEFORE^{commit}" || { echo "before commit is missing"; return 1; }
+            files=()
+            while IFS= read -r -d '' f; do files+=("$f"); done < <(git diff --name-only --no-renames -z "$BEFORE" "$AFTER") || return 1
+            [ "${#files[@]}" -gt 0 ] || { echo "no changed files"; return 1; }
+            for f in "${files[@]}"; do
+              is_doc "$f" || { echo "code change: $f"; return 1; }
+            done
+            ok=$(gh run list --workflow ci.yml --event push --commit "$BEFORE" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length') || { echo "cannot read the run of the before commit"; return 1; }
+            [ "${ok:-0}" -gt 0 ] || { echo "the run of the before commit did not succeed"; return 1; }
+            echo "only documentation changed (${#files[@]} files), on top of a commit that passed"
+          }
+          if docs_only; then code=false; else code=true; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Browser tests and deploy run: $code"
+
   # The build is all the browser runners wait for, so it is a job of its own: the unit tests run beside it, not in front of it.
   build:
     runs-on: ubuntu-latest
@@ -33,7 +82,8 @@ jobs:
   # took last time (tools/controls-timings.json, see tools/controls-shards.mjs), so the runners finish about together.
   # Keep SHARD=n/<count> below in step with the matrix: every share has to run, or its groups are never tried.
   browser:
-    needs: build
+    needs: [build, changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -64,8 +114,8 @@ jobs:
 
   # What passes on main goes to the website.
   deploy:
-    needs: [test, browser]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, browser, changes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     environment: website
     timeout-minutes: 20
