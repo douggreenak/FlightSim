@@ -45,6 +45,17 @@ describe('roof colour from the aerial picture', () => {
     const white = roofColour(...Object.values(picture([255, 255, 255])) as [Uint8ClampedArray, number], 2, 0.5, 0.5, 10, 10, 0)!;
     expect(Math.max(...white)).toBeLessThanOrEqual(215);
   });
+  it('holds a blue or violet roof of the picture to a quiet grey, while a red one keeps its colour', () => {
+    const sat = (c: number[]) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+    for (const rgb of [[70, 80, 190], [110, 90, 180], [90, 120, 200]] as [number, number, number][]) {
+      const { data, size } = picture(rgb);
+      const found = roofColour(data, size, 2, 0.5, 0.5, 14, 14, 0)!;
+      expect(found).not.toBeNull();
+      expect(sat(found)).toBeLessThanOrEqual(0.16);
+    }
+    const { data, size } = picture([170, 80, 70]);
+    expect(sat(roofColour(data, size, 2, 0.5, 0.5, 14, 14, 0)!)).toBeGreaterThan(0.3);
+  });
   it('tints a wall only a little toward its roof', () => {
     const wall: [number, number, number] = [200, 190, 170];
     const tinted = wallTint(wall, [150, 60, 50]);

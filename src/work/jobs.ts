@@ -106,6 +106,8 @@ export interface SpotsJob {
   slice: Slice | null;
   grid: number;
   undergrowth: boolean;
+  /** Whether trees also come in the variants (young spruce, aspen, cottonwood, tamarack); the default is the four data species only. */
+  varied?: boolean;
 }
 /** Tree spots packed five numbers each (u, v, species, height, tone), so that they cross the thread boundary as one array. */
 export const SPOT_STRIDE = 5;
@@ -119,7 +121,7 @@ export function unpackSpots(packed: Float32Array): Spot[] {
   for (let i = 0; i + SPOT_STRIDE <= packed.length; i += SPOT_STRIDE) out.push({ u: packed[i], v: packed[i + 1], species: packed[i + 2], height: packed[i + 3], tone: packed[i + 4] });
   return out;
 }
-export const plantSpots = (job: SpotsJob): Float32Array => packSpots(treeSpots(job.rgba, 0, job.slice, job.grid, job.undergrowth));
+export const plantSpots = (job: SpotsJob): Float32Array => packSpots(treeSpots(job.rgba, 0, job.slice, job.grid, job.undergrowth, job.varied));
 
 /** The tile's map mask as read from its canvas (RGBA; the water is in the red channel), its width in pixels and the tile's width in metres. */
 export interface ShoreJob { rgba: Uint8ClampedArray; width: number; tileM: number }

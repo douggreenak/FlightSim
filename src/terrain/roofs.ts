@@ -5,7 +5,7 @@ export type Rgb = [number, number, number];
 /** Samples along each side of the footprint; the middle 70% of the box is read, to stay clear of walls and their shadows. */
 const SAMPLES = 5, SHARE = 0.7;
 /** Most colour a roof is let keep: aerial pictures are hazy, and very bright or saturated roofs are mostly tree leaves and cars. */
-const MAX_SATURATION = 0.4, MIN_LIGHT = 40, MAX_LIGHT = 215;
+const MAX_SATURATION = 0.4, MAX_BLUE_SATURATION = 0.13, MIN_LIGHT = 40, MAX_LIGHT = 215;
 /** The picture is already lit by the sun and the box is lit again, so a roof is painted this much darker than it was seen. */
 const DARKEN = 0.8;
 
@@ -49,8 +49,12 @@ export function roofColour(picture: ArrayLike<number>, size: number, pixelM: num
     const high = Math.max(rr, gg, bb);
     return high > 0 ? (high - Math.min(rr, gg, bb)) / high : 0;
   };
+  // Blue and violet roofs of the picture (painted metal, and the blue cast of haze on grey membrane) came out as the loudest
+  // colour in town: they are held to a much lower saturation than warm roofs, which are mostly brown, red and grey in fact.
+  const bluish = b > g * 1.02 && b > r * 1.0;
+  const limit = bluish ? MAX_BLUE_SATURATION : MAX_SATURATION;
   let keep = 1;
-  while (keep > 0.05 && sat(keep) > MAX_SATURATION) keep -= 0.05;
+  while (keep > 0.05 && sat(keep) > limit) keep -= 0.05;
   const target = Math.max(MIN_LIGHT, Math.min(MAX_LIGHT, light));
   const fix = light > 0 ? (target / light) * DARKEN : 1;
   const out = (x: number) => Math.round(Math.max(0, Math.min(255, (light + (x - light) * keep) * fix)));

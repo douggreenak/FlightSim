@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carriesRing, fitCrown, CELL_M, CELL_M_DENSE, GRID, gridFor, MAX_GRID, RING_CELL_M, RING_M, SPECIES, treeSpots, groundAt, underGrowth, type Spot } from '../src/terrain/forest';
+import { carriesRing, fitCrown, CELL_M, CELL_M_DENSE, GRID, gridFor, MAX_GRID, RING_CELL_M, RING_M, SPECIES, SPECIES_COUNT, variant, treeSpots, groundAt, underGrowth, type Spot } from '../src/terrain/forest';
 import { GROUP, type Slice } from '../src/terrain/vegetation';
 import { DETAIL } from '../src/terrain/tiles';
 
@@ -234,5 +234,34 @@ describe('ring crowns on slopes', () => {
       expect(f.radius).toBeLessThanOrEqual(r);
       expect(f.radius).toBeGreaterThan(r * 0.3);
     }
+  });
+});
+
+describe('variety of tree shapes', () => {
+  it('keeps the four data species when variants are not asked for (the default)', () => {
+    const spots = treeSpots(forestPicture(), 0, slice(GROUP.mixed, 12));
+    expect(spots.every(s => s.species <= SPECIES.shrub)).toBe(true);
+  });
+  it('mixes young spruce, aspen, cottonwood and tamarack into stands, in groves and not evenly', () => {
+    const picture = forestPicture(), mixed = treeSpots(picture, 0, slice(GROUP.mixed, 12), GRID, false, true);
+    expect(count(mixed, SPECIES.aspen)).toBeGreaterThan(mixed.length * 0.03);
+    expect(count(mixed, SPECIES.birch)).toBeGreaterThan(mixed.length * 0.1);
+    const flood = treeSpots(picture, 0, slice(GROUP.poplar, 16), GRID, false, true);
+    expect(count(flood, SPECIES.cottonwood)).toBeGreaterThan(flood.length * 0.1);
+    const young = treeSpots(picture, 0, slice(GROUP.whiteSpruce, 5), GRID, false, true);
+    expect(count(young, SPECIES.youngSpruce)).toBe(count(young, SPECIES.youngSpruce) + count(young, SPECIES.spruce));
+    const bog = treeSpots(picture, 0, slice(GROUP.blackSpruce, 5), GRID, false, true);
+    expect(count(bog, SPECIES.tamarack)).toBeGreaterThan(bog.length * 0.05);
+    for (const s of [...mixed, ...flood, ...young, ...bog]) expect(s.species).toBeLessThan(SPECIES_COUNT);
+  });
+  it('is the same every time, and plants the same places with or without the variants', () => {
+    const a = treeSpots(forestPicture(), 0, slice(GROUP.mixed, 12), GRID, true, true), b = treeSpots(forestPicture(), 0, slice(GROUP.mixed, 12), GRID, true, true);
+    expect(a).toEqual(b);
+    expect(treeSpots(forestPicture(), 0, slice(GROUP.mixed, 12), GRID, true, false)).toHaveLength(a.length);
+  });
+  it('never turns the willow thickets or a tall white spruce into another kind', () => {
+    expect(variant(SPECIES.shrub, 2, 0.5, 1, 0)).toBe(SPECIES.shrub);
+    expect(variant(SPECIES.spruce, 14, 0.3, 0.1, 0.9)).toBe(SPECIES.spruce);
+    expect(variant(SPECIES.spruce, 5, 0.3, 0.1, 0.9)).toBe(SPECIES.youngSpruce);
   });
 });

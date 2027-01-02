@@ -140,19 +140,22 @@ export const crownReach = (height: number, cellM: number) => Math.min(cellM * 0.
 const MIN_CROWN_ASPECT = 0.35;
 
 /** The height each model is built to, in metres: a tree of the data's height is the model scaled by the ratio. */
-const DESIGN = [11.5, 9.5, 7.5, 2.6];
+const DESIGN = [11.5, 9.5, 7.5, 2.6, 6.5, 11.5, 10.5, 8];
 /** The height of each kind's canopy mound model (see `mound` below), in metres. */
-const MOUND_H = [10, 7, 7, 1.8];
+const MOUND_H = [10, 7, 7, 1.8, 6, 9, 8, 8];
 /** The radius of each kind's cheap model (see `createTreeKinds`), in metres: a canopy mass is this model stretched to its own width. */
-const FAR_RADIUS = [2, 2.5, 1.05, 1.35];
+const FAR_RADIUS = [2, 2.5, 1.05, 1.35, 1.25, 1.6, 3.2, 1.2];
 /** The ring's crowns are this much darker than the same tree's cone (a multiplier on the colour). */
 const RING_SHADE = 0.42;
+/** A single tree or cone is this much darker (a multiplier on its colour) at the edge of the planted ground than close in, where the painted canopy takes over. */
+const EDGE_DIM = 0.66;
 
 /** White spruce, birch and aspen, black spruce and willow or alder shrub, a few triangles each. */
 export function createTreeKinds(shadows: Shadows, reach: { value: number }, ringReach: { value: number }) {
   // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
   // so that the wood thins out instead of stopping along the side of a tile.
   const thinned = (material: THREE.MeshLambertMaterial, leafy = false, width = { value: 1 }, range = reach, stays = 0.62) => {
+    const dim = range === reach ? EDGE_DIM : 1;
     material.onBeforeCompile = shader => {
       shader.uniforms.reach = range;
       shader.uniforms.width = width;
@@ -163,7 +166,15 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
           f = f * f * (3.0 - 2.0 * f);
           return mix(mix(scatter(i), scatter(i + vec2(1.0, 0.0)), f.x), mix(scatter(i + vec2(0.0, 1.0)), scatter(i + vec2(1.0, 1.0)), f.x), f.y);
         }
-      ` + shader.vertexShader.replace('#include <begin_vertex>', `
+      ` + shader.vertexShader.replace('#include <color_vertex>', `
+        #include <color_vertex>
+        #ifdef USE_COLOR
+          // Darker toward the edge of the planted ground: the painted canopy that takes over beyond it is a deep, even green with
+          // dark gaps, and bright crowns thinning out against it read as an edge. The ring's crowns are dark already (RING_SHADE).
+          vec3 footC = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          vColor.rgb *= mix(1.0, ${dim.toFixed(2)}, smoothstep(0.3, 1.0, distance(footC, cameraPosition) / reach));
+        #endif
+      `).replace('#include <begin_vertex>', `
         #include <begin_vertex>
         transformed.xz *= width;
         vec3 foot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -179,7 +190,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
       // Lit the same from behind: light comes through leaves.
       if (leafy) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
     };
-    material.customProgramCacheKey = () => `tree${leafy}${stays}`;
+    material.customProgramCacheKey = () => `tree${leafy}${stays}${dim}`;
     return material;
   };
   // Narrow tiers of drooping boughs make a black spruce; foot at the origin.
@@ -233,15 +244,46 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     for (let i = 0; i < normal.count; i++) normal.setXYZ(i, n.x, n.y, n.z);
     return leaf;
   })), 2.6);
+  // The four variants. A young spruce: slim and short, with few boughs.
+  const youngSpruce = graded(mergeGeometries([trunk(0.12, 2.6, 0.5, 0.9), bough(1.35, 2.5, 2.1, 0.4), bough(1.05, 2.3, 3.3, 2.0), bough(0.72, 2.1, 4.4, 0.9), bough(0.4, 2, 5.5, 2.5)]), 6.5);
+  // An aspen: a tall, narrow oval of leaf sprays on a long pale trunk.
+  const aspenRandom = numbers(5531);
+  const aspen = graded(mergeGeometries([trunk(0.2, 7.5, 0.02, 0.98), ...Array.from({ length: 26 }, () => {
+    const up = aspenRandom() * 2 - 1, turn = aspenRandom() * Math.PI * 2, out = 0.35 + 0.65 * aspenRandom();
+    const flat = Math.sqrt(1 - up * up) * out;
+    const x = Math.cos(turn) * flat * 1.6, y = 8 + up * out * 3.6, z = Math.sin(turn) * flat * 1.6;
+    const leaf = new THREE.PlaneGeometry(2, 2).rotateX((aspenRandom() - 0.5) * 2.4).rotateY(aspenRandom() * Math.PI * 2).translate(x, y, z);
+    const normal = leaf.getAttribute('normal'), n = new THREE.Vector3(x, (y - 8) * 0.6, z).normalize();
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, n.x, n.y, n.z);
+    return leaf;
+  })]), 11.5);
+  // A cottonwood or balsam poplar of the floodplain: a broad, heavy, rounded crown.
+  const cottonRandom = numbers(8821);
+  const cottonwood = graded(mergeGeometries([trunk(0.3, 5, 0.02, 0.98), ...Array.from({ length: 36 }, () => {
+    const up = cottonRandom() * 2 - 1, turn = cottonRandom() * Math.PI * 2, out = 0.4 + 0.6 * cottonRandom();
+    const flat = Math.sqrt(1 - up * up) * out;
+    const x = Math.cos(turn) * flat * 3.6, y = 6.6 + up * out * 3, z = Math.sin(turn) * flat * 3.6;
+    const leaf = new THREE.PlaneGeometry(2.6, 2.6).rotateX((cottonRandom() - 0.5) * 2.4).rotateY(cottonRandom() * Math.PI * 2).translate(x, y, z);
+    const normal = leaf.getAttribute('normal'), n = new THREE.Vector3(x, (y - 6.4) * 0.8, z).normalize();
+    for (let i = 0; i < normal.count; i++) normal.setXYZ(i, n.x, n.y, n.z);
+    return leaf;
+  })]), 10.5);
+  // A tamarack: a loose, pale cone of short feathery boughs with bare gaps between them.
+  const tamarack = graded(mergeGeometries([trunk(0.16, 5.5, 0.5, 0.9), bough(1.3, 2.2, 2.9, 0.6), bough(1.1, 2, 4.1, 2.4), bough(0.85, 1.9, 5.2, 1.3), bough(0.55, 1.8, 6.3, 0.2), bough(0.3, 1.7, 7.3, 2.9)]), 8);
   // Beyond a few hundred metres a tree is only a few pixels: a handful of triangles will do.
   const spruceFar = graded(new THREE.ConeGeometry(2, 10, 5, 1, true).translate(0, 6, 0).toNonIndexed(), 11.5);
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
   const blackFar = graded(new THREE.ConeGeometry(1.05, 7, 4, 1, true).translate(0, 4, 0).toNonIndexed(), 7.6);
   const bushFar = graded(lumpyDome(1.35, 0.9, 1.5), 2.6);
+  const youngFar = graded(new THREE.ConeGeometry(1.25, 5.5, 4, 1, true).translate(0, 3.3, 0).toNonIndexed(), 6.5);
+  const aspenFar = graded(new THREE.OctahedronGeometry(1.6, 0).scale(1, 2.4, 1).translate(0, 7, 0), 11.5);
+  const cottonFar = graded(new THREE.OctahedronGeometry(3.2, 0).scale(1, 1.1, 1).translate(0, 6.6, 0), 10.5);
+  const tamarackFar = graded(new THREE.ConeGeometry(1.25, 8, 4, 1, true).translate(0, 4.5, 0).toNonIndexed(), 8);
   // The canopy ring stretches each of these to a crown tens of metres wide, and there are tens of thousands: seven triangles each (five made hexagonal-looking flat facets from above, #338).
   const mound = (radius: number, height: number, lift: number, top: number, sides = 5) =>
     graded(new THREE.ConeGeometry(radius, height, sides, 1, true).translate(0, lift + height / 2, 0).toNonIndexed(), top);
   const spruceMound = mound(FAR_RADIUS[0], 10, 0, 11.5, 7), birchMound = mound(FAR_RADIUS[1], 7, 0, 9.5, 7), blackMound = mound(FAR_RADIUS[2], 7, 0, 7.6, 6), bushMound = mound(FAR_RADIUS[3], 1.8, 0, 2.6, 7);
+  const youngMound = mound(FAR_RADIUS[4], 6, 0, 6.5, 7), aspenMound = mound(FAR_RADIUS[5], 9, 0, 11.5, 7), cottonMound = mound(FAR_RADIUS[6], 8, 0, 10.5, 7), tamarackMound = mound(FAR_RADIUS[7], 8, 0, 8, 6);
   // The canopy ring stays whole until most of the way out (its ground has no single trees to hand over to), then thins in patches.
   const solid = (width?: { value: number }, range?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width, range, range ? 0.84 : 0.62);
   /** A bare birch seen from far off is a thin grey thing, not a ball; a willow is half buried. */
@@ -260,6 +302,12 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     { geometry: blackSpruce, far: blackFar, mound: blackMound, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#3a4f30'), winter: new THREE.Color('#5c6b62'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.4 },
     // Tundra and bog shrubs turn rust-red and orange, a week before the birches go yellow.
     { geometry: bush, far: bushFar, mound: bushMound, material: cut(leaves), distant: solid(buried), ring: solid(buried, ringReach), summer: new THREE.Color('#4e6a35'), winter: new THREE.Color('#8f8985'), autumnColour: new THREE.Color('#b8862e'), turns: 1, shed: true, lift: 1.15 },
+    // The variants: a young spruce is fresher green; aspen and cottonwood are lighter and yellower than birch (aspen goes gold first); a tamarack
+    // is pale lime, turns a clear yellow in autumn, and is bare grey in winter.
+    { geometry: youngSpruce, far: youngFar, mound: youngMound, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#4a7040'), winter: new THREE.Color('#7b8a82'), autumnColour: new THREE.Color('#b8922c'), turns: 0, shed: false, lift: 1.45 },
+    { geometry: aspen, far: aspenFar, mound: aspenMound, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#68853c'), winter: new THREE.Color('#918b88'), autumnColour: new THREE.Color('#c8a832'), turns: 1, shed: true, lift: 1.4 },
+    { geometry: cottonwood, far: cottonFar, mound: cottonMound, material: cut(leaves), distant: solid(bare), ring: solid(bare, ringReach), summer: new THREE.Color('#4d6a36'), winter: new THREE.Color('#8a8482'), autumnColour: new THREE.Color('#a88a30'), turns: 0.9, shed: true, lift: 1.4 },
+    { geometry: tamarack, far: tamarackFar, mound: tamarackMound, material: cut(needles), distant: solid(), ring: solid(undefined, ringReach), summer: new THREE.Color('#6f9040'), winter: new THREE.Color('#7a726a'), autumnColour: new THREE.Color('#d0a830'), turns: 1, shed: false, lift: 1.4 },
   ];
   console.assert(kinds.length === SPECIES_COUNT && SPECIES.shrub === 3);
   const colour = (amount: number, autumn: number) => kinds.forEach(k => {
@@ -327,7 +375,7 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
       }
       const wide = across
         ? radius / FAR_RADIUS[kind] / k
-        : (0.9 + ((i * 101) % 50) / 160) * grow * (kind === SPECIES.spruce ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.0 : 1);
+        : (0.9 + ((i * 101) % 50) / 160) * grow * ((kind === SPECIES.spruce || kind === SPECIES.youngSpruce) ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.0 : 1);
       turn.setFromAxisAngle(up, i * 2.4);
       if (leaning) turn.premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * leaning, 0, (((i * 59) % 11) - 5) * leaning)));
       // A ring crown keeps its height over its radius (no flat pancakes), and a sunk one stands as tall above the ground as it would on the flat.

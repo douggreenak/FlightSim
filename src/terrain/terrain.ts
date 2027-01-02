@@ -261,11 +261,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // A round crown or bush of radius r seen from above, at an offset from its centre: x is how much of the
       // pixel it covers, y how brightly the sun lights that part of the dome.
-      vec2 dome(vec2 offset, float r) {
+      // The last argument turns the light for this crown alone (radians): crowns are not all the same shape, and a sun that lights every one from
+      // the same side made a sheet of bright and dark pairs all leaning one way, which read as brush strokes (#259, Delta forest).
+      vec2 dome(vec2 offset, float r, float own) {
         float rr = length(offset) / r;
         float cover = 1.0 - smoothstep(0.82, 1.04, rr);
         vec3 n = normalize(vec3(offset.x / r, sqrt(max(1.0 - rr * rr, 0.0)) * 1.15 + 0.2, offset.y / r));
-        return vec2(cover, max(dot(n, normalize(vec3(sunDir.x, max(sunDir.y, 0.15), sunDir.z))), 0.0));
+        vec3 sun = normalize(vec3(sunDir.x, max(sunDir.y, 0.15), sunDir.z));
+        float c = cos(own), s = sin(own);
+        sun.xz = vec2(c * sun.x - s * sun.z, s * sun.x + c * sun.z);
+        // Part of the light is from the whole sky, the same from every side.
+        return vec2(cover, mix(max(dot(n, sun), 0.0), 0.35 + 0.65 * n.y, 0.3));
       }
       float grain(vec2 p) {
         vec2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -289,7 +295,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float r = min(0.16 + 0.3 * speck(stem + 23.0) * speck(stem + 29.0) + 0.06 * speck(stem + 31.0), room * 0.96 + 0.02);
         // The outline wanders with a second, finer noise, so that crowns are not all discs.
         r *= 0.86 + 0.28 * grain(p / (m * 0.33) + seed);
-        vec2 d = dome(fract(cell) - spot, r);
+        vec2 d = dome(fract(cell) - spot, r, (speck(stem + 61.0) - 0.5) * 2.6);
         return vec3(d.x * step(gap, speck(stem + 41.0)), d.y, 0.62 + 0.76 * speck(stem + 53.0));
       }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
@@ -1256,7 +1262,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Crowns are smaller and closer in low bog spruce than in tall white spruce.
       float crownM = mix(13.0, clamp(7.0 + vh * 0.4, 8.0, 14.0), vSure);
       // The crowns are laid on the slope rather than on the plan, or on a hillside they stretch into ovals downhill.
-      float lie = 1.0 / clamp(face.y, 0.6, 1.0) - 1.0;
+      // (Flat ground is left alone: the stretch is about the scene's origin, so a slope of a degree or two, which varies in direction
+      // from one pixel to the next, swung the lattice by tens of metres and smeared the crowns into diagonal brush strokes: #259.)
+      float lie = (1.0 / clamp(face.y, 0.6, 1.0) - 1.0) * smoothstep(0.02, 0.08, 1.0 / clamp(face.y, 0.6, 1.0) - 1.0);
       vec2 crownDown = normalize(face.xz + vec2(0.0001));
       vec2 onSlope = vAt.xz + crownDown * dot(vAt.xz, crownDown) * lie;
       // Each class of forest has a lattice of its own, so that none shows a seam or a grid where two meet.
@@ -1883,6 +1891,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
    */
   function plant(t: Tile, dem: Dem, spots: Spot[], centre: THREE.Vector3, mask: OffscreenCanvas | null, slice: Slice | null) {
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
+    // Airport land (mown grass between the runways, taxiways and aprons, out to about 50 m from the pavement) grows no trees.
+    let mown: Uint8ClampedArray | null = null, mownSize = 0;
+    if (airZone && t.z >= 13) {
+      const sw = tilePoint(t, 0, 1), ne = tilePoint(t, 1, 0);
+      const drawn = airMask(airZone, t, tileWidthM(t), { south: sw.lat, north: ne.lat, west: sw.lon, east: ne.lon });
+      if (drawn) { mown = drawn.getContext('2d')!.getImageData(0, 0, drawn.width, drawn.height).data; mownSize = drawn.width; }
+    }
     const finest = finestZoom(detail), wide = t.z < finest;
     // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
     const grid = gridFor(tileWidthM(t), wide, cellOf(detail)), cell = tileWidthM(t) / grid;
@@ -1901,6 +1916,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
       // Nothing is planted in the fields (hay and barley read as trees to the picture's speckle).
       if (slice && slice.rgba[(Math.min(slice.size - 1, Math.floor((1 - v) * slice.size)) * slice.size + Math.min(slice.size - 1, Math.floor(u * slice.size))) * 4] === GROUP.cultivated) continue;
+      if (mown && mown[(Math.min(mownSize - 1, Math.floor(v * mownSize)) * mownSize + Math.min(mownSize - 1, Math.floor(u * mownSize))) * 4 + 2] > 128) continue;
       if (wet && wet[(Math.floor(v * mask!.height) * mask!.width + Math.floor(u * mask!.width)) * 4] > 100) continue;
       const at = local(p);
       const height = elevation.sample(dem, p);
@@ -1929,7 +1945,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     sampler.setTransform(1, 0, 0, -1, 0, grid);
     sampler.drawImage(image, 0, 0, grid, grid);
     const rgba = sampler.getImageData(0, 0, grid, grid).data;
-    return pool.run('spots', { rgba, slice, grid, undergrowth: !wide && detail.scenery }, [rgba.buffer], -t.z).then(unpackSpots);
+    return pool.run('spots', { rgba, slice, grid, undergrowth: !wide && detail.scenery, varied: true }, [rgba.buffer], -t.z).then(unpackSpots);
   }
 
   /** Darkens the imagery at dusk and night. */

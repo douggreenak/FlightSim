@@ -40,8 +40,29 @@ export function fitCrown(radius: number, fall: number, spread: number) {
 export const LOW_TREE_SCALE = 1.3;
 
 /** The tree models (see trees.ts): index into a stand's plantings. */
-export const SPECIES = { spruce: 0, birch: 1, blackSpruce: 2, shrub: 3 } as const;
-export const SPECIES_COUNT = 4;
+export const SPECIES = { spruce: 0, birch: 1, blackSpruce: 2, shrub: 3, youngSpruce: 4, aspen: 5, cottonwood: 6, tamarack: 7 } as const;
+export const SPECIES_COUNT = 8;
+
+/**
+ * Turns one of the four data species into one of the four variants (a slim young spruce, a tall narrow aspen, a broad cottonwood,
+ * a pale tamarack of the bogs) so that a stand is a mix of shapes and sizes and not one model repeated: `grove` is a noise from 0 to
+ * 1 that is high in patches some tens of metres across (a variant grows in groves, not scattered evenly), `own` the tree's own
+ * number from 0 to 1. Only the tone (which the data sets to 0.9 for the floodplain) and the height decide which kind of birch it is.
+ */
+export function variant(species: number, height: number, tone: number, grove: number, own: number): number {
+  switch (species) {
+    case SPECIES.spruce:
+      // Young spruce: under about 7 m, most trees; in the gaps and groves of a stand, a few more.
+      return height < 7 || (grove > 0.72 && own < 0.5) ? SPECIES.youngSpruce : SPECIES.spruce;
+    case SPECIES.birch:
+      if (tone >= 0.8) return own < 0.55 ? SPECIES.cottonwood : SPECIES.birch;
+      return height >= 8 && (grove > 0.5 ? own < 0.7 : own < 0.12) ? SPECIES.aspen : SPECIES.birch;
+    case SPECIES.blackSpruce:
+      return grove > 0.55 && own < 0.6 ? SPECIES.tamarack : SPECIES.blackSpruce;
+    default:
+      return species;
+  }
+}
 
 /** One tree to plant: a place on the tile (fractions, u east, v south), what it is, and how tall it grows in metres. */
 export interface Spot {
@@ -168,7 +189,7 @@ export function underGrowth(species: number, height: number, trees: number, thic
  * With `undergrowth`, willow, alder and young spruce (the shrub model) come up under and between the trees of a wood: few
  * under dense spruce, many in thickets in the gaps and under birch and poplar, and a few in the open between.
  */
-export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | null = null, grid = GRID, undergrowth = false): Spot[] {
+export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | null = null, grid = GRID, undergrowth = false, varied = false): Spot[] {
   const luma = (x: number, y: number) => {
     const i = (Math.max(0, Math.min(grid - 1, y)) * grid + Math.max(0, Math.min(grid - 1, x))) * 4;
     return 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
@@ -206,11 +227,12 @@ export function treeSpots(rgba: Uint8ClampedArray, extra = 0, slice: Slice | nul
       for (let e = 0; e < count; e++) {
         // Shift each tree within its square so no rows show; the same every time.
         const size = e ? 2.4 : 1.8, back = e ? 0.7 : 0.4;
+        // Trees in a stand differ by a fifth or so either way.
+        const height = Math.max(0.6, what.height * (0.78 + 0.44 * jitter(20 + e)));
         spots.push({
           u: within((x + jitter(1 + 2 * e) * size - back) / grid), v: within((y + jitter(2 + 2 * e) * size - back) / grid),
-          species: what.species,
-          // Trees in a stand differ by a fifth or so either way.
-          height: Math.max(0.6, what.height * (0.78 + 0.44 * jitter(20 + e))),
+          species: varied ? variant(what.species, height, what.tone, patches(x, y, 6, 19), jitter(70 + e)) : what.species,
+          height,
           tone: Math.max(0, Math.min(1, what.tone + (jitter(30 + e) - 0.5) * 0.3)),
         });
       }
