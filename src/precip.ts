@@ -41,7 +41,7 @@ export function createPrecipitation() {
   return {
     object: group,
     /** Call every frame. amount is 0 (none) to 1; camera is its place in the world. */
-    update(camera: THREE.Vector3, amount: number, snow: boolean, light: number) {
+    update(camera: THREE.Vector3, amount: number, snow: boolean, light: number, murk = 0) {
       const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       moved.subVectors(camera, before);
@@ -56,7 +56,8 @@ export function createPrecipitation() {
       // Falling snow is the round flakes (soft points); its lines are one pixel wide and, with the aircraft at rest, a few millimetres long: hard white specks.
       // They fade in as the motion turns them into streaks (about 4 to 12 m/s).
       const speed = moved.length() / dt, streaks = snow ? Math.min(1, Math.max(0, (speed - 4) / 8)) : 1;
-      material.opacity = (snow ? 0.85 : 0.35) * amount * streaks;
+      // Inside cloud the fall is all there is to see: the streaks are brighter and longer against the murk.
+      material.opacity = (snow ? 0.85 : 0.35 + 0.3 * murk) * amount * streaks;
       material.color.setScalar(Math.max(0.25, light)).multiply(new THREE.Color(snow ? '#ffffff' : '#b9c6d6'));
       const fall = snow ? 1.3 : 9;
       for (let i = 0; i < FLAKES; i++) {
@@ -66,10 +67,10 @@ export function createPrecipitation() {
         at[k + 1] = wrap(at[k + 1] - moved.y - fall * dt);
         at[k + 2] = wrap(at[k + 2] - moved.z + (snow ? Math.cos(clock * 1.3 + i * 2) * 0.6 * dt : 0));
         // The line runs back along the last thirtieth of a second of its apparent motion.
-        path.set(flutter, -fall, 0).multiplyScalar(dt).sub(moved).multiplyScalar(0.033 / dt);
+        path.set(flutter, -fall, 0).multiplyScalar(dt).sub(moved).multiplyScalar((0.033 * (1 + 1.2 * murk)) / dt);
         const least = snow ? 0.05 : 0.3;
         if (path.length() < least) path.set(0, -least, 0);
-        path.clampLength(least, 2.5);
+        path.clampLength(least, 2.5 + 2 * murk);
         // Nothing falls inside the cabin.
         const inside = at[k] ** 2 + at[k + 1] ** 2 + at[k + 2] ** 2 < 16;
         if (inside) path.set(0, 0, 0);

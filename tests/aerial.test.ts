@@ -62,7 +62,7 @@ describe('the compile hook', () => {
     expect(chunks.fog_pars_fragment).toContain('uniform float aerLinear');
     // Linear output is neither decoded on the way in nor encoded on the way out.
     expect(chunks.fog_pars_fragment).toMatch(/aerLinear > 0\.5 \? max\(col/);
-    expect(chunks.fog_pars_fragment).toMatch(/aerLinear > 0\.5 \? aerSoft\(lin\)/);
+    expect(chunks.fog_pars_fragment).toMatch(/aerLinear > 0\.5 \? mapped : pow\(mapped/);
   });
 });
 

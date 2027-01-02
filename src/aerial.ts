@@ -159,7 +159,9 @@ const PARS_FRAGMENT = /* glsl */ `
       vec3 tint = aerTint * (1.0 + 0.9 * pow(max(dot(dir, aerSun), 0.0), 8.0));
       // The more of the thickness is cloud, the less the clear air in between matters: far land is simply the cloud's own light, as the sky is.
       float cloudShare = clamp(1.0 - exp(-aerLayer.w * dist), 0.0, 1.0);
-      S = S * tl + mix(T, vec3(1.0), cloudShare) * tint * (1.0 - tl);
+      // Where the layer is nearly opaque its in-scattered light is the whole of the view, exactly the sky dome's (which has no clear-air transmittance in it): a path that ends in the fog
+      // is not also dimmed by the clear air it crosses first, or far ground is a shade darker than the sky it meets and the horizon shows as a line (fog at 1 mile).
+      S = S * tl + mix(T, vec3(1.0), max(cloudShare, 1.0 - tl)) * tint * (1.0 - tl);
       T *= tl;
     }
     // After sunset, and all night, the air between is lit by what is left of the sky and is not the table's sunlit air: the land's colour turns neutral
@@ -178,9 +180,17 @@ const PARS_FRAGMENT = /* glsl */ `
     // Far land in twilight and at night: a glowing haze in the sky's colour, thicker the farther off, not black ridges and not the table's in-scattering (which is almost none with the sun down).
     float thick = smoothstep(10.0, 120.0, km) * 0.95 * gone * exp(-od);
     lin = mix(lin, haze * (0.7 + 0.3 * smoothstep(30.0, 120.0, km)), thick);
+    // Low sun: the far land is seen through air that glows in the sun's colour (gold, then pink), strongest toward the sun, so that the ridges melt into the sunset
+    // instead of standing dark against it, and their edge is soft (the light scattered in front of them lies over them in proportion to how far off they are).
+    float duskK = smoothstep(-0.07, 0.0, aerSun.y) * (1.0 - smoothstep(0.03, 0.24, aerSun.y));
+    if (duskK > 0.0) lin = mix(lin, haze, smoothstep(4.0, 70.0, km) * 0.8 * duskK * (0.4 + 0.6 * pow(max(cosPhi, 0.0), 1.5)) * exp(-od));
     // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
     if (km > 100.0) lin = mix(lin, haze, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.95 * lift) * exp(-od));
-    return aerLinear > 0.5 ? aerSoft(lin) : pow(aerSoft(lin), vec3(0.4545));
+    // The sky dome is not run through the highlight shoulder, so where the air is nearly opaque (far land in fog, in haze at the horizon) the shoulder must not dim the land either:
+    // with it, fog at 1 mile left the far ground 3 percent darker than the sky, a faint line along the horizon.
+    float opaque = smoothstep(0.35, 0.92, 1.0 - dot(T, vec3(0.3333)));
+    vec3 mapped = mix(aerSoft(lin), lin, opaque);
+    return aerLinear > 0.5 ? mapped : pow(mapped, vec3(0.4545));
   }
 #endif
 `;

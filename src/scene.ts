@@ -458,7 +458,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     effects.update({ position: pos, attitude: turned, jet: flying === 'b738max', altFt: p.altFt, onGround: p.onGround, groundKts: p.groundKts, reverser: p.reverserPos, airC: airTempC(fieldTempC, p.altFt) },
       motion.dt, (envMap.userData.snow as number) >= 0.5, daylight, camera.position);
     const falling = !!cloud?.falling && p.altFt < cloud.topFt, snowing = (envMap.userData.snow as number) >= 0.5;
-    precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight);
+    precipitation.update(camera.position, falling ? 1 : 0, snowing, daylight, cloudThick);
     // (A paused frame has no time to ease in, so it takes the wet look at once.)
     lampRain.value = motion.dt > 0 ? lampRain.value + ((falling ? 1 : 0) - lampRain.value) * Math.min(1, motion.dt * 0.8) : falling ? 1 : 0;
     if (inside) {

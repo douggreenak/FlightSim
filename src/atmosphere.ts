@@ -210,7 +210,9 @@ export function createSkyDome(air: Atmosphere) {
           colour += sunColor * clear * above * hazy * skyDetail * (pow(near, 400.0) * 0.55 + pow(near, 64.0) * 0.07 + pow(near, 12.0) * 0.016) * (0.6 + 0.4 * smoothstep(-0.02, 0.2, d.y));
           // Inside cloud the sun is a bright smear in the murk, and the ceiling is brighter above than at the horizon (which stays exactly the fog's colour, so that no seam shows).
           float murkUp = smoothstep(0.0, 0.35, d.y);
-          colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.2 * pow(near, 2.5) + 0.5 * pow(near, 14.0)) * min(daylight * 1.5, 1.0);
+          // The glow is not steady: thinner and thicker cloud drifts across the sun, so that the bright smear swells, fades and wanders a little (a second or two to a swell).
+          float surge = 0.72 + 0.56 * noise(vec2(time * 0.31, time * 0.17) + d.xz * 2.2 / (abs(d.y) + 0.5));
+          colour += sunColor * skyDull * murkGlow * above * murkUp * (0.05 + 0.2 * pow(near, 2.5) + 0.5 * pow(near, 14.0)) * surge * min(daylight * 1.5, 1.0);
           // Inside a layer the murk is not one flat grey: broad brighter and darker masses drift past (thicker and thinner cloud), and the light takes
           // the sun's height, cool and pale with the sun high, amber and dim with it low. It fades out to nothing at the horizon, where the murk is the fog's own colour.
           float inside = smoothstep(0.02, 0.2, murkGlow) * skyDull;
