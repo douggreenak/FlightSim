@@ -182,18 +182,24 @@ export const WET_GLSL = /* glsl */ `
     return col + spec * cover;
   }
   // Glitter of crystals in snow and on ice: single flakes that catch the sun, the moon or the landing light as the eye moves.
-  vec3 snowGlint(vec3 at, float amount) {
+  vec3 snowGlint(vec3 at, float amount, float pixM) {
     vec3 toEye = cameraPosition - at;
     float dist = length(toEye);
-    float fade = 1.0 - smoothstep(30.0, 150.0, dist);
+    // The size of a pixel on the ground in cells (one cell is 17 cm), read before any branch: a flake is a few centimetres across, so
+    // once a pixel covers more than the flake it must fade out (as a mip level does) or it flickers as hard square dots.
+    // (pixM, the size of a pixel on the ground in metres, is read by the caller where every pixel of a block takes the same path.)
+    const float cellsPerMetre = 6.0;
+    float px = pixM * cellsPerMetre;
+    float fade = (1.0 - smoothstep(0.12, 0.42, px)) * (1.0 - smoothstep(60.0, 160.0, dist));
     if (amount * fade <= 0.001) return vec3(0.0);
     vec3 eye = toEye / dist;
-    vec2 cp = at.xz * 6.0, cell = floor(cp);
+    vec2 cp = at.xz * cellsPerMetre, cell = floor(cp);
     float present = step(0.8, wHash(cell + 41.7));
     if (present <= 0.0) return vec3(0.0);
-    // A flake is a soft round spot somewhere in its cell, not the whole square cell: a hard square reads as a sparkle quad.
+    // A flake is a soft round spot somewhere in its cell (the same cell the flake's own tilt is taken from), its edge one pixel wide.
     vec2 spot = vec2(wHash(cell + 5.1), wHash(cell + 9.7)) * 0.3 + 0.35;
-    float disc = 1.0 - smoothstep(0.1, 0.36, length(fract(at.xz * 8.0) - spot));
+    float radius = 0.2;
+    float disc = 1.0 - smoothstep(radius - 0.08 - px, radius + px, length(fract(cp) - spot));
     if (disc <= 0.0) return vec3(0.0);
     vec3 n = normalize(vec3((wHash(cell) - 0.5) * 1.3, 1.0, (wHash(cell + 17.3) - 0.5) * 1.3));
     vec3 g = vec3(0.0);
@@ -277,7 +283,7 @@ export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air:
     const grainy = detail && kind === 'pave';
     if (grainy) Object.assign(shader.uniforms, { padGrain: { value: pavementGrain() }, padSnow: air.snow });
     const last = kind === 'snow'
-      ? 'outgoingLight += snowGlint(vAt, 1.0) * diffuseColor.a;'
+      ? 'outgoingLight += snowGlint(vAt, 1.0, length(fwidth(vAt.xz))) * diffuseColor.a;'
       : `${grainy ? 'outgoingLight = padDetail(outgoingLight, vAt);\n' : ''}outgoingLight = wetPave(outgoingLight, vAt, ${kind === 'pave' ? '1.0' : '0.0'});`;
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `${WET_UNIFORMS}\n${WET_GLSL}\n${grainy ? PAVE_DETAIL_GLSL : ''}\nvoid main() {`)

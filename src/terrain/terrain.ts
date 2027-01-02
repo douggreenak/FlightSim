@@ -474,7 +474,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // On the mountains the 100 m cells of the land cover, even wandered by noise, cut the snow, ice, rock and tundra into
       // blocks with stepped edges. There each class is read as the bilinear blend of its four cells and cut at a soft threshold,
       // so that its edge runs smooth and round, not along the cells' corners.
+#ifdef LITE
       float mountainSoft = smoothstep(800.0, 1100.0, vAt.y) * step(0.5, vraw.b);
+#else
+      // Under snow the lowlands too: the forest's dark mass against the snow (above all by moonlight, when nothing else breaks it up) showed the land
+      // cover's 100 m cells as blocks with stair-stepped outlines. The lighter tiers keep the cheap read.
+      float mountainSoft = max(smoothstep(800.0, 1100.0, vAt.y), step(0.5, snow)) * step(0.5, vraw.b);
+#endif
       if (mountainSoft > 0.0) {
         vec4 ca, cb, cc;
         softCover(vMapUv + vwarp / tileM, ca, cb, cc);
@@ -934,6 +940,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
       // Wind ripples and crust in the snow, close to.
       rich *= 1.0 + (lcd.a - 0.5) * lying * landFade * (1.0 - steep) * 0.55 * (1.0 - 0.95 * vForest * vSure);
+#ifndef LITE
+      // A soft surface: the drifts' ridges are lit as relief, brighter on the side facing the sun and shaded on the lee (two reads of the drift pattern, a hand's
+      // breadth apart along the sun), faded out with distance as the ridges get finer than a pixel. Only where there is snow (a uniform test).
+      if (snow > 0.2) {
+        vec2 sunAlong = normalize(sunDir.xz + vec2(0.0001, 0.0));
+        mat2 turnS = mat2(0.8, 0.6, -0.6, 0.8);
+        vec2 qS = turnS * vAt.xz / 4.3 + 0.17;
+        float h0 = texture2D(landMap, qS).a, h1 = texture2D(landMap, qS + turnS * sunAlong * 0.14 / 4.3).a;
+        float sunny = (1.0 - dull) * smoothstep(0.0, 0.15, sunDir.y);
+        rich *= 1.0 + clamp((h1 - h0) * 1.6, -0.3, 0.3) * lying * (1.0 - steep) * (1.0 - smoothstep(25.0, 260.0, far)) * mix(0.4, 1.0, sunny) * (1.0 - 0.7 * vForest * vSure);
+      }
+#endif
       // Shadows on snow come out a flat bright blue in the pictures; they are greyer than that.
       float bluish = smoothstep(0.02, 0.14, ground.b - ground.r);
       rich = mix(rich, dot(rich, vec3(0.299, 0.587, 0.114)) * vec3(0.93, 0.99, 1.1), alpine * bluish * 0.65);
@@ -1102,7 +1120,23 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float density = smoothstep(0.2, 0.75, thick);
       // (The mix is in linear light, where half way to black is still a mid grey on the screen: dense stands go nearly all the way.)
       float fleck = mix(0.5, grain(vAt.xz / 9.0), 1.0 - smoothstep(0.35, 1.0, length(fwidth(vAt.xz / 9.0)))) - 0.5;
-      float snowMottle = massHere * 1.18 * (0.62 + 0.4 * density + 0.24 * specks + 0.3 * fleck) * (1.0 - 0.15 * crown.y * crownAA);
+      // Snow lies on the forest floor and in the gaps, so the forest is pale (the picture's own dark forest is lifted to a snow albedo of 0.6 or more, above)
+      // with the dark crowns carried on top of it. Near enough to count them each crown covers the snow where it stands; further off, where
+      // the lattice cannot be told apart, the crowns average into a lighter share of the ground (a grey mass is what a polka-dot sheet of them was).
+      // Dense stands are dark between their crowns too (shade, fallen needles, snow only on the tops); thin stands and clearings stay white.
+      // Seen from a distance the crowns cannot be counted and a lattice of them is a sheet of polka dots, so the dark mass is laid out as irregular clumps
+      // (three sizes of soft noise, each averaging out to an even share once finer than a pixel); the lattice of single crowns only shows near.
+      float mass3 = 0.5;
+      if (snow > 0.2) {
+        vec2 p1 = vAt.xz / 24.0, p2 = vec2(vAt.z, vAt.x) / 9.0 + 3.7, p3 = vAt.xz / 70.0 + 9.1;
+        mass3 = 0.4 * mix(0.5, grain(p1), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p1))))
+          + 0.3 * mix(0.5, grain(p2), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p2))))
+          + 0.3 * mix(0.5, grain(p3), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p3))));
+      }
+      float clumps = smoothstep(0.35, 0.65, mass3 + (density - 0.4) * 0.3);
+      float shareFar = massHere * clamp((0.1 + 0.45 * density) * (0.35 + 1.3 * clumps) + 0.2 * fleck, 0.0, 1.0);
+      float shareNear = massHere * clamp(crown.x * (0.85 + 0.25 * fleck) * (0.85 + 0.3 * (crown.z - 0.62)) + density * 0.32 * (1.0 - crown.x), 0.0, 1.0);
+      float snowMottle = mix(shareFar, max(shareNear, shareFar * 0.6), crownAA * (1.0 - smoothstep(400.0, 1600.0, far)));
       vec3 shadeSide = vec3(0.034, 0.046, 0.05), sunSide = vec3(0.105, 0.088, 0.066) * (0.5 + 0.5 * sunColor);
       // Blue in the gaps and on the far side, warm where the low sun strikes the crown; gone when the sun is down.
       float warmSide = smoothstep(0.35, 0.95, crown.y) * crownAA * smoothstep(0.0, 0.12, sunDir.y) * (1.0 - dull);
@@ -1112,7 +1146,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The trees drawn one by one stand on a forest floor that is itself dark with shade and fallen needles, so only part of it is lifted.
       // (A distance and not the tile's own standing value: that one is set for the whole tile, and it left a straight edge along the tiles that carry trees.)
       float underSnow = snow * smoothstep(0.1, 0.55, woods) * (1.0 - 0.35 * (1.0 - smoothstep(treeReach * 0.5, treeReach * 1.1, far)));
-      rich = mix(rich, massColour, clamp(underSnow * snowMottle, 0.0, 0.9));
+      // Whatever darkened it on the way (floor shade, the picture's dark forest), snow on the floor and between the crowns is no darker than 0.6 to 0.7, and blue.
+      rich = max(rich, vec3(0.6, 0.65, 0.74) * (0.95 + 0.1 * fleck) * underSnow * (1.0 - 0.7 * steep));
+      rich = mix(rich, massColour, clamp(underSnow * snowMottle, 0.0, 0.88));
       // The gaps between crowns and the shaded side of each lie in the blue of the sky.
       rich *= mix(vec3(1.0), vec3(0.94, 0.98, 1.06), underSnow * 0.4 * (1.0 - smoothstep(0.0, 0.5, specks)) * (1.0 - smoothstep(6000.0, 20000.0, far)));
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
@@ -1226,7 +1262,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float mapR = mapped.r, bankNoise = 1.0, softR = texture2D(waterMask, vMapUv, softLod).r;
 #endif
       // The edge of mapped water is a short gradient (a few metres whatever the tile's size), not one pixel wide.
-      float wet = smoothstep(0.2, 0.8, mix(mapR, softR, 0.6));
+      // Frozen, the edge of a river is a soft one: the ice is snowed over and drifted up the bank, so the mask's blur counts for more and its ramp is wider
+      // (a hard ramp on the picture's water pixels cut the ice out of the bank in a ragged line).
+      float wet = smoothstep(mix(0.2, 0.08, snow), mix(0.8, 0.92, snow), mix(mapR, softR, mix(0.6, 0.85, snow)));
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, track, gravel, asphalt, painted lines.
       float road = smoothstep(0.44, 0.5, mapped.b);
@@ -1452,7 +1490,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Wet roads mirror the sky and the lights; gravel only darkens. Snow and ice glitter close to (wet.ts).
       if (wetFilm + wetIce > 0.002 && road > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, wetPave(diffuseColor.rgb, vAt, 1.0), road);
 #ifndef LITE
-      if (snow > 0.2 && wet < 0.5 && road < 0.5) diffuseColor.rgb += snowGlint(vAt, snow * (1.0 - wet));
+      float glintPx = length(fwidth(vAt.xz));
+      if (snow > 0.2 && wet < 0.5 && road < 0.5) diffuseColor.rgb += snowGlint(vAt, snow * (1.0 - wet), glintPx);
 #endif
       // Alpenglow: just after sunset the high snow and rock still take the last of the light, pink and orange, against the blue below.
       // Only faces turned to the sun, only ground that stands above the Earth's shadow (sunLit), only high ground or snow: flat land and hills in the

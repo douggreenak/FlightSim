@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createAtmosphere } from '../src/atmosphere';
 import { describe, expect, it } from 'vitest';
-import { createStreaks, wetStep, wetTarget, WET_TIER, WET_TIMES, type Wetness, type WetInput } from '../src/wet';
+import { createStreaks, WET_GLSL, wetStep, wetTarget, WET_TIER, WET_TIMES, type Wetness, type WetInput } from '../src/wet';
 import { readLink } from '../src/ui/link';
 
 const dry: Wetness = { film: 0, puddle: 0, ice: 0 };
@@ -112,5 +112,13 @@ describe('lamp streaks', () => {
     streaks.sync([root]);
     expect(streaks.nearestFlood(new THREE.Vector3(0, 0, 0), 30)?.z).toBe(-10);
     expect(streaks.nearestFlood(new THREE.Vector3(0, 0, 0), 5)).toBeNull();
+  });
+  it('fades the snow glitter out with the ground size of a pixel (no aliased square dots) and keeps flake and tilt in one cell', () => {
+    const fn = WET_GLSL.slice(WET_GLSL.indexOf('vec3 snowGlint('));
+    expect(fn).toContain('float pixM');
+    expect(fn).toMatch(/fade = \(1\.0 - smoothstep\(0\.12, 0\.42, px\)\)/);
+    // The flake's spot is read in the lattice of its own cell (it was in a second, finer lattice, which cut the spot into square pieces).
+    expect(fn).not.toContain('at.xz * 8.0');
+    expect(fn).toContain('fract(cp)');
   });
 });
