@@ -516,7 +516,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // below the hills is left out, so that nothing but mountains are moved.
       float hy = vAt.y + clamp((1700.0 - snowLine) * (1.0 - snow), -300.0, 1100.0) * smoothstep(450.0, 900.0, vAt.y);
       // Where the line wanders: a little with the aspect (the sun's side melts first) and with broad noise.
-      float lineWander = (grain(vAt.xz / 900.0 + 3.1) - 0.5) * 380.0 + (grain(vAt.zx / 230.0) - 0.5) * 110.0;
+      float lineWander = (grain(vAt.xz / 900.0 + 3.1) - 0.5) * 380.0 + (grain(vAt.zx / 230.0) - 0.5) * 110.0
+        + ((grain(vAt.xz / 41.0 + 2.0) - 0.5) * 260.0 + (grain(vAt.zx / 13.0) - 0.5) * 90.0) * (1.0 - smoothstep(1500.0, 6000.0, far));
       // 0 well below the line, 1 well above it, in the months when it is not winter everywhere.
       float aboveLine = (1.0 - snow) * step(200.0, snowLine) * smoothstep(-250.0, 800.0, vAt.y - snowLine + lineWander);
       float belowLine = (1.0 - snow) * step(200.0, snowLine) * (1.0 - smoothstep(-520.0, 120.0, vAt.y - snowLine + lineWander)) * smoothstep(450.0, 800.0, vAt.y);
@@ -1024,9 +1025,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float blocksB = textureLod(detailMap, vAt.xz / 47.0, noiseLod(47.0, far)).r * 0.55 + textureLod(detailMap, vAt.xz / 13.0, noiseLod(13.0, far)).r * 0.45;
         float dirt = textureLod(detailMap, vAt.xz / 260.0 + 0.4, 3.0).r;
 #endif
-        vec3 moraine = mix(vec3(0.27, 0.245, 0.215), vec3(0.2, 0.2, 0.205), smoothstep(0.35, 0.7, dirt)) * (0.62 + 0.8 * blocksB);
+        vec3 moraine = mix(vec3(0.27, 0.245, 0.215), vec3(0.2, 0.2, 0.205), smoothstep(0.35, 0.7, dirt)) * (0.75 + 0.5 * blocksB);
         moraine *= mix(1.0, 0.7, steep);
-        rich = mix(rich, moraine + vec3(0.02) * lum, clamp(melt * 0.9, 0.0, 0.92));
+        rich = mix(rich, moraine + vec3(0.02) * lum, clamp(melt * 0.9, 0.0, 0.92) * (0.35 + 0.65 * smoothstep(0.25, 0.7, grain(vAt.xz / 120.0 + 6.0) * 0.6 + grain(vAt.zx / 33.0) * 0.4)));
         // Meltwater: dark green-grey stains and small ponds on the level ground just below the line.
         float levelB = smoothstep(0.86, 0.97, face.y);
 #ifdef LITE
