@@ -408,6 +408,8 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   /** Runway, approach and threshold lamps: points with a halo that add their light, brightest along the beam. */
   const lampMaterialSteady = lampMaterial({ size: 5.6, within: 700, least: 0.3, power: 1, additive: true });
   /** Flashers and strobes: bigger and brighter, and there by day as well. */
+  /** Centreline and touchdown zone lamps set in the pavement: bigger and brighter far off than the edge lamps (they are seen end-on along a long row, from 1 to 3 NM out), and across a wider angle. */
+  const lampMaterialInset = lampMaterial({ size: 6.4, within: 1800, least: 0.5, power: 1.3, additive: true });
   const strobeMaterial = lampMaterial({ size: 8, within: 2500, least: 0.55, power: 1.5, additive: true });
   /** The PAPI: drawn over the sky rather than added to it, so that its red stays red by day. */
   const papiMaterial = lampMaterial({ size: 6, within: 2500, least: 0.55, power: 1.5 });
@@ -457,6 +459,9 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
     lampMaterialSteady.visible = on > 0.002;
     lampMaterialSteady.uniforms.size.value = 4.4 + 1.8 * nightFactor(brightness, 0.65, 0.5);
     lampMaterialSteady.uniforms.level.value = on;
+    lampMaterialInset.visible = on > 0.002;
+    lampMaterialInset.uniforms.size.value = 5.2 + 1.8 * nightFactor(brightness, 0.65, 0.5);
+    lampMaterialInset.uniforms.level.value = on;
     strobeMaterial.uniforms.level.value = night ? 1 : 0.8;
     strobeMaterial.uniforms.size.value = night ? 8 : 6.5;
     // The lenses of the edge lamps glow once the lamps are on.
@@ -549,7 +554,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
           if (r.ends[0].id.endsWith('W')) continue; // Float plane water lane.
 
-          const steady: LampSpec[] = [], low: LampSpec[] = [], lead: LampSpec[] = [], flashing: LampSpec[] = [], posts: { at: THREE.Vector3; colour: string }[] = [];
+          const steady: LampSpec[] = [], low: LampSpec[] = [], inset: LampSpec[] = [], lead: LampSpec[] = [], flashing: LampSpec[] = [], posts: { at: THREE.Vector3; colour: string }[] = [];
           const fore = along.clone();
           const listed = !!FIELD_LIGHTS[ap.id];
           // Gravel strips have lamps only where the lists say they are lit.
@@ -568,7 +573,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             }
             // Centreline lamps: in the pavement, white, red toward the far end.
             if (!loose && hasCentreline(ap.id, r.id, r.widthFt)) {
-              for (const { m, from0, from1 } of centreStations(length)) low.push({ at: point(m, 0, 0.06), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 8, floor: 0.05, gain: 0.8 });
+              for (const { m, from0, from1 } of centreStations(length)) inset.push({ at: point(m, 0, 0.12), colour: colourOf(from1), colourBack: colourOf(from0), aim: fore, both: true, sharp: 4, floor: 0.14, gain: 1.15 });
             }
           }
           const stands: THREE.Matrix4[] = [];
@@ -581,7 +586,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
             const facts = listed ? endLights(ap.id, end.id) : undefined;
             if (loose || !lamped) return;
             // Touchdown zone lamps: white barrettes down both sides of the centreline.
-            if (facts?.tdz) for (const l of touchdownLamps(length)) low.push({ at: before(-l.m, l.x, 0.06), colour: colourOf('white'), aim: toPilot, sharp: 5, floor: 0.04, gain: 0.9 });
+            if (facts?.tdz) for (const l of touchdownLamps(length)) inset.push({ at: before(-l.m, l.x, 0.12), colour: colourOf('white'), aim: toPilot, sharp: 3, floor: 0.14, gain: 1.2 });
             // Approach lighting, as the lists give it for this end.
             if (facts?.approach) {
               for (const l of approachLamps(facts.approach)) {
@@ -615,6 +620,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           }
           if (steady.length) lights(steady, lampMaterialSteady, { lift: 0.8 });
           if (low.length) lights(low, lampMaterialSteady, { lift: 0.2 });
+          if (inset.length) lights(inset, lampMaterialInset, { lift: 0.2 });
           if (lead.length) lights(lead, lampMaterialSteady, { lift: 1.5, gain: 0.5 });
           if (flashing.length) lights(flashing, strobeMaterial);
           if (posts.length) {

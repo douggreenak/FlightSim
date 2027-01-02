@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRampLight, type RampSpot } from './apronLight';
 import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, corrugated, draped, gatherer, glazing, lettering, lid, picture, sign, wall, type Corner, type Gather } from './builder';
 import { pavementRise } from './pavement';
@@ -104,6 +105,9 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   });
   const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = pavementRise(solid('#a9a8a0', { map: grit }));
   const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
+  /** Sodium floodlights along the terminal: under the roof edge on the apron side, and under the kerbside canopy. */
+  const ramp = createRampLight();
+  let rampSpots: RampSpot[] = [], lite = false, brightness = 1;
   const flatColour = flat.color.clone();
 
   const painted = (text: string, colour: string) => new THREE.MeshLambertMaterial({ map: lettering(text, colour, null), transparent: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -210,6 +214,21 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     }
     lid(out, flat, hall.ring, y + 13.3);
 
+    // The apron side: a floodlight under the roof edge every 18 m, each with its pool on the ramp and the stand lines in front.
+    const airside = whole.edges.filter(e => !landward(e) && e.length > 14 && e.facing.dot(AIRSIDE) > 0.5);
+    for (const e of airside) {
+      const turn = Math.atan2(-e.along.z, e.along.x), n = Math.max(1, Math.round(e.length / 18));
+      for (let k = 0; k < n && rampSpots.length < 70; k++) {
+        const along = ((k + 0.5) / n) * e.length;
+        const wall_ = e.from.clone().addScaledVector(e.along, along);
+        rampSpots.push({
+          head: wall_.clone().addScaledVector(e.facing, 0.7).setY(y + 10),
+          at: wall_.clone().addScaledVector(e.facing, 10).setY(y + 0.45),
+          reach: [(e.length / n) * 0.75, 15], turn, power: 0.9,
+        });
+      }
+    }
+
     const land = hall.edges.filter(e => landward(e) && e.length > 9).sort((p, q) => q.length - p.length);
     for (const e of land) {
       // The kerbside canopy: a timber soffit on slanting rusted steel columns.
@@ -219,6 +238,12 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       out.face(dark, top.map(p => p.clone().setY(y + 5)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
       wall(out, rust, top[3], top[2], y + 4.6, y + 5);
       for (let s = 2; s < e.length; s += 7) block(out, rust, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, reach - 0.5).setY(y), e.along, 0.4, 0.4, 7.4);
+      // Lamps in the soffit, every 14 m, and a warm wash on the kerb and the road under them.
+      const turnE = Math.atan2(-e.along.z, e.along.x), m = Math.max(1, Math.round(e.length / 14));
+      for (let k = 0; k < m && rampSpots.length < 70; k++) {
+        const under = e.from.clone().addScaledVector(e.along, ((k + 0.5) / m) * e.length).addScaledVector(e.facing, reach * 0.55);
+        rampSpots.push({ head: under.clone().setY(y + 4.45), at: under.clone().addScaledVector(e.facing, 1.5).setY(y + 0.35), reach: [(e.length / m) * 0.8, 7.5], turn: turnE, power: 0.75 });
+      }
     }
     const front = land[0];
     if (front) {
@@ -279,13 +304,15 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
 
   function build() {
     const out = gatherer();
+    rampSpots = [];
     for (const [n, b] of buildings.entries()) {
       const y = heightAt({ lat: b.box[0], lon: b.box[1] });
       if (y === null) return false; // Elevation still loading.
       if (b.kind === 'terminal' && b.hall) terminal(out, b, y);
       else hangar(out, b, y, n);
     }
-    faiGroup.add(...out.meshes());
+    faiGroup.add(...out.meshes(), ...ramp.build(rampSpots, lite));
+    rampSpots = [];
     return true;
   }
 
@@ -389,6 +416,13 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     group,
     clear,
     get waiting() { return 0; },
+    /** The Low tier keeps a third of the terminal's lamp heads and draws no pools of light. */
+    setLite(on: boolean) {
+      if (on === lite) return;
+      lite = on;
+      ramp.set(brightness, lite);
+      clear();
+    },
     /** The other fields' buildings, and the runways (two ends each) that their hangars face. */
     loadFields(list: { id: string; buildings: FaiBuilding[]; fuel?: [number, number, number][]; tanks?: [number, number, number][] }[], runways: [LatLon, LatLon][]) {
       strips = runways;
@@ -413,6 +447,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       porch.emissiveIntensity = night * 0.9;
       lamp.color.set(night > 0.3 ? '#ffd08a' : '#6b6558');
       roofs.forEach((r, i) => r.color.copy(roofColours[i]).lerp(new THREE.Color('#e9eef4'), snow * 0.9));
+      brightness = daylight;
+      ramp.set(brightness, lite);
       asphalt.color.set('#55575b').lerp(new THREE.Color('#c9d0d8'), snow * 0.6);
       apronConcrete.color.set('#a9a8a0').lerp(new THREE.Color('#dfe5ec'), snow * 0.7);
       flat.color.copy(flatColour).lerp(new THREE.Color('#dfe5ec'), snow * 0.9);

@@ -117,6 +117,10 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   const directionBoard = new THREE.PlaneGeometry(5.6, 1.7).translate(0, 1.95, 0);
   const signPost = new THREE.CylinderGeometry(0.08, 0.08, 1.2, 6).translate(0, 0.6, 0);
   const signs = new Map<string, THREE.MeshBasicMaterial>();
+  /** 0 by day to 1 at night: the lettering of the signs lights up and their faces dim. */
+  const signNight = { value: 0 };
+  /** The share of full brightness that a sign's face and its lettering have at night. */
+  const SIGN_NIGHT = { hold: [0.5, 1.35], place: [1, 1.4], direction: [0.7, 1] } as const;
   const SIGN_BACK = { hold: '#b3121a', place: '#0b0b0c', direction: '#f2c500' }, SIGN_INK = { hold: '#ffffff', place: '#f2c500', direction: '#0b0b0c' };
   /** An arrow of the given size, pointing left or right, centred on x. */
   const arrow = (g: CanvasRenderingContext2D, x: number, y: number, size: number, left: boolean) => {
@@ -163,6 +167,17 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // Internally lit: a little over full brightness at any hour (after dark the board is a lamp), and seen from the front only (the back is a second board, so that the letters never read mirrored).
       material = paint('#ffffff', map, 1.15);
       material.side = THREE.FrontSide;
+      // After dark the lettering is the light: the face behind it is dimmed (a lit sign's panel is softly backlit, its text crisp and bright).
+      const faceColour = new THREE.Color(SIGN_BACK[kind]), dim = new THREE.Vector2(...SIGN_NIGHT[kind]);
+      const before = material.onBeforeCompile;
+      material.onBeforeCompile = (shader, renderer) => {
+        before.call(material, shader, renderer);
+        Object.assign(shader.uniforms, { signNight, signFace: { value: faceColour }, signDim: { value: dim } });
+        shader.fragmentShader = 'uniform float signNight;\nuniform vec3 signFace;\nuniform vec2 signDim;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+          `#include <color_fragment>
+           float inkMask = smoothstep(0.08, 0.3, distance(diffuseColor.rgb / max(diffuse, vec3(0.01)), signFace));
+           diffuseColor.rgb *= mix(1.0, mix(signDim.x, signDim.y, inkMask), signNight);`);
+      };
       signs.set(key, material);
     }
     return material;
@@ -236,7 +251,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     for (let k = 0; k <= 8; k++) soft.addColorStop(k / 8, `rgba(255,255,255,${(Math.max(0, 1 - k / 8) ** 2.2).toFixed(3)})`);
     g.fillStyle = soft;
     g.fillRect(0, 0, 64, 64);
-    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), color: '#8c5626', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    return pavementRise(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), color: '#8c5626', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
   })();
   const beacon = new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, map: new THREE.CanvasTexture(round), transparent: true, depthWrite: false });
   const beaconShape = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 36, 0)]);
@@ -785,6 +800,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     // The lamps come up with the dusk and are out in the day: a bright sky behind an additive halo shows it as a pale yellow blob,
     // and a lamp at full strength in a winter noon or under dark cloud (brightness a little under 0.6) looked like a floodlight left on.
     const glow = lampGlow(brightness);
+    signNight.value = glow;
     for (const m of [lamp, centreLamp, sodium, guardLamp]) {
       m.visible = glow > 0.002;
       m.uniforms.level.value = glow;

@@ -582,7 +582,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float blade = (grain(step2) - 0.5) * (1.0 - smoothstep(0.35, 0.9, length(fwidth(step2))));
 #endif
       float green = smoothstep(-0.01, 0.015, ground.g - max(ground.r, ground.b));
-      rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8) * (1.0 - glacial);
+      // By night the eye makes out little of the grass's fine grain, and what the pattern leaves (its bent strokes) reads as swirls: the detail is calmed.
+      float nightCalm = 1.0 - 0.6 * (1.0 - smoothstep(0.1, 0.45, daylight));
+      rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8) * (1.0 - glacial) * nightCalm;
       // Dry straw among the green.
       rich *= mix(vec3(1.0), vec3(1.14, 1.05, 0.82), smoothstep(0.05, 0.4, tussock) * green * (1.0 - snow));
       vec3 mapped = maskHere;
@@ -757,7 +759,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       {
         float notRoad = (1.0 - smoothstep(0.05, 0.25, mapped.b)) * (1.0 - smoothstep(0.25, 0.75, mapped.r)) * (1.0 - 0.5 * smoothstep(0.3, 0.7, mapped.g));
-        float lit = landFade * notRoad * (1.0 - alpine) * (1.0 - 0.7 * crop);
+        float lit = landFade * notRoad * (1.0 - alpine) * (1.0 - 0.7 * crop) * nightCalm;
         float stony = clamp(bare * 0.9 + gBarrenW * vSure, 0.0, 1.0);
         float mossy = clamp(vSure * (gTundra * 0.8 + gShrub * 0.35 + gFen * 0.5 + vForest * 0.5) + (1.0 - vSure) * (1.0 - smoothstep(0.03, 0.2, light)) * 0.5, 0.0, 1.0);
         float grassy = clamp(max(green * (1.0 - stony), vSure * (gTundra * 0.55 + gShrub * 0.55 + gFen * 0.6 + gCrop + gDeveloped * 0.7))
@@ -1206,7 +1208,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The canopy ring of the wide tiles stays whole longer (see trees.ts), and stands for the painted crowns in more of the ground.
       float standing = step(0.5, planted) * mix(1.0, 0.5, stands) * (1.0 - smoothstep(within * mix(0.65, 0.82, stands), within * mix(0.95, 0.98, stands), length(vAt - cameraPosition)));
       // In summer too the forest beyond the planted trees is a canopy of crowns, lit on the side toward the sun.
-      float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far));
+      float crowns = mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - 0.6 * standing) * (1.0 - smoothstep(4000.0, 12000.0, far)) * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
+      // (By night the eye resolves no crowns: the forest reads as one dark, soft mass, not swirls of small domes.)
       rich *= 1.0 + crowns * (dotted * 0.7 - 0.27) * mix(1.0, clamp(0.4 + vh / 14.0, 0.4, 1.25), vSure) * crownGain * (1.0 - smoothstep(1200.0, 6000.0, far) * 0.5);
       // Under a closed canopy the floor is in shade: where the trees stand, the ground showing between them is darker and browner
       // (needle litter and moss), most under tall dense spruce and least under open brush; the grass detail above lies dim there too.
@@ -1276,7 +1279,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // In summer too, far country shows a canopy rather than a smooth wash: lighter crowns and dark gaps.
       // Close to, the real trees stand; beyond them this takes over, fading into an even shade far away.
       float canopy = mix(1.0 - smoothstep(0.03, 0.2, light), vForest, vSure) * (1.0 - steep) * (1.0 - snow) * (1.0 - standing) * (1.0 - smoothstep(6000.0, 16000.0, far)) * smoothstep(250.0, 900.0, far);
-      rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * crownGain * (0.7 + 0.6 * clump);
+      rich *= 1.0 + canopy * (specks - 0.3) * 0.55 * crownGain * (0.7 + 0.6 * clump) * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
 #ifndef LITE
       // Open country the data calls shrub, tundra or fen: dwarf birch, willow and tussocks, each a small
       // lit dome with a dark gap between, so that remote ground has relief where the picture has none.
@@ -1299,7 +1302,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (scrub > 0.0) {
         vec3 shrubby = mix(crownLattice(bushP, 3.0, seed + 11.0, 0.2 + 0.2 * gTundra), crownLattice(bushP + 19.0, 7.0, seed + 23.0, 0.5), bushBig);
         float bushTone = shrubby.x * (0.25 + 0.9 * shrubby.y) * shrubby.z;
-        rich *= 1.0 + scrub * bushAA * (bushTone - 0.28) * 0.9;
+        rich *= 1.0 + scrub * bushAA * (bushTone - 0.28) * 0.9 * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
         rich *= mix(vec3(1.0), vec3(0.94, 1.04, 0.88), scrub * bushAA * shrubby.x);
       }
 #endif
@@ -1369,7 +1372,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.08, max(snow, snowy)) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth * mix(vec3(1.0), snowSide, snowy);
       // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
-      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.84, 0.96, 1.18), max((1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.8, dusk * 0.85));
+      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.78, 0.92, 1.28), max((1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.92, dusk * 0.9));
 #ifdef LITE
       // The map's shore is a smooth polygon that the lighter tiers have no fine detail to roughen: along it the place it is read
       // from is wandered a few metres by noise, so that it runs like a bank (and the dark band of wet ground along it varies in width).

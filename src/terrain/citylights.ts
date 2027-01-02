@@ -26,11 +26,11 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         vec4 seen = modelViewMatrix * vec4(position, 1.0);
         float far = length(seen.xyz);
         gl_Position = projectionMatrix * seen;
-        // A lamp never shrinks to nothing; far off it only dims.
+        // A lamp never shrinks to nothing; far off it only dims. Close by it shrinks with the distance too: a street lamp is a small bright point, not a disc.
         float shimmer = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
         float other = fract(shimmer * 91.7 + 0.37);
         // Every lamp of every road is the same ochre sodium (a little lighter or deeper by lamp, so that a far street is not a row of identical dots).
-        gl_PointSize = clamp(4800.0 / far, 1.7, 13.0) * (0.75 + 0.5 * other) * pixels;
+        gl_PointSize = clamp(2600.0 / far, 1.7, 6.5) * (0.75 + 0.5 * other) * pixels;
         vec3 colour = mix(vec3(1.0, 0.66, 0.26), vec3(1.0, 0.56, 0.16), other);
         // Far off the air makes each light waver, a little and out of step with its neighbours.
         float distant = smoothstep(4000.0, 14000.0, far);
@@ -48,7 +48,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
       void main() {
         #include <logdepthbuf_fragment>
         float r = length(gl_PointCoord - 0.5) * 2.0;
-        float glow = smoothstep(1.0, 0.0, r);
+        float glow = pow(smoothstep(1.0, 0.0, r), 1.5);
         // The core is the lamp itself and stays ochre (a lamp seen through haze is never white); only the very middle is lighter.
         vec3 lamp = vColour * glow * (0.3 + glow);
         lamp += vColour * vec3(0.0, 0.16, 0.2) * pow(glow, 5.0);

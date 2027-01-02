@@ -5,6 +5,7 @@ import { distanceNm, type LatLon } from '../nav/geo';
 import { block, chance, gatherer, glazing, lettering, lid, wall, type Corner, type Gather } from './builder';
 import { fromStand, standPose } from './gatePose';
 import { PAVE, pavementRise } from './pavement';
+import { createRampLight, type RampSpot } from './apronLight';
 
 /** One gate with a jet bridge, as tools/import_gates.py wrote it from the map. */
 export interface GateData {
@@ -41,6 +42,9 @@ const painted = (text: string, colour: string, back: string | null = null, w = 2
   new THREE.MeshLambertMaterial({ map: lettering(text, colour, back, w, h), transparent: true, side: THREE.DoubleSide });
 
 const gatePaint = new Map<string, THREE.MeshLambertMaterial>();
+/** The numbered boards on the bridges, which glow at night. */
+const boards: THREE.MeshLambertMaterial[] = [];
+let boardGlow = 0;
 /** A gate's number as painted on the apron, and on the board at the bridge. */
 const apronNumber = (ref: string) => {
   let m = gatePaint.get('a' + ref);
@@ -49,7 +53,14 @@ const apronNumber = (ref: string) => {
 };
 const boardNumber = (ref: string) => {
   let m = gatePaint.get('b' + ref);
-  if (!m) gatePaint.set('b' + ref, (m = painted(ref.replace('-', ''), '#ffffff', '#1c2a44', 256, 128)));
+  if (!m) {
+    gatePaint.set('b' + ref, (m = painted(ref.replace('-', ''), '#ffffff', '#1c2a44', 256, 128)));
+    // The board at the bridge is lit from behind after dark: its own picture glows, dimly enough that the navy face stays dark.
+    m.emissive = new THREE.Color('#ffffff');
+    m.emissiveMap = m.map;
+    m.emissiveIntensity = boardGlow;
+    boards.push(m);
+  }
   return m;
 };
 
@@ -57,7 +68,9 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
   const group = new THREE.Group();
   interface Field { id: string; at: LatLon; data: GateField; group: THREE.Group; planes: THREE.Object3D[]; built: boolean }
   let fields: Field[] = [];
-  let jets: ParkedJet | undefined, asked = false, darkness = 0, lite = false;
+  let jets: ParkedJet | undefined, asked = false, darkness = 0, lite = false, brightness = 1;
+  /** Sodium floodlights along each bridge, with their pools on the stand: the apron at a gate would otherwise be dark after dark. */
+  const ramp = createRampLight();
 
   // Bridge materials: pale painted steel, a glazed band, the black folding canopy, the yellow column and its tyres.
   const shell = standard('#d8dad8', 0.55, 0.15), shellDark = standard('#bcc0c1', 0.6, 0.15), roofPaint = standard('#8f9598', 0.6, 0.2);
@@ -234,6 +247,21 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
     }
   }
 
+  /**
+   * The light of one stand: a sodium floodlight on the roof of the bridge, and soft pools on the pavement where the aircraft stops
+   * (ahead of the nose, where the ground crew work) and along the lead-in line behind it. The aircraft covers the middle of the
+   * first, so it reaches out past the wings on both sides.
+   */
+  function floodlight(spots: RampSpot[], pts: Corner[], pose: ReturnType<typeof standPose>, y: number) {
+    const turn = Math.atan2(-pose.nose.z, pose.nose.x);
+    const on = (ahead: number, right: number) => { const p = fromStand(pose, ahead, right); return new THREE.Vector3(p.x, y + 0.45, p.z); };
+    // The lamp hangs over the bridge's last reach, a third of the way from the cab, so that it is seen against the terminal.
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    const head = a.clone().lerp(b, 0.7).setY(y + FLOOR + 4.6);
+    spots.push({ at: on(NOSE_WHEEL + 12, 0), head, reach: [24, 19], turn, power: 1 });
+    spots.push({ at: on(NOSE_WHEEL - 44, 0), reach: [30, 17], turn, power: 0.8 });
+  }
+
   function build(f: Field) {
     const out = gatherer();
     const first = f.data.terminals[0];
@@ -245,6 +273,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       massing(out, t, y);
     }
     void first;
+    const spots: RampSpot[] = [];
     for (const g of f.data.gates) {
       const pts = g.bridge.map(([lat, lon]) => local({ lat, lon }));
       const cab = pts[pts.length - 1];
@@ -254,6 +283,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       const nose = new THREE.Vector3(pose.nose.x, 0, pose.nose.z);
       bridge(out, pts.map(p => p.clone().setY(y)), nose, y, g.ref);
       markings(out, pose, y, g.ref);
+      floodlight(spots, pts, pose, y);
       if (g.occupied && !lite) vehicles(out, pose, y, g.ref);
     }
     for (const b of f.data.bare) {
@@ -261,6 +291,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       if (y === null) continue;
       lying(out, apronNumber(b.ref), local({ lat: b.at[0], lon: b.at[1] }), new THREE.Vector3(0, 0, -1), 2.6, 1.6, y + PAVE.hold);
     }
+    f.group.add(...ramp.build(spots, lite));
     const meshes = out.meshes();
     // Walls lit from the side show the shadow map's stripes on their own glass: they cast, and do not receive.
     for (const m of meshes) m.receiveShadow = false;
@@ -314,6 +345,7 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
     setLite(on: boolean) {
       if (on === lite) return;
       lite = on;
+      ramp.set(brightness, lite);
       clear();
     },
     /** The outlines of the terminals drawn here, for the town's plain boxes to keep clear of. */
@@ -333,6 +365,10 @@ export function createGates(local: (p: LatLon) => Corner, heightAt: (p: LatLon) 
       const night = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       glass.emissiveIntensity = night;
       darkness = night;
+      boardGlow = night * 0.85;
+      for (const m of boards) m.emissiveIntensity = boardGlow;
+      brightness = daylight;
+      ramp.set(brightness, lite);
       jets?.night(night);
       roofTop.color.copy(roofBase).lerp(new THREE.Color('#e9eef4'), snow * 0.9);
     },

@@ -404,7 +404,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (clock - streaksAt > 500) {
       streaksAt = clock;
       if (wetness.showing || dark > 0.02) {
-        streaks.sync([runways.group, airfields.group]);
+        streaks.sync([runways.group, airfields.group, gates.group, fieldFai.group]);
         mast = streaks.nearestFlood(pos, 70);
       } else mast = null;
     }
@@ -877,6 +877,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     traffic.setLite(name === 'low');
     airfields.setLite(name === 'low');
     gates.setLite(name === 'low');
+    fieldFai.setLite(name === 'low');
     scenery = DETAIL[name].scenery;
     towns = DETAIL[name].towns;
     const size = DETAIL[name].shadowSize;
