@@ -190,9 +190,18 @@ describe('the canopy ring', () => {
 
 
 describe('tree budgets of the tiers', () => {
-  it('keeps Low free of trees, and gives every other tier the ring and a budget that grows with the tier', () => {
+  it('keeps Low free of detailed trees and shadows but gives it a few cheap cones within a kilometre or two, and every other tier the ring and a budget that grows with the tier', () => {
     expect(DETAIL.low.scenery).toBe(false);
-    expect(Object.values(DETAIL.low.trees).every(n => n === 0)).toBe(true);
+    const low = DETAIL.low.trees;
+    expect([low.near, low.shadow, low.ring, low.shadowM]).toEqual([0, 0, 0, 0]);
+    // Cones only (the tier's far layer), a fraction of Medium's, held in memory for a few tiles.
+    expect(DETAIL.low.canopy).toBeGreaterThan(0);
+    expect(DETAIL.low.canopy).toBeLessThanOrEqual(2000);
+    expect(low.far).toBeGreaterThan(0);
+    expect(low.far).toBeLessThanOrEqual(DETAIL.medium.trees.far / 2);
+    expect(low.held).toBeGreaterThan(0);
+    expect(low.held).toBeLessThanOrEqual(DETAIL.medium.trees.held / 4);
+    for (const d of [DETAIL.medium, DETAIL.normal, DETAIL.high]) expect(d.canopy).toBe(0);
     const tiers = [DETAIL.medium, DETAIL.normal, DETAIL.high];
     for (const d of tiers) expect(d.scenery).toBe(true);
     for (const key of ['near', 'shadow', 'far', 'ring', 'held'] as const) {

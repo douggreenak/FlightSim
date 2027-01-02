@@ -36,6 +36,9 @@ export function fitCrown(radius: number, fall: number, spread: number) {
   return { radius: radius * narrow, drop: Math.max(0, fall) * narrow };
 }
 
+/** How much bigger than the data says Low draws its few cheap cones: a true-size one is a pixel or two from a few hundred metres up, and the point is that they show. */
+export const LOW_TREE_SCALE = 1.3;
+
 /** The tree models (see trees.ts): index into a stand's plantings. */
 export const SPECIES = { spruce: 0, birch: 1, blackSpruce: 2, shrub: 3 } as const;
 export const SPECIES_COUNT = 4;

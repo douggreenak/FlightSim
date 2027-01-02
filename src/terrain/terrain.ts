@@ -4,7 +4,7 @@ import { BEAM, type Atmosphere } from '../atmosphere';
 import { AURORA_GLSL } from '../auroraShader';
 import { SKY_VIEW_LOOKUP } from '../skyLut';
 import type { LatLon } from '../nav/geo';
-import { carriesRing, CELL_M, CELL_M_DENSE, gridFor, RING_M } from './forest';
+import { carriesRing, CELL_M, CELL_M_DENSE, gridFor, LOW_TREE_SCALE, RING_M } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
 import { noiseTexture } from './noise';
 import { landDetailTexture } from './landDetail';
@@ -31,13 +31,16 @@ import { roofColour, type Rgb } from './roofs';
 import { children, demTile, DETAIL, type Detail, MAX_ZOOM, MOUNTAIN_SPAN_M, rootTiles, segmentsFor, tileDistanceM, tileKey, tilePoint, tileWidthM, tileXY, wantsSplit, type Tile } from './tiles';
 
 const NEAR_TREES_M = 600;
+
 /** The finest tile a tier draws; it carries the single trees, and the two levels above it the stands. */
 const finestZoom = (d: { maxZoom: number }) => Math.min(MAX_ZOOM, d.maxZoom);
 /** Width in metres of a tile of this zoom near Fairbanks. */
 const widthAt = (z: number) => tileWidthM({ z, x: 0, y: Math.floor(4286 * 2 ** (z - 14)) });
 /** How far single trees and the stands of cheap ones reach, in metres, for a tier. */
-const treeReachOf = (d: Detail) => widthAt(finestZoom(d) - 1) * d.reach * 1.2;
+const treeReachOf = (d: Detail) => (d.canopy > 0 ? d.canopy : widthAt(finestZoom(d) - 1) * d.reach * 1.2);
 const ringReachOf = (d: Detail) => Math.max(widthAt(finestZoom(d) - 3) * d.reach * 0.95, RING_M);
+/** Whether the finest tiles plant single trees: the tiers with `scenery`, and Low, whose few cheap cones reach no further than `canopy` metres. */
+const plantsTrees = (d: Detail) => d.scenery || d.canopy > 0;
 /** Whether a tile wider than the finest one carries the canopy ring (every tier with scenery has one, out to `RING_M`). */
 const isRingTile = (t: { z: number }, d: Detail) => d.scenery && t.z < finestZoom(d) && carriesRing(widthAt(t.z), d.reach);
 /** Metres a grid square covers on the finest tiles: the tiers that draw many trees plant them as close as the painted crowns. */
@@ -297,6 +300,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec4 veg0 = texture2D(vegMap, vMapUv);
       // The map's mask of water, roads and town at this place, read once.
       vec3 maskHere = texture2D(waterMask, vMapUv).rgb;
+      // Metres from the mapped shore, inland (water) positive (see shoreField in water.ts): smooth between the mask's pixels, which a blur of the mask is not.
+      // Read here, once, for every tier: beside water the sand and the haze clean-up below go by it and not by the land cover's 100 m cells.
+      float shoreAt = (texture2D(shoreMap, vMapUv).r - 0.5) * ${(2 * SHORE_RANGE_M).toFixed(1)};
       satTint = mix(coarseGain, CLASS_TINT[int(veg0.r * 255.0 + 0.5)] * vec3(${DEFAULT_TINT.join(', ')}), step(0.5, veg0.b));
 #ifdef LITE
       vec3 blur3 = texture2D(map, vMapUv, 3.0).rgb;
@@ -337,7 +343,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           // The picture as seen over about thirty metres, whatever the size of its texels or how near the ground is.
           vec3 thirty = textureLod(map, vMapUv, clamp(log2(30.0 * 256.0 / tileM), 0.0, 7.0)).rgb;
           // What each would show in these pictures (linear colour, as the ground is held here).
-          vec3 ought = treed * mix(vec3(0.02, 0.04, 0.02), vec3(0.03, 0.055, 0.022), smoothstep(2.5, 3.5, group0)) + brushy * vec3(0.04, 0.085, 0.035) + (farmed + lawn) * vec3(0.035, 0.09, 0.03);
+          vec3 ought = (treed * mix(vec3(0.02, 0.04, 0.02), vec3(0.03, 0.055, 0.022), smoothstep(2.5, 3.5, group0)) + brushy * vec3(0.04, 0.085, 0.035) + (farmed + lawn) * vec3(0.035, 0.09, 0.03)) * 1.3;
           float ofLight = dot(ought, vec3(0.299, 0.587, 0.114));
           float blurLight = dot(thirty, vec3(0.299, 0.587, 0.114)), blurMost = max(thirty.r, max(thirty.g, thirty.b));
           // Haze is lighter than the ground under it, and greyer.
@@ -345,8 +351,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           float greyer = smoothstep(0.75, 0.5, (blurMost - min(thirty.r, min(thirty.g, thirty.b))) / max(blurMost, 0.001)) * smoothstep(0.05, 0.1, blurLight);
           // Not where the map says there are roads, lots or town: pale there is pavement.
           float grassy = 1.0 - max(smoothstep(0.2, 0.5, maskHere.b), smoothstep(0.2, 0.5, maskHere.g));
-          float over = max(lighter, greyer) * grassy * (1.0 - smoothstep(900.0, 1300.0, vAt.y));
-          ground.rgb = max(mix(ground.rgb, ground.rgb - thirty + ought, over * 0.95), 0.0);
+          // Not by the water either: a bar of sand there is the picture's, and the cells of the land cover would cut its edge in stairs.
+          float over = max(lighter, greyer) * grassy * (1.0 - smoothstep(900.0, 1300.0, vAt.y)) * smoothstep(12.0, 105.0, -shoreAt);
+          ground.rgb = max(mix(ground.rgb, ground.rgb - thirty + ought, over * 0.5), 0.0);
           light = dot(ground.rgb, vec3(0.299, 0.587, 0.114));
         }
       }
@@ -734,8 +741,15 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float paleWarp = clump * 0.12 + patchy * 0.16;
       float pale = smoothstep(0.16 + paleWarp, 0.45 + paleWarp, light) * (1.0 - smoothstep(0.15 + paleWarp, 0.4 + paleWarp, (most - least) / max(most, 0.001)));
       // Tundra, shrub and fen are not gravel, however pale the picture makes them (dry lichen and late-summer grass are cream in
-      // the satellite's eyes); the higher the ground, the surer that is.
-      pale *= 1.0 - vSure * min(gShrub + gTundra + gFen, 1.0) * (0.6 + 0.4 * smoothstep(250.0, 600.0, vAt.y));
+      // the satellite's eyes); the higher the ground, the surer that is. But beside mapped water the picture decides where the sand is:
+      // the land cover's cells are 100 m squares, and cutting a bar by them left its landward edge in stairs (worst on Low, whose tiles
+      // are 2 km). The shore field is smooth between its pixels, so on the lite tiers the cut fades in over it; the full shader is as it was.
+#ifdef LITE
+      float byWater = 1.0 - smoothstep(12.0, 105.0, -shoreAt);
+#else
+      const float byWater = 0.0;
+#endif
+      pale *= 1.0 - vSure * min(gShrub + gTundra + gFen, 1.0) * (0.6 + 0.4 * smoothstep(250.0, 600.0, vAt.y)) * (1.0 - byWater);
       // A field is not gravel, however pale its crop or stubble shows in the picture.
       pale *= 1.0 - crop * 0.92;
       // Keep the picture's own cast (warm sand here, grey stone there) but not the satellite's saturation: dry tundra and
@@ -1250,38 +1264,36 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Low canopy is open, with gaps; tall canopy closes up.
       float gap = mix(0.3, mix(0.5, 0.14, smoothstep(2.0, 12.0, vh)), vSure);
       // Stands cluster: patches a few hundred metres wide are dense, the ground between them is thin and open.
-#ifdef LITE
-      float thick = grain(vAt.xz / 210.0);
-#else
       float thick = grain(vAt.xz / 240.0) * 0.6 + grain(vAt.zx / 73.0 + 0.41) * 0.4;
-#endif
       gap = clamp(gap + (0.5 - thick) * 0.6 * woods, 0.02, 0.9);
       float mA = crownM * 0.62;
       vec3 crownA = crownLattice(onSlope, mA, seed, gap);
-      float aaA = 1.0 - smoothstep(0.28, 0.85, length(fwidth(onSlope / mA)));
+#ifdef LITE
+      // Crowns a few pixels apart line up into rows of stripes; the lighter tiers have no 3D trees round the aircraft to hide them, so they fade out sooner.
+      const float CROWN_AA_LO = 0.08, CROWN_AA_HI = 0.3;
+#else
+      const float CROWN_AA_LO = 0.28, CROWN_AA_HI = 0.85;
+#endif
+      float aaA = 1.0 - smoothstep(CROWN_AA_LO, CROWN_AA_HI, length(fwidth(onSlope / mA)));
       vec3 crown = crownA;
       float crownAA = aaA;
-#ifndef LITE
-      // Two scales of crown, in patches a few hundred metres across: small young trees and a few old, broad ones.
+      // Two scales of crown, in patches a few hundred metres across: small young trees and a few old, broad ones (on every tier: the lighter ones
+      // read as a carpet without them, and the lattice costs arithmetic only).
       float mB = crownM * 1.5;
       vec3 crownB = crownLattice(onSlope + 37.0, mB, seed + 5.0, gap * 0.6);
-      float aaB = 1.0 - smoothstep(0.28, 0.85, length(fwidth(onSlope / mB)));
+      float aaB = 1.0 - smoothstep(CROWN_AA_LO, CROWN_AA_HI, length(fwidth(onSlope / mB)));
       float crownBroad = smoothstep(0.44, 0.56, grain(vAt.xz / 190.0) * 0.65 + grain(vAt.zx / 67.0) * 0.35 + 0.12 * smoothstep(8.0, 18.0, vh));
       crown = mix(crownA, crownB, crownBroad);
       crownAA = mix(aaA, aaB, crownBroad);
-#endif
       // Each crown is a small dome lit from the sun, with dark gaps between: it reads as relief, not as dots.
       float dotted = crown.x * (0.35 + 0.65 * crown.y) * crown.z;
       dotted = mix(0.3, dotted, crownAA);
       float specks = mix(0.3, dotted, 1.0 - smoothstep(1200.0, 3500.0, far));
-#ifdef LITE
-      specks = mix(0.3, specks, 0.55);
-#endif
       // Where the trees themselves stand, the ground needs none.
       // On the wider tiles the trees are stands of cheap ones, which hide less of it.
 #ifdef LITE
-      // No trees are drawn on the lighter tiers, so the painted crowns are kept soft: a grid of bright dots reads as polka dots.
-      const float crownGain = 0.55;
+      // A shade softer on the lighter tiers: their few 3D trees do not break up the rows of painted crowns close to, as they do on the full one.
+      const float crownGain = 0.8;
 #else
       const float crownGain = 1.0;
 #endif
@@ -1562,8 +1574,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float around = AROUND;
       // Wider still, so that the shadow of one tree or a clump of them does not count.
       float broad = dot(BLUR3, vec3(0.299, 0.587, 0.114));
-      // Metres from the mapped shore, inland positive (see shoreField in water.ts): smooth between the mask's pixels, which a blur of the mask is not.
-      float shoreM = (texture2D(shoreMap, vMapUv).r - 0.5) * ${(2 * SHORE_RANGE_M).toFixed(1)};
+      float shoreM = shoreAt;
       // How near mapped water lies: the bank's wetness reaches about 7 m out.
       float inland = clamp(0.5 + shoreM / 14.0, 0.0, 1.0);
       // Dead level ground. The ramp on the slope is narrow and the height model is noisy, so on its own it cuts straight-edged wedges
@@ -1899,7 +1910,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // Each tree stands for more ground the wider the tile, so it is drawn bigger.
     const out: Planted[] = [];
     quarters.forEach((places, q) => {
-      const stand = wide ? forest.plantRing(places, cell, centre) : forest.plant(places, centre);
+      const stand = wide ? forest.plantRing(places, cell, centre) : forest.plant(places, centre, detail.scenery ? 1 : LOW_TREE_SCALE);
       if (stand) out.push({ stand, tile: split ? { z: t.z + 1, x: t.x * 2 + (q & 1), y: t.y * 2 + (q >> 1) } : t });
     });
     return out;
@@ -1918,7 +1929,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     sampler.setTransform(1, 0, 0, -1, 0, grid);
     sampler.drawImage(image, 0, 0, grid, grid);
     const rgba = sampler.getImageData(0, 0, grid, grid).data;
-    return pool.run('spots', { rgba, slice, grid, undergrowth: !wide }, [rgba.buffer], -t.z).then(unpackSpots);
+    return pool.run('spots', { rgba, slice, grid, undergrowth: !wide && detail.scenery }, [rgba.buffer], -t.z).then(unpackSpots);
   }
 
   /** Darkens the imagery at dusk and night. */
@@ -1981,7 +1992,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const inset = 0.5 / image.width;
       const step = tileWidthM(t) / SEGMENTS;
       // The ground's height and slope at every mesh point, from a job (a worker's, where there is one) so that the page does not do the sums.
-      const finestNow = (t.z === finest && detail.scenery) || ringTile;
+      const finestNow = (t.z === finest && plantsTrees(detail)) || ringTile;
       const outline = t.z >= 10 ? water.mask(t) : null;
       const shoreJob = outline && water.touches(t)
         ? (() => {
@@ -2052,7 +2063,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         }
         const veg = vegTexture(slice);
         const material = mesh.material as THREE.Material;
-        material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS, airTex ?? dry);
+        material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), plantsTrees(detail) && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS, airTex ?? dry);
         // The lite and full shaders must not share a compiled program.
         material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
         mesh.userData.veg = veg;
@@ -2068,7 +2079,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
         const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
         if (roofs) mesh.userData.roofs = roofPicture(image);
-        if ((t.z === finest && detail.scenery) || ringTile) {
+        if ((t.z === finest && plantsTrees(detail)) || ringTile) {
           stands = time('tile:plant', () => plant(t, dem, spots, centre, outline, slice));
         }
         mesh.visible = false;
@@ -2136,7 +2147,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       n.mesh.visible = true;
       shownHash = (shownHash + n.mesh.id * 2654435761) >>> 0;
       const distance = tileDistanceM(t, at, heightM);
-      if (n.stands && detail.scenery) {
+      if (n.stands && plantsTrees(detail)) {
         for (const { stand, tile } of n.stands) {
           const d = tile === t ? distance : tileDistanceM(tile, at, heightM), close = d < NEAR_TREES_M;
           shown.push({ stand, close, distance: d, ground: close ? tileDistanceM(tile, at, 0) : d });
@@ -2193,7 +2204,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         }
         version++;
       }
-      if (value.lite !== detail.lite || value.scenery !== detail.scenery || finestZoom(value) !== finestZoom(detail)) version++;
+      if (value.lite !== detail.lite || value.scenery !== detail.scenery || value.canopy !== detail.canopy || finestZoom(value) !== finestZoom(detail)) version++;
       detail = value;
       treeReach.value = treeReachOf(value);
       ringReach.value = ringReachOf(value);
@@ -2288,7 +2299,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       addCost('frame:terrain-select', performance.now() - selecting);
       const planting = performance.now();
-      forest.update(detail.scenery ? shown : [], camera, detail.trees);
+      forest.update(plantsTrees(detail) ? shown : [], camera, detail.trees);
       addCost('frame:trees', performance.now() - planting);
     },
     /** Drop everything built around the old origin. */

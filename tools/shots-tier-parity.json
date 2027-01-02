@@ -1,0 +1,10 @@
+[
+  ["fai-default-tier", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.75&lon=-147.6&alt=2500&hdg=60&month=6&hour=14"],
+  ["fai-low", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.75&lon=-147.6&alt=2500&hdg=60&month=6&hour=14&quality=low"],
+  ["fai-medium", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.75&lon=-147.6&alt=2500&hdg=60&month=6&hour=14&quality=medium"],
+  ["fai-2500", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.75&lon=-147.6&alt=2500&hdg=60&month=6&hour=14&quality=high"],
+  ["low-shore-edge", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.75&lon=-147.6&alt=1500&hdg=60&month=6&hour=14&quality=low"],
+  ["low-sep-chena", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.84&lon=-147.62&alt=1200&hdg=250&month=9&hour=14&quality=low"],
+  ["low-uaf-forest", "view=outside&paused=1&bare=1&aircraft=c172&lat=64.8560&lon=-147.8350&alt=1300&hdg=50&month=6&hour=14&zoom=1.2&pitch=-25&quality=low"],
+  ["seam-659-south", "view=outside&paused=1&bare=1&aircraft=c172&lat=65.9&lon=-147.0&alt=4000&hdg=180&month=6&hour=14&quality=normal&pitch=-8"]
+]

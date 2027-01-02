@@ -59,7 +59,7 @@ Almost every open issue is an **audit** finding: a picture-by-picture review wri
 | #55 | high | Denali looks like a melted smooth dome | partly done |
 | #57 | high | Hard rectangular seam between imagery sources | partly done |
 | #73 | medium | Grass and infield are smeared satellite photo | fix landed, needs a screenshot check |
-| #77 | medium | Ground imagery is dark, muddy and soft in summer | open |
+| #77 | medium | Ground imagery is dark, muddy and soft in summer | partly done (Low and Medium brighter and textured) |
 | #127 | medium | Ground photo under 3D buildings is a muddy smear | partly done |
 | #131 | medium | Field areas are pale featureless patches | partly done |
 | #134 | medium | Steep slopes show stretched streaked texture | fix landed, needs a screenshot check |

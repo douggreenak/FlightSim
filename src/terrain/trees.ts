@@ -366,8 +366,8 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
       return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, 1, 0.72, 0, across, cellM)), true);
     },
     /** The trees of a close tile, with their tints; the shrubs of the undergrowth are in `places` already. */
-    plant(places: Placed[], origin: THREE.Vector3): Stand | null {
-      return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, 1, 1, 0.008)), false);
+    plant(places: Placed[], origin: THREE.Vector3, scale = 1): Stand | null {
+      return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, scale, scale, 0.008)), false);
     },
     /**
      * Fills the shared meshes with the trees of the tiles on show this frame: detailed trees with shadows close to,
