@@ -1390,16 +1390,18 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Roads: worn asphalt, or packed snow with darker wheel tracks; bridges carry them over water.
       // The mask's blue holds levels (see ROAD_LEVEL in water.ts): shoulder, track, gravel, asphalt, painted lines.
       // The mask is filtered between its pixels, and a level that climbs from nothing to asphalt passes through the levels of shoulder,
-      // track and gravel on the way: a tan rim round every lot and road, stepped along the pixels. So the class is read from the nearest
-      // pixel (its place wandered a little by noise, so that the edge runs like a kerb and not along the pixel grid), and the filtered
-      // level only says how far into that pixel the edge has gone: a feather of about a pixel, and no class that the map does not hold.
+      // track and gravel on the way: a tan rim round every lot and road. So the class is the highest level among the four pixels the
+      // filter reads (asphalt beats gravel beats shoulder), and the filtered level only says how far the edge has come: a smooth
+      // feather of about a pixel along the contour of the filtered mask, and no class that the map does not hold.
       vec2 maskPx = vec2(textureSize(waterMask, 0));
-      float nearRoad = 1.0 - smoothstep(300.0, 900.0, far);
-      vec2 kerbJitter = (vec2(texture2D(detailMap, vAt.xz / 2.3).r, texture2D(detailMap, vAt.zx / 3.1 + 0.37).r) - 0.5) * 1.3 * nearRoad;
-      float cls = texelFetch(waterMask, ivec2(clamp(floor(vMapUv * maskPx + kerbJitter), vec2(0.0), maskPx - 1.0)), 0).b;
+      float finePx = 1.0 - smoothstep(2.5, 6.0, tileM / maskPx.x);
+      float cls = 0.0;
+      if (finePx > 0.0) {
+        ivec2 c0 = ivec2(clamp(floor(vMapUv * maskPx - 0.5), vec2(0.0), maskPx - 1.0)), c1 = ivec2(min(vec2(c0) + 1.0, maskPx - 1.0));
+        cls = max(max(texelFetch(waterMask, c0, 0).b, texelFetch(waterMask, ivec2(c1.x, c0.y), 0).b), max(texelFetch(waterMask, ivec2(c0.x, c1.y), 0).b, texelFetch(waterMask, c1, 0).b));
+      }
       float isAsphalt = step(0.5, cls), isGravel = step(0.34, cls) * (1.0 - isAsphalt), isTrack = step(0.26, cls) * (1.0 - step(0.34, cls)), isShoulder = step(0.1, cls) * (1.0 - step(0.26, cls));
       // Only where a mask pixel is a few metres at most: on the wide far tiles a pixel is many times a road's width, and the filtered level is the honest one.
-      float finePx = 1.0 - smoothstep(2.5, 6.0, tileM / maskPx.x);
       float road = mix(smoothstep(0.44, 0.5, mapped.b), isAsphalt * smoothstep(0.2, 0.46, mapped.b), finePx);
       float sheet = mix(smoothstep(0.34, 0.37, mapped.b), isGravel * smoothstep(0.12, 0.34, mapped.b), finePx);
       float gravel = sheet * (1.0 - road);
