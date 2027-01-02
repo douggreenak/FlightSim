@@ -43,6 +43,7 @@ import { createGrass } from './terrain/grass';
 import { createShadows } from './terrain/shadows';
 import { createAircraftShadow, strength } from './aircraftShadow';
 import { createTerrain } from './terrain/terrain';
+import { add as addCost } from './work/meter';
 import { createSunShadow, sunReaches } from './terrain/sunShadow';
 import { createPost, glareStrength } from './post';
 import { aboveGround, CLEARANCE_M, horizontalFov, MAX_VERTICAL_DEG, REFERENCE_ASPECT, scaledHorizontal, SOFT_M, verticalFov } from './camera';
@@ -113,7 +114,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   const terrain = createTerrain(local, level, renderer.capabilities.getMaxAnisotropy(), air, sceneryShadows, (clearway => {
     const site = stationGround(sitesOf(navaids));
     return (p: LatLon) => clearway(p) || site(p);
-  })(createClearway(strips)), sunShadow.uniforms);
+  })(createClearway(strips)), sunShadow.uniforms, () => origin);
   scene.add(terrain.group);
 
   // Grass stands up round the camera, except on the runways.
@@ -428,6 +429,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     shadow.update(pos, turned, floor ?? 0, floor === null ? 0 : onDeck ? strength(sunUp, 0, 0) : strength(sunUp, air.dull.value, p.aglFt), !inside, contact);
     // The airliners at the gates have the same shadow strengths as the aircraft flown.
     gates.setShadow(strength(sunUp, air.dull.value, 0), Math.max(0, Math.min(1, sunUp * 8 + 0.25)));
+    const updating = performance.now();
     sceneryShadows.update();
     terrain.update(p, p.aglFt * M_PER_FT, camera);
     sunShadow.update(renderer, scene, new THREE.Vector3(pos.x, ground ?? 0, pos.z), terrain.revision, air.dull.value, sunElevation, air.sunDir.value);
@@ -479,6 +481,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
       post.render(motion.dt, daylight);
     }
     else renderer.render(scene, camera);
+    addCost('frame:render', performance.now() - began);
     submit += (performance.now() - began - submit) * 0.05;
   }
 

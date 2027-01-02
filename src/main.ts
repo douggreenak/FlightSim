@@ -70,6 +70,10 @@ import { decodeRoads } from './terrain/roads';
 import { loadRoadBridges } from './terrain/bridges';
 import { createRadioTabs } from './ui/radioTabs';
 import { loading as loadScreen } from './loading';
+import { add as addCost, install as installMeter } from './work/meter';
+import { configureWorkers, setFinishFloor } from './work/shared';
+import { assistFor } from './assist';
+installMeter();
 
 /** The date of the navigation data as a flight management computer writes it: 24DEC26. */
 const cycleText = (iso: string) => {
@@ -119,6 +123,11 @@ async function main() {
   // belongs to the canvas, so the tier is settled before the scene is made.
   const hints = { ...deviceHints(), lowBattery: await lowBattery() };
   let rating = rateHardware(hints);
+  // The CPU-assist profile (assist.ts): worker threads for scenery, and what a weak graphics chip leaves to the processor.
+  const assist = assistFor(hints, rating);
+  configureWorkers(assist.workers);
+  setFinishFloor(assist.finishFloorMs);
+  document.body.dataset.assist = JSON.stringify(assist);
   const lookup = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
   const wanted = new URLSearchParams(location.search).get('quality') ?? lookup('quality');
   let choice: Choice = isChoice(wanted) ? wanted : 'auto';
@@ -1387,6 +1396,10 @@ async function main() {
 
   let probeTick = 0;
   function frame(now: number) {
+    const began = performance.now();
+    try { frameBody(now); } finally { addCost('frame:js', performance.now() - began); }
+  }
+  function frameBody(now: number) {
     if (loading) {
       requestAnimationFrame(frame);
       return;
@@ -1488,7 +1501,9 @@ async function main() {
         const steering = before.aglFt > 100 && (modes.nav || modes.app || modes.hdg !== null);
         // While the autopilot holds height, its pitch is left exactly as it commands it.
         fdm.apply(leveler.checked && !steering ? { ...fdm.assist(c), ...((modes.alt !== null || modes.app) && { elevator: c.elevator }) } : c);
+        const stepped = performance.now();
         fdm.step();
+        addCost('sim:step', performance.now() - stepped);
         const crashed = guard.step();
         if (crashed) {
           // Left in the console and the page's data, so that a flight wrongly ended can be explained afterwards.

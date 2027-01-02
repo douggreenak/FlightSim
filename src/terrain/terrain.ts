@@ -4,17 +4,22 @@ import { BEAM, type Atmosphere } from '../atmosphere';
 import { AURORA_GLSL } from '../auroraShader';
 import { SKY_VIEW_LOOKUP } from '../skyLut';
 import type { LatLon } from '../nav/geo';
-import { carriesRing, CELL_M, CELL_M_DENSE, gridFor, RING_M, treeSpots } from './forest';
+import { carriesRing, CELL_M, CELL_M_DENSE, gridFor, RING_M } from './forest';
 import { blend, CLASS_TINT, CURVE_KNOTS, DEFAULT_GAIN, DEFAULT_TINT, KNOT_COUNT, matchGain } from './match';
 import { noiseTexture } from './noise';
 import { landDetailTexture } from './landDetail';
 import { relief } from './relief';
+import { add as addCost, time } from '../work/meter';
+import { latticeIndex, unpackSpots } from '../work/jobs';
+import { finishFloor, sharedPool } from '../work/shared';
+import { createGate } from '../work/gate';
+import type { Spot } from './forest';
 import type { Shadows } from './shadows';
 import { createTreeKinds, crownReach, type Placed } from './trees';
 import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
-import { createWater, maskReach, SHORE_RANGE_M, shoreField, type Water } from './water';
+import { createWater, maskReach, SHORE_RANGE_M, type Water } from './water';
 import { SUN_SHADOW_GLSL, TERRAIN_LAYER } from './sunShadow';
 import { WET_GLSL } from '../wet';
 import { createElevation, download, imagery, type Dem } from './source';
@@ -45,8 +50,12 @@ interface Node { span?: number; mesh?: THREE.Mesh; stands?: Planted[]; built?: n
 
 /** Streams textured terrain around the aircraft, finer when closer. */
 export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: LatLon, m: number, spacingM?: number) => number, anisotropy: number, air: Atmosphere, shadows: Shadows,
-  cutBack: (p: LatLon) => boolean = () => false, sunShadow: Record<string, { value: unknown }> = {}) {
+  cutBack: (p: LatLon) => boolean = () => false, sunShadow: Record<string, { value: unknown }> = {}, origin?: () => LatLon) {
   const group = new THREE.Group();
+  /** Workers for the heavy, pure parts of building a tile (work/jobs.ts); inline where there are none. */
+  const pool = sharedPool();
+  /** Tiles finish on the page a few a frame (work/gate.ts); a weak chip gets a smaller share of each frame. */
+  const finishing = createGate({ floorMs: finishFloor, share: 0.25, maxWaitMs: 400 });
   const elevation = createElevation();
   const water = createWater();
   const dry = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -1786,15 +1795,11 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
    * trees), stands of cheap ones, as big as the ground they stand for, on the two levels above. What grows where, and how
    * tall, comes from the vegetation data when the tile has it, and from the picture otherwise.
    */
-  function plant(t: Tile, dem: Dem, image: ImageBitmap, centre: THREE.Vector3, mask: OffscreenCanvas | null, slice: Slice | null) {
+  function plant(t: Tile, dem: Dem, spots: Spot[], centre: THREE.Vector3, mask: OffscreenCanvas | null, slice: Slice | null) {
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
     const finest = finestZoom(detail), wide = t.z < finest;
     // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
     const grid = gridFor(tileWidthM(t), wide, cellOf(detail)), cell = tileWidthM(t) / grid;
-    const sampler = samplerFor(grid);
-    // The bitmap was flipped for drawing on the ground; turn it back to north up.
-    sampler.setTransform(1, 0, 0, -1, 0, grid);
-    sampler.drawImage(image, 0, 0, grid, grid);
     // A wide finest tile keeps its trees in a stand for each quarter, so that the nearer quarters can have their single trees
     // when the whole tile is more than the budget allows.
     const split = !wide && tileWidthM(t) > 700;
@@ -1805,7 +1810,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const ring = [[dLat, 0], [-dLat, 0], [0, dLon], [0, -dLon]].map(([a, b]) => elevation.sample(dem, { lat: p.lat + a, lon: p.lon + b }));
       return { fall: at - Math.min(...ring), spread: Math.max(...ring) - Math.min(...ring) };
     };
-    for (const spot of treeSpots(sampler.getImageData(0, 0, grid, grid).data, 0, slice, grid, !wide)) {
+    for (const spot of spots) {
       const { u, v } = spot, p = tilePoint(t, u, v);
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
       // Nothing is planted in the fields (hay and barley read as trees to the picture's speckle).
@@ -1823,6 +1828,22 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       if (stand) out.push({ stand, tile: split ? { z: t.z + 1, x: t.x * 2 + (q & 1), y: t.y * 2 + (q >> 1) } : t });
     });
     return out;
+  }
+
+  /**
+   * Picks where a tile's trees grow: the picture is read here (the canvas is the page's) and the picking, which looks at every
+   * square of the picture and its neighbours, is a job for a worker (or runs here when there is none).
+   */
+  function treeSpotsFor(t: Tile, image: ImageBitmap, slice: Slice | null): Promise<Spot[]> {
+    const wide = t.z < finestZoom(detail);
+    // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
+    const grid = gridFor(tileWidthM(t), wide, cellOf(detail));
+    const sampler = samplerFor(grid);
+    // The bitmap was flipped for drawing on the ground; turn it back to north up.
+    sampler.setTransform(1, 0, 0, -1, 0, grid);
+    sampler.drawImage(image, 0, 0, grid, grid);
+    const rgba = sampler.getImageData(0, 0, grid, grid).data;
+    return pool.run('spots', { rgba, slice, grid, undergrowth: !wide }, [rgba.buffer], -t.z).then(unpackSpots);
   }
 
   /** Darkens the imagery at dusk and night. */
@@ -1882,103 +1903,112 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const onTile = pavedBoxes.filter(b => b.north >= tileSouth && b.south <= tileNorth && b.east >= tileWest && b.west <= tileEast);
       const sunk = onTile.length ? within(onTile.map(b => b.ring)) : null;
       const position = new Float32Array(side * side * 3), uv = new Float32Array(side * side * 2);
-      const normal = new Float32Array(side * side * 3);
       const inset = 0.5 / image.width;
-      const step = tileWidthM(t) / SEGMENTS, du = 1 / SEGMENTS;
-      const around = (p: LatLon) => elevation.sample(dem, p);
-      const ground = (p: LatLon) => {
-        const h = elevation.sample(dem, p);
-        return h + relief(p, h, step, around);
-      };
-      const drop = tileWidthM(t) * 0.04;
-      for (let j = 0; j < side; j++) {
-        for (let i = 0; i < side; i++) {
-          const skirt = i === 0 || j === 0 || i === side - 1 || j === side - 1;
-          const u = Math.max(0, Math.min(1, (i - 1) / SEGMENTS)), v = Math.max(0, Math.min(1, (j - 1) / SEGMENTS));
-          const p = tilePoint(t, u, v), at = local(p), k = j * side + i;
-          // The ground under apron pavement is drawn lower than the pavement's own height, so that a bump of the mesh (which follows the elevation data by its
-          // own triangles, not the pavement's) does not stand through it as a ragged patch of bare ground; the aircraft's `heightAt` is not lowered.
-          position.set([at.x - centre.x, flatten(p, ground(p), step) - (skirt ? drop : 0) - (sunk?.(p.lat, p.lon) ? PAVED_SINK_M : 0), at.z - centre.z], k * 3);
-          // Half a texel in from the edge, so that the edge of one tile and the edge of the next show the same ground.
-          uv.set([inset + u * (1 - 2 * inset), 1 - (inset + v * (1 - 2 * inset))], k * 2);
-          const h = (du2: number, dv2: number) => ground(tilePoint(t, u + du2, v + dv2));
-          const n = new THREE.Vector3((h(-du, 0) - h(du, 0)) / (2 * step), 1, (h(0, -du) - h(0, du)) / (2 * step)).normalize();
-          normal.set([n.x, n.y, n.z], k * 3);
-        }
-      }
-      const index: number[] = [];
-      for (let j = 0; j < side - 1; j++) {
-        for (let i = 0; i < side - 1; i++) {
-          const a = j * side + i;
-          index.push(a, a + side, a + 1, a + 1, a + side, a + side + 1);
-        }
-      }
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-      geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geometry.setIndex(index);
-      geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-      const texture = new THREE.Texture(image);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = Math.min(anisotropy, detail.aniso);
-      texture.flipY = false; // Already flipped when decoded.
-      texture.needsUpdate = true;
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
+      const step = tileWidthM(t) / SEGMENTS;
+      // The ground's height and slope at every mesh point, from a job (a worker's, where there is one) so that the page does not do the sums.
+      const finestNow = (t.z === finest && detail.scenery) || ringTile;
       const outline = t.z >= 10 ? water.mask(t) : null;
-      const wet = outline ? new THREE.CanvasTexture(outline) : null;
-      // Distance to the mapped shore, for the shoals and the bank (water.ts, shoreField): only where the tile has water.
-      let shoreTex = noShore;
-      if (outline && water.touches(t)) {
-        const mask = outline.getContext('2d')!.getImageData(0, 0, outline.width, outline.height).data, red = new Uint8Array(outline.width * outline.height);
-        for (let i = 0; i < red.length; i++) red[i] = mask[i * 4];
-        const bytes = shoreField(red, outline.width, tileWidthM(t));
-        if (bytes) {
-          shoreTex = new THREE.DataTexture(bytes, 256, 256, THREE.RedFormat, THREE.UnsignedByteType);
+      const shoreJob = outline && water.touches(t)
+        ? (() => {
+          const mask = outline.getContext('2d')!.getImageData(0, 0, outline.width, outline.height).data;
+          return pool.run('shore', { rgba: mask, width: outline.width, tileM: tileWidthM(t) }, [mask.buffer], -t.z);
+        })()
+        : Promise.resolve(null);
+      const [lattice, shoreBytes, spots] = await Promise.all([
+        pool.run('lattice', { tile: t, segments: SEGMENTS, dem: { tile: dem.tile, heights: dem.heights }, origin: origin?.() }, [], -t.z),
+        shoreJob,
+        finestNow ? treeSpotsFor(t, image, slice) : Promise.resolve([] as Spot[]),
+      ]);
+      // The rest has to run on the page (a mesh, its pictures): a few tiles a frame, so that a burst of them does not make one long frame (work/gate.ts).
+      await finishing.run(() => {
+        if (owner !== nodes) { image.close(); return; } // The world moved while it was worked out.
+        const normal = lattice.normals;
+        const drop = tileWidthM(t) * 0.04;
+        const meshBegan = performance.now();
+        for (let j = 0; j < side; j++) {
+          for (let i = 0; i < side; i++) {
+            const skirt = i === 0 || j === 0 || i === side - 1 || j === side - 1;
+            const u = Math.max(0, Math.min(1, (i - 1) / SEGMENTS)), v = Math.max(0, Math.min(1, (j - 1) / SEGMENTS));
+            const k = j * side + i, at = lattice.x ? null : local(tilePoint(t, u, v));
+            // From the job when it worked the places out (it has the scene's origin), or here.
+            const p = lattice.lat ? { lat: lattice.lat[k], lon: lattice.lon![k] } : tilePoint(t, u, v);
+            const dx = lattice.x ? lattice.x[k] : at!.x - centre.x, dz = lattice.z ? lattice.z[k] : at!.z - centre.z;
+            // The ground under apron pavement is drawn lower than the pavement's own height, so that a bump of the mesh (which follows the elevation data by its
+            // own triangles, not the pavement's) does not stand through it as a ragged patch of bare ground; the aircraft's `heightAt` is not lowered.
+            position.set([dx, flatten(p, lattice.heights[latticeIndex(SEGMENTS, i, j)], step) - (skirt ? drop : 0) - (sunk?.(p.lat, p.lon) ? PAVED_SINK_M : 0), dz], k * 3);
+            // Half a texel in from the edge, so that the edge of one tile and the edge of the next show the same ground.
+            uv.set([inset + u * (1 - 2 * inset), 1 - (inset + v * (1 - 2 * inset))], k * 2);
+          }
+        }
+        addCost('tile:mesh', performance.now() - meshBegan);
+        const index: number[] = [];
+        for (let j = 0; j < side - 1; j++) {
+          for (let i = 0; i < side - 1; i++) {
+            const a = j * side + i;
+            index.push(a, a + side, a + 1, a + 1, a + side, a + side + 1);
+          }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+        geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        geometry.setIndex(index);
+        geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+        const texture = new THREE.Texture(image);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = Math.min(anisotropy, detail.aniso);
+        texture.flipY = false; // Already flipped when decoded.
+        texture.needsUpdate = true;
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, color: tint }));
+        const wet = outline ? new THREE.CanvasTexture(outline) : null;
+        // Distance to the mapped shore, for the shoals and the bank (water.ts, shoreField): only where the tile has water.
+        let shoreTex = noShore;
+        if (shoreBytes) {
+          shoreTex = new THREE.DataTexture(shoreBytes, 256, 256, THREE.RedFormat, THREE.UnsignedByteType);
           shoreTex.minFilter = shoreTex.magFilter = THREE.LinearFilter;
           shoreTex.generateMipmaps = false;
           shoreTex.needsUpdate = true;
         }
-      }
-      // Where an airport's pavement is near: the mask that lets the shader paint its unpaved land as grass and soften the pavement's edge.
-      let airTex: THREE.Texture | null = null, airDrawn: OffscreenCanvas | null = null;
-      if (airZone && t.z >= 13) {
-        const sw = tilePoint(t, 0, 1), ne = tilePoint(t, 1, 0);
-        const drawn = airMask(airZone, t, tileWidthM(t), { south: sw.lat, north: ne.lat, west: sw.lon, east: ne.lon });
-        if (drawn) { airTex = new THREE.CanvasTexture(drawn); airDrawn = drawn; }
-      }
-      const veg = vegTexture(slice);
-      const material = mesh.material as THREE.Material;
-      material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS, airTex ?? dry);
-      // The lite and full shaders must not share a compiled program.
-      material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
-      mesh.userData.veg = veg;
-      mesh.userData.zoom = t.z;
-      mesh.userData.wet = wet;
-      mesh.userData.air = airTex;
-      mesh.userData.shore = shoreTex === noShore ? null : shoreTex;
-      mesh.userData.sentinel = sentinel;
-      if (!sentinel && t.z >= 12) learnGain(t, image);
-      mesh.position.set(centre.x, 0, centre.z);
-      let stands: Planted[] = [];
-      if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline, airDrawn);
-      // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
-      const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
-      if (roofs) mesh.userData.roofs = roofPicture(image);
-      if ((t.z === finest && detail.scenery) || ringTile) {
-        stands = plant(t, dem, image, centre, outline, slice);
-      }
-      mesh.visible = false;
-      mesh.layers.enable(TERRAIN_LAYER);
-      // The tile it replaces stayed on screen until now.
-      dispose(node);
-      node.mesh = mesh;
-      node.stands = stands;
-      node.built = from;
-      group.add(mesh);
-      if (roofs) {
-        const [north, west] = tileCorner(t, 0, 0), [south, east] = tileCorner(t, 1, 1);
-        onPicture(south, north, west, east);
-      }
+        // Where an airport's pavement is near: the mask that lets the shader paint its unpaved land as grass and soften the pavement's edge.
+        let airTex: THREE.Texture | null = null, airDrawn: OffscreenCanvas | null = null;
+        if (airZone && t.z >= 13) {
+          const sw = tilePoint(t, 0, 1), ne = tilePoint(t, 1, 0);
+          const drawn = airMask(airZone, t, tileWidthM(t), { south: sw.lat, north: ne.lat, west: sw.lon, east: ne.lon });
+          if (drawn) { airTex = new THREE.CanvasTexture(drawn); airDrawn = drawn; }
+        }
+        const veg = vegTexture(slice);
+        const material = mesh.material as THREE.Material;
+        material.onBeforeCompile = dress(wet ?? dry, shoreTex, sentinel, gainFor(t), detail.scenery && t.z === finest ? 1 : ringTile ? 2 : 0, lite, veg ?? noVeg, tileWidthM(t), tileWidthM(t) / SEGMENTS, airTex ?? dry);
+        // The lite and full shaders must not share a compiled program.
+        material.customProgramCacheKey = () => (lite ? 'terrain-lite' : 'terrain-full');
+        mesh.userData.veg = veg;
+        mesh.userData.zoom = t.z;
+        mesh.userData.wet = wet;
+        mesh.userData.air = airTex;
+        mesh.userData.shore = shoreTex === noShore ? null : shoreTex;
+        mesh.userData.sentinel = sentinel;
+        if (!sentinel && t.z >= 12) learnGain(t, image);
+        mesh.position.set(centre.x, 0, centre.z);
+        let stands: Planted[] = [];
+        if (t.z === MAX_ZOOM) mesh.userData.cover = cover(image, outline, airDrawn);
+        // Roofs are read from real pictures only, and only where there are buildings and scenery is on.
+        const roofs = t.z === MAX_ZOOM && !sentinel && detail.scenery && townTiles.has(tileKey(t));
+        if (roofs) mesh.userData.roofs = roofPicture(image);
+        if ((t.z === finest && detail.scenery) || ringTile) {
+          stands = time('tile:plant', () => plant(t, dem, spots, centre, outline, slice));
+        }
+        mesh.visible = false;
+        mesh.layers.enable(TERRAIN_LAYER);
+        // The tile it replaces stayed on screen until now.
+        dispose(node);
+        node.mesh = mesh;
+        node.stands = stands;
+        node.built = from;
+        group.add(mesh);
+        if (roofs) {
+          const [north, west] = tileCorner(t, 0, 0), [south, east] = tileCorner(t, 1, 1);
+          onPicture(south, north, west, east);
+        }
+      });
     } catch (e) {
       console.warn('Terrain tile failed', e);
       node.failed = performance.now();
@@ -2154,6 +2184,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     /** Call every frame; heightM is the height above the ground. */
     update(at: LatLon, heightM: number, camera: THREE.Camera | null = null) {
       frame++;
+      const selecting = performance.now();
       shown = [];
       for (const n of nodes.values()) if (n.mesh) n.mesh.visible = false;
       shownHash = 0;
@@ -2180,7 +2211,10 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
           nodes.delete(key);
         }
       }
+      addCost('frame:terrain-select', performance.now() - selecting);
+      const planting = performance.now();
       forest.update(detail.scenery ? shown : [], camera, detail.trees);
+      addCost('frame:trees', performance.now() - planting);
     },
     /** Drop everything built around the old origin. */
     clear() {
