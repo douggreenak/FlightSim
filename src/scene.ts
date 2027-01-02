@@ -743,7 +743,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const show = auroraFor(kp, northLat);
     air.auroraAt.value.x = show.arcKm;
     air.auroraAt.value.z = show.spread;
-    air.auroraStyle.value.set(fieldLean(northLat), show.activity, 0, 0);
+    air.auroraStyle.value.set(fieldLean(northLat), show.activity, show.lowKm, show.lowGain);
     // A bright moon washes out some of it; cloud hides it.
     air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8 * moonWash(moonLitNow, moonElevationNow);
   }

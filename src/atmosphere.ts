@@ -22,8 +22,8 @@ export function createAtmosphere() {
     aurora: { value: 0 },
     /** Where the main arc lies: kilometres north of the observer along magnetic north, the magnetic declination in radians, and how widely the curtains spread (1 quiet, up to 4 in a storm). */
     auroraAt: { value: new THREE.Vector3(200, 0.26, 1) },
-    /** How the aurora leans with the magnetic field (x, km south per km up) and how active it is (y, 0 to 1). */
-    auroraStyle: { value: new THREE.Vector4(0.23, 0.3, 0, 0) },
+    /** How the aurora leans with the magnetic field (x, km south per km up) and how active it is (y, 0 to 1), the distance to the low northern curtain in km (z) and its brightness (w). */
+    auroraStyle: { value: new THREE.Vector4(0.23, 0.3, 700, 0.7) },
     /** Surface wind for the water: x and z (the way it blows toward, scene axes) in metres per second. */
     wind: { value: new THREE.Vector2(0, 0) },
     /** The colour of the night sky at the horizon in linear light (no sun, moon-lifted when the moon is up): the dome's floor, and the haze that far land melts into (aerial.ts shares this very vector). */

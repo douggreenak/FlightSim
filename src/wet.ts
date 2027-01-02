@@ -149,7 +149,7 @@ export const WET_GLSL = /* glsl */ `
   vec3 wetSky(vec3 r) {
     float up = max(r.y, 0.0);
     vec3 sky = mix(horizon, zenith, pow(up, 0.5));
-    sky += vec3(0.01, 0.07, 0.03) * aurora * up;
+    sky += vec3(0.004, 0.03, 0.012) * aurora * up;
     return sky;
   }
   // col is the dry colour of a level pavement at 'at'; the result is what it looks like with the water, ice and light on it.
@@ -172,8 +172,10 @@ export const WET_GLSL = /* glsl */ `
     float fresnel = 0.03 + 0.97 * pow(1.0 - nv, 5.0);
     vec3 r = reflect(-eye, n);
     float cover = clamp(water * 0.55 + pool * 0.45 + glaze * 0.9, 0.0, 1.0) * glossy;
-    col = mix(col, wetSky(r), clamp(fresnel * (0.5 + calm) * cover * 1.6, 0.0, 0.92));
-    float alpha = mix(0.3, 0.05, calm);
+    // A film on asphalt is a sheen, not a mirror: the sky shows only at a graze and only weakly. Puddles and ice still mirror.
+    col = mix(col, wetSky(r), clamp(fresnel * (0.22 + 1.0 * calm) * cover * 1.4, 0.0, 0.9));
+    // Rougher on a film than before (a wider, softer highlight), still glassy in a puddle.
+    float alpha = mix(0.34, 0.05, calm);
     vec3 spec = vec3(0.0);
     float lit = 1.0 - dull;
     if (sunDir.y > 0.0) spec += sunColor * lit * wetLobe(tilt, eye, sunDir, alpha) * sunDir.y * 1.1;
@@ -327,13 +329,14 @@ const STREAK_VERTEX = /* glsl */ `
     vec2 side = vec2(-u.y, u.x);
     // The strip runs from a little behind the lamp's foot to where the lamp's image has dropped, toward the eye.
     float aFoot = atan(e, d);
-    float aNear = min(aFoot + 0.45, 1.25);
+    // Short: a sheen under the lamp, not a road of light (it was 0.45 rad of elevation past the foot, then 0.17).
+    float aNear = min(aFoot + 0.1, 1.25);
     float sNear = e / tan(aNear);
     float along = mix(-1.0, max(d - sNear, 1.0), position.y);
     float s = max(d - along, 0.1);
     float ro = length(vec2(s, e)), ri = length(vec2(along, lift));
     // Half width: where the sideways tilt of the surface still throws the lamp to the eye (a few times the roughness).
-    float w = clamp(0.8 / (1.0 / ro + 1.0 / ri), 0.0, 2.0);
+    float w = clamp(1.1 / (1.0 / ro + 1.0 / ri), 0.0, 2.6);
     // Never thinner than a pixel or two, or it would break up into dashes.
     w = max(w, 0.0034 * ro);
     vec3 at = foot + vec3(u.x, 0.0, u.y) * along + vec3(side.x, 0.0, side.y) * position.x * w;
@@ -366,18 +369,18 @@ const STREAK_FRAGMENT = /* glsl */ `
     float water = wetFilm * (1.0 - wetIce);
     float pool = puddleAt(vWorld.xz) * water;
     float calm = max(pool, wetIce);
-    float cover = clamp(water * 0.7 + pool * 0.3 + wetIce * 0.9, 0.0, 1.0);
+    float cover = clamp(water * 0.4 + pool * 0.6 + wetIce * 0.9, 0.0, 1.0);
     vec2 t = vec2(wNoise(vWorld.xz * 1.7), wNoise(vWorld.zx * 1.7 + 9.0)) - 0.5;
     vec2 tilt = t * mix(0.16, 0.02, calm) * (1.0 - smoothstep(80.0, 400.0, dist));
-    float lobe = wetLobe(tilt, eye, l, mix(0.25, 0.05, calm));
+    float lobe = wetLobe(tilt, eye, l, mix(0.34, 0.06, calm));
     // A lamp's light falls off with distance squared; a soft floor keeps the far rows visible and the near ones from blowing out.
     float lit = vGain / (1.0 + (ri * ri) / 4900.0);
     // Fade where the strip ends, so that its edge is never a line.
     float across = 1.0 - vLobe.x * vLobe.x;
-    float ends = smoothstep(0.0, 0.12, vLobe.y) * (1.0 - smoothstep(0.75, 1.0, vLobe.y));
-    vec3 colour = vTint * lobe * lit * cover * across * ends * 0.8;
+    float ends = smoothstep(0.0, 0.12, vLobe.y) * (1.0 - smoothstep(0.1, 1.0, vLobe.y));
+    vec3 colour = vTint * lobe * lit * cover * across * across * ends * 0.3;
     // Rolled off by the brightest channel, so that a near lamp's streak goes white-hot, not a flat blue or yellow.
-    colour *= 1.4 / (1.0 + max(colour.r, max(colour.g, colour.b)));
+    colour *= 1.0 / (1.0 + 0.8 * max(colour.r, max(colour.g, colour.b)));
     if (max(colour.r, max(colour.g, colour.b)) < 0.002) discard;
     gl_FragColor = vec4(colour, 1.0);
     #include <tonemapping_fragment>

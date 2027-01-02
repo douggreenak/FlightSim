@@ -40,6 +40,10 @@ export interface Aurora {
   spread: number;
   /** How active the display is, 0 (a quiet, smooth arc) to 1 (a great storm: folds, rays, a pink hem, a red crown). */
   activity: number;
+  /** Kilometres to the low northern curtain: the poleward part of the oval, far off, that stands in the windscreen of a cockpit looking north. */
+  lowKm: number;
+  /** How bright that low curtain is against the others: faint at Kp 3, full by Kp 7. */
+  lowGain: number;
 }
 
 /**
@@ -60,13 +64,18 @@ export function fieldLean(latitude: number): number {
  * (it is a plain approximation); interior Alaska's geomagnetic latitude is taken as its latitude.
  */
 export function auroraFor(kp: number, latitude: number): Aurora {
-  if (kp < 0) return { strength: 0, arcKm: 0, spread: 1, activity: 0 }; // Turned off.
+  if (kp < 0) return { strength: 0, arcKm: 0, spread: 1, activity: 0, lowKm: 700, lowGain: 0 }; // Turned off.
   const k = Math.max(0, Math.min(9, kp));
   return {
     strength: 0.3 + 0.13 * k,
     arcKm: (68.5 - 0.8 * k - latitude) * 111.2,
     spread: 1 + 0.4 * Math.max(0, k - 4),
     activity: Math.max(0, Math.min(1, (k - 1) / 7)),
+    // The oval is a band several degrees wide, and its poleward part lies some hundreds of kilometres north of the bright arc:
+    // from a cockpit, whose windscreen shows only the lowest ten degrees of sky, it is the part that is seen. Its lower edge, at
+    // 100 km, is a few degrees up once the curve of the Earth is allowed for; it creeps a little nearer as Kp rises.
+    lowKm: 860 - 25 * Math.min(k, 6),
+    lowGain: Math.max(0.08, Math.min(1, 0.32 + 0.19 * (k - 3))),
   };
 }
 

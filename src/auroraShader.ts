@@ -16,7 +16,11 @@
  * The includer declares the uniforms aurora, auroraAt (x: kilometres to the main arc along magnetic north, y: magnetic
  * declination in radians, z: how far the curtains spread, 1 when quiet), skyDetail and time.
  * auroraStyle: x the lean of the field (east-west components aside, kilometres south per kilometre up), y how active
- * the display is (0 to 1), which makes it more folded, raised, pinker and redder.
+ * the display is (0 to 1), which makes it more folded, raised, pinker and redder, z the distance in kilometres to the low
+ * northern curtain (the poleward part of the oval, the one a cockpit looking north sees), w how bright that curtain is.
+ *
+ * Rays near the horizon are lifted by the curve of the Earth (a curtain 700 km off shows its 100 km edge at about 4 degrees, not 8),
+ * and the Low tier (skyDetail 0) draws auroraCheap: two or three soft analytic bands, no loop over curtains.
  */
 export const AURORA_GLSL = /* glsl */ `
   uniform vec4 auroraStyle;
@@ -34,13 +38,52 @@ export const AURORA_GLSL = /* glsl */ `
     float h2 = 1.0 / (1.0 / hs + 0.25);
     return (hs * (exp(-a / hs) - exp(-b / hs)) - h2 * (exp(-a / h2) - exp(-b / h2))) / 61.0;
   }
+
+  // The Earth's curve lifts what is far off: the height a ray gains is about the distance over the radius, which matters only near the
+  // horizon. The flat model below is told the ray is this much higher than it is.
+  float auLift(float y) { return 0.07 * exp(-5.0 * y); }
+  // The cheap show for the Low tier: up to three soft bands of curtain from the same numbers, each a flat sheet along the magnetic
+  // east-west line read in closed form (a sharp lower edge at 100 km, a slow fall above), with one fold noise and one ray noise. No
+  // pink hem, no red, no pulsing patches, no loop over seven curtains. Kp changes where the bands are, how many, and how bright.
+  vec3 auroraCheap(vec3 d) {
+    vec3 lights = vec3(0.0);
+    float t = (d.y + auLift(d.y)) / max(length(d.xz), 1e-3);
+    float bearing = atan(d.x, -d.z) - auroraAt.y;
+    float cb = cos(bearing);
+    float side = smoothstep(0.1, 0.45, cb);
+    if (side <= 0.0) return lights;
+    float act = auroraStyle.y;
+    for (int i = 0; i < 3; i++) {
+      float j = float(i);
+      float D = i == 0 ? auroraStyle.z : i == 1 ? clamp(auroraAt.x, 130.0, 0.8 * auroraStyle.z) : 0.5 * auroraStyle.z;
+      float w = i == 0 ? auroraStyle.w : i == 1 ? 0.35 + 0.65 * act : smoothstep(0.25, 0.7, act);
+      if (w <= 0.0) continue;
+      float east = D * tan(bearing);
+      float wall = D + (auN(vec2(east / 180.0 + j * 5.0 - time * 0.004, time * 0.005 + j)) - 0.5) * 50.0 * (1.0 + act);
+      float h = wall * t / cb;                     // Where the ray meets the sheet, in kilometres up.
+      float u = (h - 100.0) / (42.0 + 30.0 * act); // Heights above the lower edge, in scale heights.
+      if (u <= -0.05) continue;
+      float green = (1.0 - exp(-max(u, 0.0) * 6.0)) * exp(-max(u, 0.0) * 0.9);
+      float rays = 0.45 + 1.1 * pow(auN(vec2(east / 3.2 + j * 7.0, time * 0.05 + j)), 2.0);
+      float clump = 0.35 + 0.65 * smoothstep(0.2, 0.65, auN(vec2(east / 240.0 - time * 0.003, j * 3.0 + 1.0)));
+      float far = 1.0 - smoothstep(1050.0, 1550.0, D / cb);
+      vec3 hue = green * vec3(0.05, 0.95, 0.34) + vec3(0.6, 0.12, 0.35) * 0.18 * act * smoothstep(0.3, 2.5, u) * exp(-u * 0.7);
+      lights += hue * mix(1.0, rays, 0.7) * clump * far * w * (1.0 - 0.12 * j);
+    }
+    float peak = max(lights.g, max(lights.r, lights.b)) * aurora;
+    lights *= side * aurora * 1.5 / (1.0 + 0.55 * peak);
+    return lights * smoothstep(0.015, 0.05, d.y);
+  }
   // The light of the northern lights along direction d (y up), before clear-sky and night are applied. pix is the
   // angle one pixel covers, in radians, so that rays finer than a pixel fade into an even glow instead of shimmering.
   vec3 auroraLight(vec3 d, float pix) {
     vec3 lights = vec3(0.0);
     if (aurora <= 0.0 || d.y < 0.012) return lights;
+    if (skyDetail < 0.5) return auroraCheap(d);
     float act = auroraStyle.y, tilt = auroraStyle.x;
-    float k = length(d.xz) / d.y;                 // Kilometres along the ground per kilometre of height.
+    // A coarse pixel (a lake's mirror) blurs the sheet's thin edge and the rays into a soft glow.
+    float soft = smoothstep(0.006, 0.03, pix);
+    float k = length(d.xz) / (d.y + auLift(d.y)); // Kilometres along the ground per kilometre of height.
     float bearing = atan(d.x, -d.z) - auroraAt.y;
     vec2 along = vec2(sin(bearing), cos(bearing)); // East and north in magnetic terms.
     // The curtain leans with the field: at height h it lies tilt * (h - 100) kilometres south of where it is at 100 km.
@@ -50,16 +93,16 @@ export const AURORA_GLSL = /* glsl */ `
     float path = min(sqrt(1.0 + k * k), 7.0);
     float amp = 1.0 + 1.6 * act;                 // How big the folds are.
     for (int i = 0; i < 7; i++) {
-      if (i > 0 && skyDetail < 0.5) break;
       float j = float(i);
-      float offset = (i == 0 ? 0.0 : i == 1 ? -48.0 : i == 2 ? 62.0 : 0.0) * auroraAt.z;
+      float offset = (i == 1 ? -48.0 : 0.0) * auroraAt.z;
       // More curtains stand in a stronger display, and in a great one some stand right over the observer: the whole sky
       // is alive, and the rays all seem to come from one point, the magnetic zenith.
       float present = i == 3 ? smoothstep(1.15, 1.7, auroraAt.z) : i == 4 ? smoothstep(1.4, 2.0, auroraAt.z) : i == 5 ? smoothstep(1.7, 2.3, auroraAt.z) : i == 6 ? smoothstep(1.9, 2.5, auroraAt.z) : 1.0;
       if (present <= 0.0) continue;
-      // The Low tier draws one curtain, kept in the northern sky where a person looks.
-      float arc = skyDetail < 0.5 ? clamp(auroraAt.x, 70.0, 400.0) : auroraAt.x;
-      float base = (i < 3 ? arc + offset : i == 3 ? 4.0 : i == 4 ? 110.0 : i == 5 ? 230.0 : -80.0) + 100.0 * tilt;
+      // Curtain 2 is the low northern one: the far, poleward part of the oval (auroraStyle.z km off), which a cockpit looking north sees.
+      float arc = auroraAt.x;
+      float base = (i < 2 ? arc + offset : i == 2 ? auroraStyle.z : i == 3 ? 4.0 : i == 4 ? 110.0 : i == 5 ? 230.0 : -80.0) + 100.0 * tilt;
+      float gain = i == 2 ? auroraStyle.w : 1.0;
       // The folds are given along the sheet, and where the ray meets it depends on them: the height the flat sheet would be met
       // at fixes where along the sheet the folds are read (a step of the true solution, which is smooth, where the
       // full solution makes creases).
@@ -73,7 +116,8 @@ export const AURORA_GLSL = /* glsl */ `
       east = h * k * along.x;
       float pixKm = pix * h * sqrt(1.0 + k * k);    // The width of one pixel at the curtain.
       // The stretch of height inside a sheet about 7 km thick.
-      float h1 = (wall - 3.5) / den, h2 = (wall + 3.5) / den;
+      float thick = 3.5 + 30.0 * soft;
+      float h1 = (wall - thick) / den, h2 = (wall + thick) / den;
       float lo = min(h1, h2), hi = max(h1, h2);
       // How far off the glow starts, in kilometres along the ground: where the ray first is inside the sheet and above 100 km.
       float reach = clamp(lo, 100.0, 3000.0) * k;
@@ -95,7 +139,7 @@ export const AURORA_GLSL = /* glsl */ `
       float pink = hemAmount * (auCdf((hi - 98.0) / 3.2) - auCdf((lo - 98.0) / 3.2));
       float violet = hemAmount * 0.5 * (auCdf((hi - 91.0) / 4.0) - auCdf((lo - 91.0) / 4.0));
       // Sharper and brighter exactly at the lower edge.
-      float edge = exp(-max(lo - 100.0, 0.0) / 7.0) * step(100.0, hi);
+      float edge = exp(-max(lo - 100.0, 0.0) / 7.0) * step(100.0, hi) * (1.0 - 0.8 * soft);
       // A wide faint glow round the sheet, smooth across it: the same stretch of the ray, taken wider, and only where the
       // ray passes the sheet within the height the glow lives at (so that it never floods the sky along the sheet).
       float midH = 0.5 * (lo + hi), spanH = clamp(3.0 * (hi - lo), 20.0, 120.0);
@@ -107,10 +151,10 @@ export const AURORA_GLSL = /* glsl */ `
       float breathing = smoothstep(0.45, 0.7, auN(vec2(east / 45.0 + j * 5.0, time * 0.01)));
       float pulse = 1.0 - breathing * (0.55 - 0.3 * act) * (0.5 + 0.5 * sin(time * 0.75 + 6.28 * auN(vec2(east / 70.0, j))));
       // Brightness falls off over some hundreds of kilometres, and is gone at the edge of what a sheet can be seen through.
-      float far = (1.0 - smoothstep(700.0, 1100.0, reach)) * (1.0 - smoothstep(300.0, 450.0, h));
+      float far = (1.0 - smoothstep(1050.0, 1550.0, reach)) * (1.0 - smoothstep(300.0, 450.0, h));
       vec3 hue = green * vec3(0.05, 0.95, 0.34) * (1.0 + 0.5 * edge) + red * vec3(0.75, 0.06, 0.15)
                + pink * vec3(0.85, 0.17, 0.5) + violet * vec3(0.4, 0.22, 0.95);
-      lights += (hue * rays * pulse * clump + vec3(0.04, 0.9, 0.36) * glow * clump) * path * far * present * (1.0 - 0.13 * j) * 1.43;
+      lights += (hue * rays * pulse * clump + vec3(0.04, 0.9, 0.36) * glow * clump) * path * far * present * gain * (1.0 - 0.13 * j) * 1.43 / (1.0 + 2.0 * soft);
     }
     // Quieter on a bright night, but never lost: the moon and the Milky Way are far fainter than a curtain.
     // Several curtains in line with each other add up; a soft knee keeps a storm from burning out to one flat green.

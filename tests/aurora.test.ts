@@ -46,6 +46,27 @@ describe('where the lights are', () => {
     expect(elevation(auroraFor(3, 64.8).arcKm)).toBeLessThan(50);
     expect(auroraFor(8, 64.8).arcKm).toBeLessThan(-100);
   });
+  it('keeps a low northern curtain in the windscreen of a cockpit looking north, at every Kp from a faint Kp 3', () => {
+    // Apparent elevation of the curtain's 100 km edge, with the Earth's curve lifting far things (the shader's auLift).
+    const apparent = (km: number) => {
+      const target = 100 / km; // tan of the flat-Earth elevation; the shader reads it as tan(e) + lift(e) with y = sin e.
+      let lo = 0, hi = 0.5;
+      for (let i = 0; i < 40; i++) {
+        const e = (lo + hi) / 2, y = Math.sin(e);
+        if ((y + 0.07 * Math.exp(-5 * y)) / Math.cos(e) < target) lo = e; else hi = e;
+      }
+      return (lo * 180) / Math.PI;
+    };
+    for (const kp of [3, 5, 7, 9]) {
+      const a = auroraFor(kp, 64.8);
+      expect(apparent(a.lowKm)).toBeGreaterThan(2);
+      expect(apparent(a.lowKm)).toBeLessThan(9);
+      expect(a.lowGain).toBeGreaterThan(0.25);
+    }
+    expect(auroraFor(3, 64.8).lowGain).toBeLessThan(0.4);
+    expect(auroraFor(6, 64.8).lowGain).toBeGreaterThan(0.8);
+    expect(auroraFor(-1, 64.8).lowGain).toBe(0);
+  });
   it('makes a display more active, and more spread out, with Kp', () => {
     expect(auroraFor(1, 64.8).activity).toBe(0);
     expect(auroraFor(9, 64.8).activity).toBe(1);

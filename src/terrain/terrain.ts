@@ -1526,13 +1526,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // What the surface mirrors is the sky the dome draws in that direction (waterSky), so the water darkens and reddens with it: a
         // blend of the horizon and zenith colours, which at dusk is orange and blue and comes out pale green, is not the sky.
         vec3 sky = waterSky(bounce);
-        // The northern lights, mirrored in open water: the curtains themselves, broken up by the ripples (the night dimming
-        // below is made up for, so that a lake shows about what the sky above it does).
+        // The northern lights, mirrored in open water: the same curtains the dome draws, read at a coarse angle so that the sheet's edge
+        // and the fine rays blur into a soft glow (a lake is not a mirror of every ray), and dimmer and less saturated than the sky's,
+        // so that the lobes are the sky's own, no greener and no harder-edged. Only the ripples tip the mirror (bounce already has them).
         if (aurora > 0.0 && bounce.y > 0.012) {
-          // Swell breaks the mirror up, more with distance (near, the ripples do), so that a far lake shows streaks of the curtains and not a flat green sheet.
-          vec2 swell = vec2(grain(vAt.xz / 60.0 + time * 0.05), grain(vAt.zx / 60.0 - time * 0.04 + 7.0)) - 0.5;
-          vec3 mirrored = normalize(bounce + vec3(swell.x, 0.0, swell.y) * (0.05 + 0.2 * (1.0 - calm)) * (0.5 + rough));
-          sky += auroraLight(mirrored, 0.004) * 0.4 * (1.0 - 0.6 * snow) * step(0.012, mirrored.y);
+          vec3 glow = auroraLight(bounce, 0.02 + 0.02 * (1.0 - calm));
+          float glowL = dot(glow, vec3(0.299, 0.587, 0.114));
+          sky += mix(glow, vec3(glowL) * vec3(0.55, 1.0, 0.7), 0.3) * 0.7 * (1.0 - 0.6 * snow);
         }
         // No two waters are alike: silt and tannin turn one body teal or olive and another navy, and the
         // margins are shallow, lighter and warmer than the middle. The map outline is blurred to tell the two.
@@ -1562,6 +1562,17 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         // picture beside the outline is dark (flooded wood, shadow) a light shallows band would end in a ruled line.
         float atEdge = (1.0 - smoothstep(0.3, 2.5, shoreM)) * known * (1.0 - guessed);
         open = mix(open, land * diffuse * 0.92, atEdge * (1.0 - mirror * 0.4) * 0.85);
+        // Twilight: the water follows the sky where its line of sight ends (the horizon, at this bearing), in hue and never brighter than it.
+        // The mirror alone is cooled and dimmed, but the lit body colour and the warm tint were still paint-pink under a dim purple horizon.
+        float twi = 1.0 - smoothstep(-0.02, 0.12, sunDir.y);
+        if (twi > 0.0) {
+          vec3 behind = waterSky(normalize(vec3(-eye.x, 0.03, -eye.z)));
+          float behindL = dot(behind, vec3(0.2126, 0.7152, 0.0722)), openL = dot(open, vec3(0.2126, 0.7152, 0.0722));
+          // Its hue, but muted toward a steel grey-blue: a lake is not as saturated as the glow it mirrors.
+          vec3 hue = mix(vec3(behindL) * vec3(0.86, 0.96, 1.14), behind, 0.4);
+          open = mix(open, hue * (openL / max(behindL, 1e-4)), 0.7 * twi);
+          open *= mix(1.0, min(1.0, (behindL + 0.002) / max(openL, 1e-4)), twi);
+        }
         // The sun's glitter. Far off it is the whole spread of slopes seen together (an anisotropic GGX lobe with
         // the Cox and Munk widths); close to, the ripples themselves throw single flashes.
         float far2 = length(vAt - cameraPosition);
