@@ -129,6 +129,70 @@ export function asphalt() {
   return tiled(c);
 }
 
+/** Metres of the edge-wear picture: this far inside the runway's edge, then this far outside it (across), and the length it covers along the runway. */
+export const EDGE_IN_M = 1, EDGE_OUT_M = 2.5, EDGE_ALONG_M = 16;
+
+/**
+ * Wear at the border of a runway, as RGBA bytes of a picture that repeats along the runway (it covers `EDGE_IN_M + EDGE_OUT_M` metres across,
+ * the inner edge of the picture inside the runway, and `EDGE_ALONG_M` along). Inside the edge the asphalt is bleached and crumbling, with
+ * raveled patches where the stones have come out, and a sealed crack runs along the edge; outside it is the shoulder, a ragged fringe of sand and
+ * grit that thins out into the grass, with dark specks of weed in it. Patchy, so that some stretches are worn and others nearly clean.
+ */
+export function edgeWearBytes(size = 256): Uint8Array {
+  const patch = noiseField(size, 4, 41), mid = noiseField(size, 32, 43), fine = noiseField(size, size, 47), crack = noiseField(size, 16, 49);
+  const out = new Uint8Array(size * size * 4);
+  const across = EDGE_IN_M + EDGE_OUT_M, clamp = (v: number) => Math.max(0, Math.min(1, v));
+  const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x, k = i * 4;
+      // Metres from the edge: negative inside the runway, positive on the shoulder.
+      const a = (x / size) * across - EDGE_IN_M;
+      // How worn this stretch is: some clean, some bad.
+      const wear = smooth(0.25, 0.75, patch[i]);
+      let rgb = [84, 84, 86], alpha = 0;
+      if (a < 0) {
+        const t = -a / EDGE_IN_M;
+        // Bleached, dry asphalt at the edge, where the sun, the salt and the mower's wheels take the oil out of it.
+        alpha = (1 - t) ** 1.6 * (0.2 + 0.5 * wear) * (0.6 + 0.8 * fine[i]);
+        rgb = [118, 116, 110];
+        // Raveled: the stones have come out and left dark pits.
+        const pit = smooth(0.66 - 0.1 * wear, 0.78, fine[i] * 0.6 + mid[i] * 0.4) * (1 - smooth(0.2, 0.75, t));
+        if (pit > 0) { rgb = [rgb[0] - 70 * pit, rgb[1] - 70 * pit, rgb[2] - 68 * pit]; alpha = Math.max(alpha, 0.55 * pit * (0.4 + wear)); }
+      } else {
+        const s = a / EDGE_OUT_M;
+        // Sand and grit thrown and washed out over the shoulder, ragged at its outer edge and thinner where the edge is clean.
+        const reach = 0.2 + 0.6 * wear + (mid[i] - 0.5) * 1.1 + (fine[i] - 0.5) * 0.35;
+        alpha = (1 - smooth(reach * 0.25, reach + 0.05, s)) * (0.3 + 0.55 * fine[i]) * (0.5 + 0.5 * wear);
+        rgb = [116 - 20 * s, 108 - 16 * s, 94 - 10 * s];
+        // Weed and grass poking through the grit, darker green specks, more of them farther out.
+        const weed = smooth(0.7, 0.85, fine[i] * 0.55 + mid[i] * 0.45) * smooth(0.12, 0.5, s) * (1 - smooth(0.7, 1, s));
+        if (weed > 0) { rgb = [rgb[0] * (1 - weed) + 58 * weed, rgb[1] * (1 - weed) + 78 * weed, rgb[2] * (1 - weed) + 38 * weed]; alpha = Math.max(alpha, 0.7 * weed); }
+      }
+      // The sealed crack along the edge, wandering a few centimetres, broken in places.
+      const wander = (crack[i] - 0.5) * 0.12;
+      const line = 1 - smooth(0.012, 0.04, Math.abs(a - 0.05 - wander)), broken = smooth(0.3, 0.5, mid[(i + size * 13) % (size * size)]);
+      if (line * broken > 0) { const c = line * broken; rgb = [rgb[0] * (1 - c) + 26 * c, rgb[1] * (1 - c) + 27 * c, rgb[2] * (1 - c) + 30 * c]; alpha = Math.max(alpha, 0.6 * c); }
+      out[k] = Math.round(rgb[0]); out[k + 1] = Math.round(rgb[1]); out[k + 2] = Math.round(rgb[2]); out[k + 3] = Math.round(255 * clamp(alpha));
+    }
+  }
+  return out;
+}
+
+/** The edge-wear picture as a texture (repeating along the runway, a little more than three metres of it across). */
+function edgeWear() {
+  const t = new THREE.DataTexture(edgeWearBytes(), 256, 256);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 16;
+  t.needsUpdate = true;
+  return t;
+}
+
 function tiled(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -389,6 +453,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
   const lamp = glow();
   const painted = paintwork();
   const marks = rubber();
+  const edges = edgeWear();
   const rough = gravel();
   const surfaces: { material: THREE.MeshBasicMaterial; colour: THREE.Color; floor?: number }[] = [];
   const atlas = boardAtlas();
@@ -430,7 +495,7 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
       mesh.geometry.dispose();
       if (child instanceof THREE.Mesh && mesh.material !== stubs && mesh.material !== lens) {
         const material = mesh.material as THREE.MeshBasicMaterial;
-        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture && material.map !== atlas && material.map !== marks) material.map?.dispose();
+        if (material.map !== tarmac && material.map !== painted && material.map !== rough && material.map !== snowTexture && material.map !== atlas && material.map !== marks && material.map !== edges) material.map?.dispose();
         material.dispose();
       }
     }
@@ -513,6 +578,12 @@ export function createAirports(local: (p: LatLon) => THREE.Vector3, airports: Ai
           paved.add(-half, half, 0, length, [0, 0, width / 24, length / 24]);
           // Gravel and dirt strips are a plain, tan surface; grass ones take on green.
           surface(paved.geometry(), loose ? rough : tarmac, loose ? { color: r.surface === 'turf' ? new THREE.Color(0.95, 1.1, 0.6) : new THREE.Color(1.3, 1.2, 1.0) } : {});
+          // Wear at the border of a paved runway: bleached, crumbling asphalt and a sealed crack inside the edge, a ragged fringe of grit and weed outside it.
+          if (!loose) {
+            const wear = patches(point, PAVE.edge);
+            for (const s of [-1, 1]) wear.add(s * (half - EDGE_IN_M), s * (half + EDGE_OUT_M), 0, length, [0, 0, 1, length / EDGE_ALONG_M]);
+            surface(wear.geometry(), edges, { transparent: true, depthWrite: false });
+          }
           // Snow left on the pavement: a sheet over it, thin in the cleared middle, thick toward the edges.
           const sheet = patches(point, PAVE.sheet);
           sheet.add(-half, half, 0, length, [0, 0, 1, length / 60]);

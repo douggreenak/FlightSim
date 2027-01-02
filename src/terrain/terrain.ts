@@ -453,10 +453,14 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // The noise is a square tile repeated across the ground; bending the place it is read from
       // keeps the repeats from showing as rows of the same clump.
 #ifdef LITE
-      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0, 2.5).r - 0.5) * vec2(1.0, -1.0);
+      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0, 4.5).r - 0.5) * vec2(1.0, -1.0);
 #else
-      // Only its broad swells (a coarse mip level): the fine octaves of the noise fold the texture over on itself, and that was the marbling.
-      vec2 bend = vec2(texture2D(detailMap, vAt.xz / 37.0, 2.5).r, texture2D(detailMap, vAt.zx / 53.0 + 0.31, 2.5).r) - 0.5;
+      // Not the tiling noise texture: read at eye level its repeat shows, and even its coarse mips carry fine swells that fold the
+      // pattern over itself into whirlpools (a vortex of dark strokes a few metres across). Two octaves of hashed value noise instead,
+      // never repeating, the second carried by the first (a domain warp), and the whole kept gentle: the slope of the bend, times
+      // the largest push it is given (10 m, for the land pattern), stays under one, so nothing folds.
+      vec2 bendA = vec2(grain(vAt.xz / 41.0 + 7.3), grain(vAt.zx / 41.0 + 2.1)) - 0.5;
+      vec2 bend = bendA * 1.15 + (vec2(grain((vAt.xz + bendA * 30.0) / 17.0 + 5.0), grain((vAt.zx + bendA.yx * 30.0) / 17.0 + 1.0)) - 0.5) * 0.35;
 #endif
       // The bending stays gentle (its slope under one) for the small noise: stronger folds the texture over
       // itself, which showed as marbled swirls on the grass close by.
@@ -787,7 +791,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         float turnA = speck(sqi + 5.0) * 6.2832, ca = cos(turnA), sa = sin(turnA);
         float inner = smoothstep(0.0, 0.3, min(min(inSq.x, 1.0 - inSq.x), min(inSq.y, 1.0 - inSq.y)));
         float wA = inner * (0.35 + 0.3 * smoothstep(0.3, 0.7, texture2D(detailMap, vAt.xz / 83.0, 2.0).r));
-        vec2 pA = mat2(ca, -sa, sa, ca) * vAt.xz / 5.9 + speck(sqi + 9.0) * 7.0, pB = mat2(0.8, 0.6, -0.6, 0.8) * (vAt.xz + bend * 10.0 + 4.0 * vec2(sin(vAt.z / 29.0), cos(vAt.x / 31.0))) / 4.3;
+        vec2 pA = mat2(ca, -sa, sa, ca) * vAt.xz / 5.9 + speck(sqi + 9.0) * 7.0, pB = mat2(0.8, 0.6, -0.6, 0.8) * (vAt.xz + bend * 10.0) / 4.3;
         vec4 la = texture2D(landMap, pA), lb = texture2D(landMap, pB);
         lcd = (mix(lb, la, wA) - 0.5) / sqrt(wA * wA + (1.0 - wA) * (1.0 - wA)) + 0.5;
         vec4 lc = texture2D(landMap, mat2(0.28, -0.96, 0.96, 0.28) * vAt.xz / 23.0 + 0.4);
@@ -1384,11 +1388,27 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float bushAAb = 1.0 - smoothstep(0.25, 0.8, length(fwidth(bushP / 7.0)));
       float bushBig = smoothstep(0.42, 0.58, grain(vAt.xz / 120.0) * 0.6 + grain(vAt.zx / 37.0) * 0.4);
       float bushAA = mix(bushAAa, bushAAb, bushBig);
+      // At eye level (the camera within about 50 m of the ground) a lattice of lit domes reads as pale oval stamps on the grass: seen
+      // that low they are a few metres wide and all alike. They fade out by 20 m up and come back by 50 m, and a soft fractal mottle
+      // (three octaves of hashed noise, each left out where the pixel is wider than it) takes their place.
+      float eyeLow = 1.0 - smoothstep(20.0, 50.0, max(cameraPosition.y - vAt.y, 0.0));
       if (scrub > 0.0) {
-        vec3 shrubby = mix(crownLattice(bushP, 3.0, seed + 11.0, 0.2 + 0.2 * gTundra), crownLattice(bushP + 19.0, 7.0, seed + 23.0, 0.5), bushBig);
-        float bushTone = shrubby.x * (0.25 + 0.9 * shrubby.y) * shrubby.z;
-        rich *= 1.0 + scrub * bushAA * (bushTone - 0.28) * 0.9 * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
-        rich *= mix(vec3(1.0), vec3(0.94, 1.04, 0.88), scrub * bushAA * shrubby.x);
+        float domes = scrub * (1.0 - eyeLow);
+        if (domes > 0.0) {
+          vec3 shrubby = mix(crownLattice(bushP, 3.0, seed + 11.0, 0.2 + 0.2 * gTundra), crownLattice(bushP + 19.0, 7.0, seed + 23.0, 0.5), bushBig);
+          float bushTone = shrubby.x * (0.25 + 0.9 * shrubby.y) * shrubby.z;
+          rich *= 1.0 + domes * bushAA * (bushTone - 0.28) * 0.9 * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
+          rich *= mix(vec3(1.0), vec3(0.94, 1.04, 0.88), domes * bushAA * shrubby.x);
+        }
+        float mottled = scrub * eyeLow;
+        if (mottled > 0.0) {
+          vec2 mp = vAt.xz + bend * 4.0;
+          vec2 mw = fwidth(mp);
+          float m1 = grain(mp / 13.0 + 21.0), m2 = grain(mp.yx / 4.7 + 5.0), m3 = grain(mp / 1.6 + 11.0), m4 = grain(mp.yx / 0.55 + 3.0);
+          float mot = m1 * 0.42 + m2 * 0.3 + mix(0.5, m3, 1.0 - smoothstep(0.35, 0.9, length(mw) / 1.6)) * 0.18 + mix(0.5, m4, 1.0 - smoothstep(0.35, 0.9, length(mw) / 0.55)) * 0.1 - 0.5;
+          rich *= 1.0 + mottled * mot * 0.85 * (1.0 - 0.65 * (1.0 - smoothstep(0.1, 0.45, daylight)));
+          rich *= mix(vec3(1.0), vec3(0.95, 1.03, 0.9), mottled * smoothstep(0.0, 0.2, mot));
+        }
       }
 #endif
 #ifndef LITE

@@ -23,6 +23,8 @@ export const PAVE = {
   rest: 0.06,
   /** The runway, then its layers, each above the last: the snow sheet, worn rubber, paint, and the numbers. */
   runway: 0.07,
+  /** Wear along a runway's edge: over the runway and its shoulder, under the snow. */
+  edge: 0.076,
   sheet: 0.082,
   worn: 0.094,
   paint: 0.11,

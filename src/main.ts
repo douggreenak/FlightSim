@@ -38,6 +38,7 @@ import { AIRCRAFT, type Aircraft } from './sim/aircraft';
 import { createAutopilot, navSource } from './sim/autopilot';
 import { createFdm, STEP, type Controls, type Start } from './sim/fdm';
 import { takeOver } from './sim/swap';
+import { JET_FOOTPRINT, LIGHT_FOOTPRINT, spawnOnGround } from './sim/spawnGround';
 import { createInput, typing } from './ui/input';
 import { drawBindings, isModifierKey } from './ui/bindings';
 import { uiMode, watchIdle } from './ui/idle';
@@ -663,6 +664,13 @@ async function main() {
     if (start.altFt === undefined) {
       const drawn = scene.heightAt(start) ?? await scene.heightReady(start, holdMs).then(() => scene.heightAt(start));
       if (drawn !== null && (snapped || drawn / 0.3048 > start.groundElevFt)) start = { ...start, groundElevFt: drawn / 0.3048 };
+    }
+    // Open country only (an altitude that landed in the ground, or a linked spot away from every airport; never a runway or a gate): when the
+    // ground under the gear is not level, stand on level ground nearby, or on the highest point under the gear, not with the nose in the hill.
+    if (start.altFt === undefined && !start.approach && (snapped || listed === link.start) && airports.every(a => a.runways.every(r => r.ends.every(e => distanceNm(start, e) > 1.5)))) {
+      const jet = AIRCRAFT[(challenge ? 'c172' : aircraftSelect.value) as Aircraft['id']].jet;
+      const spot = spawnOnGround(start, start.headingTrue, jet ? JET_FOOTPRINT : LIGHT_FOOTPRINT, p => scene.heightAt(p), p => scene.onWater(p));
+      if (spot && (spot.moved || spot.lifted)) start = { ...start, lat: spot.lat, lon: spot.lon, groundElevFt: spot.heightM / 0.3048 };
     }
     if (challenge) aircraftSelect.value = 'c172'; // The challenges are flown in the Cessna.
     aircraft = AIRCRAFT[aircraftSelect.value as Aircraft['id']];

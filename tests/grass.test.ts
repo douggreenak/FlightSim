@@ -1,5 +1,5 @@
 import { expect, test, it } from 'vitest';
-import { GRASS_TIERS, TUFT_SIZE, grassFade, grassiness, tuft, tuftBytes } from '../src/terrain/grass';
+import { GRASS_TIERS, TUFT_SIZE, grassFade, grassScale, grassiness, roughness, scatter, tuft, tuftBytes } from '../src/terrain/grass';
 
 test('grass grows on green ground, not on water, gravel or deep forest', () => {
   expect(grassiness(80, 100, 60)).toBe(1);
@@ -74,7 +74,7 @@ test('the lighter tiers draw fewer, nearer tufts', () => {
   expect(GRASS_TIERS.normal.radius).toBeLessThanOrEqual(50);
 });
 
-test('a tuft is three crossed cards, six triangles, each a unit tall standing on the ground', () => {
+test('a tuft is three uneven cards, six triangles, the tallest a unit tall, standing on the ground', () => {
   const g = tuft();
   const p = g.getAttribute('position'), uv = g.getAttribute('uv');
   expect(p.count).toBe(18);
@@ -84,10 +84,45 @@ test('a tuft is three crossed cards, six triangles, each a unit tall standing on
     expect(p.getY(i)).toBeGreaterThanOrEqual(0);
     top = Math.max(top, p.getY(i));
     expect(Math.hypot(p.getX(i), p.getZ(i))).toBeLessThanOrEqual(0.5 + 1e-6);
-    // The picture's foot is the card's foot.
-    expect(uv.getY(i)).toBe(p.getY(i));
+    // The picture runs from the card's foot (0) to its top (1).
+    expect(uv.getY(i) === 0 ? p.getY(i) === 0 : p.getY(i) > 0).toBe(true);
   }
   expect(top).toBe(1);
+  // The cards are uneven: no two cards of one width, and no three at sixty degrees (a star of rays).
+  const widths = new Set<number>(), turns: number[] = [];
+  for (let c = 0; c < 3; c++) {
+    const a = c * 6;
+    widths.add(Math.round(Math.hypot(p.getX(a + 1) - p.getX(a), p.getZ(a + 1) - p.getZ(a)) * 100));
+    turns.push(Math.atan2(p.getZ(a + 1) - p.getZ(a), p.getX(a + 1) - p.getX(a)));
+  }
+  expect(widths.size).toBe(3);
+  const gaps = [turns[1] - turns[0], turns[2] - turns[1], turns[0] + Math.PI - turns[2]].map(g => Math.abs(g * 180 / Math.PI));
+  expect(Math.max(...gaps) - Math.min(...gaps)).toBeGreaterThan(10);
+});
+
+test('tufts stay no bigger than a wheel at eye level, grow with the camera height and thin out on rough ground', () => {
+  const ground = grassScale(2, 0), up = grassScale(25, 0), rough = grassScale(2, 1);
+  // The tallest tuft (0.5 m at the unit scale, times the 1.1 stretch) is under the height of a Cessna's main wheel at eye level.
+  expect(0.5 * 1.1 * ground.height).toBeLessThan(0.3);
+  expect(up.height).toBeGreaterThan(ground.height * 1.5);
+  expect(rough.height).toBeLessThan(ground.height);
+  expect(rough.density).toBeLessThan(ground.density);
+  expect(ground.density).toBe(1);
+  // Flat ground is smooth, a steep or lumpy one rough.
+  expect(roughness(100, 100, 100, 100, 100)).toBe(0);
+  expect(roughness(100, 103, 97, 100, 100)).toBeGreaterThan(0.5);
+  expect(roughness(100, 101, 101, 101, 101)).toBeGreaterThan(0.1);
+});
+
+test('the scatter of tufts is even and has no rows', () => {
+  // Mean near one half over a grid of squares, and no correlation between neighbours along a row.
+  let sum = 0, along = 0, n = 0;
+  for (let j = 0; j < 60; j++) for (let i = 0; i < 60; i++) {
+    const a = scatter(i, j, 1), b = scatter(i + 1, j, 1);
+    sum += a; along += (a - 0.5) * (b - 0.5); n++;
+  }
+  expect(Math.abs(sum / n - 0.5)).toBeLessThan(0.03);
+  expect(Math.abs(along / n)).toBeLessThan(0.02);
 });
 
 test('the picture of a tuft is blades on clear ground: thin, pointed and darker at the root', () => {

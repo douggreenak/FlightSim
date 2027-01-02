@@ -95,7 +95,8 @@ describe('pavement layers', () => {
   });
   it('stack runway, snow, rubber, paint and numbers in that order, and the taxiway meets the runway level', () => {
     expect(PAVE.shoulder).toBeLessThan(PAVE.runway);
-    expect(PAVE.runway).toBeLessThan(PAVE.sheet);
+    expect(PAVE.runway).toBeLessThan(PAVE.edge);
+    expect(PAVE.edge).toBeLessThan(PAVE.sheet);
     expect(PAVE.sheet).toBeLessThan(PAVE.worn);
     expect(PAVE.worn).toBeLessThan(PAVE.paint);
     expect(PAVE.paint).toBeLessThan(PAVE.text);
