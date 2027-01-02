@@ -1829,7 +1829,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Under the northern lights the snow, and the ice, takes on a faint green glow.
       // A small share only: the tint above has already dimmed the ground to a few hundredths, and a green add of the old size (0.03) was most of what the snow showed.
       diffuseColor.rgb += vec3(0.0008, 0.0045, 0.002) * min(aurora, 1.0) * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
-      diffuseColor.rgb += beamAdd(rich, vAt);
+      // The landing light adds to the ground's own finished colour (not the picture's raw one, which is pale where the airport's grass was photographed dry): grass stays green in the beam.
+      diffuseColor.rgb += beamAdd(clamp(land, 0.0, 1.5), vAt);
       // Wet roads mirror the sky and the lights; gravel only darkens. Snow and ice glitter close to (wet.ts).
       if (wetFilm + wetIce > 0.002 && road > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, wetPave(diffuseColor.rgb, vAt, 1.0), road);
 #ifndef LITE

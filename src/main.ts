@@ -24,7 +24,7 @@ import { deviceHints, lowBattery } from './ui/device';
 import { cardInUse } from './gpu';
 import { createGpuPanel } from './ui/gpuPanel';
 import { DETAIL } from './terrain/tiles';
-import { standLatLon } from './terrain/gatePose';
+import { gateStart, standLatLon } from './terrain/gatePose';
 import { createCallouts } from './sim/callouts';
 import { isBlocked } from './nav/sight';
 import { hasAzimuth, isFrontLoc, markerOver, readVor, receives, type Navaid } from './nav/vor';
@@ -270,6 +270,9 @@ async function main() {
   starts.forEach(([name], i) => startSelect.add(new Option(name, String(i))));
 
   const link = readLink(location.search);
+  // gate=4 or gate=ANC:B-5 puts the aircraft on that stand, unless the link names a place itself.
+  const atGate = link.start ? null : gateStart(link.gate, gateData);
+  if (atGate) link.start = atGate;
   if (link.start) {
     const away = (a: Airport) => distanceNm(link.start!, a.runways[0].ends[0]);
     const nearest = airports.reduce((best, a) => (away(a) < away(best) ? a : best));

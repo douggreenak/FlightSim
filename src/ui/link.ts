@@ -70,6 +70,8 @@ export function readLink(search: string) {
     /** Lights every overhead annunciator and opens the systems page of the engine display, to look at them: lamps=all, eicas=sys */
     eicas: q.get('eicas') === 'sys',
     /** Reports the ground as drawn against the ground the aircraft stands on, in the page's data (a test and screenshot aid): probe=1 */
+    /** Starts at a gate stand, nose toward the terminal, when no lat= and lon= are given: gate=4 (Fairbanks) or gate=ANC:B-5 (Anchorage). */
+    gate: q.get('gate'),
     probe: q.has('probe'),
     /** Shows the numbers behind a crash (ground height, sink rate, attitude) with its reason, to diagnose one that should not have happened: crashinfo=1 (the T key toggles it after a crash) */
     crashInfo: q.has('crashinfo'),

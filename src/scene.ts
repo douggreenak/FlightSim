@@ -14,6 +14,7 @@ import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { cloudAmbient, nearestTown, type CloudAmbient } from './cloudLight';
 import { createAirfields, INFILL, PARKED_HEIGHT, type Aeroway } from './terrain/airfield';
+import { planKit, wantsKit, type Kit } from './terrain/fieldKit';
 import { APRON_DROP_M } from './terrain/pavement';
 import { asphalt, createAirports, lampRange } from './terrain/airport';
 import { snowlineAt } from './terrain/snowline';
@@ -55,6 +56,8 @@ import type { Water } from './terrain/water';
 import type { FreeCamera } from './cine';
 
 const M_PER_NM = 1852, M_PER_FT = 0.3048;
+/** Fields whose ramps are modelled or mapped in full: no small-field kit. */
+const KIT_SKIP = new Set(['FAI', 'MRI', 'ANC', 'EIL', 'FBK', 'EDF']);
 
 export interface Airport {
   id: string; name: string; elevFt: number;
@@ -191,6 +194,17 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const h = (bearingTrue(a, b) * Math.PI) / 180;
     return [a.lat + (b.lat - a.lat) * along + (Math.sin(h) * side) / 111320, a.lon + (b.lon - a.lon) * along - (Math.cos(h) * side) / (111320 * Math.cos((a.lat * Math.PI) / 180))];
   })));
+
+  // The small fields' kit (fieldKit.ts): a cleared gravel apron, a hut or two, tie-down dots and fuel drums beside the runway, from the airport's own record.
+  // Merrill Field and the fields with big ramps of their own are left as the map has them.
+  airfields.addKits(airports.flatMap((ap): Kit[] => {
+    if (KIT_SKIP.has(ap.id)) return [];
+    const land = ap.runways.filter(r => !r.ends[0].id.endsWith('W') && r.surface !== 'water' && r.ends.length === 2);
+    const longest = land.sort((p, q) => distanceNm(q.ends[0], q.ends[1]) - distanceNm(p.ends[0], p.ends[1]))[0];
+    if (!longest) return [];
+    const runway = { a: longest.ends[0], b: longest.ends[1], widthM: longest.widthFt * M_PER_FT };
+    return wantsKit(runway) ? [planKit(ap.id, runway)] : [];
+  }));
 
   function setOrigin(at: LatLon) {
     origin = { lat: at.lat, lon: at.lon };
@@ -1053,7 +1067,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const t = terrain.trees();
     const pictures = textureUse(texture => renderer.properties.has(texture));
     return `${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.info.memory.geometries} geometries, ${renderer.info.memory.textures} textures (aircraft ${pictures.count}, about ${Math.round(pictures.megabytes)} MB), `
-      + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit`;
+      + `trees ${t.near} near ${t.shadow} shadow ${t.far} far ${t.ring} ring (${t.slots} slots), ${submit.toFixed(1)} ms to submit, ${airfields.kits} field kits`;
   };
 
   /** The dimmer of the flight deck's lights at night: 0 off, 1 the usual, up to 1.5. */
@@ -1097,6 +1111,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     const clash = (b: FaiBuilding) => withinAny(gateList, b.box[0], b.box[1]) || b.ring.some(([lat, lon]) => withinAny(gateList, lat, lon));
     data = { fields: data.fields.map(f => ({ ...f, buildings: f.buildings.filter(b => !clash(b)) })) };
     fieldList = data.fields.flatMap(f => f.buildings);
+    airfields.setOccupied([...fieldList.map((b): [number, number] => [b.box[0], b.box[1]]), ...data.fields.flatMap(f => (f.fuel ?? []).map((p): [number, number] => [p[0], p[1]]))]);
     fieldFai.loadFields(data.fields, airports.flatMap(ap => ap.runways.filter(r => !r.ends[0].id.endsWith('W')).map((r): [LatLon, LatLon] => [r.ends[0], r.ends[1]])));
   }, setWindscreenAir, holdWindscreen, holdWetness, surface, loadWater, loadAeroway, loadRoads, loadCity, loadLandmarks: (data: LandmarkData) => landmarks.load(data), setQuality, setScale, setShed, resolution, syncRatio, setClouds, setConditions, setAutumn: terrain.setAutumn, setWind: (from: number, kts: number) => {
     airfields.setWind(from, kts);

@@ -286,7 +286,7 @@ export type PavementKind = 'pave' | 'gravel' | 'snow';
  * `gravel` only darkens, `snow` glitters. It keeps what `lampLit` does (the landing light's pool).
  */
 export function pavementLit<M extends THREE.MeshBasicMaterial>(material: M, air: Atmosphere, kind: PavementKind, detail = false): M {
-  lampLit(material, air);
+  lampLit(material, air, true);
   const lamped = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     lamped.call(material, shader, renderer);

@@ -11,6 +11,7 @@ import { APRON_DROP_M, PAVE, pavementRise } from './pavement';
 import { ribbonTriangles } from './ribbon';
 import { frosted } from './airport';
 import { area, nearPath, taken, unit } from './tiedowns';
+import { placeAt, type Kit } from './fieldKit';
 import { baseAt, militaryShapes, parkMilitary, type Kind, type Spot } from './military';
 import { crossRunwayCentre, crossingAt, filletWedges, holdPoints, joinEnds, joinTarget, joinToPaths, leadOn, roundCorners, trackDirection, splitAtRunways, HOLD_LINES, type Crossing, type HoldPoint, type RunwayRect } from './junctions';
 
@@ -22,10 +23,30 @@ export interface Aeroway {
   windsocks: [number, number][];
 }
 
+/** How far a floodlight's glow on the asphalt reaches from its mast, metres per unit of `size` (a pool's plane is 52 m wide). */
+const GLOW_REACH_M = 30;
+/** The share of the glow that the whole ramp has after dark wherever it lies (the gate floodlights and the sky's glow reach all of it, the masts' pools add to that). */
+const LAMP_FLOOR = 0.45;
+/** For each vertex (x, y, z triples), the glow: 1 under a mast, falling smoothly with distance to `LAMP_FLOOR` at `GLOW_REACH_M * size` metres and beyond. */
+export function lampNear(points: number[], masts: { at: { x: number; z: number }; size: number }[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < points.length; i += 3) {
+    let best = 0;
+    for (const m of masts) {
+      const reach = GLOW_REACH_M * m.size, d = Math.hypot(points[i] - m.at.x, points[i + 2] - m.at.z);
+      if (d < reach) best = Math.max(best, (1 - d / reach) ** 1.6);
+    }
+    out.push(LAMP_FLOOR + (1 - LAMP_FLOOR) * best);
+  }
+  return out;
+}
+
 /** The first number of an apron: 0 paved, 1 loose (gravel), and this for a stand at a gate: paved, and with no floodlight mast of its own, so that a row of stands does not get a mast every few metres. */
 const PAD = 2;
 /** The same, for the bits of pavement that fill the gaps between pads (`infillPads`): drawn as they are, with no rounded corners. */
 export const INFILL = 3;
+/** A small field's cleared gravel apron (`fieldKit.ts`): drawn in its own tan gravel, with no floodlight mast. */
+const KIT_GRAVEL = 4;
 /** How far the airfield lamps are lit for a ground brightness (1 day, 0 night): out above 0.58, at full strength at 0.3 and below. */
 export const lampGlow = (brightness: number) => nightFactor(brightness, 0.58, 0.3);
 /** How far apart the points of an apron lie at most, on the Normal and High tiers, metres (the terrain mesh at its finest is about 15 m). */
@@ -44,7 +65,7 @@ const TOWERS: [number, number][] = [[64.81084, -147.84866], [64.83978, -147.6176
   [61.17673, -149.98302], [61.21720, -149.84383], [61.24949, -149.80001], [60.56916, -151.24094]];
 const M_PER_DEG = 111320;
 
-interface Site { at: LatLon; data: Aeroway & { towers: [number, number][]; moorings: Mooring[] }; group?: THREE.Group }
+interface Site { at: LatLon; data: Aeroway & { towers: [number, number][]; moorings: Mooring[]; kits: Kit[] }; group?: THREE.Group }
 /** A floatplane's place: just off the shore, nose toward it. */
 export interface Mooring { lat: number; lon: number; angle: number }
 
@@ -89,6 +110,15 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   let brightness = 1, waiting = 0, lite = false;
   /** Where the flight begins, which no aircraft is parked on. */
   let startAt: LatLon | null = null;
+  /** The map's own aprons (every outline point), and the places where a model of the field already has a building: what a small field's kit keeps clear of. */
+  let aeroPoints: [number, number][] = [];
+  let occupied: [number, number][] = [];
+  const within = (list: [number, number][], at: LatLon, reach: number) => {
+    const kLon = M_PER_DEG * Math.cos((at.lat * Math.PI) / 180);
+    return list.filter(p => Math.abs(p[0] - at.lat) * M_PER_DEG < reach && Math.abs(p[1] - at.lon) * kLon < reach && Math.hypot((p[0] - at.lat) * M_PER_DEG, (p[1] - at.lon) * kLon) < reach).length;
+  };
+  const aeroApronNear = (at: LatLon, reach: number) => within(aeroPoints, at, reach) > 0;
+  const buildingsNear = (at: LatLon, reach: number) => within(occupied, at, reach);
   /** The runways, so that taxiways can be joined to them and stopped short of them. */
   let runways: RunwayRect[] = [];
   /** Materials that dim with the daylight, with their full colour. */
@@ -107,7 +137,31 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     loose: paint(new THREE.Color(2.5, 2.25, 1.85), tarmac, 0.2, 'gravel'),
     apron: paint(new THREE.Color(1.35, 1.35, 1.35), tarmac, 0.2, 'pave'),
     line: paint('#c9a21e', null, 0.2, 'pave'),
+    /** The cleared gravel of a small field's apron and lane: the runway's own tan, not the grey of old asphalt. */
+    gravel: paint(new THREE.Color(3.9, 2.9, 1.6), tarmac, 0.2, 'gravel'),
+    /** Tie-down rings and anchor dots on a small field's apron. */
+    dots: paint(new THREE.Color('#2b2a28'), null, 0.2, 'pave'),
   };
+  /**
+   * The ramp's light after dark, by distance from the floodlights and not by the apron's outline: each apron vertex carries how near a mast lies
+   * (`lampk`, 1 under it to 0 at its pool's rim), and the asphalt there is lit warm in proportion. It used to be one flat orange over the whole
+   * outline, which ended in a hard edge and left the ground beyond it black.
+   */
+  const rampNight = { value: 0 };
+  {
+    const before = materials.apron.onBeforeCompile, key = materials.apron.customProgramCacheKey();
+    materials.apron.onBeforeCompile = (shader, renderer) => {
+      before.call(materials.apron, shader, renderer);
+      shader.uniforms.rampNight = rampNight;
+      shader.vertexShader = 'attribute float lampk;\nvarying float vLampk;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLampk = lampk;');
+      shader.fragmentShader = 'varying float vLampk;\nuniform float rampNight;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\n diffuseColor.rgb *= 1.0 + vLampk * rampNight * 2.3 * vec3(1.0, 0.8, 0.55);');
+    };
+    materials.apron.customProgramCacheKey = () => `${key}-lampk`;
+  }
+  /** A small field's huts: vertex-coloured walls and roofs, and a window that is a lamp after dark. */
+  const kitWalls = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const kitGlass = new THREE.MeshLambertMaterial({ color: '#1c242b', emissive: '#ffc46b', emissiveIntensity: 0 });
 
   // White on red, the sign that says a runway lies ahead: one board and post for every holding position.
   // Beside it, yellow on black, the sign that says which taxiway this is.
@@ -340,8 +394,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       return h === null ? null : local({ lat: p[0], lon: p[1] }).setY(h + lift);
     };
     const out = new THREE.Group();
-    const shapes = { paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] }, apron: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
-    const lamps: LampSpec[] = [], centre: LampSpec[] = [], guards: LampSpec[] = [], masts: { at: THREE.Vector3; size: number }[] = [];
+    const shapes = { gravel: { p: [] as number[], uv: [] as number[], i: [] as number[] }, paved: { p: [] as number[], uv: [] as number[], i: [] as number[] }, loose: { p: [] as number[], uv: [] as number[], i: [] as number[] }, line: { p: [] as number[], uv: [] as number[], i: [] as number[] }, apron: { p: [] as number[], uv: [] as number[], i: [] as number[] }, dots: { p: [] as number[], uv: [] as number[], i: [] as number[] } };
+    const lamps: LampSpec[] = [], centre: LampSpec[] = [], guards: LampSpec[] = [], masts: { at: THREE.Vector3; size: number; high?: number }[] = [];
     const push = (kind: keyof typeof shapes, v: THREE.Vector3) => {
       const s = shapes[kind];
       s.p.push(v.x, v.y, v.z);
@@ -407,6 +461,86 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         const t = ((slope > 0 ? 1 : -1) * (r.half - 0.3) - across) / slope; // Metres inwards to the edge ahead.
         if (t > 0 && t < 60) { v.x += ix * t; v.z += iz * t; }
       }
+    };
+
+    /** A gravel lane, huts, tie-down dots, fuel drums and a yard lamp for one small field's kit. False while the ground is still loading. */
+    const kitDress = (k: Kit): boolean => {
+      const at = (u: number, v: number, lift: number) => { const p = placeAt(k.frame, u, v); return ground([p.lat, p.lon], lift); };
+      const yaw = Math.atan2(k.frame.along[1], k.frame.along[0]);
+      // The taxi lane: a rectangle of loose gravel cut in cells of about 8 m so that it follows the ground.
+      const [u0, v0, u1, v1] = k.gravel[1];
+      const nu = Math.max(1, Math.ceil((u1 - u0) / 8)), nv = Math.max(1, Math.ceil((v1 - v0) / 8));
+      const grid: number[] = [];
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+        const v = at(u0 + ((u1 - u0) * i) / nu, v0 + ((v1 - v0) * j) / nv, PAVE.apron);
+        if (!v) return false;
+        grid.push(push('gravel', v));
+      }
+      for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+        const a = grid[j * (nu + 1) + i], b = a + 1, c = a + nu + 1, d = c + 1;
+        shapes.gravel.i.push(a, c, b, b, c, d);
+      }
+      // Tie-down dots: small dark discs.
+      for (const [u, v] of k.dots) {
+        const c = at(u, v, PAVE.paint);
+        if (!c) return false;
+        const centre = push('dots', c);
+        for (let m = 0; m < 6; m++) {
+          const a = (m / 6) * Math.PI * 2;
+          const rim = c.clone().add(new THREE.Vector3(Math.cos(a) * 0.3, 0, Math.sin(a) * 0.3));
+          push('dots', rim);
+        }
+        for (let m = 0; m < 6; m++) shapes.dots.i.push(centre, centre + 1 + m, centre + 1 + ((m + 1) % 6));
+      }
+      // Huts and drums, merged into one mesh with their colours in the vertices, and the lit windows into another.
+      const parts: THREE.BufferGeometry[] = [], windows: THREE.BufferGeometry[] = [];
+      const tint = (g: THREE.BufferGeometry, colour: string) => {
+        const c = new THREE.Color(colour), n = g.getAttribute('position').count, arr = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
+        g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+        g.deleteAttribute('uv');
+        return g.index ? g.toNonIndexed() : g;
+      };
+      const place = (g: THREE.BufferGeometry, u: number, v: number, y: number) => {
+        const m = new THREE.Matrix4().makeRotationY(yaw);
+        const p = at(u, v, 0);
+        if (!p) return null;
+        m.setPosition(p.x, p.y + y, p.z);
+        // Offsets are in the frame's axes: rotate the geometry about its own middle first, then move it there.
+        return g.applyMatrix4(m);
+      };
+      // Local axes of a hut: +x along the runway, +z to the right of its heading, so that the side toward the runway is z = k.side.
+      const toRunway = k.side;
+      const built = buildingsNear(placeAt(k.frame, ...k.centre), 140) >= 3;
+      for (const h of built ? [] : k.huts) {
+        const body = tint(new THREE.BoxGeometry(h.width, h.height, h.depth).translate(0, h.height / 2, 0), h.colour);
+        const rise = 0.9, roof = new THREE.Shape([new THREE.Vector2(-h.depth / 2 - 0.35, 0), new THREE.Vector2(h.depth / 2 + 0.35, 0), new THREE.Vector2(0, rise)]);
+        const gable = tint(new THREE.ExtrudeGeometry(roof, { depth: h.width + 0.7, bevelEnabled: false }).rotateY(Math.PI / 2).translate(-(h.width + 0.7) / 2, h.height, 0), '#7d8286');
+        // A door and a window face the runway, and the window is lit after dark.
+        const door = tint(new THREE.BoxGeometry(1.0, 2.0, 0.12).translate(-h.width * 0.25, 1.0, toRunway * (h.depth / 2 + 0.02)), '#2a2522');
+        for (const g of [body, gable, door]) { const placed = place(g, h.u, h.v, 0); if (!placed) return false; parts.push(placed); }
+        if (h.lit) {
+          const win = place(new THREE.BoxGeometry(1.3, 0.9, 0.1).translate(h.width * 0.2, 1.5, toRunway * (h.depth / 2 + 0.03)).toNonIndexed(), h.u, h.v, 0);
+          if (!win) return false;
+          win.deleteAttribute('uv');
+          windows.push(win);
+        }
+      }
+      for (const [u, v] of built ? [] : k.drums) {
+        const g = place(tint(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 8).translate(0, 0.44, 0), ['#b3342b', '#2d5f9e', '#8e9397', '#b3342b'][Math.abs(Math.round(u * 7 + v * 3)) % 4]), u, v, 0);
+        if (g) parts.push(g);
+      }
+      // The yard lamp: a pole and a lit head, with a pool of light under it.
+      const lampAt = built ? null : at(k.lamp[0], k.lamp[1], 0);
+      if (!built && !lampAt) return false;
+      if (lampAt) {
+        const pole_ = place(tint(new THREE.CylinderGeometry(0.08, 0.1, 6, 6).translate(0, 3, 0), '#6d7073'), k.lamp[0], k.lamp[1], 0);
+        if (pole_) parts.push(pole_);
+        masts.push({ at: lampAt, size: 0.55, high: 6.1 });
+      }
+      if (parts.length) out.add(new THREE.Mesh(mergeGeometries(parts, false), kitWalls));
+      if (windows.length) out.add(new THREE.Mesh(mergeGeometries(windows, false), kitGlass));
+      return true;
     };
 
     const named = site.data.taxiways.map(([, path, name]) => ({ path, name }));
@@ -556,14 +690,23 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     }
     if (failed) return undefined;
 
+    // Small fields: the kit of the airport's own record (fieldKit.ts), unless the map already has an apron there.
+    const kits = site.data.kits.filter(k => !aeroApronNear(placeAt(k.frame, ...k.centre), 75));
+    const kitAprons: [number, [number, number][]][] = kits.map(k => {
+      const [u0, v0, u1, v1] = k.gravel[0];
+      return [KIT_GRAVEL, [[u0, v0], [u1, v0], [u1, v1], [u0, v1], [u0, v0]].map(([u, v]) => { const p = placeAt(k.frame, u, v); return [p.lat, p.lon] as [number, number]; })];
+    });
+    for (const k of kits) if (!kitDress(k)) return undefined;
+    out.userData.kits = kits.length;
+
     const spots: (Spot & { big?: boolean })[] = [];
-    for (const [loose, outline] of site.data.aprons) {
+    for (const [loose, outline] of [...site.data.aprons, ...kitAprons]) {
       // Real pavement has rounded corners.
       const path = loose === INFILL ? outline : roundCorners(outline, 9);
       const ring = densify(path, lite ? 24 : APRON_TRI_M);
       ring.pop(); // The last point repeats the first.
       const flat = ring.map(p => new THREE.Vector2(...metres(path[0], p)));
-      const kind = loose === 1 ? 'loose' : 'apron';
+      const kind = loose === 1 ? 'loose' : loose === KIT_GRAVEL ? 'gravel' : 'apron';
       const corner = new Map<string, number>();
       /** A vertex at this many metres from the first point, resting on the ground. */
       const rest = (p: THREE.Vector2) => {
@@ -698,9 +841,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       out.add(copies, shadow);
     }
 
-    for (const kind of ['paved', 'apron', 'loose', 'line'] as const) {
+    for (const kind of ['paved', 'apron', 'loose', 'gravel', 'line', 'dots'] as const) {
       const s = shapes[kind];
-      if (s.i.length) out.add(mesh(s.p, s.uv, s.i, materials[kind]));
+      if (!s.i.length) continue;
+      const made = mesh(s.p, s.uv, s.i, materials[kind]);
+      if (kind === 'apron') made.geometry.setAttribute('lampk', new THREE.Float32BufferAttribute(lampNear(s.p, masts), 1));
+      out.add(made);
     }
     // Tagged for wet.ts: taxiway lamps and the apron floods are mirrored in wet pavement, and the floods light the aircraft near them.
     const tagged = (specs: LampSpec[], material: THREE.ShaderMaterial, tag: Record<string, unknown>) => {
@@ -712,7 +858,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
     if (centre.length) tagged(centre, centreLamp, { reflects: { lift: 0.2, gain: 0.025, colour: '#2ee878' } });
     if (guards.length) out.add(new THREE.Points(lampGeometry(guards), guardLamp));
     if (masts.length) {
-      tagged(masts.map(({ at }) => ({ at: at.clone().setY(at.y + 11), colour: SODIUM, gain: 1.5 })), sodium, { reflects: { lift: 11.4, gain: 0.7, colour: '#ffb457' }, flood: true });
+      tagged(masts.map(({ at, high }) => ({ at: at.clone().setY(at.y + (high ?? 11)), colour: SODIUM, gain: 1.5 })), sodium, { reflects: { lift: 11.4, gain: 0.7, colour: '#ffb457' }, flood: true });
       const pools = new THREE.InstancedMesh(poolShape, poolMaterial, masts.length);
       masts.forEach(({ at, size }, k) => pools.setMatrixAt(k, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z).scale(new THREE.Vector3(size, 1, size))));
       pools.computeBoundingSphere();
@@ -816,12 +962,13 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       // Frost and packed snow pale the pavement.
       if (material.map === tarmac) material.color.multiply(frosted(snow));
     });
-    // The ramps are floodlit after dark.
-    if (brightness < 0.5) materials.apron.color.lerp(new THREE.Color(0.6, 0.52, 0.4).multiply(frosted(snow * 0.5)), 1 - brightness * 2);
+    // The ramps are floodlit after dark, each mast lighting the asphalt round it (`lampk`), and the pavement beyond.
+    rampNight.value = Math.max(0, 1 - brightness * 2) * (1 - snow * 0.4);
     // The lamps come up with the dusk and are out in the day: a bright sky behind an additive halo shows it as a pale yellow blob,
     // and a lamp at full strength in a winter noon or under dark cloud (brightness a little under 0.6) looked like a floodlight left on.
     const glow = lampGlow(brightness);
     signNight.value = glow;
+    kitGlass.emissiveIntensity = glow;
     for (const m of [lamp, centreLamp, sodium, guardLamp]) {
       m.visible = glow > 0.002;
       m.uniforms.level.value = glow;
@@ -835,6 +982,8 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
   return {
     group,
     get waiting() { return waiting; },
+    /** How many small-field kits are drawn now (a diagnostic for `cost()`). */
+    get kits() { let n = 0; for (const site of sites.values()) if (site.group?.visible) n += (site.group.userData.kits as number | undefined) ?? 0; return n; },
     /** The pieces of the Cessna model, for aircraft drawn elsewhere. */
     parkedModel: loadPieces,
     clear,
@@ -858,11 +1007,12 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       const site = (p: [number, number]) => {
         const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [], kits: [] } }));
         return s.data;
       };
       data.taxiways.forEach(t => site(t[1][0]).taxiways.push(t));
       data.aprons.forEach(a => site(a[1][0]).aprons.push(a));
+      aeroPoints = data.aprons.flatMap(a => a[1]);
       data.windsocks.forEach(w => site(w).windsocks.push(w));
       TOWERS.forEach(t => site(t).towers.push(t));
     },
@@ -871,7 +1021,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       for (const ring of rings) {
         const key = `${Math.floor(ring[0][0] / CELL)},${Math.floor(ring[0][1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: ring[0][0], lon: ring[0][1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: ring[0][0], lon: ring[0][1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [], kits: [] } }));
         s.data.aprons.push([kind, ring]);
       }
       clear();
@@ -882,7 +1032,7 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
         const p: [number, number] = [m.lat, m.lon];
         const key = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: p[0], lon: p[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [], kits: [] } }));
         s.data.moorings.push(m);
       }
       clear(); // Build again with them.
@@ -897,12 +1047,27 @@ export function createAirfields(local: (p: LatLon) => THREE.Vector3, heightAt: (
       runways = list;
       clear();
     },
+    /** The small-field kits (fieldKit.ts): each is built when the aircraft comes near, and only where the map has no apron of its own. */
+    addKits(kits: Kit[]) {
+      for (const k of kits) {
+        const at = placeAt(k.frame, ...k.centre), key = `${Math.floor(at.lat / CELL)},${Math.floor(at.lon / CELL / 2)}`;
+        let s = sites.get(key);
+        if (!s) sites.set(key, (s = { at, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [], kits: [] } }));
+        s.data.kits.push(k);
+      }
+      clear();
+    },
+    /** Places where a building stands already (from the models of the fields): a kit leaves out its huts and drums beside them. */
+    setOccupied(places: [number, number][]) {
+      occupied = places;
+      clear();
+    },
     /** More windsocks, for fields the map has none for. */
     addWindsocks(places: [number, number][]) {
       places.forEach(w => {
         const key = `${Math.floor(w[0] / CELL)},${Math.floor(w[1] / CELL / 2)}`;
         let s = sites.get(key);
-        if (!s) sites.set(key, (s = { at: { lat: w[0], lon: w[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [] } }));
+        if (!s) sites.set(key, (s = { at: { lat: w[0], lon: w[1] }, data: { taxiways: [], aprons: [], windsocks: [], towers: [], moorings: [], kits: [] } }));
         s.data.windsocks.push(w);
       });
       clear();

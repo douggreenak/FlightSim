@@ -123,8 +123,11 @@ export const BEAM = `
   }
 `;
 
-/** Lets the landing light show on a material that otherwise ignores lamps. */
-export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere): M {
+/** The least reflectance (linear) that pavement has for the landing light: dark asphalt is about this, and the ground beside it is lit with the same light. */
+export const PAVEMENT_ALBEDO = '0.19';
+
+/** Lets the landing light show on a material that otherwise ignores lamps; `pavement` gives it the ground's warm, rolled-off response (see above) instead of a return to the day colour. */
+export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere, pavement = false): M {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, { lampPos: air.lampPos, lampDir: air.lampDir, lamp: air.lamp });
     shader.vertexShader = 'varying vec3 vAt;\n' + shader.vertexShader.replace('#include <project_vertex>',
@@ -132,7 +135,12 @@ export function lampLit<M extends THREE.Material>(material: M, air: Atmosphere):
     // A sign or a board is dimmed at night to its own floor; the beam brings it back up towards its day colour, no further.
     shader.fragmentShader = 'varying vec3 vAt;\n' + BEAM + shader.fragmentShader.replace('#include <color_fragment>',
       `#include <color_fragment>
-       diffuseColor.rgb = min(diffuseColor.rgb * (1.0 + beam(vAt) / max(diffuse.g, 0.08)), max(diffuseColor.rgb, vec3(0.85)));`);
+       ${pavement
+    // Pavement takes the light the way the ground does: warm, added to its own colour and rolled off before white, and never less than dark asphalt's
+    // reflectance (so that a black runway and its shoulder answer the beam as the ground beside them does, with no edge where the pavement ends).
+    ? `vec3 dayColour = diffuseColor.rgb / max(diffuse.g, 0.08);
+       diffuseColor.rgb += beamAdd(max(dayColour, vec3(${PAVEMENT_ALBEDO})), vAt);`
+    : 'diffuseColor.rgb = min(diffuseColor.rgb * (1.0 + beam(vAt) / max(diffuse.g, 0.08)), max(diffuseColor.rgb, vec3(0.85)));'}`);
   };
   return material;
 }

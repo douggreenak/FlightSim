@@ -97,7 +97,7 @@ export function apronTexture(): THREE.CanvasTexture {
  * Breaks up the repeat of a picture laid over a big flat area: the colour is multiplied by a slow value noise of the position on the ground
  * (patches of 40 m and of 9 m, plus or minus `amount`), so that no two parts of an apron look like copies of each other.
  */
-export function varied<M extends THREE.Material>(material: M, amount = 0.16): M {
+export function varied<M extends THREE.Material>(material: M, amount = 0.16, stains = 0): M {
   const before = material.onBeforeCompile, key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer);
@@ -107,8 +107,10 @@ export function varied<M extends THREE.Material>(material: M, amount = 0.16): M 
       float gh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float gn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(gh(i), gh(i + vec2(1.0, 0.0)), f.x), mix(gh(i + vec2(0.0, 1.0)), gh(i + vec2(1.0, 1.0)), f.x), f.y); }
     ` + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      diffuseColor.rgb *= 1.0 + ${amount.toFixed(3)} * ((gn(vGround / 40.0) - 0.5) * 2.0 + (gn(vGround / 9.0 + 7.3) - 0.5));`);
+      diffuseColor.rgb *= 1.0 + ${amount.toFixed(3)} * ((gn(vGround / 40.0) - 0.5) * 2.0 + (gn(vGround / 9.0 + 7.3) - 0.5));
+      ${stains > 0 ? `// Large, low stains: a slow drift of tone over 200 m, and soft dark patches where fuel and oil have soaked in, 60 to 90 m across.
+      diffuseColor.rgb *= 1.0 + ${stains.toFixed(3)} * ((gn(vGround / 210.0 + 3.1) - 0.5) * 1.2 - 1.6 * smoothstep(0.6, 0.85, gn(vGround / 70.0 + 17.0)) * (0.6 + 0.4 * gn(vGround / 23.0)));` : ''}`);
   };
-  material.customProgramCacheKey = () => `${key}-varied-${amount}`;
+  material.customProgramCacheKey = () => `${key}-varied-${amount}-${stains}`;
   return material;
 }

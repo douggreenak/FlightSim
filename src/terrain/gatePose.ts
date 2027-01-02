@@ -139,3 +139,14 @@ export function infillPads(pads: [number, number][][], reach = 40, cell = 5, lea
     return [...ring, ring[0]];
   });
 }
+
+/** What a link's `gate=` names: the stand of a gate at Fairbanks (`gate=4`) or Anchorage (`gate=ANC:B-5`), nose toward the terminal, as a flight's start. */
+export function gateStart(spec: string | null, data: Record<string, unknown> | null | undefined): { lat: number; lon: number; headingTrue: number; groundElevFt: number } | null {
+  if (!spec || !data) return null;
+  const [code, ref] = spec.includes(':') ? [spec.split(':')[0].toUpperCase(), spec.split(':').slice(1).join(':')] : ['FAI', spec];
+  const field = data[code] as { gates?: { ref: string; bridge: [number, number][]; head: number }[] } | undefined;
+  const gate = field?.gates?.find(g => g.ref.toLowerCase() === ref.trim().toLowerCase());
+  if (!gate || !gate.bridge.length) return null;
+  const last = gate.bridge[gate.bridge.length - 1];
+  return { ...standLatLon({ lat: last[0], lon: last[1] }, gate.head), headingTrue: gate.head, groundElevFt: code === 'ANC' ? 128 : 439 };
+}

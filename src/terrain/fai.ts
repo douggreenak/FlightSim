@@ -77,6 +77,44 @@ export function largelyWithin(buildings: FaiBuilding[], b: ArrayLike<number>, sh
 }
 
 const SHOW_NM = 6;
+/** The tone of a gate pad's concrete: close to the asphalt of the apron round it (it was 1.45, a pale hexagon from the air). */
+const PAD_TONE = 0.78;
+/** How wide the fade round a pad is, metres. */
+export const SKIRT_M = 4.5;
+/** Alpha of the fade: 1 at the pad's edge (`t` 0) to 0 at its outer side (`t` 1), the line between them broken by noise of the ground's position. */
+const SKIRT_GLSL = `
+  float skirtAlpha(float t, vec2 at) {
+    vec2 i = floor(at / 2.3), f = fract(at / 2.3);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453), b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+    float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453), d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    float n = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    float k = clamp(t + (n - 0.5) * 1.1 * sin(3.14159 * t), 0.0, 1.0);
+    return 1.0 - smoothstep(0.0, 1.0, k);
+  }`;
+/** The points of a strip round an outline: each inner point on the ring, each outer point `width` metres out along the mitred normal, subdivided to about `step` metres. Pure, for the test. */
+export function skirtRing(ring: { x: number; z: number }[], facing: { x: number; z: number }[], width: number, step = 9) {
+  const out: { x: number; z: number; ox: number; oz: number }[] = [];
+  const n = ring.length;
+  const vertexNormal = (i: number) => {
+    const a = facing[(i + n - 1) % n], b = facing[i];
+    let x = a.x + b.x, z = a.z + b.z;
+    const len = Math.hypot(x, z) || 1;
+    x /= len; z /= len;
+    // Mitre: the further out for a sharp corner, but never past 1.6 widths.
+    const cos = Math.max(0.62, x * b.x + z * b.z);
+    return { x: (x / cos) * width, z: (z / cos) * width };
+  };
+  for (let i = 0; i < n; i++) {
+    const p = ring[i], q = ring[(i + 1) % n], vp = vertexNormal(i), vq = vertexNormal((i + 1) % n);
+    const parts = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.z - p.z) / step));
+    for (let k = 0; k < parts; k++) {
+      const t = k / parts;
+      out.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, ox: vp.x + (vq.x - vp.x) * t, oz: vp.z + (vq.z - vp.z) * t });
+    }
+  }
+  return out;
+}
 /** Toward the runways from the terminal, in world x (east) and z (south). */
 const AIRSIDE = new THREE.Vector3(0.79, 0, 0.62);
 
@@ -98,7 +136,9 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   const roofColours = roofs.map(r => r.color.clone());
   const doors = solid('#8f8b80', { map: sheet }), frame = solid('#4c4f52'), dark = solid('#33302d'), timber = solid('#a9713e');
   const rust = solid('#8a5236', { map: sheet }), stone = solid('#8d857a'), tube = solid('#e4e4e0');
-  const porch = solid('#d9762b', { emissive: '#e07a20', emissiveIntensity: 0 }); const flat = solid('#7d6e62'), concrete = solid('#b9b7b0');
+  const porch = solid('#d9762b', { emissive: '#e07a20', emissiveIntensity: 0 }); const flat = solid('#4f4a45'), concrete = solid('#b9b7b0');
+  /** Light leaking round the hangar doors, and the lamps over them (wall packs): lit after dark. */
+  const stripLit = solid('#ffe9c4', { emissive: '#ffd59a', emissiveIntensity: 0 }), packLit = solid('#fff4d8', { emissive: '#ffe2a8', emissiveIntensity: 0 });
   const glassLit = glazing(true);
   const glass = solid('#ffffff', { map: glazing(false), emissive: '#ffffff', emissiveMap: glassLit, emissiveIntensity: 0 });
   const speckle = picture(128, 128, g => {
@@ -108,8 +148,25 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       g.fillRect(i % 128, Math.floor(i / 128), 1, 1);
     }
   });
-  const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = varied(pavementRise(solid('#ffffff')));
-  apronConcrete.color.setRGB(1.45, 1.45, 1.4);
+  const asphalt = pavementRise(solid('#55575b', { map: speckle })), apronConcrete = varied(pavementRise(solid('#ffffff')), 0.16, 0.2);
+  apronConcrete.color.setRGB(PAD_TONE, PAD_TONE, PAD_TONE * 0.97);
+  /** The same surface laid over the ground round each pad, fading out over a few metres with a broken edge: the pad melts into the asphalt round it instead of ending in a hard line. */
+  const padSkirt = varied(pavementRise(solid('#ffffff', { transparent: true, depthWrite: false })), 0.16, 0.2);
+  padSkirt.color.copy(apronConcrete.color);
+  // After dark the pads take on the warm wash of the apron round them (which is lit by distance from its floodlights), so that a lit apron does not run up to a black pad.
+  for (const m of [apronConcrete, padSkirt]) { m.emissive.set('#2b1d10'); m.emissiveIntensity = 0; }
+  // The traced lots (car parks and the paved ground between the stands) catch the same wash, less of it.
+  asphalt.emissive.set('#241a0e');
+  padSkirt.onBeforeCompile = (() => {
+    const before = padSkirt.onBeforeCompile;
+    return (shader, renderer) => {
+      before.call(padSkirt, shader, renderer);
+      shader.vertexShader = 'attribute float skirt;\nvarying float vSkirt;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSkirt = skirt;');
+      shader.fragmentShader = `varying float vSkirt;\n${SKIRT_GLSL}\n` + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        diffuseColor.a *= skirtAlpha(vSkirt, vGround);`);
+    };
+  })();
+  padSkirt.customProgramCacheKey = (() => { const key = padSkirt.customProgramCacheKey(); return () => `${key}-skirt`; })();
   const lamp = new THREE.MeshBasicMaterial({ color: '#6b6558' });
   /** Sodium floodlights along the terminal: under the roof edge on the apron side, and under the kerbside canopy. */
   const ramp = createRampLight();
@@ -118,7 +175,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
 
   const painted = (text: string, colour: string) => new THREE.MeshLambertMaterial({ map: lettering(text, colour, null), transparent: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
 
-  function hangar(out: Gather, b: FaiBuilding, y: number, n: number, airside: THREE.Vector3 = AIRSIDE) {
+  function hangar(out: Gather, b: FaiBuilding, y: number, n: number, airside: THREE.Vector3 = AIRSIDE, lights = false) {
     const [lat, lon, width, depth, angle] = b.box;
     const centre = local({ lat, lon }).setY(y);
     const a = (angle * Math.PI) / 180;
@@ -151,6 +208,21 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
         wall(out, doors, from, to, y, y + high, 2);
       }
       block(out, frame, at(end, 0, high).addScaledVector(u, end * 0.3), v, span + 1, 0.5, 0.5);
+      // Light shows at the meeting of the leaves and along the top of the doors after dark, and a wall pack burns over each side of them.
+      const face = at(end, 0, 0).addScaledVector(u, end * 0.37);
+      const seam = face.clone().addScaledVector(v, -0.18), seamEnd = face.clone().addScaledVector(v, 0.18);
+      wall(out, stripLit, seam, seamEnd, y + 0.2, y + high - 0.1, 1);
+      wall(out, stripLit, face.clone().addScaledVector(v, -span / 2), face.clone().addScaledVector(v, span / 2), y + high + 0.05, y + high + 0.35, 1);
+      for (const s of [-1, 1]) {
+        const pack = at(end, 0, eaves - 1.4).addScaledVector(u, end * 0.35).addScaledVector(v, s * (span / 2 + 1.2));
+        block(out, frame, pack.clone().setY(y + eaves - 1.7), u, 0.5, 0.42, 0.3);
+        block(out, packLit, pack.clone().setY(y + eaves - 1.95), u, 0.46, 0.38, 0.14);
+        // Its pool on the apron in front: a small one, and only for the hangars of the airport itself.
+        if (lights && rampSpots.length < 110) {
+          const ahead = u.clone().multiplyScalar(end);
+          rampSpots.push({ head: pack.clone().setY(y + eaves - 1.9), at: pack.clone().addScaledVector(ahead, 5).setY(y + 0.4), reach: [7, 7], turn: 0, power: 0.4 });
+        }
+      }
     }
     // A person's door and a few small windows along each side.
     for (const j of [-1, 1]) {
@@ -186,7 +258,9 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     // The concourse and offices: a stone base, weathered metal, a band of windows upstairs.
     for (const e of whole.edges) {
       if (landward(e)) continue;
-      wall(out, stone, e.from, e.to, y - 0.5, y + 3.2, 3);
+      wall(out, stone, e.from, e.to, y - 0.5, y + 1, 3);
+      // Ground-floor glazing along the concourse: lit windows after dark.
+      wall(out, glass, e.from, e.to, y + 1, y + 3.2, 4);
       wall(out, rust, e.from, e.to, y + 3.2, y + 6, 4);
       wall(out, glass, e.from, e.to, y + 6, y + 8.6);
       wall(out, rust, e.from, e.to, y + 8.6, y + 10.4, 4);
@@ -214,6 +288,8 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
         out.face(timber, lip.map(p => p.clone().setY(y + 11.6)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
         out.face(dark, lip.map(p => p.clone().setY(y + 12.1)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
         wall(out, dark, lip[3], lip[2], y + 11.6, y + 12.1);
+        // A line of light along the roof's front edge, under it.
+        wall(out, stripLit, lip[3], lip[2], y + 11.32, y + 11.6, 1);
       } else {
         wall(out, rust, e.from, e.to, y + 10.4, y + 13.6, 4);
       }
@@ -243,6 +319,7 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       out.face(timber, top.map(p => p.clone().setY(y + 4.6)), [[0, 0], [e.length / 4, 0], [e.length / 4, 2], [0, 2]]);
       out.face(dark, top.map(p => p.clone().setY(y + 5)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
       wall(out, rust, top[3], top[2], y + 4.6, y + 5);
+      wall(out, stripLit, top[3], top[2], y + 4.3, y + 4.6, 1);
       for (let s = 2; s < e.length; s += 7) block(out, rust, e.from.clone().addScaledVector(e.along, s).addScaledVector(e.facing, reach - 0.5).setY(y), e.along, 0.4, 0.4, 7.4);
       // Lamps in the soffit, every 14 m, and a warm wash on the kerb and the road under them.
       const turnE = Math.atan2(-e.along.z, e.along.x), m = Math.max(1, Math.round(e.length / 14));
@@ -272,9 +349,40 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     const ground = (x: number, z: number) => { const [lat, lon] = latLon(new THREE.Vector3(x, 0, z)); return heightAt({ lat, lon }); };
     for (const lot of b.lots ?? []) draped(out, asphalt, outline(lot, y).ring, ground, 0.08);
     // The ramp's picture is painted the first time a ramp is drawn (it takes a few hundred milliseconds).
-    if ((b.pads?.length ?? 0) > 0 && !apronConcrete.map) { apronConcrete.map = apronTexture(); apronConcrete.needsUpdate = true; }
-    for (const pad of b.pads ?? []) draped(out, apronConcrete, outline(pad, y).ring, ground, 0.07, 10, APRON_TILE_M);
+    if ((b.pads?.length ?? 0) > 0 && !apronConcrete.map) { apronConcrete.map = padSkirt.map = apronTexture(); apronConcrete.needsUpdate = padSkirt.needsUpdate = true; }
+    for (const pad of b.pads ?? []) {
+      const shape = outline(pad, y);
+      draped(out, apronConcrete, shape.ring, ground, 0.07, 10, APRON_TILE_M);
+      fringe(shape, ground);
+    }
     carPark(out, b.rows ?? [], y);
+  }
+
+  /** The fade strips round the pads, gathered while the terminal is built and added with its meshes. */
+  let fringes: THREE.Mesh[] = [];
+  function fringe(shape: ReturnType<typeof outline>, ground: (x: number, z: number) => number | null) {
+    const pts = skirtRing(shape.ring, shape.edges.map(e => e.facing), SKIRT_M);
+    const p: number[] = [], uv: number[] = [], edge: number[] = [], index: number[] = [];
+    const lift = 0.075;
+    for (const v of pts) {
+      const ix = v.x, iz = v.z, ox = v.x + v.ox, oz = v.z + v.oz;
+      p.push(ix, (ground(ix, iz) ?? shape.ring[0].y) + lift, iz, ox, (ground(ox, oz) ?? shape.ring[0].y) + lift, oz);
+      uv.push(ix / APRON_TILE_M, iz / APRON_TILE_M, ox / APRON_TILE_M, oz / APRON_TILE_M);
+      edge.push(0, 1);
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const a = i * 2, b = ((i + 1) % pts.length) * 2;
+      index.push(a, a + 1, b, b, a + 1, b + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('skirt', new THREE.Float32BufferAttribute(edge, 1));
+    g.setIndex(index);
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, padSkirt);
+    mesh.renderOrder = 1;
+    fringes.push(mesh);
   }
 
   /** The inverse of `local`, near the terminal: enough to ask whether a point is indoors. */
@@ -313,13 +421,15 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
   function build() {
     const out = gatherer();
     rampSpots = [];
+    fringes = [];
     for (const [n, b] of buildings.entries()) {
       const y = heightAt({ lat: b.box[0], lon: b.box[1] });
       if (y === null) return false; // Elevation still loading.
       if (b.kind === 'terminal' && b.hall) terminal(out, b, y);
-      else hangar(out, b, y, n);
+      else hangar(out, b, y, n, AIRSIDE, true);
     }
-    faiGroup.add(...out.meshes(), ...ramp.build(rampSpots, lite));
+    faiGroup.add(...out.meshes(), ...fringes, ...ramp.build(rampSpots, lite));
+    fringes = [];
     rampSpots = [];
     return true;
   }
@@ -468,12 +578,17 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       const night = Math.max(0, Math.min(1, (0.7 - daylight) * 2));
       glass.emissiveIntensity = night;
       porch.emissiveIntensity = night * 0.9;
+      stripLit.emissiveIntensity = night * 0.85;
+      packLit.emissiveIntensity = night;
+      apronConcrete.emissiveIntensity = padSkirt.emissiveIntensity = night * (1 - snow * 0.3);
+      asphalt.emissiveIntensity = night * 0.7;
       lamp.color.set(night > 0.3 ? '#ffd08a' : '#6b6558');
       roofs.forEach((r, i) => r.color.copy(roofColours[i]).lerp(new THREE.Color('#e9eef4'), snow * 0.9));
       brightness = daylight;
       ramp.set(brightness, lite);
       asphalt.color.set('#55575b').lerp(new THREE.Color('#c9d0d8'), snow * 0.6);
-      apronConcrete.color.setRGB(1.45, 1.45, 1.4).lerp(new THREE.Color(2.6, 2.7, 2.8), snow * 0.8);
+      apronConcrete.color.setRGB(PAD_TONE, PAD_TONE, PAD_TONE * 0.97).lerp(new THREE.Color(2.6, 2.7, 2.8), snow * 0.8);
+      padSkirt.color.copy(apronConcrete.color);
       flat.color.copy(flatColour).lerp(new THREE.Color('#dfe5ec'), snow * 0.9);
     },
     update(at: LatLon, show: boolean) {
