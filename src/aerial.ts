@@ -183,7 +183,7 @@ const PARS_FRAGMENT = /* glsl */ `
     // Low sun: the far land is seen through air that glows in the sun's colour (gold, then pink), strongest toward the sun, so that the ridges melt into the sunset
     // instead of standing dark against it, and their edge is soft (the light scattered in front of them lies over them in proportion to how far off they are).
     float duskK = smoothstep(-0.07, 0.0, aerSun.y) * (1.0 - smoothstep(0.03, 0.24, aerSun.y));
-    if (duskK > 0.0) lin = mix(lin, haze, smoothstep(4.0, 70.0, km) * 0.8 * duskK * (0.4 + 0.6 * pow(max(cosPhi, 0.0), 1.5)) * exp(-od));
+    if (duskK > 0.0) lin = mix(lin, haze, smoothstep(3.0, 45.0, km) * 0.95 * duskK * (0.45 + 0.55 * pow(max(cosPhi, 0.0), 1.5)) * exp(-od));
     // The farthest land melts into the haze of the horizon, so that the edge of the world is a soft band and not a line: past 100 km it takes the colour of the sky it meets.
     if (km > 100.0) lin = mix(lin, haze, smoothstep(100.0, 190.0, km) * 0.9 * (1.0 - 0.95 * lift) * exp(-od));
     // The sky dome is not run through the highlight shoulder, so where the air is nearly opaque (far land in fog, in haze at the horizon) the shoulder must not dim the land either:
