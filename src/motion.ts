@@ -35,6 +35,8 @@ export interface Motion {
   /** Lights every annunciator, to look at where they are (pose=lampsAll:1). */
   lampsAll?: number;
   dt: number;
+  /** The player has paused the flight: a propeller is drawn as blades, held where they stand, not as the blur of a turning disc. */
+  held?: boolean;
 }
 
 /** The FlightGear properties behind the Cessna's surfaces and controls. */

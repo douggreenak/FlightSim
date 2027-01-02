@@ -3,12 +3,19 @@ import * as THREE from 'three';
 /**
  * The blur of the Cessna's turning propeller: a flat translucent disc of the prop's size, drawn in code in place of the
  * model's own disc (whose picture, lit like a painted surface, read as a glowing green-yellow ball from close up and
- * a dark smudge from afar). It has the look of a real two-blade propeller at speed: a clear hub round the spinner, a
- * grey-brown body thinner toward the tips, a faint warm haze at the tips. It is the same all the way round, so nothing aliases.
+ * a dark smudge from afar). It has the look of a real two-blade propeller at speed: a clear hub round the spinner and a
+ * grey-brown body that thins out toward the tips and fades away at the rim, with no edge line of its own (a tip band was
+ * drawn here once, and from the side it read as a thin yellow ring floating round the propeller). It is the same all the
+ * way round, so nothing aliases.
  */
 
-/** The propeller's centre in the model's own coordinates (its node's position), and its radius (75 inches across). */
-const CENTRE = [0.00688, -0.0497, -1.9338] as const;
+/**
+ * The propeller's centre in the model's own coordinates, and its radius (75 inches across). This is the position of the model's
+ * own `disc` node, which is where the blades turn: the blades' mesh lies 10.7 cm behind the `propeller` node's origin (which is
+ * 11 cm ahead of this, at the spinner's middle), and a blur drawn at that origin floated ahead of the propeller, detached from
+ * the spinner's base when seen from the side.
+ */
+const CENTRE = [0.00119, -0.05108, -1.82239] as const;
 const RADIUS = 0.95, HUB = 0.13;
 
 /** The blur picture: the radius from 0 at the middle to 1 at the rim; the alpha carries the shape. */
@@ -22,15 +29,14 @@ export function propPicture(size = 256): HTMLCanvasElement {
     for (let x = 0; x < size; x++) {
       const dx = (x + 0.5) / size * 2 - 1, dy = (y + 0.5) / size * 2 - 1, r = Math.hypot(dx, dy);
       const at = (y * size + x) * 4;
-      const o = smooth(HUB, HUB + 0.1, r) * (1 - smooth(0.93, 1.0, r));
-      // Most of the blade's area is in the middle of its length; the chord narrows toward the tip and the disc fades out softly at its rim.
-      const body = 0.4 * smooth(0.13, 0.32, r) * (1 - 0.45 * smooth(0.5, 0.95, r));
-      // The yellow tips smear into a faint warm haze, not a ring: wide and low, so that no hard hoop shows.
-      const tip = smooth(0.6, 0.85, r) * (1 - smooth(0.85, 0.97, r));
-      const a = o * body * (1 - 0.35 * smooth(0.85, 0.97, r)) + o * tip * 0.012;
-      // Tones: a mid grey haze (it must read against dark ground and bright sky alike), a little warm at the tips.
-      const k = tip * 0.25;
-      image.data[at] = 128 + 70 * k; image.data[at + 1] = 128 + 48 * k; image.data[at + 2] = 124 - 50 * k;
+      // The rim fades out over its last fifth instead of ending on a line.
+      const o = smooth(HUB, HUB + 0.1, r) * (1 - smooth(0.8, 1.0, r));
+      // Most of the blade's area is in the middle of its length; the chord narrows toward the tip.
+      const body = 0.5 * smooth(0.13, 0.32, r) * (1 - 0.35 * smooth(0.5, 0.9, r));
+      const a = o * body;
+      // A mid grey haze with a little warmth (it must read against dark ground and bright sky alike), a shade deeper toward the middle.
+      const warm = 1 - smooth(0.2, 0.8, r);
+      image.data[at] = 128 - 10 * warm; image.data[at + 1] = 124 - 12 * warm; image.data[at + 2] = 118 - 14 * warm;
       image.data[at + 3] = Math.round(a * 255);
     }
   }

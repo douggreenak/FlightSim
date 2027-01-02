@@ -3,6 +3,8 @@ import { parseDate } from '../sky';
 
 /** The visibility choices in the page's list, miles. */
 export const VISIBILITY_MILES = [50, 20, 10, 6, 3, 2, 1];
+/** A link altitude this close above the stated field height (feet) is a start on the field. */
+export const ON_FIELD_FT = 25;
 /** How many cloud choices the page's list has. */
 export const CLOUD_CHOICES = 8;
 
@@ -36,9 +38,13 @@ export function readLink(search: string) {
   };
   const vis = num('vis');
   const lat = num('lat'), lon = num('lon'), alt = num('alt');
+  const elev = num('elev');
+  // An altitude at the field's own height (alt=439&elev=439) means standing on the field, not floating at ground level: the same
+  // for every visit, whatever the elevation tile has said by then. Only altitudes clearly above it start in the air.
+  const airborne = alt !== null && !(elev !== null && alt <= elev + ON_FIELD_FT);
   const start: Start | null = lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180 ? null : {
-    lat, lon, headingTrue: num('hdg') ?? 0, groundElevFt: num('elev') ?? 439,
-    ...(alt === null ? {} : { altFt: alt }), ...(q.has('approach') ? { approach: true } : {}),
+    lat, lon, headingTrue: num('hdg') ?? 0, groundElevFt: elev ?? 439,
+    ...(airborne && alt !== null ? { altFt: alt } : {}), ...(q.has('approach') ? { approach: true } : {}),
   };
   return {
     start,

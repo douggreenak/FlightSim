@@ -164,3 +164,12 @@ export function spawnAlt(altFt: number, groundFt: number): number | null {
   if (!Number.isFinite(groundFt)) return altFt;
   return altFt <= groundFt + START_ON_GROUND_FT ? null : safeStartAlt(altFt, groundFt);
 }
+
+/**
+ * The ground a start in the air must clear (metres): the highest of the readings that are known, the coarse elevation picture
+ * and the fine one, since on a mountainside the coarse one can lie well below the slope under the aircraft. Null when none is known.
+ */
+export function startGround(...readings: (number | null | undefined)[]): number | null {
+  const known = readings.filter((h): h is number => typeof h === 'number' && Number.isFinite(h));
+  return known.length ? Math.max(...known) : null;
+}

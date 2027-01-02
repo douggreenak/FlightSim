@@ -28,10 +28,13 @@ const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
  * A flat strip along a curve: `width` across, its face turned toward `face` (kept square to the curve), with texture coordinates
  * running 0 to 1 across and one unit every `repeat` metres along. Seen from both sides, so it needs no thickness.
  */
-export function ribbon(curve: THREE.Curve<THREE.Vector3>, face: THREE.Vector3, width: number, segments = 24, repeat = 0.1): THREE.BufferGeometry {
+export function ribbon(curve: THREE.Curve<THREE.Vector3>, face: THREE.Vector3, width: number, segments = 24, repeat = 0.1, crown = 0): THREE.BufferGeometry {
   const position: number[] = [], normal: number[] = [], uv: number[] = [], index: number[] = [];
   const length = curve.getLength();
-  const tangent = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+  const tangent = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(), n = new THREE.Vector3();
+  // Across the strip: two edges, or with a crown five columns whose middle stands `crown` metres proud, so that the webbing is
+  // rounded like a woven strap and shades smoothly across, not flat like a paper ribbon.
+  const across = crown > 0 ? [-1, -0.5, 0, 0.5, 1] : [-1, 1], columns = across.length;
   for (let i = 0; i <= segments; i++) {
     const t = i / segments, p = curve.getPointAt(t);
     curve.getTangentAt(t, tangent);
@@ -40,12 +43,20 @@ export function ribbon(curve: THREE.Curve<THREE.Vector3>, face: THREE.Vector3, w
     if (up.lengthSq() < 1e-8) up.set(0, 1, 0).addScaledVector(tangent, -tangent.y);
     up.normalize();
     side.crossVectors(tangent, up).normalize();
-    for (const s of [-1, 1]) {
-      position.push(p.x + (side.x * s * width) / 2, p.y + (side.y * s * width) / 2, p.z + (side.z * s * width) / 2);
-      normal.push(up.x, up.y, up.z);
-      uv.push(s < 0 ? 0 : 1, (t * length) / repeat);
+    for (const s of across) {
+      const lift = crown * (1 - s * s);
+      position.push(p.x + (side.x * s * width) / 2 + up.x * lift, p.y + (side.y * s * width) / 2 + up.y * lift, p.z + (side.z * s * width) / 2 + up.z * lift);
+      // The slope of the crown across the strip tips the shading toward the edges.
+      n.copy(up).addScaledVector(side, crown > 0 ? (crown * 2 * s) / (width / 2) : 0).normalize();
+      normal.push(n.x, n.y, n.z);
+      uv.push((s + 1) / 2, (t * length) / repeat);
     }
-    if (i < segments) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    if (i < segments) {
+      for (let c = 0; c < columns - 1; c++) {
+        const a = i * columns + c, b = a + 1, d = a + columns, e = d + 1;
+        index.push(a, b, d, b, e, d);
+      }
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
@@ -137,7 +148,7 @@ export function seatBelts(kit: CabinKit) {
 
   const strap = (points: THREE.Vector3[], face: THREE.Vector3, width = 0.046, patches: number[] = [0.07]) => {
     const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
-    const mesh = new THREE.Mesh(ribbon(curve, face, width, 28, 0.06), webbing);
+    const mesh = new THREE.Mesh(ribbon(curve, face, width, 36, 0.06, 0.0045), webbing);
     mesh.receiveShadow = true;
     g.add(mesh);
     // Box stitching where the webbing is sewn round its fitting (left out on Low).
@@ -147,7 +158,7 @@ export function seatBelts(kit: CabinKit) {
       const up = face.clone().addScaledVector(tangent, -face.dot(tangent)).normalize();
       const x = new THREE.Vector3().crossVectors(up, tangent).normalize();
       patch.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, tangent, up));
-      patch.position.copy(at).addScaledVector(up, 0.0015);
+      patch.position.copy(at).addScaledVector(up, 0.0062); // on the crowned webbing's middle (4.5 mm proud)
       g.add(patch);
     }
     return curve;
@@ -156,23 +167,26 @@ export function seatBelts(kit: CabinKit) {
   /** A latch plate (with its slot) or a buckle (with a red button), lying along `direction` on a surface facing `up`. */
   const fitting = (kind: 'tongue' | 'buckle', at: THREE.Vector3, direction: THREE.Vector3, up: THREE.Vector3) => {
     const piece = new THREE.Group();
+    // Rounded edges and a tilt on the steel, so that the fittings catch the light like cast and pressed metal, not like boxes.
+    const soft = (w: number, h: number, d: number, radius: number) => new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, radius), metal);
     if (kind === 'tongue') {
-      const plate = new THREE.Mesh(new RoundedBoxGeometry(0.044, 0.0032, 0.068, 2, 0.0014), metal);
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.0038, 0.007), dark);
+      // A latch plate: a rounded steel tongue with its slot, and a turned-up grip where the webbing passes through.
+      const plate = soft(0.044, 0.004, 0.068, 0.0018);
+      const slot = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.0045, 0.008, 2, 0.0025), dark);
       slot.position.z = -0.01;
-      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.0045, 0.012), metal);
+      const grip = soft(0.046, 0.0065, 0.013, 0.003);
       grip.position.z = 0.03;
       piece.add(plate, slot, grip);
     } else {
-      // A steel buckle: a brushed body with a raised rim, the red release button in its face and the webbing's steel loop behind.
-      const body = new THREE.Mesh(new RoundedBoxGeometry(0.036, 0.016, 0.058, 3, 0.004), metal);
-      const well = new THREE.Mesh(new THREE.BoxGeometry(0.023, 0.003, 0.025), dark);
+      // A steel buckle: a rounded body, a dark well with the red release button in it, and the steel bar the webbing loops round.
+      const body = soft(0.038, 0.017, 0.06, 0.006);
+      const well = new THREE.Mesh(new RoundedBoxGeometry(0.024, 0.004, 0.026, 2, 0.0018), dark);
       well.position.set(0, 0.0082, -0.008);
-      const button = new THREE.Mesh(new RoundedBoxGeometry(0.018, 0.006, 0.018, 2, 0.0022), red);
+      const button = new THREE.Mesh(new RoundedBoxGeometry(0.018, 0.007, 0.018, 3, 0.003), red);
       button.position.set(0, 0.0105, -0.006);
-      const loop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.008), metal);
-      loop.position.set(0, 0.001, 0.034);
-      piece.add(body, well, button, loop);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.048, 12).rotateZ(Math.PI / 2), metal);
+      bar.position.set(0, 0.0015, 0.036);
+      piece.add(body, well, button, bar);
     }
     const z = direction.clone().addScaledVector(up, -direction.dot(up)).normalize();
     const x = new THREE.Vector3().crossVectors(up, z).normalize();
@@ -185,8 +199,8 @@ export function seatBelts(kit: CabinKit) {
   /** A floor or frame anchor: a steel plate and a bolt head with the webbing looped through. */
   const anchor = (at: THREE.Vector3, normal: THREE.Vector3) => {
     if (kit.low) return;
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.004, 0.032), metal);
-    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.006, 8), dark);
+    const plate = new THREE.Mesh(new RoundedBoxGeometry(0.04, 0.005, 0.032, 3, 0.0022), metal);
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.009, 0.006, 18), dark);
     bolt.position.y = 0.004;
     const part = new THREE.Group();
     part.add(plate, bolt);

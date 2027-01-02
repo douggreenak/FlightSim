@@ -5,7 +5,11 @@
  */
 
 /** One still of the slideshow: a file in public/loading/ and the words under it. */
-export interface Slide { file: string; caption: string }
+export interface Slide {
+  file: string; caption: string;
+  /** The aircraft this picture is for (it shows the Cessna or the 737): only shown when that one is about to load. Left out, it is for every aircraft. */
+  aircraft?: string[];
+}
 export interface Manifest {
   slides: Slide[];
   /** False when the manifest says not to look for loop.webm / loop.mp4 (the default is to look). */
@@ -28,15 +32,30 @@ export function parseManifest(data: unknown): Manifest {
   if (Array.isArray(slides)) {
     for (const s of slides) {
       if (typeof s !== 'object' || s === null) continue;
-      const { file, caption } = s as { file?: unknown; caption?: unknown };
+      const { file, caption, aircraft } = s as { file?: unknown; caption?: unknown; aircraft?: unknown };
       // A plain file name only: no folders, so a manifest cannot point anywhere else.
       if (typeof file !== 'string' || !FILE.test(file) || list.some(o => o.file === file)) continue;
       const words = typeof caption === 'string' ? caption.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
-      list.push({ file, caption: words });
+      // An aircraft id is a plain word; anything else makes the picture one for every aircraft rather than for none.
+      const ids = (Array.isArray(aircraft) ? aircraft : typeof aircraft === 'string' ? [aircraft] : []).filter((a): a is string => typeof a === 'string' && /^[a-z0-9]{2,16}$/i.test(a));
+      list.push(ids.length ? { file, caption: words, aircraft: ids } : { file, caption: words });
       if (list.length === MAX_SLIDES) break;
     }
   }
   return { slides: list, video: video !== false };
+}
+
+/**
+ * The pictures to show for the aircraft about to load, in the order to show them: those made for it and those for every
+ * aircraft (a Cessna cockpit is not shown while a 737 loads), turned round to start at picture `turn` so that each visit opens
+ * on another one. With nothing made for that aircraft, everything is shown rather than nothing.
+ */
+export function slidesFor(slides: readonly Slide[], aircraft: string | null, turn = 0): Slide[] {
+  const mine = slides.filter(s => !s.aircraft || (aircraft !== null && s.aircraft.includes(aircraft)));
+  const list = mine.some(s => s.aircraft) ? mine : [...slides];
+  if (list.length < 2) return list;
+  const k = ((Math.trunc(turn) % list.length) + list.length) % list.length;
+  return [...list.slice(k), ...list.slice(0, k)];
 }
 
 /** Each picture is on screen this long, of which the last FADE_S is the crossfade into the next. */

@@ -75,6 +75,16 @@ describe('links to a place', () => {
     expect(readLink('?lat=10&lon=-200').start).toBeNull();
     expect(readLink('?lat=63.85&lon=-148.95&alt=2000').start).toMatchObject({ lat: 63.85, altFt: 2000 });
   });
+  it('starts on the field when alt is the field height (alt=439&elev=439), the same every time', () => {
+    for (const q of ['alt=439&elev=439', 'alt=362&elev=362', 'alt=450&elev=439', 'elev=439']) {
+      expect(readLink(`?lat=64.8&lon=-147.8&${q}`).start!.altFt, q).toBeUndefined();
+    }
+  });
+  it('starts in the air when alt is clearly above the stated field height, or no field height is given', () => {
+    expect(readLink('?lat=64.8&lon=-147.8&alt=620&elev=437').start!.altFt).toBe(620);
+    expect(readLink('?lat=64.8&lon=-147.8&alt=900').start!.altFt).toBe(900);
+    expect(readLink('?lat=64.8&lon=-147.8&alt=100&elev=439').start!.altFt).toBeUndefined();
+  });
 });
 
 describe('a fixed date and moon, for pictures that can be taken again', () => {

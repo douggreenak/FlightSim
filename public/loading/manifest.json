@@ -3,27 +3,59 @@
  "slides": [
   {
    "file": "fairbanks-sunrise.webp",
-   "caption": "Fairbanks at sunrise"
-  },
-  {
-   "file": "denali-summer-10k.webp",
-   "caption": "Denali, 10,000 ft"
+   "caption": "Fairbanks at sunrise",
+   "aircraft": [
+    "c172"
+   ]
   },
   {
    "file": "b737-final-dusk.webp",
-   "caption": "Final approach at dusk"
+   "caption": "Final approach at dusk",
+   "aircraft": [
+    "b738max"
+   ]
+  },
+  {
+   "file": "denali-summer-10k.webp",
+   "caption": "Denali, 10,000 ft",
+   "aircraft": [
+    "c172"
+   ]
+  },
+  {
+   "file": "b737-flight-deck-day.webp",
+   "caption": "Flight deck, runway 02L",
+   "aircraft": [
+    "b738max"
+   ]
   },
   {
    "file": "fairbanks-runway-cessna-summer.webp",
-   "caption": "Runway 02L, Fairbanks"
+   "caption": "Runway 02L, Fairbanks",
+   "aircraft": [
+    "c172"
+   ]
+  },
+  {
+   "file": "b737-denali-10k.webp",
+   "caption": "Cruising past Denali",
+   "aircraft": [
+    "b738max"
+   ]
   },
   {
    "file": "denali-alpenglow.webp",
-   "caption": "Alpenglow on the Alaska Range"
+   "caption": "Alpenglow on the Alaska Range",
+   "aircraft": [
+    "c172"
+   ]
   },
   {
-   "file": "denali-winter-10k.webp",
-   "caption": "Denali in winter light"
+   "file": "b737-gate-exterior.webp",
+   "caption": "At the gate, Fairbanks",
+   "aircraft": [
+    "b738max"
+   ]
   },
   {
    "file": "aurora-kp9.webp",

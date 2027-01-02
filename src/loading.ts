@@ -7,7 +7,7 @@
  * The logic is in src/ui/loadingPlan.ts (tested). Link aids: ?loading=hold keeps the screen up until a key is pressed,
  * ?loadingdemo=0.4 shows the bar 40 percent of the way and keeps it there (for screenshots).
  */
-import { DRIFT_S, FADE_S, HOLD_S, atFraction, createProgress, drift, fadeDelay, frugal, nextSlide, parseManifest, tipAt, type LoadState, type ProgressView } from './ui/loadingPlan';
+import { DRIFT_S, FADE_S, HOLD_S, atFraction, createProgress, drift, fadeDelay, frugal, nextSlide, parseManifest, slidesFor, tipAt, type LoadState, type ProgressView } from './ui/loadingPlan';
 
 const root = document.getElementById('loading');
 const params = new URLSearchParams(location.search);
@@ -77,6 +77,15 @@ function finish(now = false) {
 
 function fail() { root?.classList.add('failed'); }
 
+/** How many times the page has been opened on this browser, to vary the picture the show starts on (a random one where storage is shut). */
+function visit(): number {
+  try {
+    const n = (Number(localStorage.getItem('loadingVisits')) || 0) + 1;
+    localStorage.setItem('loadingVisits', String(n % 1000));
+    return n;
+  } catch { return Math.floor(Math.random() * 1000); }
+}
+
 // The slideshow.
 async function slides() {
   const reel = $<HTMLElement>('.reel');
@@ -88,7 +97,8 @@ async function slides() {
     if (!res.ok) return;
     manifest = parseManifest(await res.json());
   } catch { return; }
-  const list = manifest.slides.slice(0, frugal(connection) ? 1 : undefined);
+  // The pictures of the aircraft about to load (the link's, else the Cessna, which the page starts with), opening on another one each visit.
+  const list = slidesFor(manifest.slides, ['c172', 'b738max'].find(a => a === params.get('aircraft')) ?? 'c172', visit()).slice(0, frugal(connection) ? 1 : undefined);
   if (!list.length) return void probeVideo(manifest.video);
   const loaded = list.map(() => false);
   const holders: HTMLElement[] = [];

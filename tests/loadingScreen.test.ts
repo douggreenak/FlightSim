@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  DRIFT_S, FADE_S, HOLD_S, MAX_SLIDES, MIN_SHOW_MS, READY_HOLD_MS, STAGES, TIPS, TIP_S, atFraction, createProgress, drift, fadeDelay, frugal, hiddenBy, nextSlide, parseManifest, tipAt,
+  DRIFT_S, FADE_S, HOLD_S, MAX_SLIDES, MIN_SHOW_MS, READY_HOLD_MS, STAGES, TIPS, TIP_S, atFraction, createProgress, drift, fadeDelay, frugal, hiddenBy, nextSlide, parseManifest, slidesFor, tipAt,
 } from '../src/ui/loadingPlan';
 
 describe('the loading screen manifest', () => {
@@ -26,6 +26,37 @@ describe('the loading screen manifest', () => {
   });
 });
 
+describe('the pictures for the aircraft about to load', () => {
+  const all = parseManifest({ slides: [
+    { file: 'c1.webp', caption: 'Cessna one', aircraft: ['c172'] }, { file: 'j1.webp', caption: 'Jet one', aircraft: 'b738max' },
+    { file: 'x.webp', caption: 'Both' }, { file: 'c2.webp', caption: 'Cessna two', aircraft: ['c172'] }, { file: 'j2.webp', caption: 'Jet two', aircraft: ['b738max'] },
+    { file: 'bad.webp', caption: 'Bad ids', aircraft: [5, '../x'] }] }).slides;
+  it('reads which aircraft a picture is for, and treats a broken entry as for every aircraft', () => {
+    expect(all[0].aircraft).toEqual(['c172']);
+    expect(all[1].aircraft).toEqual(['b738max']);
+    expect(all[2].aircraft).toBeUndefined();
+    expect(all[5].aircraft).toBeUndefined();
+  });
+  it('never shows the other aircraft\'s pictures', () => {
+    expect(slidesFor(all, 'b738max').map(s => s.file).sort()).toEqual(['bad.webp', 'j1.webp', 'j2.webp', 'x.webp']);
+    expect(slidesFor(all, 'c172').map(s => s.file).sort()).toEqual(['bad.webp', 'c1.webp', 'c2.webp', 'x.webp']);
+  });
+  it('opens on another picture on another visit, keeping the order round', () => {
+    const a = slidesFor(all, 'c172', 0).map(s => s.file), b = slidesFor(all, 'c172', 1).map(s => s.file);
+    expect(b[0]).toBe(a[1]);
+    expect([...b.slice(-1), ...b.slice(0, -1)]).toEqual(a);
+    expect(slidesFor(all, 'c172', -3)).toHaveLength(a.length);
+    expect(slidesFor(all, 'c172', a.length).map(s => s.file)).toEqual(a);
+  });
+  it('shows everything when nothing was made for that aircraft, and handles empty and single lists', () => {
+    const plain = all.filter(s => !s.aircraft);
+    expect(slidesFor(plain, 'b738max')).toEqual(plain);
+    expect(slidesFor(all.filter(s => s.aircraft?.[0] === 'c172'), 'b738max')).toHaveLength(2);
+    expect(slidesFor([], 'c172', 4)).toEqual([]);
+    expect(slidesFor(plain, null, 3)).toHaveLength(plain.length);
+  });
+});
+
 describe('the shipped pictures', () => {
   const dir = join(__dirname, '..', 'public', 'loading');
   const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
@@ -41,7 +72,17 @@ describe('the shipped pictures', () => {
       expect(size, `${s.file} size`).toBeLessThan(260 * 1024);
       total += size;
     }
-    expect(total).toBeLessThan(1.5 * 1024 * 1024);
+    expect(total).toBeLessThan(2 * 1024 * 1024);
+  });
+  it('give each aircraft its own short set, and the 737 never gets the Cessna seat', () => {
+    for (const id of ['c172', 'b738max']) {
+      const set = slidesFor(slides, id);
+      expect(set.length, id).toBeGreaterThanOrEqual(4);
+      expect(set.length, id).toBeLessThanOrEqual(6);
+      expect(set.reduce((n, s) => n + statSync(join(dir, s.file)).size, 0), `${id} download`).toBeLessThan(1.5 * 1024 * 1024);
+    }
+    expect(slidesFor(slides, 'b738max').map(s => s.file)).not.toContain('fairbanks-runway-cessna-summer.webp');
+    expect(slidesFor(slides, 'b738max').filter(s => s.aircraft).length).toBeGreaterThanOrEqual(3);
   });
 });
 

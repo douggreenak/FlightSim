@@ -36,10 +36,11 @@
     }, 45000);
   </script>
   <div id="status"></div>
-  <div id="crashNotice" role="status" hidden><span id="crashText">That was a hard one. Keep flying or restart here?</span>
-    <span id="crashWhy"></span>
-    <button id="crashKeep" title="Carry on from where the aircraft lies">Keep flying</button>
-    <button id="crashRestart" title="Start a new flight in the air above this spot">Restart here</button></div>
+  <div id="crashNotice" role="status" hidden>
+    <span id="crashText">Hard landing. Keep flying, or restart here?</span>
+    <span class="acts"><button id="crashKeep" title="Carry on from where the aircraft lies (Esc)">Keep flying <kbd>Esc</kbd></button>
+    <button id="crashRestart" title="Start a new flight in the air above this spot (Enter)">Restart here <kbd>Enter</kbd></button></span>
+    <span id="crashWhy"></span></div>
   <div id="replayBar" hidden>
     <button id="replayPlay">Pause</button>
     <input id="replayAt" type="range" min="0" step="0.1" aria-label="Moment in the replay">

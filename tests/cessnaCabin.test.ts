@@ -25,6 +25,24 @@ describe('belt webbing ribbon', () => {
     expect(uv.getX(1)).toBe(1);
   });
 
+  it('with a crown is rounded across: five columns, the middle proud, the shading tipped toward the edges', () => {
+    const g = ribbon(line, new THREE.Vector3(0, 1, 0), 0.05, 4, 0.1, 0.004);
+    const at = g.getAttribute('position'), n = g.getAttribute('normal');
+    expect(at.count).toBe(25);
+    // Columns 0..4 of the first section: the edges lie at the base, the middle stands 4 mm proud, all 0.05 across.
+    expect(at.getY(0)).toBeCloseTo(0);
+    expect(at.getY(2)).toBeCloseTo(0.004);
+    expect(at.getY(4)).toBeCloseTo(0);
+    expect(at.getX(4) - at.getX(0)).toBeCloseTo(0.05);
+    expect(n.getY(2)).toBeCloseTo(1);
+    // The two edges lean away from each other (their normals point outward across the strip), and every normal is a unit vector.
+    expect(n.getX(0) * n.getX(4)).toBeLessThan(0);
+    for (let i = 0; i < n.count; i++) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1);
+    // Every triangle refers to a vertex that exists.
+    for (const i of g.getIndex()!.array) expect(i).toBeLessThan(at.count);
+    expect(g.getIndex()!.count).toBe(4 * 4 * 6);
+  });
+
   it('copes with a face direction along the curve', () => {
     const g = ribbon(line, new THREE.Vector3(0, 0, 1), 0.05, 2);
     for (const v of g.getAttribute('position').array) expect(Number.isFinite(v)).toBe(true);

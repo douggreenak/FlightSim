@@ -12,7 +12,7 @@ import { createGpsBox } from './ui/gpsBox';
 import { centred, createLook, facing, focusOn, glide } from './ui/look';
 import { createDials, type Dial } from './ui/dials';
 import { readLink } from './ui/link';
-import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, type CrashReport } from './sim/crash';
+import { crashLine, GROUND_HOLD_LINK_MS, GROUND_HOLD_MS, spawnAlt, startGround, type CrashReport } from './sim/crash';
 import { createFlightGuard } from './sim/flightGuard';
 import { installCine, wantsCine, type Cine } from './cine';
 import { createSound, say } from './sound';
@@ -596,7 +596,7 @@ async function main() {
   afterCrash.addEventListener('change', () => { try { localStorage.setItem('set-afterCrash', afterCrash.value); } catch { /* storage disabled */ } afterCrash.blur(); });
   const crashNotice = $('crashNotice');
   let crashes = 0, noticeUntil = 0;
-  const hideNotice = () => { crashNotice.hidden = true; noticeUntil = 0; };
+  const hideNotice = () => { crashNotice.hidden = true; crashNotice.classList.remove('fading'); noticeUntil = 0; };
   // The ground height given to the flight model and the verdict that the flight is over (see sim/flightGuard.ts), one per aircraft.
   const guards = new Map<typeof fdm, ReturnType<typeof createFlightGuard>>();
   const guardOf = () => guards.get(fdm) ?? guards.set(fdm, createFlightGuard(fdm, STEP)).get(fdm)!;
@@ -627,7 +627,8 @@ async function main() {
     // A link (and any paused start) waits much longer for the ground: a start that did not get its height in time began at another height
     // than the same link opened a moment later (day and night of one link must stand at the same height). Offline it still gives up.
     const holdMs = link.start || link.paused ? GROUND_HOLD_LINK_MS : GROUND_HOLD_MS;
-    const under = start.altFt === undefined || start.approach ? null : scene.farHeightAt(start) ?? await scene.farHeightReady(start, holdMs);
+    const under = start.altFt === undefined || start.approach ? null : startGround(scene.farHeightAt(start) ?? await scene.farHeightReady(start, holdMs), scene.heightAt(start) ?? await scene.heightReady(start, holdMs));
+    // The ground to clear is the higher of the coarse and the fine elevation reading (on a mountainside the coarse one can lie well below the slope).
     // A height at or under the ground (a link's alt= that lands in the hillside, the trees, or just the field's own height) sets the aircraft down on the ground there.
     let snapped = false;
     if (under !== null) {
@@ -1051,6 +1052,7 @@ async function main() {
     if (e.code === 'KeyL') leveler.click();
     if (e.code === 'KeyP') togglePause();
     if (e.code === 'Enter' && wreck) void restart();
+    else if (e.code === 'Enter' && !crashNotice.hidden) void restartHere();
     if (e.code === 'Escape' && !crashNotice.hidden) hideNotice();
     if (e.code === 'KeyT' && wreckInfo) showCrash = !showCrash;
     if (e.code === 'KeyV') nextView();
@@ -1119,13 +1121,14 @@ async function main() {
 
   // After a crash: carry on where the aircraft lies (the default), or start a new flight in the air above the spot.
   $('crashKeep').onclick = hideNotice;
-  $('crashRestart').onclick = async () => {
+  const restartHere = async () => {
     hideNotice();
     if (loading) return;
     const here = fdm.state(), ground = scene.farHeightAt(here);
     challengeSelect.value = '';
     await restart({ lat: here.lat, lon: here.lon, headingTrue: here.headingTrue, groundElevFt: (ground ?? 135) / 0.3048, altFt: (ground ?? 135) / 0.3048 + 1500 });
   };
+  $('crashRestart').onclick = restartHere;
 
   // Double-click the map to carry on from somewhere else.
   $<HTMLCanvasElement>('map').ondblclick = async e => {
@@ -1390,6 +1393,8 @@ async function main() {
     }
     // Buttons still work while paused, so that pause can be released.
     if (noticeUntil && now > noticeUntil) hideNotice();
+    // The notice fades out over its last two seconds.
+    else if (noticeUntil) crashNotice.classList.toggle('fading', now > noticeUntil - 2000);
     if (paused || wreck) joystickButtons(0);
     if (!paused && !wreck) {
       const throttle = controls.throttle;
@@ -1437,7 +1442,7 @@ async function main() {
               crashes++;
               $('crashWhy').textContent = `${crashed.reason}${showCrash ? ` [${crashLine(crashed.numbers)}]` : ''}`;
               crashNotice.hidden = false;
-              noticeUntil = now + 25_000;
+              noticeUntil = now + 20_000;
             }
             flying = 0;
             continue;
@@ -1540,7 +1545,7 @@ async function main() {
       void scene.expect(json(file).then(arrive as (d: unknown) => void).catch(e => console.warn('No scenery', file, e)));
     }
     if (++auroraTick % 120 === 0) updateAurora(s.lat);
-    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), ...link.pose,
+    scene.render(shown?.p ?? s, view, { ...(shown?.m ?? motion), marker: shown ? null : keyed, dt: cine?.dt ?? (shown ? played : paused || wreck ? 0 : dt), held: paused && !shown && !cine, ...link.pose,
       // pose=n1:90 holds both fans of the 737 at that N1, to look at them.
       ...(link.pose.n1 !== undefined ? { n1s: [link.pose.n1, link.pose.n1] } : {}) },
       look, view === 'cockpit' && innerWidth > 900 ? document.querySelector('footer')!.offsetWidth : 0);

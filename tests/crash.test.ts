@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { crashLine, crashReason, createCrashWatch, safeStartAlt, spawnAlt, stuck } from '../src/sim/crash';
+import { crashLine, crashReason, createCrashWatch, safeStartAlt, spawnAlt, startGround, stuck } from '../src/sim/crash';
+
+describe('the ground a start must clear', () => {
+  it('is the higher of the coarse and the fine reading, so a slope under the coarse one is cleared', () => {
+    expect(startGround(610, 690)).toBe(690);
+    expect(startGround(700, 650)).toBe(700);
+  });
+  it('uses the one that is known, and is null when none is', () => {
+    expect(startGround(null, 400)).toBe(400);
+    expect(startGround(400, undefined)).toBe(400);
+    expect(startGround(null, null, NaN)).toBeNull();
+  });
+  it('gives the same start height for the same link whichever reading came first (day and night alike)', () => {
+    const height = (a: number | null, b: number | null) => safeStartAlt(439, (startGround(a, b) ?? 0) / 0.3048);
+    expect(height(null, 133.8)).toBe(height(133.8, null));
+  });
+});
 
 describe('starting in the air', () => {
   it('lifts a start inside the terrain well clear of it (healy-2000 over high ground)', () => {

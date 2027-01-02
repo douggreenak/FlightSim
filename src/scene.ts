@@ -352,7 +352,9 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     if (look.free) {
       // A film's camera: placed from the aircraft in metres (east, up, south is z), never under the ground.
       const f = look.free, at = pos.clone().add(new THREE.Vector3(f.east, f.up, -f.north));
-      const low = terrain.heightAt({ lat: p.lat + f.north / 111320, lon: p.lon + f.east / (111320 * Math.cos((p.lat * Math.PI) / 180)) });
+      const under = { lat: p.lat + f.north / 111320, lon: p.lon + f.east / (111320 * Math.cos((p.lat * Math.PI) / 180)) };
+      // The coarse elevation stands in until the fine tile has come, so that the first frames are not spent inside the hill.
+      const low = terrain.heightAt(under) ?? terrain.farHeightAt(under);
       if (low !== null) at.y = Math.max(at.y, low + 2);
       camera.position.copy(at);
       camera.quaternion.setFromEuler(new THREE.Euler(f.pitch * rad, -f.heading * rad, -f.roll * rad, 'YXZ'));

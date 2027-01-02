@@ -143,6 +143,21 @@ function dataTexture(name: string) {
   return t;
 }
 
+let blackPixel: THREE.DataTexture | undefined;
+/**
+ * One transparent black pixel: stands in for a picture that only matters after dark (a glow map, the lamps' glare). The material
+ * is built with a picture in that slot, so nothing is compiled again when the real one arrives, but by day (most of the time)
+ * the real picture, up to 5 MB of graphics memory at 1024 pixels and 21 MB at 2048, is never loaded.
+ */
+function nightPlaceholder() {
+  if (!blackPixel) {
+    blackPixel = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+    blackPixel.colorSpace = THREE.SRGBColorSpace;
+    blackPixel.needsUpdate = true;
+  }
+  return blackPixel;
+}
+
 /** Lettering is seen at a slant and from afar, as thin strokes: it needs the full mipmap chain and the sharpest slanting filter the card has. */
 function texture(name: string, lettering = false) {
   let t = textures.get(name);
@@ -360,6 +375,15 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const rimGlow = { value: 0 };
   /** The glare pictures of the model's own lamps (the Cessna's `lights` decal, a yellow-green blob at the wing root when seen from above): drawn by night only. */
   const glare: THREE.MeshStandardMaterial[] = [];
+  /** Pictures kept back until the light first goes (`lightUp`): the glow maps and the lamps' glare. */
+  const later: (() => void)[] = [];
+  const derived: THREE.MeshStandardMaterial[] = [];
+  const lightUp = () => {
+    if (!later.length) return;
+    for (const fetch of later.splice(0)) fetch();
+    // Copies made of a material (the cabin's kinds of surface) carried the stand-in with them.
+    for (const d of derived) if (d.emissiveMap === blackPixel && d.userData.from) d.emissiveMap = (d.userData.from as THREE.MeshStandardMaterial).emissiveMap;
+  };
   const materials = list.map((info, number) => {
     // Lettering is blended over the panel behind it; its thin strokes would not survive a cut-out.
     // Seen from outside, a windscreen with nothing modelled behind it must not be seen through.
@@ -372,7 +396,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     const Standard = solid || tintedGlass || lacquered || (paint.albedo && !info.map && !info.glass) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
     const m = new Standard({
       color: new THREE.Color().setRGB(...info.color, THREE.SRGBColorSpace),
-      map: info.map ? (paint.generate?.[info.map] ? generated(info.map, paint.generate[info.map]) : paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : texture(info.map, !!info.decal)) : null,
+      map: info.map ? (paint.generate?.[info.map] ? generated(info.map, paint.generate[info.map]) : paint.retouch?.[info.map] ? retouched(info.map, paint.retouch[info.map]) : info.decal && /lights/i.test(info.map) ? nightPlaceholder() : texture(info.map, !!info.decal)) : null,
       envMap: paint.probe && !info.glass ? paint.probe : envMap,
       envMapIntensity: info.glass ? (clear ? 0.2 : 1) : paint.env,
       roughness: info.rough ?? (info.glass ? 0.05 : paint.roughness),
@@ -541,16 +565,25 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     // What shines of itself after dark, turned up by the caller as the light goes.
     if (paint.glow && info.map === paint.glow.on) {
       m.emissive.set('#ffffff');
-      m.emissiveMap = texture(paint.glow.map);
+      m.emissiveMap = nightPlaceholder();
+      later.push(() => { m.emissiveMap = texture(paint.glow!.map); });
       m.emissiveIntensity = 0;
       glows.push(m);
     }
-    if (info.decal && info.map && /lights/i.test(info.map)) { m.opacity = 0; glare.push(m); }
+    if (info.decal && info.map && /lights/i.test(info.map)) {
+      m.opacity = 0;
+      glare.push(m);
+      later.push(() => { m.map = texture(info.map!, true); });
+    }
     // Panel lettering and switches lit from behind: seen after dark by their own glow, not the flood lamps.
     const backlight = info.glow ?? (info.map && paint.lit?.[info.map]);
     if (backlight) {
       m.emissive.set(paint.glowColour ?? '#ffe2c0');
-      m.emissiveMap = backlight === true ? m.map : texture(backlight);
+      if (backlight === true) m.emissiveMap = m.map;
+      else {
+        m.emissiveMap = nightPlaceholder();
+        later.push(() => { m.emissiveMap = texture(backlight); });
+      }
       m.emissiveIntensity = 0;
       lit.push(m);
     }
@@ -559,7 +592,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const parts = new Map<string, { node: THREE.Object3D; axis: THREE.Vector3; home: THREE.Vector3 }>();
   const windows: THREE.BufferGeometry[] = [];
   /** One material for each kind of surface on a plain material that `furnish` projects pictures on. */
-  const derived: THREE.MeshStandardMaterial[] = [], kindMaterial = new Map<string, THREE.MeshStandardMaterial>();
+  const kindMaterial = new Map<string, THREE.MeshStandardMaterial>();
   const surface = (number: number, kind: string, vertexColors: boolean) => {
     const spec = paint.surfaces?.[number]?.[kind], base = materials[number];
     if (!spec) return base;
@@ -567,6 +600,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     let m = kindMaterial.get(key);
     if (!m) {
       m = base.clone();
+      m.userData = { ...m.userData, from: base };
       m.vertexColors = vertexColors;
       if (spec.map) m.map = texture(spec.map);
       if (spec.normal && !lowDetail) {
@@ -693,23 +727,30 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
   const reflect = new Map<THREE.MeshStandardMaterial, number>();
   /** The lining goes darker as the light goes: a flight deck at night is black, with the panels and a few lamps lit. */
   /** The sky reflected in the paint goes out with the daylight. */
-  const darken = (dark: number) => [...materials, ...derived].forEach((m, i) => {
-    if (i === 0) {
-      lining(dark);
-      // A lamp's glare picture shows only as the light goes: by day it is a pale blob on the wing.
-      for (const g of glare) g.opacity = dark * dark * (3 - 2 * dark);
-    }
-    if (!reflect.has(m)) reflect.set(m, m.envMapIntensity);
-    // Lacquered paint keeps more of its shine after dark: lamps and the moon still glint off it.
-    m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);
-    if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
-  });
+  const darken = (dark: number) => {
+    if (dark > 0.02) lightUp();
+    [...materials, ...derived].forEach((m, i) => {
+      if (i === 0) {
+        lining(dark);
+        // A lamp's glare picture shows only as the light goes: by day it is a pale blob on the wing.
+        for (const g of glare) g.opacity = dark * dark * (3 - 2 * dark);
+      }
+      if (!reflect.has(m)) reflect.set(m, m.envMapIntensity);
+      // Lacquered paint keeps more of its shine after dark: lamps and the moon still glint off it.
+      m.envMapIntensity = reflect.get(m)! * (1 - (m.userData.gloss ? 0.65 : 0.85) * dark);
+      if (m.userData.fresnel) m.userData.fresnel.value = 1 - 0.9 * dark;
+    });
+  };
   const lining = (dark: number) => {
     for (const n of paint.lined ?? []) { const m = materials[n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - 0.4 * dark); }
     for (const [n, by] of Object.entries(paint.nightDim ?? {})) { const m = materials[+n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - by * dark); }
   };
   /** Backlit panels come up as it gets dark. */
-  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.08 * dark; };
+  const backlit = (dark: number) => {
+    if (dark > 0.02) lightUp();
+    for (const m of lit) m.emissiveIntensity = 0.6 * dark;
+    rimGlow.value = 0.08 * dark;
+  };
   /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
   let probeYaw = NaN;
   const yaw = (angle: number) => {
@@ -748,6 +789,29 @@ export function splitTriangles(geometry: THREE.BufferGeometry, test: (x: number,
     out.push(index.getX(i), index.getX(i + 1), index.getX(i + 2));
   }
   return [Uint32Array.from(mine), Uint32Array.from(rest)];
+}
+/**
+ * The Cessna's propeller is one mesh, spinner and blades together. This splits the blades off as meshes of their own (children of
+ * the same node, so they turn with it) and leaves the spinner and the roots of the blades, everything within `hub` metres of the
+ * axis (the mesh's z), on the mesh itself. At speed only the blades give way to the blur; the spinner stays, where the blur's clear
+ * hub is. Returns the blades, or none if the mesh has no such parts.
+ */
+export function bladesApart(node: THREE.Object3D, hub: number): THREE.Mesh[] {
+  const blades: THREE.Mesh[] = [];
+  node.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry.index || blades.some(b => b.parent === mesh)) return;
+    const [near, far] = splitTriangles(mesh.geometry, (x, y) => Math.hypot(x, y) < hub);
+    if (!near.length || !far.length) return;
+    const blade = new THREE.Mesh(withIndex(mesh.geometry, far), mesh.material);
+    blade.castShadow = mesh.castShadow;
+    blade.receiveShadow = mesh.receiveShadow;
+    blade.name = `${mesh.name}-blades`;
+    mesh.geometry = withIndex(mesh.geometry, near);
+    mesh.add(blade);
+    blades.push(blade);
+  });
+  return blades;
 }
 /** A geometry that shares another's vertices but draws only the given triangles. */
 function withIndex(from: THREE.BufferGeometry, list: Uint32Array): THREE.BufferGeometry {
@@ -1313,6 +1377,10 @@ const DOME_COLOUR = '#ffd9a8', MAP_COLOUR = '#ffc48c';
 function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
   const group = new THREE.Group(), cockpit = new THREE.Group();
   let outside: Loaded | undefined, inside: Loaded | undefined, spin = 0;
+  /** The propeller's blades as meshes of their own (the spinner stays drawn when they blur), by model. */
+  const bladeMeshes = new Map<Loaded, THREE.Mesh[]>();
+  /** How far from the axis the spinner reaches, metres: what is nearer stays when the blades blur. */
+  const SPINNER_RADIUS = 0.15;
   /** The blur of the propeller at speed, seen from outside. */
   let blur: ReturnType<typeof createPropBlur> | undefined;
   /** The same blur, seen from the seat through the windscreen (the cockpit model's own disc is a faceted, ringed picture, and is left hidden). */
@@ -1453,9 +1521,13 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
       // The Lycoming turns clockwise as the pilot sees it; the model's axis points at the pilot, so a positive turn is anticlockwise.
       model.turn('propeller', -spin);
       // Slow blades are drawn as blades; the faster they go, the more they blur into a disc.
-      const look = propLook(m.rpm);
+      const look = propLook(m.held ? 0 : m.rpm);
       const blades = model.parts.get('propeller'), disc = model.parts.get('disc');
-      if (blades) blades.node.visible = look.blades;
+      if (blades) {
+        const apart = bladeMeshes.get(model);
+        if (apart?.length) for (const blade of apart) blade.visible = look.blades;
+        else blades.node.visible = look.blades;
+      }
       // The blur is the code-drawn disc (`src/propBlur.ts`) from outside and from the seat; the model's own discs stay hidden.
       if (disc) disc.node.visible = false;
       if (model === outside && blur) {
@@ -1576,6 +1648,11 @@ function cessna(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
         o.material = Object.assign((o.material as THREE.MeshStandardMaterial).clone(), { transparent: true, forceSinglePass: true, depthWrite: false, opacity: o.userData.discOpacity, alphaTest: 0 });
         o.castShadow = false;
       });
+    }
+    // The spinner stays when the blades blur away: the blades are their own meshes.
+    for (const model of [a, b]) {
+      const prop = model.parts.get('propeller')?.node;
+      if (prop) bladeMeshes.set(model, bladesApart(prop, SPINNER_RADIUS));
     }
     // Asked for from outside before the parts existed: set them up now.
     if (deckSeen) {
