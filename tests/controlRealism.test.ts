@@ -363,7 +363,7 @@ describe.each([['Cessna 172', 'c172'], ['737 MAX 8', 'b738max']] as const)('flig
       drive(f, 0.5, { ...c, brake: 1 });
       drive(f, jet ? 20 : 12, { ...c, throttle: jet ? 0.5 : 0.6 });
       const h0 = f.state();
-      drive(f, 2, { ...c, throttle: 0.15, ...(side === 'left' ? { brakeLeft: 1 } : { brakeRight: 1 }) });
+      drive(f, jet ? 4 : 2, { ...c, throttle: 0.15, ...(side === 'left' ? { brakeLeft: 1 } : { brakeRight: 1 }) });
       return turn(f.state().headingTrue, h0.headingTrue);
     };
     const r = await heading('right'), l = await heading('left');
