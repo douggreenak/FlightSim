@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import campus from '../public/data/campus.json';
 import park from '../public/data/campus-park.json';
-import { areaOf, densify, edgeDistance, extrude, lawnGrid, facadeOf, frameOf, heightOf, insideOutline, nearCampus, paintOf, roofFaces, roofLandmark, roofLifts, roofPlan, tagColour, type CampusBuilding } from '../src/terrain/campus';
+import { areaOf, densify, edgeDistance, extrude, lawnGrid, facadeOf, frameOf, heightOf, insideOutline, roofTone, nearCampus, paintOf, roofFaces, roofLandmark, roofLifts, roofPlan, tagColour, type CampusBuilding } from '../src/terrain/campus';
 
 const hall = (levels = 0, name = 'Hall', kind = 'university'): CampusBuilding => ({ name, kind, levels, ring: [64.85, -147.85, 64.85, -147.849, 64.851, -147.849, 64.851, -147.85] });
 
@@ -176,5 +176,15 @@ describe('campus landmarks: the Patty Center and Troth Yeddha\' Park', () => {
     expect(d[0]).toEqual([0, 0]);
     expect(d[d.length - 1]).toEqual([23, 7]);
     for (let i = 1; i < d.length; i++) expect(Math.hypot(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1])).toBeLessThanOrEqual(5.0001);
+  });
+});
+
+describe('campus roof tones', () => {
+  it('varies from building to building, the same every time, and reddens dormitories', () => {
+    const tones = new Set(campus.map(b => roofTone(b as CampusBuilding)));
+    expect(tones.size).toBeGreaterThanOrEqual(5);
+    expect(roofTone({ name: 'Hall', kind: 'university' })).toBe(roofTone({ name: 'Hall', kind: 'university' }));
+    expect(roofTone({ name: 'Any', kind: 'dormitory' })).toBe('#e2b9a8');
+    expect(roofTone({ name: 'University of Alaska Museum of the North', kind: 'yes' })).toBe('#ffffff');
   });
 });

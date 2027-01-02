@@ -49,10 +49,10 @@ export function vehicleLampShow(aglM: number): number {
 export const carScale = (e: number): [number, number, number] => [1 + 0.9 * e, 1 + 0.4 * e, 1 + 1.6 * e];
 
 /**
- * The scale of a parked car for an emphasis from 0 to 1. A parked car has its bay, so it grows less than a driven one: up to 1.5 times
- * as wide (a bay is 2.95 m across and a car 1.8 m) and 1.8 times as long (a row of bays is 12 m from the next).
+ * The scale of a parked car for an emphasis from 0 to 1. A parked car has its bay, so it grows less than a driven one: up to 1.35 times
+ * as wide (a bay is 2.95 m across and a car 1.8 m) and 1.55 times as long (a row of bays is 12 m from the next).
  */
-export const parkedScale = (e: number): [number, number, number] => [1 + 0.5 * e, 1 + 0.3 * e, 1 + 0.8 * e];
+export const parkedScale = (e: number): [number, number, number] => [1 + 0.35 * e, 1 + 0.2 * e, 1 + 0.55 * e];
 
 /** Cars to the kilometre as a multiple of the base: up to 2.2 times as many by 350 m up, in steps (so that the road is filled again only now and then). */
 export const thickness = (e: number) => 1 + 0.3 * Math.round(e * 4);

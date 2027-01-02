@@ -122,6 +122,14 @@ export function roofLifts(b: Pick<CampusBuilding, 'name' | 'levels'>, points: re
   return out;
 }
 
+/** A roof's tint over the roofs' grey, when the map gives none: dormitories and pitched roofs in muted red and green metal, the rest in a few tar, gravel and membrane tones. */
+export function roofTone(b: Pick<CampusBuilding, 'name' | 'kind'>): string {
+  // The Museum's peaks stay white.
+  if (/museum of the north/i.test(b.name)) return '#ffffff';
+  if (b.kind === 'dormitory') return '#e2b9a8';
+  return ['#ffffff', '#ddd2c4', '#c6d2c8', '#cbc8d4', '#e6d6bf', '#b9c0c8'][sumOf(b.name) % 6];
+}
+
 /** Brick for the older halls, pale concrete for the rest, a few of them tinted. */
 export function paintOf(b: CampusBuilding) {
   const mapped = tagColour(b.colour);
@@ -489,7 +497,7 @@ export function createCampus(local: (p: LatLon) => THREE.Vector3, heightAt: (p: 
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(shape.normal, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(shape.uv, 2));
     const colour = new THREE.Color(paintOf(b)), tint: number[] = [];
-    const roofColour = new THREE.Color(tagColour(b.roofColour) ?? '#ffffff');
+    const roofColour = new THREE.Color(tagColour(b.roofColour) ?? roofTone(b));
     const vertices = shape.position.length / 3, wallVertices = vertices - outline.length - raised.position.length / 3;
     for (let v = 0; v < vertices; v++) tint.push(...(v < wallVertices ? colour : roofColour).toArray());
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
