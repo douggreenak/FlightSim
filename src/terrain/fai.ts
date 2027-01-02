@@ -360,26 +360,41 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
     }
     for (const [k, [lat, lon, heading]] of field.fuel.entries()) {
       const y = fuelAt[k]!;
-      field.group.add(...fuelStand(local({ lat, lon }).setY(y), heading));
+      // The ground a metre and a half either side of the pad: along is towards the stand's front, across to its right.
+      const h = (heading * Math.PI) / 180, cosLat = 111320 * Math.cos((lat * Math.PI) / 180);
+      const groundAt = (along: number, across: number) => {
+        const east = Math.sin(h) * along + Math.cos(h) * across, north = Math.cos(h) * along - Math.sin(h) * across;
+        return heightAt({ lat: lat + north / 111320, lon: lon + east / cosLat }) ?? y;
+      };
+      field.group.add(...fuelStand(local({ lat, lon }).setY(y), heading, groundAt));
     }
     return true;
   }
 
   /** A self-serve avgas stand: a white tank on saddles over a concrete pad, a red dispenser, a blue sign on a post, and bollards. */
-  function fuelStand(at: THREE.Vector3, heading: number): THREE.Mesh[] {
+  function fuelStand(at: THREE.Vector3, heading: number, groundAt: (along: number, across: number) => number = () => at.y): THREE.Mesh[] {
     const h = (heading * Math.PI) / 180;
     // Its front looks toward the apron, heading degrees clockwise from north (x east, z south).
     const front = new THREE.Vector3(Math.sin(h), 0, -Math.cos(h)), right = new THREE.Vector3(-front.z, 0, front.x);
     const turn = Math.atan2(front.x, front.z);
-    const spot = (along: number, across: number, up: number) => at.clone().addScaledVector(front, along).addScaledVector(right, across).setY(at.y + up);
+    let base = at.y;
+    const spot = (along: number, across: number, up: number) => at.clone().addScaledVector(front, along).addScaledVector(right, across).setY(base + up);
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, p: THREE.Vector3) => {
       const out = new THREE.Mesh(g.rotateY(turn), m);
       out.position.copy(p);
       return out;
     };
+    const under = [-2.3, 0, 2.3].flatMap(a => [-4, 0, 4].map(c => groundAt(a, c)));
+    // (The drawn ground follows the elevation data by its own triangles, a decimetre or two off it: a little margin over, and a deep skirt under.)
+    const padTop = Math.max(...under) + 0.25, padDepth = padTop - Math.min(...under) + 0.9;
+    /** Where a post or bollard stands: on its own ground, at least at the pad's top. */
+    const foot = (along: number, across: number) => Math.max(groundAt(along, across), padTop - 0.25);
+    base = padTop - 0.2;
+    const standing = (along: number, across: number, up: number) => spot(along, across, foot(along, across) - base + up);
     const bollard = new THREE.MeshLambertMaterial({ color: '#d9b21f' }), pump = new THREE.MeshLambertMaterial({ color: '#b3342b' }), board = new THREE.MeshLambertMaterial({ color: '#2b6fb5' });
     const parts = [
-      mesh(new THREE.BoxGeometry(8, 0.2, 4.6), concrete, spot(0, 0, 0.1)),
+      // The pad is a slab that stands on the highest ground under it and reaches down to the lowest, so that a slope does not bury one edge or lift the other.
+      mesh(new THREE.BoxGeometry(8, padDepth, 4.6), concrete, spot(0, 0, 0.2 - padDepth / 2)),
       // The tank lies across the pad on two saddles.
       mesh(new THREE.CylinderGeometry(0.95, 0.95, 4.8, 14).rotateZ(Math.PI / 2), tube, spot(-1, 0, 1.55)),
       mesh(new THREE.BoxGeometry(0.4, 0.7, 1.6), dark, spot(-1, -1.6, 0.55)),
@@ -388,10 +403,10 @@ export function createFai(local: (p: LatLon) => THREE.Vector3, heightAt: (p: Lat
       mesh(new THREE.BoxGeometry(0.8, 1.7, 0.55), pump, spot(1.3, -1.8, 1.05)),
       mesh(new THREE.BoxGeometry(0.5, 0.4, 0.6), dark, spot(1.3, -1.8, 1.9)),
       // The sign: a blue board on a post by the road side of the pad.
-      mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), frame, spot(-2.2, 3.2, 1.3)),
-      mesh(new THREE.BoxGeometry(1.5, 0.9, 0.08), board, spot(-2.2, 3.2, 2.5)),
+      mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), frame, standing(-2.2, 3.2, 1.3)),
+      mesh(new THREE.BoxGeometry(1.5, 0.9, 0.08), board, standing(-2.2, 3.2, 2.5)),
     ];
-    for (const across of [-3.6, -1.2, 1.2, 3.6]) parts.push(mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.9, 6), bollard, spot(2.5, across, 0.55)));
+    for (const across of [-3.6, -1.2, 1.2, 3.6]) parts.push(mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.9, 6), bollard, standing(2.5, across, 0.55)));
     return parts;
   }
 
