@@ -1033,8 +1033,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float cover = max(snow, aboveLine);
       float lying = mix(smoothstep(0.82 - cover, 1.18 - cover, drifts), 1.0, step(0.99, cover)) * step(0.001, cover);
       rich = mix(rich, white, lying * 0.95 * (1.0 - 0.7 * steep));
-      // Wind ripples and crust in the snow, close to.
-      rich *= 1.0 + (lcd.a - 0.5) * lying * landFade * (1.0 - steep) * 0.55 * (1.0 - 0.95 * vForest * vSure);
+      // Crust in the snow, close to. (The detail picture's alpha holds parallel sand ripples, which on snow were a corrugated stripe pattern (#snow-forest-winter): the soft blotch channel is used instead.)
+      rich *= 1.0 + (lcd.b - 0.5) * lying * landFade * (1.0 - steep) * 0.55 * (1.0 - 0.95 * vForest * vSure);
 #ifndef LITE
       // A soft surface: the drifts' ridges are lit as relief, brighter on the side facing the sun and shaded on the lee (two reads of the drift pattern, a hand's
       // breadth apart along the sun), faded out with distance as the ridges get finer than a pixel. Only where there is snow (a uniform test).
@@ -1042,7 +1042,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         vec2 sunAlong = normalize(sunDir.xz + vec2(0.0001, 0.0));
         mat2 turnS = mat2(0.8, 0.6, -0.6, 0.8);
         vec2 qS = turnS * vAt.xz / 4.3 + 0.17;
-        float h0 = texture2D(landMap, qS).a, h1 = texture2D(landMap, qS + turnS * sunAlong * 0.14 / 4.3).a;
+        float h0 = texture2D(landMap, qS).b, h1 = texture2D(landMap, qS + turnS * sunAlong * 0.14 / 4.3).b;
         float sunny = (1.0 - dull) * smoothstep(0.0, 0.15, sunDir.y);
         rich *= 1.0 + clamp((h1 - h0) * 1.6, -0.3, 0.3) * lying * (1.0 - steep) * (1.0 - smoothstep(25.0, 260.0, far)) * mix(0.4, 1.0, sunny) * (1.0 - 0.7 * vForest * vSure);
       }
@@ -1282,21 +1282,29 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Dense stands are dark between their crowns too (shade, fallen needles, snow only on the tops); thin stands and clearings stay white.
       // Seen from a distance the crowns cannot be counted and a lattice of them is a sheet of polka dots, so the dark mass is laid out as irregular clumps
       // (three sizes of soft noise, each averaging out to an even share once finer than a pixel); the lattice of single crowns only shows near.
-      float mass3 = 0.5;
+      float mass3 = 0.5, dust = 0.0;
       if (snow > 0.2) {
-        vec2 p1 = vAt.xz / 24.0, p2 = vec2(vAt.z, vAt.x) / 9.0 + 3.7, p3 = vAt.xz / 70.0 + 9.1;
-        mass3 = 0.4 * mix(0.5, grain(p1), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p1))))
-          + 0.3 * mix(0.5, grain(p2), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p2))))
-          + 0.3 * mix(0.5, grain(p3), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p3))));
+        vec2 p1 = vAt.xz / 24.0, p2 = vec2(vAt.z, vAt.x) / 9.0 + 3.7, p3 = vAt.xz / 70.0 + 9.1, p4 = vAt.xz / 4.2 + 5.3;
+        mass3 = 0.32 * mix(0.5, grain(p1), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p1))))
+          + 0.4 * mix(0.5, grain(p2), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p2))))
+          + 0.28 * mix(0.5, grain(p3), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p3))));
+        // Snow dusted over the tops of the crowns: small paler patches inside the dark stands (averaged out once finer than a pixel).
+        dust = mix(0.5, grain(p4), 1.0 - smoothstep(0.3, 0.9, length(fwidth(p4))));
       }
-      float clumps = smoothstep(0.35, 0.65, mass3 + (density - 0.4) * 0.3);
-      float shareFar = massHere * clamp((0.1 + 0.45 * density) * (0.35 + 1.3 * clumps) + 0.2 * fleck, 0.0, 1.0);
+      // Stands are dark and dense with a fairly definite edge, the gaps and open ground between them stay white (a soft half-grey across the whole
+      // forest read as cloud shadows on the snow, not as trees).
+      float clumps = smoothstep(0.40, 0.58, mass3 + (density - 0.4) * 0.3);
+      float shareFar = massHere * clamp(mix(0.08, 0.86, clumps) * (0.6 + 0.55 * density) + 0.16 * fleck, 0.0, 1.0);
       float shareNear = massHere * clamp(crown.x * (0.85 + 0.25 * fleck) * (0.85 + 0.3 * (crown.z - 0.62)) + density * 0.32 * (1.0 - crown.x), 0.0, 1.0);
-      float snowMottle = mix(shareFar, max(shareNear, shareFar * 0.6), crownAA * (1.0 - smoothstep(400.0, 1600.0, far)));
-      vec3 shadeSide = vec3(0.034, 0.046, 0.05), sunSide = vec3(0.105, 0.088, 0.066) * (0.5 + 0.5 * sunColor);
+      // Where the trees themselves stand (drawn one by one, with shadows of their own) no lattice of painted crowns is laid under them: it
+      // showed as round grey discs on the snow that belonged to no tree. The ground there keeps only a light shade in the soft stands.
+      float lattice = crownAA * (1.0 - smoothstep(400.0, 1600.0, far)) * (1.0 - 0.92 * standing);
+      float snowMottle = mix(shareFar, max(shareNear, shareFar * 0.6), lattice) * (1.0 - 0.5 * standing);
+      vec3 shadeSide = vec3(0.03, 0.043, 0.056), sunSide = vec3(0.105, 0.088, 0.066) * (0.5 + 0.5 * sunColor);
       // Blue in the gaps and on the far side, warm where the low sun strikes the crown; gone when the sun is down.
-      float warmSide = smoothstep(0.35, 0.95, crown.y) * crownAA * smoothstep(0.0, 0.12, sunDir.y) * (1.0 - dull);
+      float warmSide = smoothstep(0.35, 0.95, crown.y) * lattice * smoothstep(0.0, 0.12, sunDir.y) * (1.0 - dull);
       vec3 massColour = mix(shadeSide, sunSide, warmSide * crown.x);
+      massColour = mix(massColour, vec3(0.3, 0.35, 0.44), smoothstep(0.58, 0.9, dust) * 0.55 * clamp(snow, 0.0, 1.0));
       // Bare birch and aspen are a grey-brown haze of twigs, not the blue-black of spruce.
       massColour = mix(massColour, vec3(0.2, 0.175, 0.165), vSure * min(gBirch + gPoplar, 1.0) * 0.8);
       // The trees drawn one by one stand on a forest floor that is itself dark with shade and fallen needles, so only part of it is lifted.

@@ -163,6 +163,25 @@ vec4 drops(vec2 p, float size, float amount, float streak, float seed) {
   return vec4(colour * a + vec3(trail) * 0.5, a + trail);
 }
 
+// One layer of wet flakes: snow that has landed on the glass and is half melted. Each is a soft, slightly irregular blob, pale in the middle
+// (still ice), with a dark wet rim that lets the cabin's dim light through; rgb is the light they throw, a how much they hide.
+vec4 flakes(vec2 p, float size, float amount, float seed) {
+  vec2 cell = floor(p / size), f = fract(p / size);
+  vec2 h = hash2(cell + seed), g = hash2(cell + seed + 31.7);
+  if (h.x > amount) return vec4(0.0);
+  vec2 d = f - (0.3 + 0.4 * g);
+  float r = (0.2 + 0.24 * h.y) * (0.6 + 0.4 * amount);
+  // The outline wobbles with the direction, so that no flake is a disc.
+  r *= 0.78 + 0.44 * noise(normalize(d + vec2(1e-4)) * 1.7 + h * 9.0);
+  float len = length(d);
+  float inside = smoothstep(r, r * 0.72, len);
+  float core = smoothstep(r * 0.8, 0.0, len);
+  vec3 wetRim = vec3(0.42, 0.47, 0.55), ice = vec3(0.95, 0.97, 1.0);
+  vec3 colour = mix(wetRim, ice, core) * (0.3 + 0.7 * light);
+  float a = inside * (0.45 + 0.5 * core);
+  return vec4(colour * a, a);
+}
+
 void main() {
   #include <logdepthbuf_fragment>
   vec2 p = vPane;
@@ -211,8 +230,28 @@ void main() {
       + mix(0.5, noise3(vLocal * 150.0 + 5.0), 1.0 - smoothstep(0.25, 0.8, pxM * 150.0)) * 0.5;
     float s = lie * clamp(0.45 + 0.55 * smoothstep(0.0, 0.5, depth / max(drift, 0.01)) + (grain - 0.5) * 0.35, 0.0, 0.92);
     vec3 white = mix(vec3(0.74, 0.78, 0.84), vec3(0.95, 0.96, 0.99), grain) * (0.34 + 0.66 * light);
+    // The lower part is slush: wetter and greyer than the drift above its edge, with a wavy top, a few tens of millimetres more than the drift.
+    // (In metres as well, or a tall pane would fill with it; see the white wedge of #349.)
+    float slushTop = drift * (1.5 + 0.9 * slow) + 0.012;
+    float slush = (1.0 - smoothstep(slushTop * 0.55, slushTop, lowM + (slow - 0.5) * 0.02)) * clamp(snow * 1.4, 0.0, 1.0);
+    vec3 slushColour = mix(vec3(0.46, 0.5, 0.56), vec3(0.72, 0.76, 0.82), grain) * (0.3 + 0.7 * light);
+    colour += slushColour * slush * 0.55 * (1.0 - s);
+    alpha += slush * 0.55 * (1.0 - s);
+    // And above it the view is a little blurred and milky, the way a thin wet film of melting snow scatters what is behind it. (A flat veil:
+    // this layer cannot read the picture behind it, so the blur is imitated by a faint haze that fades with height.)
+    float veil = (1.0 - smoothstep(slushTop, slushTop * 3.0 + 0.05, lowM)) * clamp(snow * 1.2, 0.0, 1.0);
+    colour += vec3(0.62, 0.67, 0.74) * veil * 0.085 * (0.3 + 0.7 * light);
+    alpha += veil * 0.085;
     colour += white * s;
     alpha += s;
+    // Wet flakes across the whole pane, thicker toward the bottom, in two sizes. They stick, so the pattern does not move.
+    float fall = 0.2 + 0.8 * (1.0 - smoothstep(0.0, 0.85, vEdge.y));
+    float amount = clamp(snow, 0.0, 1.0) * fall;
+    vec2 fq = p;
+    vec4 fa = flakes(fq, 0.05, amount * 0.6, 3.0);
+    vec4 fb = flakes(fq + 0.021, 0.026, amount * 0.75, 8.0);
+    colour += fa.rgb + fb.rgb * (1.0 - fa.a);
+    alpha += fa.a + fb.a * (1.0 - fa.a);
   }
 
   if (ice > 0.01) {

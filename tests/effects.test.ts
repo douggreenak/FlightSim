@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { airTempC, touchedDown, trailLife, trailReach, trails, trailStrength } from '../src/effects';
+import { airTempC, seedCount, touchedDown, trailLife, trailReach, trails, trailStrength } from '../src/effects';
 
 describe('tyre smoke and contrails', () => {
   it('smokes only on a touchdown at speed', () => {
@@ -30,5 +30,23 @@ describe('tyre smoke and contrails', () => {
     expect(trailReach(0.2)).toBeLessThan(trailReach(0.9));
     // A trail just past the threshold is gone in well under half a minute.
     expect(trailLife(trailStrength(-41))).toBeLessThan(30);
+  });
+  it('lets a cold trail last minutes, and lays a trail behind an aircraft that starts at altitude', () => {
+    // FL340 in June at the field's 15 C: -51 C, so a strong trail that lasts a few minutes.
+    const strength = trailStrength(airTempC(15, 34000));
+    expect(strength).toBeGreaterThan(0.6);
+    expect(trailLife(strength)).toBeGreaterThan(120);
+    expect(trailLife(1)).toBeLessThanOrEqual(240);
+    // At 450 kt (231 m/s) the trail already left is many kilometres long, in points that fit the ribbon.
+    const n = seedCount(strength, 231);
+    expect(n).toBeGreaterThan(100);
+    expect(n).toBeLessThan(500);
+    // Nothing is laid for a slow aircraft or for air too warm to make a trail.
+    expect(seedCount(strength, 10)).toBe(0);
+    expect(seedCount(0, 231)).toBe(Math.floor((trailLife(0) * 231) / 120));
+  });
+  it('makes no trail below the flight levels a jet can form one at in summer', () => {
+    expect(trails(true, airTempC(15, 26000))).toBe(false);
+    expect(trails(true, airTempC(15, 34000))).toBe(true);
   });
 });

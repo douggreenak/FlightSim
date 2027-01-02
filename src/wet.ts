@@ -152,7 +152,12 @@ export const WET_GLSL = /* glsl */ `
     float up = max(r.y, 0.0);
     vec3 sky = mix(horizon, zenith, pow(up, 0.5));
     sky += vec3(0.004, 0.03, 0.012) * aurora * up;
-    return sky;
+    // Dirty water mirrors the sky's brightness, not its colour: a sunset's red horizon in a puddle read as spilled paint on the runway
+    // (#wet-rwy-dusk). Most of the colour is taken out and what is left leans to the cool grey-blue of wet asphalt.
+    float l = dot(sky, vec3(0.299, 0.587, 0.114));
+    // (What is left of the colour is capped so that red never outweighs blue: the puddles mirror a dusk sky, never a warm one.)
+    vec3 cool = vec3(min(sky.r, sky.b * 1.02 + 0.01), sky.g, sky.b);
+    return mix(vec3(l) * vec3(0.86, 0.95, 1.08), cool, 0.25);
   }
   // col is the dry colour of a level pavement at 'at'; the result is what it looks like with the water, ice and light on it.
   vec3 wetPave(vec3 col, vec3 at, float glossy) {
@@ -169,6 +174,8 @@ export const WET_GLSL = /* glsl */ `
     vec3 n = normalize(vec3(tilt.x, 1.0, tilt.y));
     // Wet asphalt is darker than dry, and water over it darker still; ice hardly darkens it.
     col *= 1.0 - (0.42 * water + 0.25 * pool + 0.08 * glaze) * mix(0.55, 1.0, glossy);
+    // Standing water over asphalt is a dark neutral grey-blue whatever tint the dry surface or the light carries (no maroon).
+    col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))) * vec3(0.9, 0.97, 1.06), clamp(pool * 0.85 * glossy, 0.0, 0.85));
     if (glossy <= 0.0) return col;
     float nv = max(dot(n, eye), 0.0);
     float fresnel = 0.03 + 0.97 * pow(1.0 - nv, 5.0);

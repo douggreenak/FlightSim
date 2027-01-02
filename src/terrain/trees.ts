@@ -238,10 +238,10 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   const birchFar = graded(new THREE.OctahedronGeometry(2.5, 0).scale(1, 1.5, 1).translate(0, 6, 0), 9.5);
   const blackFar = graded(new THREE.ConeGeometry(1.05, 7, 4, 1, true).translate(0, 4, 0).toNonIndexed(), 7.6);
   const bushFar = graded(lumpyDome(1.35, 0.9, 1.5), 2.6);
-  // The canopy ring stretches each of these to a crown tens of metres wide, and there are tens of thousands: five triangles each.
+  // The canopy ring stretches each of these to a crown tens of metres wide, and there are tens of thousands: seven triangles each (five made hexagonal-looking flat facets from above, #338).
   const mound = (radius: number, height: number, lift: number, top: number, sides = 5) =>
     graded(new THREE.ConeGeometry(radius, height, sides, 1, true).translate(0, lift + height / 2, 0).toNonIndexed(), top);
-  const spruceMound = mound(FAR_RADIUS[0], 10, 0, 11.5), birchMound = mound(FAR_RADIUS[1], 7, 0, 9.5), blackMound = mound(FAR_RADIUS[2], 7, 0, 7.6, 4), bushMound = mound(FAR_RADIUS[3], 1.8, 0, 2.6);
+  const spruceMound = mound(FAR_RADIUS[0], 10, 0, 11.5, 7), birchMound = mound(FAR_RADIUS[1], 7, 0, 9.5, 7), blackMound = mound(FAR_RADIUS[2], 7, 0, 7.6, 6), bushMound = mound(FAR_RADIUS[3], 1.8, 0, 2.6, 7);
   // The canopy ring stays whole until most of the way out (its ground has no single trees to hand over to), then thins in patches.
   const solid = (width?: { value: number }, range?: { value: number }) => thinned(new THREE.MeshLambertMaterial({ vertexColors: true }), false, width, range, range ? 0.84 : 0.62);
   /** A bare birch seen from far off is a thin grey thing, not a ball; a willow is half buried. */
@@ -266,7 +266,9 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     k.distant.color.copy(k.summer).lerp(k.autumnColour, k.turns * autumn).lerp(k.winter, amount);
     // Each crown of the ring is lit like a big smooth mound, in full sun and with no gaps, so it is taken well down from the
     // colour of a small crown to match the painted canopy it stands on.
-    k.ring.color.copy(k.distant.color).multiplyScalar(RING_SHADE);
+    // (Autumn is taken only part of the way: a layer of mounds each a single flat orange, laid over the painted canopy's mix of green and gold, read
+    // as orange hexagons from above at dusk, #338; the tint per crown still varies. Under snow the mounds are dusted with it, or they were black dots on white.)
+    k.ring.color.copy(k.summer).lerp(k.autumnColour, k.turns * autumn * 0.55).lerp(k.winter, amount).multiplyScalar(RING_SHADE + 0.4 * amount);
     k.material.color.copy(k.distant.color).multiplyScalar(k.lift);
   });
   let snow = 0, autumn = 0;

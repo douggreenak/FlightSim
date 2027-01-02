@@ -33,10 +33,14 @@ export const trails = (jet: boolean, airC: number) => jet && airC < -40;
  */
 export const trailStrength = (airC: number) => Math.max(0, Math.min(1, (-40 - airC) / 16));
 
-const PUFFS = 90, TRAIL_POINTS = 400, TRAIL_EVERY_M = 60;
+const PUFFS = 90, TRAIL_POINTS = 500, TRAIL_EVERY_M = 120;
 /** How long a trail lasts in seconds, and how wide it grows (half width in metres), at a given strength. */
-export const trailLife = (strength: number) => 16 + 84 * strength;
-export const trailReach = (strength: number) => 3.5 + 8 * strength;
+export const trailLife = (strength: number) => 14 + 226 * strength ** 1.5;
+export const trailReach = (strength: number) => 3.5 + 11 * strength;
+
+/** How many trail points a trail that has been forming all along would already hold behind an aircraft moving at `speed` m/s. */
+export const seedCount = (strength: number, speed: number) =>
+  speed < 30 ? 0 : Math.max(0, Math.min(TRAIL_POINTS - 2, Math.floor((trailLife(strength) * speed) / TRAIL_EVERY_M)));
 
 function softPicture(across: boolean) {
   const c = document.createElement('canvas');
@@ -175,6 +179,19 @@ export function createEffects() {
       }
 
       const forming = trails(w.jet, w.airC), strength = trailStrength(w.airC);
+      // A flight that begins (or resumes after a jump) at altitude in cold air has been flying there for a while: lay the trail it would already have
+      // left, so that a paused start, a link or a challenge shows it at once instead of a clear sky behind the engines.
+      // (A paused start may not have a ground speed yet; a jet in trail-forming air cannot be flying slower than about 200 knots, so that is the floor.)
+      const seed = !was && forming && !w.onGround ? seedCount(strength, Math.max(speed, 100)) : 0;
+      if (seed) {
+        const pace = Math.max(speed, 100);
+        contrails.forEach((trail, engine) => {
+          const nozzle = on(w, engine ? 4.9 : -4.9, -0.2, 6);
+          for (let k = seed; k >= 1; k--) {
+            trail.points.push({ at: nozzle.clone().addScaledVector(ahead, -k * TRAIL_EVERY_M), born: clock - (k * TRAIL_EVERY_M) / pace, id: trail.made++, strength });
+          }
+        });
+      }
       contrails.forEach((trail, engine) => {
         const nozzle = on(w, engine ? 4.9 : -4.9, -0.2, 6);
         const last = trail.points[trail.points.length - 1];
