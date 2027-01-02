@@ -618,16 +618,6 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       float hayLook = evenness * calmWide * smoothstep(0.25, 0.35, light) * (1.0 - smoothstep(0.62, 0.74, light))
         * (1.0 - smoothstep(0.012, 0.03, ground.r - ground.g)) * (1.0 - smoothstep(0.03, 0.06, ground.b - ground.g))
         * smoothstep(0.97, 0.99, normalize(vSlope).y);
-      // Real hayfields have the mower's stripes in the picture, which the fine test above reads as rough ground and throws out
-      // (the pale fields round Delta Junction). Over a wider blur they are plain: bright, greenish grey, calm at 40 to 150 m, flat, low.
-      // (The distant pictures go through the same colour match as the ground above, or their light is in other units.)
-      vec3 mid3 = mix(texture2D(map, vMapUv, 3.0).rgb, toUsgs(texture2D(map, vMapUv, 3.0).rgb), coarse), mid5 = mix(texture2D(map, vMapUv, 5.0).rgb, toUsgs(texture2D(map, vMapUv, 5.0).rgb), coarse);
-      float calmMid = 1.0 - smoothstep(0.012, 0.035, abs(dot(mid3, vec3(0.299, 0.587, 0.114)) - dot(mid5, vec3(0.299, 0.587, 0.114))));
-      float midLight = dot(mid3, vec3(0.299, 0.587, 0.114));
-      float hayBroad = calmMid * smoothstep(0.24, 0.32, midLight) * (1.0 - smoothstep(0.66, 0.76, midLight))
-        * smoothstep(-0.012, 0.008, mid3.g - mid3.r) * (1.0 - smoothstep(0.09, 0.14, mid3.g - mid3.r))
-        * (1.0 - smoothstep(0.05, 0.09, mid3.b - mid3.g)) * smoothstep(0.985, 0.995, normalize(vSlope).y) * (1.0 - smoothstep(380.0, 520.0, vAt.y));
-      hayLook = max(hayLook, hayBroad * 0.9);
       // Where the data says forest (or grass or brush, at low height) but the picture shows bright, smooth, flat open ground (a canopy is dark and rough in the
       // pictures, 0.1 to 0.2 in brightness), the data is out of date or wrong (the Delta Junction farms): the picture decides.
       // (Grassland and brush the data names at low height are the same: hay is often mapped as grass. They need the brighter look, since fen and tundra are smooth too.)
