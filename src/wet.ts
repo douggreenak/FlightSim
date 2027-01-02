@@ -185,28 +185,31 @@ export const WET_GLSL = /* glsl */ `
   vec3 snowGlint(vec3 at, float amount, float pixM) {
     vec3 toEye = cameraPosition - at;
     float dist = length(toEye);
-    // The size of a pixel on the ground in cells (one cell is 17 cm), read before any branch: a flake is a few centimetres across, so
-    // once a pixel covers more than the flake it must fade out (as a mip level does) or it flickers as hard square dots.
-    // (pixM, the size of a pixel on the ground in metres, is read by the caller where every pixel of a block takes the same path.)
-    const float cellsPerMetre = 6.0;
+    // The size of a pixel on the ground in cells (one cell is 17 cm), read by the caller where every pixel of a block takes the same path.
+    // A flake is a couple of centimetres across: once a pixel is wider than that it may only add the light of the flake's share of the pixel
+    // (area over area, what a mip level would give) and is gone a few pixel-widths on, or it flickers as hard square dots.
+    const float cellsPerMetre = 6.0, radius = 0.14;
     float px = pixM * cellsPerMetre;
-    float fade = (1.0 - smoothstep(0.12, 0.42, px)) * (1.0 - smoothstep(60.0, 160.0, dist));
+    float share = min(1.0, (radius * radius) / max(px * px * 2.25, 1e-6));
+    float fade = share * (1.0 - smoothstep(0.3, 0.6, px)) * (1.0 - smoothstep(60.0, 160.0, dist));
     if (amount * fade <= 0.001) return vec3(0.0);
     vec3 eye = toEye / dist;
     vec2 cp = at.xz * cellsPerMetre, cell = floor(cp);
-    float present = step(0.8, wHash(cell + 41.7));
+    float present = step(0.86, wHash(cell + 41.7));
     if (present <= 0.0) return vec3(0.0);
-    // A flake is a soft round spot somewhere in its cell (the same cell the flake's own tilt is taken from), its edge one pixel wide.
+    // A flake is a soft round spot somewhere in its cell (the same cell its tilt is taken from); its edge is at least a pixel wide, and it
+    // falls off smoothly from the middle, so that the bright core is not a clipped disc.
     vec2 spot = vec2(wHash(cell + 5.1), wHash(cell + 9.7)) * 0.3 + 0.35;
-    float radius = 0.2;
-    float disc = 1.0 - smoothstep(radius - 0.08 - px, radius + px, length(fract(cp) - spot));
+    float d = length(fract(cp) - spot) / (radius + px);
+    float disc = 1.0 - smoothstep(0.0, 1.0, d);
+    disc *= disc;
     if (disc <= 0.0) return vec3(0.0);
     vec3 n = normalize(vec3((wHash(cell) - 0.5) * 1.3, 1.0, (wHash(cell + 17.3) - 0.5) * 1.3));
     vec3 g = vec3(0.0);
     float lit = 1.0 - dull;
-    if (sunDir.y > 0.02) g += sunColor * lit * pow(max(dot(n, normalize(eye + sunDir)), 0.0), 120.0) * 2.4;
-    if (moonDir.y > 0.02) g += vec3(0.6, 0.68, 0.9) * moonLit * lit * (1.0 - smoothstep(0.1, 0.4, daylight)) * pow(max(dot(n, normalize(eye + moonDir)), 0.0), 120.0) * 1.2;
-    if (lamp > 0.0) g += vec3(1.0, 0.9, 0.74) * pow(max(dot(n, normalize(eye + normalize(lampPos - at))), 0.0), 120.0) * beam(at) * 2.0;
+    if (sunDir.y > 0.02) g += sunColor * lit * pow(max(dot(n, normalize(eye + sunDir)), 0.0), 120.0) * 1.3;
+    if (moonDir.y > 0.02) g += vec3(0.6, 0.68, 0.9) * moonLit * lit * (1.0 - smoothstep(0.1, 0.4, daylight)) * pow(max(dot(n, normalize(eye + moonDir)), 0.0), 120.0) * 0.8;
+    if (lamp > 0.0) g += vec3(1.0, 0.9, 0.74) * pow(max(dot(n, normalize(eye + normalize(lampPos - at))), 0.0), 120.0) * beam(at) * 1.6;
     return g * present * disc * amount * fade;
   }
 `;

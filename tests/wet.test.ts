@@ -116,7 +116,8 @@ describe('lamp streaks', () => {
   it('fades the snow glitter out with the ground size of a pixel (no aliased square dots) and keeps flake and tilt in one cell', () => {
     const fn = WET_GLSL.slice(WET_GLSL.indexOf('vec3 snowGlint('));
     expect(fn).toContain('float pixM');
-    expect(fn).toMatch(/fade = \(1\.0 - smoothstep\(0\.12, 0\.42, px\)\)/);
+    expect(fn).toMatch(/share = min\(1\.0, \(radius \* radius\)/);
+    expect(fn).toContain('(1.0 - smoothstep(0.3, 0.6, px))');
     // The flake's spot is read in the lattice of its own cell (it was in a second, finer lattice, which cut the spot into square pieces).
     expect(fn).not.toContain('at.xz * 8.0');
     expect(fn).toContain('fract(cp)');

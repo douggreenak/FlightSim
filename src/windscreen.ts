@@ -221,21 +221,26 @@ void main() {
     bool fromSide = rimX < rimY;
     float g = rimM;
     float along = fromSide ? vPane.y : vPane.x;
-    float reach = (0.012 + ice * 0.5) * min(span.x, span.y);
+    // (Capped in metres as well: the light frost of a parked aircraft is a rim of a few centimetres, seen at a steep angle from the seat it filled the side of the windscreen with a white wedge; heavy icing in cloud still grows in.)
+    float reach = min((0.012 + ice * 0.5) * min(span.x, span.y), 0.02 + 0.6 * ice * ice * ice);
     float wander = 0.7 + 0.6 * (noise3(vLocal * 9.0 + 7.0) * 0.6 + noise3(vLocal * 21.0) * 0.4);
     float d = clamp(1.0 - g / (reach * wander), 0.0, 1.0);
     float n1 = noise(vec2(along * 260.0, g * 70.0));
     float n2 = noise(vec2((along + g * 0.9) * 320.0 + 13.0, g * 95.0));
     float n3 = noise(vec2((along - g * 0.9) * 320.0 + 29.0, g * 95.0));
     float needles = 0.35 * n1 + 0.65 * max(n2, n3);
-    float grainy = noise3(vLocal * 900.0);
+    // Everything finer than a pixel fades to its average (the flecks and grain were hard one and two pixel white dots).
+    float pxF = length(fwidth(vLocal));
+    float grainy = mix(0.5, noise3(vLocal * 900.0), 1.0 - smoothstep(0.25, 0.8, pxF * 900.0));
     float t = d * 1.35 - (1.0 - needles) * 0.8;
     float soft = max(0.15, 1.5 * fwidth(t));
     float rime = smoothstep(0.0, soft, t);
-    float haze = smoothstep(0.35, 1.0, d) * 0.22;
-    float f = clamp(rime * (0.3 + 0.5 * needles + 0.2 * grainy) + haze, 0.0, 0.88);
+    float haze = smoothstep(0.35, 1.0, d) * 0.14;
+    // Frost is feathery and lets the world through: light frost is no more than two thirds opaque, and the needles, not a sheet, carry most of it.
+    float f = clamp(rime * (0.2 + 0.5 * needles + 0.2 * grainy) + haze, 0.0, mix(0.66, 0.88, smoothstep(0.4, 0.9, ice)));
     // Crystal faces catch the light: a few bright flecks.
-    float fleck = step(0.93, hash3(floor(vLocal * 650.0))) * rime * 0.5;
+    vec3 fq = vLocal * 650.0;
+    float fleck = step(0.96, hash3(floor(fq))) * (1.0 - smoothstep(0.0, 0.5, length(fract(fq) - 0.5))) * (1.0 - smoothstep(0.3, 0.8, pxF * 650.0)) * rime * 0.5;
     vec3 frost = mix(vec3(0.7, 0.78, 0.88), vec3(0.96, 0.98, 1.0), needles) * (0.24 + 0.76 * light);
     colour += frost * f + vec3(fleck) * (0.4 + 0.6 * light);
     alpha += f + fleck * 0.4;
