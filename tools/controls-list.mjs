@@ -993,7 +993,8 @@ for (const [plane, id] of [['Cessna', 'c172'], ['737', 'b738max']])
     check('a third crash shows the notice, off the instruments: it sits in the top half and the buttons can be clicked', s.notice && await run(`(() => { const r = document.getElementById('crashNotice').getBoundingClientRect(); const b = document.getElementById('crashRestart').getBoundingClientRect(); const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return r.bottom < innerHeight * 0.3 && (at === document.getElementById('crashRestart') || document.getElementById('crashRestart').contains(at)); })()`), [s.notice]);
     await key('Escape');
     check('Escape is Keep flying: it closes the notice and the flight goes on', !(await state()).notice && !(await state()).wreck);
-    // The other choice: the flight stops at a crash until it is restarted.
+    // The other choice: the flight stops at a crash until it is restarted (on a fresh page: the crash count of the last dive would end `dive` at once).
+    await open(`aircraft=${id}&${AIR}`);
     await setting('stop');
     s = await dive();
     check('with the setting "stop the flight", diving into the ground ends the flight', !!s.wreck && !s.notice, [s.wreck, s.notice]);
