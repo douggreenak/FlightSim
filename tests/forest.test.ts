@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carriesRing, CELL_M, CELL_M_DENSE, GRID, gridFor, MAX_GRID, RING_CELL_M, RING_M, SPECIES, treeSpots, groundAt, underGrowth, type Spot } from '../src/terrain/forest';
+import { carriesRing, fitCrown, CELL_M, CELL_M_DENSE, GRID, gridFor, MAX_GRID, RING_CELL_M, RING_M, SPECIES, treeSpots, groundAt, underGrowth, type Spot } from '../src/terrain/forest';
 import { GROUP, type Slice } from '../src/terrain/vegetation';
 import { DETAIL } from '../src/terrain/tiles';
 
@@ -207,5 +207,23 @@ describe('tree budgets of the tiers', () => {
     for (const d of [DETAIL.medium, DETAIL.normal, DETAIL.high]) expect(d.trees.ring * 8).toBeLessThan(1_000_000);
     // Medium stays the cheapest, about a third of High's.
     expect(DETAIL.medium.trees.ring * 8).toBeLessThan(500_000);
+  });
+});
+
+describe('ring crowns on slopes', () => {
+  it('leaves a crown on flat ground as it is', () => expect(fitCrown(20, 0, 0)).toEqual({ radius: 20, drop: 0 }));
+  it('narrows the crown and sinks its foot the steeper the ground', () => {
+    const gentle = fitCrown(20, 2, 4), steep = fitCrown(20, 12, 24);
+    expect(steep.radius).toBeLessThan(gentle.radius);
+    expect(gentle.radius).toBeLessThan(20);
+    expect(steep.drop).toBeGreaterThan(gentle.drop);
+  });
+  it('never sinks a crown by more than the ground falls, or grows it', () => {
+    for (const [r, fall, spread] of [[26, 30, 60], [5, 1, 2], [10, -3, 0]]) {
+      const f = fitCrown(r, fall, spread);
+      expect(f.drop).toBeLessThanOrEqual(Math.max(0, fall));
+      expect(f.radius).toBeLessThanOrEqual(r);
+      expect(f.radius).toBeGreaterThan(r * 0.3);
+    }
   });
 });

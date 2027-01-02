@@ -23,6 +23,19 @@ export const gridFor = (widthM: number, ring: boolean, cellM = CELL_M) =>
  */
 export const carriesRing = (widthM: number, reach: number, ringM = RING_M) => widthM * reach < ringM * 0.97;
 
+/**
+ * Fits one crown of the canopy ring to sloping ground. A ring crown is a flat-footed mound tens of metres across: set level on a
+ * hillside its downhill rim hangs in the air like a tent (the floating green shards seen over steep forest). `radius` is the
+ * crown's radius in metres, `fall` how far the ground at its lowest rim point is below the ground at its middle, and `spread` the
+ * height difference between its highest and lowest rim points. Returns the radius to draw (narrower the steeper the slope) and
+ * how far to sink the foot, so that the mound's rim meets the ground on the low side and is buried on the high side.
+ */
+export function fitCrown(radius: number, fall: number, spread: number) {
+  const slope = Math.min(1.5, Math.max(0, spread) / (2 * Math.max(radius, 1)));
+  const narrow = 1 / (1 + 1.5 * slope);
+  return { radius: radius * narrow, drop: Math.max(0, fall) * narrow };
+}
+
 /** The tree models (see trees.ts): index into a stand's plantings. */
 export const SPECIES = { spruce: 0, birch: 1, blackSpruce: 2, shrub: 3 } as const;
 export const SPECIES_COUNT = 4;

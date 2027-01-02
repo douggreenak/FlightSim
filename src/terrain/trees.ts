@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Shadows } from './shadows';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { SPECIES, SPECIES_COUNT } from './forest';
+import { fitCrown, SPECIES, SPECIES_COUNT } from './forest';
 import { choose, createPool, makeStand, type Planting, type Shown, type Stand, type TreeBudget } from './batches';
 
 /** Colours a geometry from dark at the bottom to light at the top. */
@@ -128,10 +128,21 @@ export function lumpyDome(radius: number, squash: number, lift: number) {
 }
 
 /** A tree to plant: where it stands (relative to the tile centre), which model, and its height in metres. */
-export interface Placed { at: THREE.Vector3; species: number; height: number; tone: number }
+export interface Placed {
+  at: THREE.Vector3; species: number; height: number; tone: number;
+  /** Ring crowns only: the ground at the crown's rim, for fitting the mound to a slope (see `fitCrown`). */
+  rim?: { fall: number; spread: number };
+}
+
+/** How far across (radius in metres) a ring crown is meant to be, before it is fitted to the ground: the grid square's share, less for low trees. */
+export const crownReach = (height: number, cellM: number) => Math.min(cellM * 0.55, 1.6 * height + 3);
+/** A ring crown is never flatter than this (height over radius): a one-metre shrub spread twenty metres wide reads as a flat green shard. */
+const MIN_CROWN_ASPECT = 0.35;
 
 /** The height each model is built to, in metres: a tree of the data's height is the model scaled by the ratio. */
 const DESIGN = [11.5, 9.5, 7.5, 2.6];
+/** The height of each kind's canopy mound model (see `mound` below), in metres. */
+const MOUND_H = [10, 7, 7, 1.8];
 /** The radius of each kind's cheap model (see `createTreeKinds`), in metres: a canopy mass is this model stretched to its own width. */
 const FAR_RADIUS = [2, 2.5, 1.05, 1.35];
 /** The ring's crowns are this much darker than the same tree's cone (a multiplier on the colour). */
@@ -288,8 +299,8 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
    * whole, which is what a stand that only partly fits the budget draws). `grow` is the extra width of each tree and `tall` the
    * extra height; `across(height, i)` gives a tree's own radius in metres where the stand's are canopy masses and not single trees.
    */
-  const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color();
-  const planting = (list: Placed[], kind: number, grow: number, tall: number, leaning: number, across?: (height: number, i: number) => number): Planting => {
+  const matrix = new THREE.Matrix4(), size = new THREE.Vector3(), turn = new THREE.Quaternion(), tilt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), lean = new THREE.Euler(), tint = new THREE.Color(), foot = new THREE.Vector3();
+  const planting = (list: Placed[], kind: number, grow: number, tall: number, leaning: number, across?: (height: number, i: number) => number, cellM = 0): Planting => {
     const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
     const order = list.map((_, i) => i), roll = numbers(9176 + kind);
     for (let i = order.length - 1; i > 0; i--) {
@@ -297,16 +308,29 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
       [order[i], order[j]] = [order[j], order[i]];
     }
     order.forEach((own, slot) => {
-      const { at, height, tone } = list[own], i = own;
+      const { height, tone, rim } = list[own], i = own;
+      const at = list[own].at;
+      let sunk = 0, radius = 0;
       // A willow clump is never much bigger than a house, however tall the canopy data says it is.
       const k = Math.min(height / DESIGN[kind], kind === SPECIES.shrub ? 1 : Infinity) * tall;
       // Spruce is slim when tall; the others are as wide as they are by nature, with some variation.
+      if (across) {
+        radius = across(height, i);
+        if (rim) {
+          // On a slope the crown is narrower and its foot sunk, so that its rim meets the ground and no edge hangs in the air.
+          const reach = crownReach(height, cellM), fit = fitCrown(reach, rim.fall, rim.spread);
+          radius *= fit.radius / reach;
+          sunk = fit.drop;
+        }
+      }
       const wide = across
-        ? across(height, i) / FAR_RADIUS[kind] / k
+        ? radius / FAR_RADIUS[kind] / k
         : (0.9 + ((i * 101) % 50) / 160) * grow * (kind === SPECIES.spruce ? 0.8 + 0.2 * Math.min(1, 8 / Math.max(height, 4)) : kind === SPECIES.shrub ? 1.0 : 1);
       turn.setFromAxisAngle(up, i * 2.4);
       if (leaning) turn.premultiply(tilt.setFromEuler(lean.set((((i * 37) % 11) - 5) * leaning, 0, (((i * 59) % 11) - 5) * leaning)));
-      matrix.compose(at, turn, size.set(k * wide, k, k * wide)).toArray(matrices, slot * 16);
+      // A ring crown keeps its height over its radius (no flat pancakes), and a sunk one stands as tall above the ground as it would on the flat.
+      const tallness = across ? Math.max(k, (MIN_CROWN_ASPECT * radius) / MOUND_H[kind]) + sunk / MOUND_H[kind] : k;
+      matrix.compose(sunk ? foot.copy(at).setY(at.y - sunk) : at, turn, size.set(k * wide, tallness, k * wide)).toArray(matrices, slot * 16);
       treeTint(i, tone, tint).toArray(colours, slot * 3);
     });
     return { count: list.length, matrices, colours };
@@ -336,8 +360,8 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
      * that take over beyond. They keep their species and heights from the data, so that they match the trees closer in.
      */
     plantRing(places: Placed[], cellM: number, origin: THREE.Vector3): Stand | null {
-      const across = (height: number, i: number) => Math.min(cellM * 0.55, 1.6 * height + 3) * (0.82 + ((i * 131) % 37) / 100);
-      return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, 1, 0.72, 0, across)), true);
+      const across = (height: number, i: number) => crownReach(height, cellM) * (0.82 + ((i * 131) % 37) / 100);
+      return makeStand(origin, bySpecies(places).map((list, kind) => planting(list, kind, 1, 0.72, 0, across, cellM)), true);
     },
     /** The trees of a close tile, with their tints; the shrubs of the undergrowth are in `places` already. */
     plant(places: Placed[], origin: THREE.Vector3): Stand | null {

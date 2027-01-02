@@ -10,7 +10,7 @@ import { noiseTexture } from './noise';
 import { landDetailTexture } from './landDetail';
 import { relief } from './relief';
 import type { Shadows } from './shadows';
-import { createTreeKinds, type Placed } from './trees';
+import { createTreeKinds, crownReach, type Placed } from './trees';
 import type { Shown, Stand } from './batches';
 import { nearWater } from './grass';
 import type { Lot, Road } from './roads';
@@ -1330,6 +1330,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       // Flat ground keeps the picture's own brightness; slopes toward and away from the sun differ.
       // Far off the slopes are drawn with few triangles and read soft, so their lighting is pushed.
       float relief = mix(1.3, 2.2, smoothstep(5000.0, 30000.0, far)) + 1.2 * forested * (1.0 - smoothstep(5000.0, 30000.0, far));
+      // Forested hills at mid distance (a few hundred metres to about ten kilometres): the ridges and hollows of the land are
+      // the only relief the painted canopy has there, so the light and shade of their slopes is pushed a little further (#132).
+      relief += 0.9 * forested * smoothstep(600.0, 2500.0, far) * (1.0 - smoothstep(9000.0, 30000.0, far));
       // The great ranges need their light and shade pushed further, or from afar they read as a white wash.
       relief *= 1.0 + 0.3 * smoothstep(1300.0, 2400.0, vAt.y);
       // Seen from a hundred kilometres the range is a few pixels high: more light and shade on its faces, and more colour in them.
@@ -1750,7 +1753,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     const wet = mask?.getContext('2d')!.getImageData(0, 0, mask.width, mask.height).data;
     const finest = finestZoom(detail), wide = t.z < finest;
     // One grid square is about CELL_M on the finest tiles whatever their width, and GRID squares on the wider ones.
-    const grid = gridFor(tileWidthM(t), wide, cellOf(detail));
+    const grid = gridFor(tileWidthM(t), wide, cellOf(detail)), cell = tileWidthM(t) / grid;
     const sampler = samplerFor(grid);
     // The bitmap was flipped for drawing on the ground; turn it back to north up.
     sampler.setTransform(1, 0, 0, -1, 0, grid);
@@ -1759,6 +1762,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     // when the whole tile is more than the budget allows.
     const split = !wide && tileWidthM(t) > 700;
     const quarters: Placed[][] = split ? [[], [], [], []] : [[]];
+    /** A wide flat-footed crown on a slope needs to know how the ground falls away round its rim (see `fitCrown`). */
+    const rimAt = (p: LatLon, height: number, at: number) => {
+      const r = crownReach(height, cell), dLat = r / 111320, dLon = dLat / Math.max(0.2, Math.cos((p.lat * Math.PI) / 180));
+      const ring = [[dLat, 0], [-dLat, 0], [0, dLon], [0, -dLon]].map(([a, b]) => elevation.sample(dem, { lat: p.lat + a, lon: p.lon + b }));
+      return { fall: at - Math.min(...ring), spread: Math.max(...ring) - Math.min(...ring) };
+    };
     for (const spot of treeSpots(sampler.getImageData(0, 0, grid, grid).data, 0, slice, grid, !wide)) {
       const { u, v } = spot, p = tilePoint(t, u, v);
       if (flatten(p, -9999) !== -9999 || cutBack(p) || paved(p.lat, p.lon) || built(p.lat, p.lon)) continue; // Keep airfields and roofs clear.
@@ -1768,12 +1777,12 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       const at = local(p);
       const height = elevation.sample(dem, p);
       if (height < 1) continue; // Nothing grows in the sea.
-      quarters[split ? (u < 0.5 ? 0 : 1) + (v < 0.5 ? 0 : 2) : 0].push({ at: new THREE.Vector3(at.x - centre.x, height, at.z - centre.z), species: spot.species, height: spot.height, tone: spot.tone });
+      quarters[split ? (u < 0.5 ? 0 : 1) + (v < 0.5 ? 0 : 2) : 0].push({ at: new THREE.Vector3(at.x - centre.x, height, at.z - centre.z), species: spot.species, height: spot.height, tone: spot.tone, rim: wide ? rimAt(p, spot.height, height) : undefined });
     }
     // Each tree stands for more ground the wider the tile, so it is drawn bigger.
     const out: Planted[] = [];
     quarters.forEach((places, q) => {
-      const stand = wide ? forest.plantRing(places, tileWidthM(t) / grid, centre) : forest.plant(places, centre);
+      const stand = wide ? forest.plantRing(places, cell, centre) : forest.plant(places, centre);
       if (stand) out.push({ stand, tile: split ? { z: t.z + 1, x: t.x * 2 + (q & 1), y: t.y * 2 + (q >> 1) } : t });
     });
     return out;
