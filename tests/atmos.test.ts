@@ -61,7 +61,8 @@ describe('luminous haze and fog', () => {
     expect(hazeExposure(1)).toBe(1);
     let last = 1;
     for (const rel of [0.9, 0.7, 0.5, 0.3, 0.15, 0.05, 0]) { const e = hazeExposure(rel); expect(e).toBeGreaterThanOrEqual(last); last = e; }
-    expect(hazeExposure(0.15)).toBeGreaterThan(1.4);
+    expect(hazeExposure(0.15)).toBeGreaterThan(1.8);
+    expect(hazeExposure(0)).toBeLessThanOrEqual(2.3);
     expect(hazeExposure(-1)).toBe(hazeExposure(0));
   });
   it('clamps a colour up to a luminance floor and keeps its hue', () => {

@@ -369,11 +369,11 @@ export function hazeShare(elevationDeg: number, altM: number, params: AirState['
 /**
  * How bright the sky is shown, against the tuned clear-sky target, for the share `rel` (0 to 1) of the sun's light that the haze leaves.
  * Fog, haze and smoke are luminous in daylight: the eye adapts and the light the droplets scatter is a bright white-grey, not a dark one.
- * So the exposure does not fall with the sun's direct light; it rises as the visibility falls (1 in clear air, about 1.7 in dense fog).
+ * So the exposure does not fall with the sun's direct light; it rises as the visibility falls (1 in clear air, about 1.4 at 3 miles, 2.3 at most in dense fog).
  */
 export function hazeExposure(rel: number): number {
   const r = Math.min(1, Math.max(rel, 0));
-  return 1 + 1.2 * (1 - Math.sqrt(r));
+  return Math.min(2.3, 1 + 2 * (1 - Math.pow(r, 0.7)));
 }
 
 /** A linear colour scaled up, if need be, so that its luminance is at least `min` (its hue kept). */
