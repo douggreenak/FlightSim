@@ -699,7 +699,7 @@ async function load(name: string, envMap: THREE.Texture, paint: { roughness: num
     for (const [n, by] of Object.entries(paint.nightDim ?? {})) { const m = materials[+n]; m.userData.lining ??= m.color.clone(); m.color.copy(m.userData.lining).multiplyScalar(1 - by * dark); }
   };
   /** Backlit panels come up as it gets dark. */
-  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.22 * dark; };
+  const backlit = (dark: number) => { for (const m of lit) m.emissiveIntensity = 0.6 * dark; rimGlow.value = 0.08 * dark; };
   /** Turns what the probe reflects to follow the aircraft's heading: its windows stay where the real ones are. */
   let probeYaw = NaN;
   const yaw = (angle: number) => {
@@ -2158,7 +2158,7 @@ function jet(envMap: THREE.Texture, onReady: () => void): Aircraft3D {
     }),
     // Boeing's flight deck brown-grey, for the plain lining.
     load('max-cockpit', envMap, { roughness: 0.75, env: 0.7, probe, finish: jetFinish, panes: [41], lined: [16, 20], lit: BACKLIT, cabin: { detail: [0, 3, 8, 16, 20, 21, 23, 26, 40, 42, 43, 44, 45, 47] }, noShadow: [6, 18, 40, 44, 50, 51, 58], outOfSun: /Cockpit-Overhead-/, ownSeat: { material: 26, test: x => x < 0 }, shade: [20, 21, 26], neutral: [16], rim: [9, 29, 36, 37], tone: { roofed: 0.68, by: { 3: 0.8, 8: 0.8, 20: 0.72, 26: 0.85, 23: 0.66, 37: 0.8, 51: 0.7, 50: 0.8 } }, generate: Object.fromEntries(([1, 2, 3] as const).map(n => [`max-Models-Cockpit-FMC-GLARE-${n}.webp`, n])), trim: { 9: '#7a787d', 29: '#6a6a70', 16: '#8e9094', 20: '#d4cfbf', 21: '#aaa79b', 26: '#9b988c', 55: '#8f8b80' },
-      black: [{ material: 23, nodes: /^anim[45]$/, colour: '#46464c' }],
+      black: [{ material: 23, nodes: /^anim[45]$/, colour: '#36363b' }],
       nightDim: { 44: 0.6, 45: 0.45, 47: 0.7, 51: 0.6, 58: 0.5 } }),
   ]).then(([a, b]) => {
     outside = a;
