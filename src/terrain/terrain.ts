@@ -140,7 +140,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
         return mix(vec3(dot(m, vec3(0.299, 0.587, 0.114))), m, 0.86);
       }
       uniform vec2 wind;
-      uniform vec3 moonDir;
+      uniform vec3 moonDir, nightCast;
       uniform float moonLit, aurora, skyDetail;
       uniform vec3 auroraAt;
       uniform vec3 cloudArea;
@@ -648,7 +648,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
 #endif
       float green = smoothstep(-0.01, 0.015, ground.g - max(ground.r, ground.b));
       // By night the eye makes out little of the grass's fine grain, and what the pattern leaves (its bent strokes) reads as swirls: the detail is calmed.
-      float nightCalm = 1.0 - 0.6 * (1.0 - smoothstep(0.1, 0.45, daylight));
+      float nightCalm = 1.0 - 0.85 * (1.0 - smoothstep(0.1, 0.45, daylight));
       rich *= 1.0 + (tussock * 0.34 + blade * 0.4) * (1.0 - snow * 0.8) * (1.0 - glacial) * nightCalm;
       // Dry straw among the green.
       rich *= mix(vec3(1.0), vec3(1.14, 1.05, 0.82), smoothstep(0.05, 0.4, tussock) * green * (1.0 - snow));
@@ -1422,6 +1422,9 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       massColour = mix(massColour, vec3(0.3, 0.35, 0.44), smoothstep(0.58, 0.9, dust) * 0.55 * clamp(snow, 0.0, 1.0));
       // Bare birch and aspen are a grey-brown haze of twigs, not the blue-black of spruce.
       massColour = mix(massColour, vec3(0.2, 0.175, 0.165), vSure * min(gBirch + gPoplar, 1.0) * 0.8);
+      // By night nothing lights the crowns against the snow: a forest is a darker patch of the same ground (about 0.7 of it, softly edged), not the black squares that the
+      // dark-green crowns turn into under a ground dimmed to a few hundredths.
+      massColour = mix(massColour, vec3(0.6, 0.65, 0.74) * 0.66, 1.0 - smoothstep(0.1, 0.45, daylight));
       // The trees drawn one by one stand on a forest floor that is itself dark with shade and fallen needles, so only part of it is lifted.
       // (A distance and not the tile's own standing value: that one is set for the whole tile, and it left a straight edge along the tiles that carry trees.)
       float underSnow = snow * smoothstep(0.1, 0.55, woods) * (1.0 - 0.35 * (1.0 - smoothstep(treeReach * 0.5, treeReach * 1.1, far)));
@@ -1543,7 +1546,13 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       vec3 warmth = mix(vec3(0.72, 0.86, 1.2) * (1.0 + snow * 0.7), mix(vec3(1.0), sunColor, mix(0.6, 0.08, max(snow, snowy)) * (1.0 - dull)), up);
       vec3 land = rich * clamp(shade, 0.4, 1.4) * warmth * mix(vec3(1.0), snowSide, snowy);
       // By moonlight the eye sees little colour: bare ground goes blue-grey, not olive and gold.
-      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * vec3(0.78, 0.92, 1.28), max((1.0 - smoothstep(0.1, 0.45, daylight)) * (1.0 - 0.5 * snow) * 0.92, dusk * 0.9));
+      // The cast is the light the night really has (scene.ts nightCast: starlight, the moon, a little from the aurora), normalised to keep the brightness, not a fixed teal.
+      float nightAmt = 1.0 - smoothstep(0.1, 0.45, daylight);
+      land = mix(land, vec3(dot(land, vec3(0.299, 0.587, 0.114))) * mix(vec3(0.78, 0.92, 1.28), nightCast, nightAmt), max(nightAmt * (1.0 - 0.5 * snow) * 0.92, dusk * 0.9));
+      // Land cover tells apart in the dark as it does in a moonlit photograph: snow and open ground pale, forest a dark mass, towns in between.
+      float canopyNight = clamp(mix(1.0 - smoothstep(0.08, 0.2, light), vForest, vSure), 0.0, 1.0) * (1.0 - built);
+      land *= 1.0 - nightAmt * 0.24 * canopyNight * (1.0 - 0.5 * snow);
+      land *= 1.0 + nightAmt * 0.16 * snow * (1.0 - canopyNight);
 #ifdef LITE
       // The map's shore is a smooth polygon that the lighter tiers have no fine detail to roughen: along it the place it is read
       // from is wandered a few metres by noise, so that it runs like a bank (and the dark band of wet ground along it varies in width).
@@ -1818,7 +1827,8 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       land *= 1.0 - wetFilm * (0.16 * (1.0 - snow) + 0.1 * snow) * (1.0 - wet);
       diffuseColor *= vec4(land, ground.a);
       // Under the northern lights the snow, and the ice, takes on a faint green glow.
-      diffuseColor.rgb += vec3(0.006, 0.03, 0.013) * aurora * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
+      // A small share only: the tint above has already dimmed the ground to a few hundredths, and a green add of the old size (0.03) was most of what the snow showed.
+      diffuseColor.rgb += vec3(0.0008, 0.0045, 0.002) * min(aurora, 1.0) * snow * (1.0 - smoothstep(0.1, 0.4, daylight));
       diffuseColor.rgb += beamAdd(rich, vAt);
       // Wet roads mirror the sky and the lights; gravel only darkens. Snow and ice glitter close to (wet.ts).
       if (wetFilm + wetIce > 0.002 && road > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, wetPave(diffuseColor.rgb, vAt, 1.0), road);
@@ -1838,7 +1848,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
       }
       // After dark the street lamps lie on the road in pools.
       float lamps = road * (1.0 - smoothstep(0.1, 0.35, daylight));
-      diffuseColor.rgb += vec3(0.11, 0.065, 0.022) * lamps * mix(0.55, smoothstep(0.35, 0.8, grain(vAt.xz / 28.0)), 1.0 - smoothstep(1500.0, 5000.0, length(vAt - cameraPosition)));
+      diffuseColor.rgb += vec3(0.11, 0.065, 0.022) * 0.6 * lamps * mix(0.55, smoothstep(0.35, 0.8, grain(vAt.xz / 28.0)), 1.0 - smoothstep(1500.0, 5000.0, length(vAt - cameraPosition)));
     `);
   };
   const forest = createTreeKinds(shadows, treeReach, ringReach);
@@ -2318,6 +2328,7 @@ export function createTerrain(local: (p: LatLon) => THREE.Vector3, flatten: (p: 
     },
     setBrightness(value: number) {
       tint.setScalar(value);
+      forest.setNight(1 - THREE.MathUtils.smoothstep(value, 0.17, 0.3), value, air.nightCast.value);
       for (const n of nodes.values()) (n.mesh?.material as THREE.MeshBasicMaterial | undefined)?.color.copy(tint);
     },
     /** Waits (up to limitMs) for the finest elevation tile under a place, so that `heightAt` has an answer there. */

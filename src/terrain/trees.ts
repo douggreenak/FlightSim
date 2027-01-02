@@ -127,6 +127,17 @@ export function lumpyDome(radius: number, squash: number, lift: number) {
   return g;
 }
 
+/**
+ * The colour (linear, before the tone curve) a tree has in the dark: about 0.7 of the ground's own ambient there. The ground shader's forest is a dark mass of about
+ * 0.3 of full albedo (the pale open land and snow are 0.5 to 0.7: see its night look), dimmed to `ground` (0.07 at night) and given the night's `cast`. (Measured on
+ * a night screenshot: the tone curve takes most of a colour this dark, so the value that looks right is about twice the albedo times the ground).
+ */
+export function nightTreeColour(ground: number, cast: { x: number; y: number; z: number }, snow = 0, into = new THREE.Color()) {
+  // Over snow the ground is brighter (the ground shader lifts it), and a tree is about 0.7 of that, not of the forest floor.
+  const k = 0.7 * 0.6 * ground * (1 + 0.7 * snow);
+  return into.setRGB(k * cast.x, k * cast.y, k * cast.z);
+}
+
 /** A tree to plant: where it stands (relative to the tile centre), which model, and its height in metres. */
 export interface Placed {
   at: THREE.Vector3; species: number; height: number; tone: number;
@@ -152,6 +163,8 @@ const EDGE_DIM = 0.66;
 
 /** White spruce, birch and aspen, black spruce and willow or alder shrub, a few triangles each. */
 export function createTreeKinds(shadows: Shadows, reach: { value: number }, ringReach: { value: number }) {
+  /** 0 by day to 1 at night, and the colour a tree has then (linear): the ground's ambient colour times about 0.7 (`setNight`). */
+  const night = { value: 0 }, nightColour = { value: new THREE.Color(0, 0, 0) };
   // Each tree shrinks away as it nears the edge of the planted ground, at its own distance,
   // so that the wood thins out instead of stopping along the side of a tile.
   const thinned = (material: THREE.MeshLambertMaterial, leafy = false, width = { value: 1 }, range = reach, stays = 0.62) => {
@@ -159,7 +172,9 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
     material.onBeforeCompile = shader => {
       shader.uniforms.reach = range;
       shader.uniforms.width = width;
-      shader.vertexShader = `uniform float reach, width;
+      shader.uniforms.nightTree = night;
+      shader.uniforms.nightColour = nightColour;
+      shader.vertexShader = `uniform float reach, width, nightTree;
         float scatter(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         float blob(vec2 p) {
           vec2 i = floor(p), f = fract(p);
@@ -186,6 +201,19 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
         // A long fade: the trees shrink over the last part of their reach, each at its own distance, while the painted
         // canopy of the ground takes over.
         transformed *= 1.0 - smoothstep(${stays.toFixed(2)}, 1.0, distance(foot, cameraPosition) / (reach * cut) + ${stays > 0.7 ? '0.08' : '0.16'} * ragged);
+        // By night a tree is only a darker patch of the ground (nothing lights it), and a hard black crown a few pixels across on a dim ground is a speck of dirt:
+        // beyond a couple of kilometres it is left to the painted canopy, thinning out tree by tree, not all at a line.
+        transformed *= 1.0 - nightTree * smoothstep(1800.0, 3600.0, distance(foot, cameraPosition) * (0.8 + 0.4 * ragged));
+      `);
+      // The light a tree has at night is the ground's own ambient: its colour is the ground's (times about 0.7), a little lighter on the tops than at the feet, where the
+      // lamps and the moon leave it almost black.
+      shader.fragmentShader = `uniform float nightTree;
+        uniform vec3 nightColour;
+      ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
+        #ifdef USE_COLOR
+        outgoingLight = mix(outgoingLight, nightColour * clamp(0.7 + 0.5 * (dot(vColor.rgb, vec3(0.3333)) - 0.8), 0.55, 1.1), nightTree);
+        #endif
+        #include <opaque_fragment>
       `);
       // Lit the same from behind: light comes through leaves.
       if (leafy) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal *= faceDirection;');
@@ -392,6 +420,14 @@ export function createTreeKinds(shadows: Shadows, reach: { value: number }, ring
   };
 
   return {
+    /**
+     * How dark it is, 0 to 1, and the ground's brightness (`ground`, 0.07 at night, a little more in moonlight; `dark` is 1 up to about 0.17 and gone by 0.3, so dusk keeps its lit trees): at night a tree takes the
+     * ground's ambient colour (`nightTreeColour`) instead of the black that no light leaves, and stands only within a few kilometres.
+     */
+    setNight(dark: number, ground: number, cast: THREE.Vector3) {
+      night.value = dark;
+      nightColour.value.copy(nightTreeColour(ground, cast, snow));
+    },
     /** Turns birches bare and frosts the spruce. */
     setSnow(amount: number) {
       snow = amount;

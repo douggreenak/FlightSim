@@ -28,6 +28,8 @@ export function createAtmosphere() {
     wind: { value: new THREE.Vector2(0, 0) },
     /** The colour of the night sky at the horizon in linear light (no sun, moon-lifted when the moon is up): the dome's floor, and the haze that far land melts into (aerial.ts shares this very vector). */
     nightSky: { value: new THREE.Vector3(0.0026, 0.0040, 0.0112) },
+    /** The colour cast of the ground at full night (brightness-preserving, about 1 each): a cool neutral from starlight, a little whiter with the moon up, a touch of green under the aurora (`nightCast` in night.ts). */
+    nightCast: { value: new THREE.Vector3(0.92, 0.99, 1.1) },
     /** 1 for the fuller sky, 0 on the Low tier: fewer aurora arcs and no Milky Way. */
     skyDetail: { value: 1 },
     /** The sky at night: the stars' turn (J2000 equatorial to scene), the Milky Way and Moon pictures and whether they have arrived. */

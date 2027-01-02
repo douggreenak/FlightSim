@@ -40,6 +40,12 @@ export function emphasis(aglM: number): number {
 }
 
 /** The scale of a car's box (across, up, along) for an emphasis from 0 to 1: up to 1.7 times as wide and 2.4 times as long. */
+/** How much of the vehicle lamps to show at this height above the ground (metres): all of them below 250 m, none above 700 m. */
+export function vehicleLampShow(aglM: number): number {
+  const t = Math.max(0, Math.min(1, (aglM - 250) / 450));
+  return 1 - t * t * (3 - 2 * t);
+}
+
 export const carScale = (e: number): [number, number, number] => [1 + 0.7 * e, 1 + 0.35 * e, 1 + 1.4 * e];
 
 /** Cars to the kilometre as a multiple of the base: up to 1.8 times as many by 450 m up, in steps (so that the road is filled again only now and then). */
@@ -126,9 +132,24 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
   const lamps = new THREE.BufferGeometry();
   lamps.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(MOST * 2 * 3), 3));
   const tint = new Float32Array(MOST * 2 * 3);
-  for (let i = 0; i < MOST; i++) tint.set([1, 0.95, 0.8, 0.9, 0.08, 0.05], i * 6);
+  for (let i = 0; i < MOST; i++) tint.set([2, 1.8, 1.36, 1.8, 0.12, 0.08], i * 6);
   lamps.setAttribute('color', new THREE.BufferAttribute(tint, 3));
-  const lamp = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true });
+  // Each lamp is a tiny round point that adds its light (a head or tail lamp seen from above is a point, not a square sprite), a pixel or two across whatever the
+  // height; shown only when the aircraft is low (`vehicleLampShow`), where the eye can tell a car's two lamps from the street's.
+  const dot = document.createElement('canvas');
+  dot.width = dot.height = 16;
+  const paintDot = dot.getContext('2d');
+  if (paintDot) {
+    const soft = paintDot.createRadialGradient(8, 8, 0, 8, 8, 8);
+    soft.addColorStop(0, 'rgba(255,255,255,1)');
+    soft.addColorStop(0.45, 'rgba(255,255,255,0.75)');
+    soft.addColorStop(1, 'rgba(255,255,255,0)');
+    paintDot.fillStyle = soft;
+    paintDot.fillRect(0, 0, 16, 16);
+  }
+  const lamp = new THREE.PointsMaterial({
+    size: 3.4, sizeAttenuation: false, vertexColors: true, map: new THREE.CanvasTexture(dot), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
   const lights = new THREE.Points(lamps, lamp);
   lights.frustumCulled = false;
   // Each car throws a shadow like the buildings and trees do.
@@ -268,7 +289,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       lamps.setDrawRange(0, 0);
     },
     /** Call every frame. */
-    update(at: LatLon, dark: boolean, show: boolean, aglM = 0) {
+    update(at: LatLon, dark: boolean, show: boolean, aglM = 0, pixels = 1) {
       group.visible = show;
       const now = performance.now(), dt = Math.min(0.2, (now - last) / 1000);
       last = now;
@@ -283,7 +304,8 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       one.set(sx, sy, sz);
       paint.color.setScalar(1 + 0.5 * e);
       paint.emissive.setScalar(0.07 * e);
-      lamp.size = 3 + 3 * e;
+      lamp.opacity = vehicleLampShow(aglM);
+      lamp.size = 3.4 * pixels;
       if (!around || distanceNm(around, at) > RENEW_NM) {
         around = { lat: at.lat, lon: at.lon };
         populate(at);
@@ -316,7 +338,7 @@ export function createTraffic(local: (p: LatLon) => THREE.Vector3, heightAt: (p:
       cars.instanceMatrix.needsUpdate = true;
       spot.needsUpdate = true;
       lamps.setDrawRange(0, driving.length * 2);
-      lights.visible = dark;
+      lights.visible = dark && lamp.opacity > 0.01;
     },
   };
 }

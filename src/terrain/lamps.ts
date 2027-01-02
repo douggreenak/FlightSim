@@ -20,7 +20,7 @@ export const lampScale = { value: 1 };
  * Far-lamp look, as x: the least size of a lamp in pixels (below it the lamp is drawn this size and dimmed by the area lost), y: how much
  * brighter a lamp is far off than close (a point keeps its light as it shrinks), z: how much of the halo goes far off (rows stay lines), w: unused.
  */
-export const lampTune = { value: new THREE.Vector4(2.3, 2.0, 0.4, 0) };
+export const lampTune = { value: new THREE.Vector4(2.8, 3.6, 0.4, 0) };
 
 /**
  * How overlapping lamps combine. `max` keeps the brightest: a row of lamps seen along its length (edge lamps, approach lights on a long

@@ -825,7 +825,7 @@ function withIndex(from: THREE.BufferGeometry, list: Uint32Array): THREE.BufferG
 const halos: THREE.SpriteMaterial[] = [], postGlows: THREE.SpriteMaterial[] = [];
 let haloPicture: THREE.CanvasTexture | undefined;
 /** A soft round glare, the same size on screen however far off, so that lights show for miles. */
-function halo(colour: string, post = false) {
+function halo(colour: string, post = false, closeUp = false) {
   if (!haloPicture) {
     const c = document.createElement('canvas');
     c.width = c.height = 64;
@@ -840,9 +840,22 @@ function halo(colour: string, post = false) {
   const material = new THREE.SpriteMaterial({ map: haloPicture, color: colour, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: false, transparent: true });
   (post ? postGlows : halos).push(material);
   const sprite = new THREE.Sprite(material);
-  sprite.scale.setScalar(post ? 0.07 : 0.022);
+  sprite.userData.base = post ? 0.07 : 0.022;
+  sprite.scale.setScalar(sprite.userData.base);
+  // The glare is the same size on screen at any distance (so that lights show for miles), but a lamp seen from a few metres is a small bright lens, not a broad glow.
+  if (closeUp) {
+    const at = new THREE.Vector3(), base = new THREE.Color(colour);
+    sprite.onBeforeRender = (_renderer, _scene, camera) => {
+      const k = haloNear(sprite.getWorldPosition(at).distanceTo(camera.position));
+      sprite.scale.setScalar(sprite.userData.base * k);
+      // Dimmer too: a white flare saturates to a flat disc (more so with the bloom) when it is bright and a few metres off.
+      material.color.copy(base).multiplyScalar(k * k);
+    };
+  }
   return sprite;
 }
+/** How much of its size a lamp's glare keeps when the eye is `metres` from it: a third within 4 m, all of it from 60 m. */
+export const haloNear = (metres: number) => 0.35 + 0.65 * Math.max(0, Math.min(1, (metres - 4) / 56));
 let haloLightPicture: THREE.CanvasTexture | undefined;
 /** A soft round fade to nothing, to stretch over a display as the light it spills. */
 function haloLight() {
@@ -860,7 +873,9 @@ function haloLight() {
   return haloLightPicture;
 }
 /** How dark it is, 0 to 1: glare shows far more at night. */
+let lampDark = 0;
 export function setLampGlare(dark: number) {
+  lampDark = dark;
   for (const material of halos) material.opacity = 0.02 + 0.95 * dark;
   // The cockpit's post lamps are a faint red wash over each dial's top edge, not a dot: gone by day, gentle at night.
   for (const material of postGlows) material.opacity = 0.16 * dark * dark;
@@ -871,19 +886,27 @@ const lenses: THREE.MeshStandardMaterial[] = [];
 
 /** Red and green wingtips, a white tail light and a flashing beacon. */
 function lamps(group: THREE.Group, tip: [number, number, number], tail: [number, number, number], top: [number, number, number], size: number) {
-  const lamp = (colour: string, at: [number, number, number], r = size) => {
+  const lamp = (colour: string, at: [number, number, number], r = size, closeUp = false) => {
     const lens = new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).multiplyScalar(0.5), emissive: colour, emissiveIntensity: 1, roughness: 0.25, metalness: 0 });
     lenses.push(lens);
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), lens);
     mesh.position.set(...at);
-    mesh.add(halo(colour));
+    // A lens seen from a few metres is a flat white disc (it saturates): it glows less the nearer the eye is.
+    const eye = new THREE.Vector3();
+    if (closeUp) mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      const k = haloNear(mesh.getWorldPosition(eye).distanceTo(camera.position));
+      lens.emissiveIntensity = (0.12 + 0.88 * lampDark) * (0.2 + 0.8 * k);
+      // (Takes hold from the next frame: the matrices of this one are made.) The lens is a small bead up close and its own size from 60 m.
+      mesh.scale.setScalar(0.12 + 0.88 * k * k);
+    };
+    mesh.add(halo(colour, false, closeUp));
     group.add(mesh);
     return mesh;
   };
   const red = lamp('#ff2020', [-tip[0], tip[1], tip[2]], size * 0.7);
   const green = lamp('#20ff50', tip, size * 0.7);
   // The tail lamp is a far smaller lens than those at the tips.
-  const stern = lamp('#ffffff', tail, size * 0.5);
+  const stern = lamp('#ffffff', tail, size * 0.5, true);
   const strobes = [-1, 1].map(side => lamp('#eef4ff', [side * tip[0], tip[1], tip[2] + size * 2.5], size * 1.6));
   return {
     stern,
@@ -894,7 +917,7 @@ function lamps(group: THREE.Group, tip: [number, number, number], tail: [number,
      */
     flash(beacon: THREE.Mesh) {
       const t = performance.now();
-      const burst = (m: THREE.Mesh, on: boolean, size: number) => { (m.children[0] as THREE.Sprite | undefined)?.scale.setScalar(on ? size : 0.022); };
+      const burst = (m: THREE.Mesh, on: boolean, size: number) => { const sprite = m.children[0] as THREE.Sprite | undefined; if (sprite) { sprite.userData.base = on ? size : 0.022; sprite.scale.setScalar(sprite.userData.base); } };
       const beat = t % 1200 < 140;
       beacon.visible = beat;
       burst(beacon, beat, 0.04);

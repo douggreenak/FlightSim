@@ -4,7 +4,7 @@ import { LAMP_CELL, lampsAlong, type Road } from './roads';
 
 const SHOW_NM = 30, PER_FRAME = 4;
 /** Soft pools of light on the road under each lamp: within this many nautical miles, at most this many, a radius in metres. */
-const POOL_NM = 0.9, POOL_MOST = 2600, POOL_RADIUS = 9, POOL_RENEW_NM = 0.25;
+const POOL_NM = 0.9, POOL_MOST = 2600, POOL_RADIUS = 7, POOL_RENEW_NM = 0.25;
 
 /** The towns after dark: a lamp at each point along their roads, seen from miles away. */
 export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: (p: LatLon) => number | null) {
@@ -30,8 +30,9 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         float shimmer = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
         float other = fract(shimmer * 91.7 + 0.37);
         // Every lamp of every road is the same ochre sodium (a little lighter or deeper by lamp, so that a far street is not a row of identical dots).
-        gl_PointSize = clamp(2600.0 / far, 1.7, 6.5) * (0.75 + 0.5 * other) * pixels;
-        vec3 colour = mix(vec3(1.0, 0.66, 0.26), vec3(1.0, 0.56, 0.16), other);
+        gl_PointSize = clamp(1300.0 / far, 1.6, 3.6) * (0.85 + 0.3 * other) * pixels;
+        // One warm colour for every lamp (the sodium amber of a street), a few per cent lighter or deeper by lamp.
+        vec3 colour = vec3(1.0, 0.64, 0.25) * (0.95 + 0.1 * other);
         // Far off the air makes each light waver, a little and out of step with its neighbours.
         float distant = smoothstep(4000.0, 14000.0, far);
         float waver = 1.0 - distant * 0.3 * (0.5 + 0.5 * sin(time * (1.5 + 5.0 * other) + shimmer * 60.0));
@@ -48,10 +49,12 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
       void main() {
         #include <logdepthbuf_fragment>
         float r = length(gl_PointCoord - 0.5) * 2.0;
-        float glow = pow(smoothstep(1.0, 0.0, r), 1.5);
-        // The core is the lamp itself and stays ochre (a lamp seen through haze is never white); only the very middle is lighter.
+        if (r > 1.0) discard;
+        // A small round point: a bright middle and a short soft edge, no bloom disc.
+        float glow = pow(smoothstep(1.0, 0.0, r), 2.0);
+        // The core is the lamp itself and stays amber (a lamp seen through haze is never white); only the very middle is lighter.
         vec3 lamp = vColour * glow * (0.3 + glow);
-        lamp += vColour * vec3(0.0, 0.16, 0.2) * pow(glow, 5.0);
+        lamp += vColour * vec3(0.0, 0.12, 0.16) * pow(glow, 5.0);
         gl_FragColor = vec4(lamp, 1.0);
         #include <colorspace_fragment>
       }
@@ -95,7 +98,7 @@ export function createCityLights(local: (p: LatLon) => THREE.Vector3, heightAt: 
         pool *= pool * pool;
         // Ochre at the lamp, the light thinning and reddening a little toward the edge.
         vec3 colour = mix(vec3(1.0, 0.5, 0.14), vec3(1.0, 0.66, 0.26), pool);
-        gl_FragColor = vec4(colour * pool * 0.2 * night * vFade, 1.0);
+        gl_FragColor = vec4(colour * pool * 0.13 * night * vFade, 1.0);
         #include <colorspace_fragment>
       }
     `,

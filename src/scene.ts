@@ -9,6 +9,7 @@ import { createAircraft, releaseGpu, setLampGlare, setLowDetail, setTextureCap, 
 import { TEXTURE_CAP } from './textureBudget';
 import { createAtmosphere, createReflections, createSkyDome, createStars, faintStars, readStars } from './atmosphere';
 import { auroraFor, DEFAULT_KP, fieldLean, moonWash } from './aurora';
+import { nightCast } from './nightGround';
 import { bearingTrue, destination, distanceNm, type LatLon } from './nav/geo';
 import { createCumulus, createOvercast } from './clouds';
 import { cloudAmbient, nearestTown, type CloudAmbient } from './cloudLight';
@@ -448,7 +449,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     airfields.update(p, towns, (envMap.userData.snow as number) > 0.3);
     // Too small to see from high up.
     setLampGlare(dark);
-    traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000, p.aglFt * M_PER_FT);
+    traffic.update(p, dark > 0.3, scenery && p.aglFt < 6000, p.aglFt * M_PER_FT, renderer.getPixelRatio());
     pattern.update(p, scenery && p.aglFt < 6000);
     landmarks.update(p, towns && p.aglFt < 6000);
     bridges.update(p, towns);
@@ -763,6 +764,11 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
   }
   /** The northern lights follow the real Kp (or the default) and the latitude; they show only in a dark sky, and cloud hides them. */
   let moonLitNow = 0, moonElevationNow = -90;
+  /** The ground's night cast from the moon and the aurora as they are now (nightGround.ts). */
+  function setNightCast() {
+    const [r, g, b] = nightCast(moonLitNow * Math.max(0, Math.min(1, Math.sin((moonElevationNow * Math.PI) / 180) * 1.6)), air.aurora.value);
+    air.nightCast.value.set(r, g, b);
+  }
   function showAurora() {
     const night = Math.max(0, Math.min(1, (-lastSun - 7) / 7));
     const show = auroraFor(kp, northLat);
@@ -771,6 +777,7 @@ export function createScene(canvas: HTMLCanvasElement, airports: Airport[], nava
     air.auroraStyle.value.set(fieldLean(northLat), show.activity, show.lowKm, show.lowGain);
     // A bright moon washes out some of it; cloud hides it.
     air.aurora.value = night * (1 - (cloud?.cover ?? 0)) * show.strength * 0.8 * moonWash(moonLitNow, moonElevationNow);
+    setNightCast();
   }
   /** Sets the planetary Kp index (0 to 9), the latitude of the aircraft and the magnetic declination (east positive), for the northern lights. */
   function setAurora(newKp: number, latitude: number, declinationDeg: number) {
